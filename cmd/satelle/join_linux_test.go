@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -16,7 +16,7 @@ func (w *world) servesUntilAllIsSent() {
 		if len(w.entries("", "running.taken")) == 0 {
 			return false
 		}
-		var s host.Status
+		var s work.Status
 		w.json(&s, "status")
 		h, known := thisHost(s.Joined)
 		return known && h.Prime && s.Joined.Unsent == 0
@@ -45,7 +45,7 @@ func TestJoinAsksWhatTheMachineDoesAndChangesItLaterWithoutJoiningAgain(t *testi
 	ledger := w.ok("log")
 	does := func(want string) {
 		t.Helper()
-		var s host.Status
+		var s work.Status
 		w.json(&s, "status")
 		if h, known := thisHost(s.Joined); !known || h.ID != 1 || h.Does != want || len(s.Joined.Hosts) != 1 || s.Joined.Unsent != 0 || w.ok("log") != ledger {
 			t.Errorf("the machine is to do %s, and is %+v of %+v", want, h, s.Joined)

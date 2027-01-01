@@ -13,68 +13,13 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const unsentLong = time.Minute
-
-type Live struct {
-	Name     string
-	Page     string
-	Server   string
-	Serving  bool
-	Serves   string
-	Machines []Taken
-	Views    []engine.View
-	Next     engine.View
-	Inbox    *engine.View
-	Wishes   *engine.View
-	Latest   []Event
-	Process  Process
-	Hosts    []cloud.Host
-
-	Away    time.Time
-	Unsent  uint64
-	Waits   time.Time
-	Agents  []AgentAt
-	Lacks   []LackAt
-	Differs []RunsAt
-
-	Schedules []engine.Scheduled
-
-	Questions map[string][]engine.Call
-
-	Does  map[uint64]Did
-	Quiet time.Duration
-}
-
-type Taken struct {
-	Machine string
-	Items   int
-	Places  int
-	Of      string
-	Does    string
-}
-
-type Event struct {
-	ledger.Event
-	Item bool
-	Who  string
-}
-
-type Process struct {
-	Commit  string
-	Date    time.Time
-	Link    string
-	Newer   string
-	Applies string
-}
-
-type AgentAt struct{ Agent, Machine, State string }
-
-type LackAt struct{ Machine, What string }
-
-type RunsAt struct{ Machine, Version string }
 
 type LiveView struct {
 	root    string
@@ -110,34 +55,34 @@ func (v *LiveView) Close() error {
 	return err
 }
 
-func (v *LiveView) Read(ctx context.Context, latest int) (Live, error) {
+func (v *LiveView) Read(ctx context.Context, latest int) (work.Live, error) {
 	if v.f != nil && v.follows() {
 		if l, err := v.f.liveNow(ctx, v.last(), latest); err == nil {
 			return v.placed(ctx, l), nil
 		}
 	}
 	if err := v.Close(); err != nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
 	f, err := Look(ctx, v.root, v.exports)
 	if err != nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
 	l, err := f.liveNow(ctx, v.last(), latest)
 	if err != nil {
 		f.Close()
-		return Live{}, err
+		return work.Live{}, err
 	}
 	v.f = f
 	return v.placed(ctx, l), nil
 }
 
-func (v *LiveView) placed(ctx context.Context, l Live) Live {
+func (v *LiveView) placed(ctx context.Context, l work.Live) work.Live {
 	p := &l.Process
-	if head := v.f.tree().commit(ctx, "HEAD"); v.git.applied != p.Commit || v.git.head != head {
-		v.git = byGit{applied: p.Commit, head: head, newer: v.f.newer(ctx, p.Commit), link: webOf(v.f.address(ctx), p.Commit)}
+	if head := v.f.Tree().Commit(ctx, "HEAD"); v.git.applied != p.Commit || v.git.head != head {
+		v.git = byGit{applied: p.Commit, head: head, newer: v.f.Newer(ctx, p.Commit), link: work.WebOf(v.f.Address(ctx), p.Commit)}
 		if p.Date.IsZero() {
-			v.git.date = v.f.about(ctx, p.Commit).Date
+			v.git.date = v.f.About(ctx, p.Commit).Date
 		}
 	}
 	p.Newer, p.Link = v.git.newer, v.git.link
@@ -152,7 +97,7 @@ func (v *LiveView) follows() bool {
 	if sequence == 0 {
 		return false
 	}
-	e, err := v.f.store.one(sequence - 1)
+	e, err := v.f.Store.One(sequence - 1)
 	return err == nil && e.Hash == hash
 }
 
@@ -163,14 +108,14 @@ func (v *LiveView) last() *heard {
 }
 
 func (v *LiveView) Ask(ctx context.Context) {
-	f := &Factory{Root: v.root}
-	j, err := f.joined()
+	f := around(&factory.Factory{Root: v.root})
+	j, err := f.Membership()
 	var now *heard
 	if err == nil && j != nil && !f.Serving() {
 		asked := time.Now()
-		hosts, err := f.askHosts(ctx, j.Server, j.Name)
+		hosts, err := f.AskHosts(ctx, j.Server, j.Name)
 		now = &heard{server: j.Server, name: j.Name, hosts: hosts}
-		if unanswered(err) {
+		if factory.Unanswered(err) {
 			now.away = asked
 			if was := v.last(); was != nil && !was.away.IsZero() {
 				now.away = was.away
@@ -182,50 +127,50 @@ func (v *LiveView) Ask(ctx context.Context) {
 	v.heard = now
 }
 
-func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, error) {
-	source, err := f.source()
+func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (work.Live, error) {
+	source, err := f.Source()
 	if err != nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
 	joined, err := f.Joined()
 	if err != nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
 	due, err := f.Book.Due()
 	if err != nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
-	c, err := f.configAt(ctx, source)
+	c, err := f.ConfigAt(ctx, source)
 	if err != nil {
 		if joined == nil {
-			return Live{}, err
+			return work.Live{}, err
 		}
-		c = Config{Name: joined.Name}
+		c = factory.Config{Name: joined.Name}
 	}
-	agents, err := f.agentsNow(ctx)
+	agents, err := f.AgentsNow(ctx)
 	if err != nil && joined == nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
-	events, err := f.store.newest(latest)
+	events, err := f.Store.Newest(latest)
 	if err != nil {
-		return Live{}, err
+		return work.Live{}, err
 	}
-	l := Live{Name: c.Name, Serving: f.Serving(), Questions: map[string][]engine.Call{}, Does: map[uint64]Did{}, Quiet: c.Machine.quietAfter()}
-	if now, err := f.served(); l.Serving && err == nil {
+	l := work.Live{Name: c.Name, Serving: f.Serving(), Questions: map[string][]engine.Call{}, Does: map[uint64]work.Did{}, Quiet: c.Machine.QuietFor()}
+	if now, err := f.Served(); l.Serving && err == nil {
 		l.Serves = now.Version
 	}
 	if joined != nil {
 		if err := f.server(&l, joined, h); err != nil {
-			return Live{}, err
+			return work.Live{}, err
 		}
 	}
 	left := f.leftOf(due)
 	hosts, here := f.machines(c, joined)
 	shorts := cloud.Shorts(hosts)
-	there, gone := f.fleet(joined)
+	there, gone := f.Fleet(joined)
 	ran := make([][]engine.Working, len(events))
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		away := slices.Concat(gone, joined.left(state))
+		away := slices.Concat(gone, joined.Left(state))
 		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), away), state)
 		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
 		l.Views = query.Troubled(l.Views, query.Listed(applied, state, due, time.Now(), away))
@@ -239,46 +184,46 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		}
 		l.Inbox = engine.NewRequests(applied, state)
 		l.Wishes = wished(applied, state)
-		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
+		l.Schedules = share.OfThis(engine.Schedules(applied, state, time.Now(), there, nil), f.Me())
 		set := applied.Sets[applied.Current]
 		l.Process.Commit, l.Process.Date = set.Source, set.Commit.Date
 		if set.Applies != nil {
 			l.Process.Applies = set.Applies.Workflow
 		}
 		for i, e := range events {
-			l.Latest = append(l.Latest, Event{Event: e, Item: state.Items[e.Subject] != nil})
+			l.Latest = append(l.Latest, work.Event{Event: e, Item: state.Items[e.Subject] != nil})
 			ran[i] = slices.Clone(state.Ran[e.Sequence])
 		}
 	})
-	f.crew(false, func(c query.Crew) { c.NameWho(l.Views, hosts, here) })
+	f.Crew(false, func(c query.Crew) { c.NameWho(l.Views, hosts, here) })
 	for i := range l.Latest {
 		l.Latest[i].Who = f.whoDid(l.Latest[i].Event, ran[i], hosts, here)
 	}
-	this := f.role.this()
+	this := f.Role.This()
 	if !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == this }) {
 		hosts, shorts[this] = append(slices.Clip(hosts), cloud.Host{ID: this}), here
 	}
 	for _, h := range hosts {
-		at := Taken{Machine: shorts[h.ID], Places: h.Places(), Of: h.Principal}
+		at := work.Taken{Machine: shorts[h.ID], Places: h.Places(), Of: h.Principal}
 		if joined != nil && h.ID != 0 {
 			at.Does = h.Duty()
 		}
 		lacks := h.Lacks()
 		if h.ID == this {
 			h.Agents, lacks = agents, nil
-			if _, most := f.allows(c); !h.TakesNone() {
+			if _, most := f.Allows(c); !h.TakesNone() {
 				at.Places = cmp.Or(most, at.Places)
 			}
 			if l.Serving {
-				lacks = f.lacking()
+				lacks = f.Lacking()
 			}
 		}
 		l.Machines = append(l.Machines, f.takes(at, h, l.Views))
-		f.sees(l, h, h.ID == this)
-		l.faults(h, at.Machine, lacks)
+		f.Sees(l, h, h.ID == this)
+		l.Faults(h, at.Machine, lacks)
 	}
 	if !l.Serving && l.Away.IsZero() {
-		l.elsewhere()
+		l.Elsewhere()
 	}
 	return l, nil
 }
@@ -387,7 +332,7 @@ func (f *Factory) whoDid(e ledger.Event, ran []engine.Working, hosts []cloud.Hos
 		return e.Actor
 	}
 	var who []string
-	f.crew(false, func(c query.Crew) {
+	f.Crew(false, func(c query.Crew) {
 		for _, w := range ran {
 			if name := c.WhoAt(w.Who, w.Worker, hosts, here); !slices.Contains(who, name) {
 				who = append(who, name)
@@ -397,7 +342,7 @@ func (f *Factory) whoDid(e ledger.Event, ran []engine.Working, hosts []cloud.Hos
 	return strings.Join(who, ", ")
 }
 
-func (f *Factory) server(l *Live, joined *Joined, h *heard) error {
+func (f *Factory) server(l *work.Live, joined *factory.Joined, h *heard) error {
 	l.Page, l.Server = joined.Page, joined.Server
 	if joined.Away != nil {
 		l.Away = *joined.Away
@@ -411,11 +356,11 @@ func (f *Factory) server(l *Live, joined *Joined, h *heard) error {
 		}
 	}
 	l.Hosts = joined.Hosts
-	f.role.know(l.Hosts)
+	f.Role.Know(l.Hosts)
 	if joined.Unsent == 0 {
 		return nil
 	}
-	first, err := f.store.one(joined.sent)
+	first, err := f.Store.One(joined.Sent)
 	if err != nil {
 		return err
 	}
@@ -425,42 +370,13 @@ func (f *Factory) server(l *Live, joined *Joined, h *heard) error {
 	return nil
 }
 
-func (l *Live) elsewhere() {
-	for _, h := range l.Hosts {
-		if h.This || h.Gone || !h.Serves {
-			continue
-		}
-		l.Serving = true
-		if p := h.Runs(); p != nil && (h.Prime || l.Serves == "") {
-			l.Serves = p.String()
-		}
-	}
-}
-
-func (f *Factory) takes(at Taken, h cloud.Host, views []engine.View) Taken {
+func (f *Factory) takes(at work.Taken, h cloud.Host, views []engine.View) work.Taken {
 	for _, v := range views {
 		for _, e := range v.Entries {
-			if !h.Gone && slices.ContainsFunc(e.Runs, func(w engine.Working) bool { return !w.NoPlace && f.worksAt(w.Worker) == h.ID }) {
+			if !h.Gone && slices.ContainsFunc(e.Runs, func(w engine.Working) bool { return !w.NoPlace && f.WorksAt(w.Worker) == h.ID }) {
 				at.Items++
 			}
 		}
 	}
 	return at
-}
-
-func (l *Live) faults(h cloud.Host, machine string, lacks []cloud.Lack) {
-	if h.Gone {
-		return
-	}
-	for _, a := range h.Agents {
-		if a.State != cloud.Working && a.State != cloud.Unchecked {
-			l.Agents = append(l.Agents, AgentAt{a.Name, machine, a.State})
-		}
-	}
-	for _, lack := range lacks {
-		l.Lacks = append(l.Lacks, LackAt{machine, lack.What})
-	}
-	if at := h.Compared(l.Hosts); at.Differs {
-		l.Differs = append(l.Differs, RunsAt{machine, at.Program})
-	}
 }

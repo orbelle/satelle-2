@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func (w *world) checks(model string) int {
@@ -242,10 +242,10 @@ func TestStatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
 	}
 	w.repair("coder-model")
 	before := w.checks("coder-model")
-	var found []host.Finding
+	var found []factory.Finding
 	w.json(&found, "doctor")
 	for _, name := range []string{"planner", "coder", "writer", "reviewer"} {
-		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == "agent "+name+" in child" && f.Works }) {
+		if !slices.ContainsFunc(found, func(f factory.Finding) bool { return f.What == "agent "+name+" in child" && f.Works }) {
 			t.Errorf("doctor does not say that %s works: %+v", name, found)
 		}
 	}
@@ -255,12 +255,12 @@ func TestStatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
 	w.stop()
 }
 
-func (w *world) doctor() (found map[string]host.Finding, text string) {
+func (w *world) doctor() (found map[string]factory.Finding, text string) {
 	w.t.Helper()
 	out, _ := w.command("doctor", "--json").Output()
-	var all []host.Finding
+	var all []factory.Finding
 	w.must(json.Unmarshal(out, &all))
-	found = map[string]host.Finding{}
+	found = map[string]factory.Finding{}
 	for _, n := range all {
 		found[n.What] = n
 	}
@@ -414,7 +414,7 @@ func TestAStoryGoesOnUntilItNeedsTheAgentThatFails(t *testing.T) {
 	w.serve()
 	id := w.story("Part one", part("one", "2", "2"))
 	w.until("status names the agent that the story waits for, and why", func() bool {
-		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool {
+		return slices.ContainsFunc(w.status().Waits, func(l factory.Line) bool {
 			return l.Item == id && strings.HasPrefix(l.What, "no machine can do it: it has not got agent coder: ") && strings.Contains(l.What, "API Error: 500")
 		})
 	})

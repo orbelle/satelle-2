@@ -77,6 +77,38 @@ func oldWordsOfDocument(where, text string) []string {
 	return oldWordsOf(where, otherThings.Replace(strings.Join(strings.Fields(text), " ")))
 }
 
+func oldWordsUnder(root, dir string) (found []string, texts int, err error) {
+	err = filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if slices.Contains([]string{"testdata", "cloudtest", "hosttest", "oidctest"}, d.Name()) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		page, program := strings.HasSuffix(path, ".html"), strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go")
+		if !page && !program {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		texts++
+		name, _ := filepath.Rel(root, path)
+		if page {
+			found = append(found, oldWordsOf(name, template.ReplaceAllString(string(data), ""))...)
+			return nil
+		}
+		words, err := oldWordsOfGo(name, string(data))
+		found = append(found, words...)
+		return err
+	})
+	return found, texts, err
+}
+
 func TestAC5NoTextForPeopleUsesAnOldWord(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -88,33 +120,10 @@ func TestAC5NoTextForPeopleUsesAnOldWord(t *testing.T) {
 		return string(data)
 	}
 	for _, dir := range []string{"cmd/satelle", "cmd/satelle-hub", "cmd/satelle-server", "cloud", "engine", "host", "ledger", "web"} {
-		texts := 0
-		err := filepath.WalkDir(filepath.Join(root, dir), func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if d.IsDir() {
-				if slices.Contains([]string{"testdata", "cloudtest", "oidctest"}, d.Name()) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			name, _ := filepath.Rel(root, path)
-			var found []string
-			switch {
-			case strings.HasSuffix(path, ".html"):
-				found = oldWordsOf(name, template.ReplaceAllString(read(path), ""))
-			case strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go"):
-				found, err = oldWordsOfGo(name, read(path))
-			default:
-				return nil
-			}
-			texts++
-			for _, f := range found {
-				t.Errorf("AC5: %s", f)
-			}
-			return err
-		})
+		found, texts, err := oldWordsUnder(root, dir)
+		for _, f := range found {
+			t.Errorf("AC5: %s", f)
+		}
 		if err != nil || texts == 0 {
 			t.Errorf("AC5: %d files of %s were read: %v", texts, dir, err)
 		}
@@ -146,6 +155,18 @@ func TestAC5TheCheckFindsAnOldWordAndSparesWhatProgramsRead(t *testing.T) {
 		if err != nil || len(found) != want {
 			t.Errorf("AC5: %s has %d old words and not %d: %q %v", text, len(found), want, found, err)
 		}
+	}
+	root := t.TempDir()
+	for _, below := range []string{"host/work", "host/hosttest"} {
+		if err := os.MkdirAll(filepath.Join(root, below), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, below, "say.go"), []byte("package sample\n\nvar says = \"this host is prime\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if found, texts, err := oldWordsUnder(root, "host"); err != nil || texts != 1 || len(found) != 1 || !strings.HasPrefix(found[0], "host/work/say.go:3:") {
+		t.Errorf("AC5: a package below has the old words %q in %d texts: %v", found, texts, err)
 	}
 	for text, want := range map[string]int{"A busy\nhost.": 1, "It stands\nin for it.": 1, "Only to the host of\n`SATELLE_FACTORY_URL`.": 1, "It goes only to the host of\n`SATELLE_FACTORY_URL`.": 0} {
 		if found := oldWordsOfDocument("sample.md", text); len(found) != want {

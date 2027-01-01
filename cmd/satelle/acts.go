@@ -15,9 +15,12 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/lead"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
-func (c call) who(f *host.Factory, act string) (host.Caller, error) {
+func (c call) who(f *host.Factory, act string) (factory.Caller, error) {
 	by, err := c.caller(f, act)
 	if err != nil {
 		return by, err
@@ -28,14 +31,14 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	return by, f.May(c.ctx, by, act)
 }
 
-func (c call) caller(f *host.Factory, act string) (host.Caller, error) {
+func (c call) caller(f *host.Factory, act string) (factory.Caller, error) {
 	if from := c.given.from; from != nil {
 		return f.CallerOf(*from)
 	}
 	return f.Caller(c.ctx, act)
 }
 
-func (c call) change(f *host.Factory, act string, items ...string) (host.Caller, error) {
+func (c call) change(f *host.Factory, act string, items ...string) (factory.Caller, error) {
 	by, err := c.who(f, act)
 	if err != nil {
 		return by, err
@@ -43,14 +46,14 @@ func (c call) change(f *host.Factory, act string, items ...string) (host.Caller,
 	return by, c.here(f, act, by, items...)
 }
 
-func (c call) here(f *host.Factory, act string, by host.Caller, items ...string) error {
+func (c call) here(f *host.Factory, act string, by factory.Caller, items ...string) error {
 	if from := c.given.from; from != nil {
 		c.given.changes = true
 		if err := f.MayCarry(*from, act, items); err != nil {
 			return err
 		}
 		if err := f.MayChange(c.ctx, act); err != nil {
-			return host.NotYet{Why: err}
+			return work.NotYet{Why: err}
 		}
 		return nil
 	}
@@ -81,7 +84,7 @@ func (c call) init(here string) error {
 	if from != "" {
 		return c.initFrom(here, from, within, revision)
 	}
-	top, wrote, err := host.Init(c.ctx, here)
+	top, wrote, err := factory.Init(c.ctx, here)
 	for _, name := range wrote {
 		c.say("wrote %s", name)
 	}
@@ -93,7 +96,7 @@ func (c call) init(here string) error {
 }
 
 func (c call) initFrom(here, from, within, revision string) error {
-	s, err := host.InitFrom(c.ctx, here, from, within, revision)
+	s, err := factory.InitFrom(c.ctx, here, from, within, revision)
 	if err != nil {
 		return err
 	}
@@ -119,13 +122,13 @@ func (c call) newer(here string) error {
 		return errUsage
 	}
 	if len(args) == 1 {
-		change, err := host.NewerIn(c.ctx, here, revision, args[0])
+		change, err := factory.NewerIn(c.ctx, here, revision, args[0])
 		if err == nil {
 			_, err = fmt.Fprint(c.out, change)
 		}
 		return err
 	}
-	news, err := host.Newer(c.ctx, here, revision)
+	news, err := factory.Newer(c.ctx, here, revision)
 	if err != nil {
 		return err
 	}
@@ -154,8 +157,8 @@ func (c call) check(dir string) error {
 	default:
 		return errUsage
 	}
-	notes, err := host.Check(dir)
-	for _, note := range append(host.DeadHooks(dir, c.knows), host.BriefLacks(dir)...) {
+	notes, err := factory.Check(dir)
+	for _, note := range append(factory.DeadHooks(dir, c.knows), factory.BriefLacks(dir)...) {
 		notes = append(notes, plain(note))
 	}
 	for _, note := range notes {
@@ -164,7 +167,7 @@ func (c call) check(dir string) error {
 	if err != nil {
 		return err
 	}
-	notes, err = host.Strands(c.ctx, dir)
+	notes, err = factory.Strands(c.ctx, dir)
 	for _, note := range notes {
 		c.say("note: %s", note)
 	}
@@ -175,7 +178,7 @@ func (c call) check(dir string) error {
 	return nil
 }
 
-func exception(args []string) (x host.Exception, err error) {
+func exception(args []string) (x factory.Exception, err error) {
 	if len(args) == 0 {
 		return x, nil
 	}
@@ -257,7 +260,7 @@ func (c call) storyNew(f *host.Factory) error {
 	} else if c.given.file, err = args[0], c.here(f, act, by); err == nil {
 		id, err = c.withFile(func(file string) (string, error) { return f.NewStory(c.ctx, file, by.Actor) })
 	}
-	var away host.Away
+	var away factory.Away
 	if c.forMessage == 0 && errors.As(err, &away) {
 		id, err = f.KeepStory(c.ctx, args[0], by.Actor)
 		return c.keeps(id, away, f.UnknownKey(c.ctx, by, act, err))
@@ -306,7 +309,7 @@ func (c call) raised(f *host.Factory, id string) {
 	}
 }
 
-func scriptOf(by host.Caller) (item string) {
+func scriptOf(by factory.Caller) (item string) {
 	if by.IsScript() {
 		item = os.Getenv("SATELLE_ITEM")
 	}
@@ -315,7 +318,7 @@ func scriptOf(by host.Caller) (item string) {
 
 func (c call) fromScript(f *host.Factory, item, act, about, file string) (id string, err error) {
 	id, err = f.FromScript(c.ctx, item, act, about, file)
-	var kept host.Kept
+	var kept lead.Kept
 	if errors.As(err, &kept) {
 		fmt.Fprintln(c.err, untilPrime(id, kept.Away))
 		return id, nil
@@ -338,7 +341,7 @@ func (c call) storyRevise(f *host.Factory) error {
 	}
 	c.given.file = c.args[1]
 	err = c.here(f, act, by, c.args[0])
-	var away host.Away
+	var away factory.Away
 	if c.forMessage == 0 && errors.As(err, &away) {
 		return c.keeps(c.args[0], away, f.UnknownKey(c.ctx, by, act, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor)))
 	}
@@ -431,15 +434,15 @@ func (c call) request(f *host.Factory) error {
 	} else if err = c.here(f, act, by); err == nil {
 		id, err = f.Request(c.ctx, s, code, process, by.Actor)
 	}
-	var kept host.Kept
-	var away host.Away
+	var kept lead.Kept
+	var away factory.Away
 	switch {
 	case errors.As(err, &kept):
 		away, err = kept.Away, nil
 	case errors.As(err, &away):
 		var waits bool
 		if id, waits, err = f.KeepRequest(c.ctx, s, code, process, by.Actor); !waits {
-			away = host.Away{}
+			away = factory.Away{}
 		}
 	}
 	if err != nil {
@@ -452,7 +455,7 @@ func (c call) request(f *host.Factory) error {
 	j, err := f.Joined()
 	switch {
 	case err != nil:
-		fmt.Fprintf(c.err, "the address of its page is not known: %v\n", host.Veiled(err))
+		fmt.Fprintf(c.err, "the address of its page is not known: %v\n", factory.Veiled(err))
 	case j == nil:
 		fmt.Fprintln(c.err, "it has no page: this factory has not joined a server")
 	default:
@@ -500,7 +503,7 @@ func codeGiven(args []string) (*cloud.Code, []string, error) {
 	return &code, args, nil
 }
 
-func (c call) asked() (s host.Story, code *cloud.Code, err error) {
+func (c call) asked() (s factory.Story, code *cloud.Code, err error) {
 	code, args, err := codeGiven(c.args)
 	if err != nil {
 		return s, nil, err
@@ -531,14 +534,14 @@ func (c call) wordsGiven(args []string) (string, error) {
 	return string(text), err
 }
 
-func (c call) keeps(id string, away host.Away, err error) error {
+func (c call) keeps(id string, away factory.Away, err error) error {
 	if err == nil {
 		c.say("%s", untilPrime(id, away))
 	}
 	return err
 }
 
-func untilPrime(id string, away host.Away) string {
+func untilPrime(id string, away factory.Away) string {
 	return fmt.Sprintf("%s waits for the server, which has not answered since %s; it is carried out when this machine is prime again", id, clock(away.Since))
 }
 
@@ -1064,11 +1067,11 @@ func (c call) logout(here string) error {
 }
 
 func ofMachine(here, act string) error {
-	root, err := host.Find(here)
+	root, err := factory.Find(here)
 	if err != nil {
 		root = here
 	}
-	return host.MachineMayAct(root, act)
+	return factory.MachineMayAct(root, act)
 }
 
 func (c call) update(here string) error {
@@ -1082,22 +1085,22 @@ func (c call) update(here string) error {
 }
 
 func (c call) joinService(root string) {
-	did, err := host.Install(c.ctx, false, "")
+	did, err := factory.Install(c.ctx, false, "")
 	for _, what := range did {
 		c.say("%s", what)
 	}
-	if err != nil && !errors.As(err, new(host.Another)) {
-		c.say("no service works for this factory: %s\n       satelle serve does the work while it runs", host.Veiled(err))
+	if err != nil && !errors.As(err, new(factory.Another)) {
+		c.say("no service works for this factory: %s\n       satelle serve does the work while it runs", factory.Veiled(err))
 		return
 	}
 	if !c.give(root) {
 		return
 	}
-	service := host.LookAtService(c.ctx, root, false)
+	service := factory.LookAtService(c.ctx, root, false)
 	for _, line := range ofService(service) {
 		c.say("%s", line)
 	}
-	if slices.ContainsFunc(service.Parts, func(p host.Finding) bool { return p.What == "service runs" && !p.Works }) {
+	if slices.ContainsFunc(service.Parts, func(p factory.Finding) bool { return p.What == "service runs" && !p.Works }) {
 		c.say("satelle serve does the work until the service runs")
 	}
 }
@@ -1138,15 +1141,16 @@ func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err
 	}
-	if err := host.GiveWay(c.ctx); err != nil {
-		logged("this serve does not give way to your other programs: " + host.Veiled(err).Error())
+	if err := factory.GiveWay(c.ctx); err != nil {
+		logged("this serve does not give way to your other programs: " + factory.Veiled(err).Error())
 	}
-	f.Version, f.Carry = Version, c.carries
+	f.Version = Version
+	f.CarriesBy(c.carries)
 	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
 }
 
 func (c call) goesOn(err error, handed ...*host.Factory) error {
-	var next host.Replaced
+	var next lead.Replaced
 	if !errors.As(err, &next) {
 		return err
 	}
@@ -1160,7 +1164,7 @@ func (c call) goesOn(err error, handed ...*host.Factory) error {
 func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
 
 func (c call) doctor(root string) error {
-	findings := host.Doctor(c.ctx, root, Version, Build == released)
+	findings := factory.Doctor(c.ctx, root, Version, Build == released)
 	if c.json {
 		if err := c.encode(findings); err != nil {
 			return err

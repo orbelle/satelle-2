@@ -1,20 +1,18 @@
-package host
+package host_test
 
 import (
-	"html"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/hosttest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func (s Start) isWell(t *testing.T, want string, well bool) {
+func isWell(t *testing.T, s factory.Start, want string, well bool) {
 	t.Helper()
 	if phase, is := s.Well(); phase != want || is != well {
 		t.Errorf("it is %q and well %v, and not %q and %v", phase, is, want, well)
@@ -22,68 +20,52 @@ func (s Start) isWell(t *testing.T, want string, well bool) {
 }
 
 func TestEachStepOfTheStartHasItsPhaseAndKeepsItsFaultToItself(t *testing.T) {
-	atHome(t)
+	hosttest.AtHome(t)
 	t.Setenv("XDG_CONFIG_HOME", "")
-	s := Start{Root: t.TempDir()}
-	must(t, s.Forget())
-	s.isWell(t, signingIn, true)
-	for step, phase := range map[string]string{stepSignIn: "signing in", stepBring: "cloning", stepJoin: "joining", stepEquip: "installing"} {
-		must(t, Starting{Step: step, Fault: "https://git.example/factory.git refused the-secret"}.keep())
-		s.isWell(t, phase, true)
+	s := factory.Start{Root: t.TempDir()}
+	hosttest.Must(t, s.Forget())
+	isWell(t, s, factory.SigningIn, true)
+	for step, phase := range map[string]string{factory.StepSignIn: "signing in", factory.StepBring: "cloning", factory.StepJoin: "joining", factory.StepEquip: "installing"} {
+		hosttest.Must(t, factory.Starting{Step: step, Fault: "https://git.example/factory.git refused the-secret"}.Keep())
+		isWell(t, s, phase, true)
 	}
-	must(t, os.MkdirAll(filepath.Dir(s.pulseFile()), 0o755))
-	must(t, pulse{Out: true}.keep(s.pulseFile()))
-	must(t, Starting{Step: stepBring}.keep())
-	s.isWell(t, "cloning", true)
-	must(t, s.Forget())
-	s.isWell(t, "signing in", true)
+	hosttest.Must(t, os.MkdirAll(filepath.Dir(s.PulseFile()), 0o755))
+	hosttest.Must(t, factory.Pulse{Out: true}.Keep(s.PulseFile()))
+	hosttest.Must(t, factory.Starting{Step: factory.StepBring}.Keep())
+	isWell(t, s, "cloning", true)
+	hosttest.Must(t, s.Forget())
+	isWell(t, s, "signing in", true)
 }
 
 func TestAStartedWorkerIsNotWellOnceItsSignInIsRefused(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	person := s.member(w, false)
-	_, err := person.Join(t.Context(), person.server, "")
-	must(t, err)
-	at := w.clone()
-	m, b := s.forWork(at)
-	_, err = m.Join(t.Context(), m.server, "")
-	must(t, err)
-	at.starts(begun{})
-	m.serve()
-	m.says("this machine is prime under number")
-	start := Start{Root: m.Root}
-	m.until("it is well and works", func() bool { phase, well := start.Well(); return phase == "working" && well })
-	revokes(t, b, m.server)
-	m.until("it is signed out and not well", func() bool { phase, well := start.Well(); return phase == "signed out" && !well })
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	person := s.Member(w, false)
+	_, err := person.Join(t.Context(), person.Server, "")
+	hosttest.Must(t, err)
+	at := w.Clone()
+	m, b := s.ForWork(at)
+	_, err = m.Join(t.Context(), m.Server, "")
+	hosttest.Must(t, err)
+	at.Starts(factory.Begun{})
+	m.ServeNow()
+	m.Says("this machine is prime under number")
+	start := factory.Start{Root: m.Root}
+	m.Until("it is well and works", func() bool { phase, well := start.Well(); return phase == "working" && well })
+	hosttest.Revokes(t, b, m.Server)
+	m.Until("it is signed out and not well", func() bool { phase, well := start.Well(); return phase == "signed out" && !well })
 }
 
 func TestAWorkerWhoseServeStandsStillIsNotWell(t *testing.T) {
-	t.Parallel()
-	s := Start{Root: t.TempDir()}
-	must(t, os.MkdirAll(filepath.Dir(s.pulseFile()), 0o755))
+	testutil.Beside(t)
+	s := factory.Start{Root: t.TempDir()}
+	hosttest.Must(t, os.MkdirAll(filepath.Dir(s.PulseFile()), 0o755))
 	for ago, want := range map[time.Duration]string{9 * time.Minute: "working", 11 * time.Minute: "standing still"} {
-		must(t, pulse{}.keep(s.pulseFile()))
+		hosttest.Must(t, factory.Pulse{}.Keep(s.PulseFile()))
 		then := time.Now().Add(-ago)
-		must(t, os.Chtimes(s.pulseFile(), then, then))
-		s.isWell(t, want, want == "working")
-	}
-}
-
-func revokes(t *testing.T, b *browsertest.Browser, server string) {
-	t.Helper()
-	page := b.Open(server + "/keys")
-	for _, of := range []string{`href="(\?open=key-[^"#]+)#`, `name="key" value="([^"]+)"`} {
-		found := regexp.MustCompile(of).FindStringSubmatch(page.Body)
-		if found == nil {
-			t.Fatalf("the page of the keys has no %s:\n%s", of, page.Body)
-		}
-		if value := html.UnescapeString(found[1]); strings.HasPrefix(value, "?") {
-			page = b.Open(server + "/keys" + value)
-		} else {
-			b.Submit(page, "/keys", url.Values{"key": {value}})
-		}
+		hosttest.Must(t, os.Chtimes(s.PulseFile(), then, then))
+		isWell(t, s, want, want == "working")
 	}
 }

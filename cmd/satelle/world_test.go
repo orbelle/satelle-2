@@ -18,7 +18,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -321,9 +322,9 @@ func (w *world) at(step string, ids ...string) {
 	})
 }
 
-func (w *world) status() host.Status {
+func (w *world) status() work.Status {
 	w.t.Helper()
-	var s host.Status
+	var s work.Status
 	w.json(&s, "status")
 	return s
 }
@@ -406,7 +407,7 @@ func (w *world) growAt(now func() time.Time, do func(g *grown, b *engine.Book)) 
 	w.t.Helper()
 	u, err := user.Current()
 	w.must(err)
-	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	store, err := factory.OpenStore(w.path("runtime/ledger.db"))
 	w.must(err)
 	defer store.Close()
 	g := &grown{world: w, by: engine.Actor{Name: u.Username, Kind: ledger.KindPerson}}

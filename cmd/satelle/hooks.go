@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const installHooks = "install hooks"
@@ -13,7 +13,7 @@ func (c call) installHooks(here string) error {
 	if len(c.args) != 0 {
 		return errUsage
 	}
-	all, err := host.InstallHooks(c.ctx, here, c.knows)
+	all, err := factory.InstallHooks(c.ctx, here, c.knows)
 	if err != nil {
 		return err
 	}
@@ -37,7 +37,7 @@ func (c call) installHooks(here string) error {
 	return errors.Join(faults...)
 }
 
-func (c call) tookAway(b host.Briefing) {
+func (c call) tookAway(b factory.Briefing) {
 	for _, h := range b.Taken {
 		c.say("took away the hook of %s that calls %s", h.Event, plain(h.Calls))
 	}

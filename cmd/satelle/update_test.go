@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/release"
 )
 
@@ -103,7 +103,7 @@ func (w *world) pause(at string) (goOn func()) {
 func (w *world) works(id, step string) {
 	w.t.Helper()
 	w.until("an agent works on "+step, func() bool {
-		return slices.ContainsFunc(w.status().Runs, func(l host.Line) bool { return l.Item == id && l.Step == step }) &&
+		return slices.ContainsFunc(w.status().Runs, func(l factory.Line) bool { return l.Item == id && l.Step == step }) &&
 			strings.Contains(w.read("notes"), " "+id+" "+step+"/ ")
 	})
 }
@@ -116,11 +116,11 @@ func (w *world) runsAs(version string) {
 	})
 }
 
-func (w *world) finding(what string) (found host.Finding) {
+func (w *world) finding(what string) (found factory.Finding) {
 	w.t.Helper()
 	cmd := w.command("doctor", "--json")
 	out, _ := cmd.Output()
-	var all []host.Finding
+	var all []factory.Finding
 	w.must(json.Unmarshal(out, &all))
 	for _, f := range all {
 		if f.What == what {

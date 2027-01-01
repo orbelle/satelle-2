@@ -16,7 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"golang.org/x/sys/unix"
 )
 
@@ -195,7 +195,7 @@ func TestScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2"))
-	who, err := host.Username()
+	who, err := factory.Username()
 	w.must(err)
 	s := w.screen()
 	s.shows(idle+number(version()), "\ninstalled "+number(version())+"    process "+w.status().Applied[:8]+" of ", silent, " 0/4", "Latest", id+"  "+who+"  created", "backlog 1")
@@ -321,7 +321,7 @@ func TestAQuestionWithoutWordsSaysInStatusAndOnTheScreenWhereEachAnswerLeads(t *
 	article := w.story("On ledgers", "Say what a ledger is.\nmake attachments/article.txt A ledger only grows. | A ledger only grows, still.", `category = "article"`)
 	note := w.story("A note", "Read it.", `repository = "child"`, `category = "note"`)
 	w.serve()
-	asked := map[string]host.Line{}
+	asked := map[string]factory.Line{}
 	w.until("the editor and the owner are asked", func() bool {
 		for _, l := range w.status().Person {
 			asked[l.Item] = l
@@ -394,7 +394,7 @@ func TestAStoryIsUnderNextUntilAMachineWorksOnIt(t *testing.T) {
 func TestScreenEndsOnlyOnQAndCtrlC(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	who, err := host.Username()
+	who, err := factory.Username()
 	w.must(err)
 	for _, key := range []string{"q", "\x03"} {
 		s := w.screen()
@@ -520,7 +520,7 @@ func TestAScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
 			w := newOlderWorld(t)
 			built, err := stamped()
 			w.must(err)
-			who, err := host.Username()
+			who, err := factory.Username()
 			w.must(err)
 			installed := w.program
 			next := installed + ".next"

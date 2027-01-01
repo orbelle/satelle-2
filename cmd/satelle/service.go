@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const byHand = "a serve started by hand works for this factory, and the service waits until it ends"
@@ -32,13 +33,13 @@ func (c call) serviceInstall(here string) error {
 		switch {
 		case args[0] == "--replace" && !anew:
 			anew = true
-		case args[0] == "--give-way" && way == "" && len(args) > 1 && (args[1] == host.GiveWayOn || args[1] == host.GiveWayOff):
+		case args[0] == "--give-way" && way == "" && len(args) > 1 && (args[1] == factory.GiveWayOn || args[1] == factory.GiveWayOff):
 			way, args = args[1], args[1:]
 		default:
 			return errUsage
 		}
 	}
-	did, err := host.Install(c.ctx, anew, way)
+	did, err := factory.Install(c.ctx, anew, way)
 	for _, what := range did {
 		c.say("%s", what)
 	}
@@ -48,13 +49,13 @@ func (c call) serviceInstall(here string) error {
 	if len(did) == 0 {
 		c.say("the service is already right")
 	}
-	if root, err := host.Find(here); err == nil {
+	if root, err := factory.Find(here); err == nil {
 		c.give(root)
 	}
-	if lacks, fix := host.BootLacks(c.ctx); lacks != nil {
-		c.say("it does not start at boot yet: %s\n       an administrator sets that: %s", host.Veiled(lacks), fix)
+	if lacks, fix := factory.BootLacks(c.ctx); lacks != nil {
+		c.say("it does not start at boot yet: %s\n       an administrator sets that: %s", factory.Veiled(lacks), fix)
 	}
-	roots, err := host.Factories()
+	roots, err := factory.Factories()
 	if err != nil {
 		return err
 	}
@@ -70,9 +71,9 @@ func (c call) serviceInstall(here string) error {
 }
 
 func (c call) give(root string) bool {
-	said, err := host.Give(root)
+	said, err := factory.Give(root)
 	if err != nil {
-		said = "not given to the service: " + host.Veiled(err).Error()
+		said = "not given to the service: " + factory.Veiled(err).Error()
 	}
 	if said != "" {
 		c.say("%s", said)
@@ -84,7 +85,7 @@ func (c call) serviceRemove(here string) error {
 	if err := c.serviceMay(here, "remove", 0); err != nil {
 		return err
 	}
-	did, err := host.Remove(c.ctx)
+	did, err := factory.Remove(c.ctx)
 	for _, what := range did {
 		c.say("%s", what)
 	}
@@ -98,11 +99,11 @@ func (c call) serviceAdd(here string) error {
 	if err := c.serviceMay(here, "add", 1); err != nil {
 		return err
 	}
-	root, err := host.Find(c.folder(here))
+	root, err := factory.Find(c.folder(here))
 	if err != nil {
 		return err
 	}
-	said, err := host.Give(root)
+	said, err := factory.Give(root)
 	if err != nil {
 		return err
 	}
@@ -122,14 +123,14 @@ func (c call) serviceDrop(here string) error {
 	if err != nil {
 		return err
 	}
-	roots, err := host.Factories()
+	roots, err := factory.Factories()
 	if err != nil {
 		return err
 	}
-	if found, err := host.Find(dir); err == nil && !slices.Contains(roots, root) {
+	if found, err := factory.Find(dir); err == nil && !slices.Contains(roots, root) {
 		root = found
 	}
-	if err := host.Drop(root); err != nil {
+	if err := factory.Drop(root); err != nil {
 		return err
 	}
 	c.say("%s is taken from the service", root)
@@ -145,7 +146,7 @@ func (c call) serviceRun(here string) error {
 	return c.goesOn(err, handed...)
 }
 
-func ofService(s host.Service) (lines []string) {
+func ofService(s factory.Service) (lines []string) {
 	sound := true
 	for _, part := range s.Parts {
 		switch {
@@ -159,7 +160,7 @@ func ofService(s host.Service) (lines []string) {
 	if sound {
 		lines = append(lines, "the service runs, starts at boot, and works for this factory")
 	}
-	if s.Serves == host.ByHand {
+	if s.Serves == factory.ByHand {
 		lines = append(lines, byHand)
 	}
 	return lines

@@ -1,0 +1,205 @@
+package work
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode/utf16"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
+)
+
+const (
+	GivesNotes = "give-notes"
+	partOfNote = 3000
+)
+
+func (f *Factory) GivesNotes(program, session string, it engine.Item) (string, error) {
+	satelle, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	told := uint64(0)
+	for _, w := range it.Wishes {
+		if w.State == engine.WishNote {
+			told = max(told, w.ID)
+		}
+	}
+	return strings.Join([]string{factory.Word(satelle), GivesNotes, factory.Word(program), factory.Word(f.Root), factory.Word(it.ID), factory.Word(session), strconv.FormatUint(told, 10)}, " "), nil
+}
+
+func GiveNotes(in io.Reader, out io.Writer, args []string) error {
+	signal.Ignore(syscall.SIGPIPE)
+	if err := giveNotes(in, out, args); err != nil {
+		return fmt.Errorf("no note of the orchestrator was given, and the work goes on: %w", err)
+	}
+	return nil
+}
+
+func giveNotes(in io.Reader, out io.Writer, args []string) error {
+	if len(args) != 5 || factory.Adapters[args[0]].AtWork == nil {
+		return errors.New("it takes an agent program that is given notes while it works, a factory, an item, a session and the number of the last note that was told")
+	}
+	use, f, item, session := factory.Adapters[args[0]].AtWork, &Factory{Factory: &factory.Factory{Root: args[1]}}, args[2], args[3]
+	told, err := strconv.ParseUint(args[4], 10, 64)
+	if err != nil {
+		return err
+	}
+	if ends, err := use.Ends(in); err != nil || ends {
+		return err
+	}
+	store, err := factory.OpenStoreAs(f.Runtime("ledger.db"), "ro")
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	events, err := store.Told(item, told)
+	if err != nil {
+		return err
+	}
+	h := handout{most: use.Most, dir: filepath.Join(f.SessionDir(session), "notes")}
+	for _, e := range events {
+		if w, is := engine.NoteOf(e); is {
+			if err := h.takes(w); err != nil {
+				return errors.Join(err, h.drops())
+			}
+		}
+	}
+	if len(h.said) == 0 {
+		return nil
+	}
+	if err := json.NewEncoder(out).Encode(use.Gives(factory.NotesWords(h.said))); err != nil {
+		return errors.Join(err, h.drops())
+	}
+	if err := f.gave(h, item, session, time.Now()); err != nil {
+		fmt.Fprintln(os.Stderr, "satelle: that a note was given cannot be written:", err)
+	}
+	return nil
+}
+
+type handout struct {
+	most  int
+	dir   string
+	said  []string
+	files []string
+	notes [][]string
+	ids   []uint64
+	full  bool
+}
+
+func (h *handout) takes(w engine.Wish) error {
+	texts := partsOf(factory.Veil(w.Text))
+	var all []string
+	begun := len(h.files)
+	for i, text := range texts {
+		file, part := filepath.Join(h.dir, fmt.Sprintf("%d-%d", w.ID, i+1)), ""
+		all = append(all, file)
+		if h.full || factory.Exists(file) {
+			continue
+		}
+		if len(texts) > 1 {
+			part = fmt.Sprintf(", part %d of %d", i+1, len(texts))
+		}
+		said := append(slices.Clone(h.said), factory.NotePart(w, part, text))
+		if h.full = len(h.said) != 0 && len(utf16.Encode([]rune(factory.NotesWords(said)))) > h.most; h.full {
+			continue
+		}
+		if err := os.MkdirAll(h.dir, 0o700); err != nil {
+			return err
+		}
+		claim, err := os.OpenFile(file, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		h.said, h.files = said, append(h.files, file)
+		if err := claim.Close(); err != nil {
+			return err
+		}
+	}
+	if len(h.files) != begun {
+		h.ids, h.notes = append(h.ids, w.ID), append(h.notes, all)
+	}
+	return nil
+}
+
+func (h *handout) drops() (err error) {
+	for _, file := range h.files {
+		err = errors.Join(err, os.Remove(file))
+	}
+	return err
+}
+
+func partsOf(text string) (parts []string) {
+	runes := []rune(text)
+	for len(runes) > partOfNote {
+		parts, runes = append(parts, string(runes[:partOfNote])), runes[partOfNote:]
+	}
+	return append(parts, string(runes))
+}
+
+func (f *Factory) gave(h handout, item, session string, at time.Time) error {
+	for _, file := range h.files {
+		if err := factory.WriteFile(file, at.UTC().Format(time.RFC3339Nano)); err != nil {
+			return err
+		}
+	}
+	for i, files := range h.notes {
+		if slices.ContainsFunc(files, func(file string) bool {
+			info, err := os.Stat(file)
+			return err != nil || info.Size() == 0
+		}) {
+			continue
+		}
+		g := factory.GivenNote{ID: factory.NewUUID(), Item: item, Message: h.ids[i], Session: session, At: at}
+		data, err := json.Marshal(g)
+		if err == nil {
+			err = os.MkdirAll(f.Runtime("given"), 0o700)
+		}
+		if err == nil {
+			err = factory.WriteSynced(f.Runtime("given", g.ID+".json"), data)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Factory) NoteGivens(hosts []cloud.Host) error {
+	for _, h := range hosts {
+		var said struct {
+			Notes []factory.GivenNote `json:"notes"`
+		}
+		if h.This {
+			said.Notes = f.Givens()
+		} else if json.Unmarshal(h.Offer, &said) != nil {
+			continue
+		}
+		for _, g := range said.Notes {
+			if g.ID == "" || f.Book.Did(g.ID) {
+				continue
+			}
+			by := factory.Satelle
+			by.Act, by.Place = g.ID, cloud.NameOf(hosts, h.ID)
+			var refused engine.Refusal
+			if err := f.Book.GiveNote(g.Item, g.Message, g.Session, g.At, by); err != nil && !errors.Is(err, engine.ErrDone) && !errors.As(err, &refused) {
+				return err
+			}
+		}
+	}
+	return nil
+}

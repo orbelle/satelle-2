@@ -5,6 +5,8 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -22,9 +24,9 @@ var (
 	agentProgram = regexp.MustCompile(`(?i)claude|grok|\bagy\b|gemini`)
 
 	ownNames = map[string][]string{
-		"host/agy.go":         {"plan", "gemini"},
-		"host/weight.go":      {"scope"},
-		"cmd/satelle/main.go": {engine.ReplyDone},
+		"host/factory/agy.go":    {"plan", "gemini"},
+		"host/factory/weight.go": {"scope"},
+		"cmd/satelle/main.go":    {engine.ReplyDone},
 	}
 )
 
@@ -59,7 +61,7 @@ func agentProgramsIn(file, source string) []string {
 	}
 	var found []string
 	for i, line := range strings.Split(source, "\n") {
-		if agentProgram.MatchString(line) && !strings.HasPrefix(line, "var adapters = ") {
+		if agentProgram.MatchString(line) && !strings.HasPrefix(line, "var Adapters = ") {
 			found = append(found, fmt.Sprintf("%s:%d names an agent program: %s", file, i+1, line))
 		}
 	}
@@ -70,18 +72,20 @@ func programSources(t *testing.T, dirs ...string) map[string]string {
 	t.Helper()
 	sources := map[string]string{}
 	for _, dir := range dirs {
-		files, err := filepath.Glob(dir + "/*.go")
-		if err != nil {
-			t.Fatal(err)
-		}
 		before := len(sources)
-		for _, file := range files {
-			if !strings.HasSuffix(file, "_test.go") {
-				sources[filepath.ToSlash(file)] = mustRead(t, file)
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return err
+			case d.IsDir() && slices.Contains([]string{"testdata", "hosttest"}, d.Name()):
+				return filepath.SkipDir
+			case !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go"):
+				sources[filepath.ToSlash(path)] = mustRead(t, path)
 			}
-		}
-		if len(sources) == before {
-			t.Fatalf("%s holds no Go file of a program", dir)
+			return nil
+		})
+		if err != nil || len(sources) == before {
+			t.Fatalf("%s holds no Go file of a program: %v", dir, err)
 		}
 	}
 	return sources
@@ -161,10 +165,13 @@ func TestANameOfTheFactoryIsFoundOutsideOfTheFileThatMayHoldIt(t *testing.T) {
 		{"cmd/satelle/main.go", `var help = "reply ACTION done"`, 0},
 		{"cmd/satelle/helps.go", `var help = "reply ACTION done"`, 1},
 		{"host/main.go", `var help = "reply ACTION done"`, 1},
-		{"host/agy.go", `var args = "plan gemini"`, 0},
-		{"host/claude.go", `var args = "plan gemini"`, 2},
-		{"host/weight.go", `var unit = "scope"`, 0},
+		{"host/factory/agy.go", `var args = "plan gemini"`, 0},
+		{"host/factory/claude.go", `var args = "plan gemini"`, 2},
+		{"host/factory/weight.go", `var unit = "scope"`, 0},
 		{"host/start.go", `var unit = "scope"`, 1},
+		{"host/work/runner.go", `var unit = "scope"`, 1},
+		{"host/share/share.go", `var unit = "scope"`, 1},
+		{"host/lead/lead.go", `var unit = "scope"`, 1},
 		{"host/start.go", `var done = "abandoned"`, 0},
 		{"host/start.go", "// A comment.\nvar a = 1", 1},
 	} {
@@ -177,6 +184,31 @@ func TestANameOfTheFactoryIsFoundOutsideOfTheFileThatMayHoldIt(t *testing.T) {
 				t.Errorf("%q does not begin with %s", f, c.file)
 			}
 		}
+	}
+}
+
+func TestAForbiddenNameInAPackageBelowIsFound(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, below := range []string{"factory", "hosttest"} {
+		if err := os.Mkdir(filepath.Join(dir, below), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, below, "start.go"), []byte("package sample\n\nvar asks = \"plan with Grok\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var found []string
+	for file, source := range programSources(t, dir) {
+		names, err := factoryNamesIn(file, source, map[string]bool{"plan": true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found = slices.Concat(found, names, agentProgramsIn(file, source))
+	}
+	at := filepath.ToSlash(filepath.Join(dir, "factory", "start.go"))
+	if len(found) != 2 || !strings.HasPrefix(found[0], at+" holds ") || !strings.HasPrefix(found[1], at+":3 names ") {
+		t.Errorf("the findings in a package below are %q", found)
 	}
 }
 
@@ -196,9 +228,9 @@ func TestTheNameOfAnAgentProgramIsFoundOutsideOfItsAdapter(t *testing.T) {
 		t.Errorf("the findings in engine/call.go are %q", found)
 	}
 	for file, source := range map[string]string{
-		"host/grok.go":    named,
-		"host/adapter.go": "package sample\n\nvar adapters = map[string]adapter{\"grok\": grok{}}\n",
-		"engine/call.go":  "package sample\n\nvar strategy = \"strategy\"\n",
+		"host/factory/grok.go":    named,
+		"host/factory/adapter.go": "package sample\n\nvar Adapters = map[string]adapter{\"grok\": grok{}}\n",
+		"engine/call.go":          "package sample\n\nvar strategy = \"strategy\"\n",
 	} {
 		if found := agentProgramsIn(file, source); len(found) != 0 {
 			t.Errorf("%s has the findings %q", file, found)

@@ -1,4 +1,4 @@
-package host
+package host_test
 
 import (
 	"encoding/json"
@@ -15,87 +15,33 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/hosttest"
+	"github.com/orbelle/satelle/v2/host/work"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const gatedFlow = `name = "gated"
-start = "first"
-[steps.first]
-gates = [["left", "right"]]
-pass = "last"
-[steps.last]
-end = true
-[gates.left]
-command = "small"
-[gates.right]
-command = "small"
-[workflows]
-default = "gated"
-`
-
-func newGated(t *testing.T) *trial {
-	t.Helper()
-	w := newTrial(t)
-	flows := filepath.Join(w.Root, folder, "workflows")
-	must(t, os.RemoveAll(flows))
-	write(t, filepath.Join(flows, "gated.toml"), gatedFlow)
-	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\n")
-	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
-	git(t, w.Root, "add", "--all")
-	git(t, w.Root, "commit", "--quiet", "-m", "Gates")
-	w.apply()
-	return w
-}
-
-func (w *trial) gated(id, by string, most int) {
-	w.t.Helper()
-	must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
-	must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
-	due, err := w.Book.Due()
-	must(w.t, err)
-	gates := slices.DeleteFunc(due, func(a engine.Action) bool { return a.Item != id })
-	if len(gates) < most {
-		w.t.Fatalf("%d gates of %s are due: %+v", len(gates), id, due)
-	}
-	for _, a := range gates[:most] {
-		must(w.t, w.Book.Do(a, satelle, by))
-	}
-}
-
-func (w *trial) lives(v *LiveView) Live {
-	w.t.Helper()
-	l, err := v.Read(w.t.Context(), 5)
-	must(w.t, err)
-	return l
-}
-
-func (w *trial) liveView() *LiveView {
-	w.t.Helper()
-	v := OpenLive(w.Root, w.t.TempDir())
-	w.t.Cleanup(func() { v.Close() })
-	return v
-}
-
 func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
-	t.Parallel()
-	w := newGated(t)
-	w.put(map[string]string{"workflows/small.toml": noPlace})
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
+	w.Put(map[string]string{"workflows/small.toml": hosttest.NoPlace})
 	name, err := os.Hostname()
-	must(t, err)
-	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
+	hosttest.Must(t, err)
+	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
+		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
 			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
 			{ID: 2, Machine: "elsewhere", Principal: "ann", Does: "lead", Manages: true, Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nut","items":3}`)},
 			{ID: 3, Machine: "attic", Principal: "bo", Does: "own", Gone: true},
 			{ID: 4, Machine: "pad", Principal: "bo", Does: "watch", Serves: true, Offer: json.RawMessage(`{"items":2}`)},
 		}}
 	}))
-	w.gated("sto_two", worker, 2)
-	w.gated("sto_far", "host 2", 1)
-	must(t, w.Book.Create("sto_quick", engine.Created{Title: "quick", Repository: "child", Workflow: "small"}, ann))
-	w.begin("sto_quick", worker)
-	l := w.lives(w.liveView())
-	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nut", 1, 3, "ann", "lead"}, {"m3", 0, 0, "bo", "own"}, {"m4", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
+	w.Gated("sto_two", factory.Worker, 2)
+	w.Gated("sto_far", "host 2", 1)
+	hosttest.Must(t, w.Book.Create("sto_quick", engine.Created{Title: "quick", Repository: "child", Workflow: "small"}, hosttest.Ann))
+	w.Begin("sto_quick", factory.Worker)
+	l := w.Lives(w.LiveView())
+	if want := []work.Taken{{Machine: "desk", Items: 1, Places: 2, Of: "", Does: "lead"}, {Machine: "nut", Items: 1, Places: 3, Of: "ann", Does: "lead"}, {Machine: "m3", Items: 0, Places: 0, Of: "bo", Does: "own"}, {Machine: "m4", Items: 0, Places: 0, Of: "bo", Does: "watch"}}; !slices.Equal(l.Machines, want) {
 		t.Errorf("the places are %+v, and not %+v", l.Machines, want)
 	}
 	if !l.Serving || l.Serves != "satelle 2.9.1" {
@@ -115,35 +61,37 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 }
 
 func TestTheLiveViewSaysWhenEventsWaitLongerThanAMinute(t *testing.T) {
-	t.Parallel()
-	w := newGated(t)
-	v := w.liveView()
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
+	v := w.LiveView()
 	sent := func() {
 		t.Helper()
-		last, err := w.store.last()
-		must(t, err)
-		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Sent: last} }))
+		last, err := w.Store.Last()
+		hosttest.Must(t, err)
+		hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
+			return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Sent: last}
+		}))
 	}
 	sent()
-	must(t, w.Book.Create("sto_now", engine.Created{Repository: "child"}, ann))
-	if l := w.lives(v); l.Unsent != 0 {
+	hosttest.Must(t, w.Book.Create("sto_now", engine.Created{Repository: "child"}, hosttest.Ann))
+	if l := w.Lives(v); l.Unsent != 0 {
 		t.Errorf("an event of this moment waits, and the view says %d since %s", l.Unsent, l.Waits)
 	}
 	sent()
-	w.events(3)
-	if l := w.lives(v); l.Unsent != 3 || l.Waits.Format("2006-01-02") != "2026-12-22" {
+	w.Events(3)
+	if l := w.Lives(v); l.Unsent != 3 || l.Waits.Format("2006-01-02") != "2026-12-22" {
 		t.Errorf("three old events wait, and the view says %d since %s", l.Unsent, l.Waits)
 	}
 }
 
 func TestTheLiveViewFollowsALedgerThatWasTakenOver(t *testing.T) {
-	t.Parallel()
-	w := newGated(t)
-	must(t, w.Book.Create("sto_mine", engine.Created{Repository: "child"}, ann))
-	v := w.liveView()
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
+	hosttest.Must(t, w.Book.Create("sto_mine", engine.Created{Repository: "child"}, hosttest.Ann))
+	v := w.LiveView()
 	shows := func(when, want string) {
 		t.Helper()
-		l := w.lives(v)
+		l := w.Lives(v)
 		var ids []string
 		for _, view := range l.Views {
 			for _, e := range view.Entries {
@@ -155,45 +103,47 @@ func TestTheLiveViewFollowsALedgerThatWasTakenOver(t *testing.T) {
 		}
 	}
 	shows("before", "sto_mine")
-	mine, err := w.store.Read(0)
-	must(t, err)
+	mine, err := w.Store.Read(0)
+	hosttest.Must(t, err)
 	last := len(mine) - 1
 	other := mine[last]
 	other.Subject = "sto_theirs"
 	theirs := ledger.Append(slices.Clone(mine[:last]), other)[last:]
-	must(t, w.store.TakeOver(uint64(len(mine)), uint64(last), theirs))
+	hosttest.Must(t, w.Store.TakeOver(uint64(len(mine)), uint64(last), theirs))
 	shows("after", "sto_theirs")
 }
 
 func TestTheLiveViewSaysWhichCommitIsInForceWithoutAskingTheServer(t *testing.T) {
-	t.Parallel()
-	w := newGated(t)
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
 	var asked atomic.Int64
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
 	defer server.Close()
-	must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
-	git(t, w.Root, "remote", "add", "origin", "git@git.example.com:team/trial.git")
-	v := w.liveView()
-	head := func() string { return git(t, w.Root, "rev-parse", "HEAD") }
+	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
+		return &factory.Membership{Server: server.URL, Name: "trial"}
+	}))
+	hosttest.Git(t, w.Root, "remote", "add", "origin", "git@git.example.com:team/trial.git")
+	v := w.LiveView()
+	head := func() string { return hosttest.Git(t, w.Root, "rev-parse", "HEAD") }
 	is := func(when, commit, newer string) {
 		t.Helper()
-		l := w.lives(v)
+		l := w.Lives(v)
 		p := l.Process
 		if p.Commit != commit || p.Newer != newer || p.Applies != "" || p.Link != "https://git.example.com/team/trial/commit/"+commit || l.Server != server.URL {
 			t.Errorf("%s the view says %+v at %s, and not commit %s with %q waiting", when, p, l.Server, commit, newer)
 		}
-		if want := git(t, w.Root, "show", "--no-patch", "--format=%ct", commit); fmt.Sprint(p.Date.Unix()) != want {
+		if want := hosttest.Git(t, w.Root, "show", "--no-patch", "--format=%ct", commit); fmt.Sprint(p.Date.Unix()) != want {
 			t.Errorf("%s the commit is of %s, and not of %s", when, p.Date, want)
 		}
 	}
 	first := head()
 	is("at first", first, "")
-	w.edit(machinesFile, "max_stories = 2", "max_stories = 3")
-	git(t, w.Root, "commit", "--quiet", "-am", "More items")
+	w.Edit(factory.MachinesFile, "max_stories = 2", "max_stories = 3")
+	hosttest.Git(t, w.Root, "commit", "--quiet", "-am", "More items")
 	second := head()
 	is("after a commit", first, second)
 	is("a second later", first, second)
-	w.apply()
+	w.ApplyNow()
 	is("once it is applied", second, "")
 	if n := asked.Load(); n != 0 {
 		t.Errorf("the server was asked %d times", n)
@@ -201,28 +151,28 @@ func TestTheLiveViewSaysWhichCommitIsInForceWithoutAskingTheServer(t *testing.T)
 }
 
 func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
-	t.Parallel()
-	w := newGated(t)
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
 	name, err := os.Hostname()
-	must(t, err)
-	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
+	hosttest.Must(t, err)
+	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
+		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
 			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
 			{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"nut"}`)},
 		}}
 	}))
-	v := w.liveView()
+	v := w.LiveView()
 	did := func(most int) (all []string) {
 		t.Helper()
 		l, err := v.Read(t.Context(), most)
-		must(t, err)
+		hosttest.Must(t, err)
 		for _, e := range l.Latest {
 			all = append(all, e.Subject+" "+e.Operation+" "+e.Who)
 		}
 		return all
 	}
-	w.gated("sto_far", "host 2", 1)
-	w.gated("sto_near", worker, 1)
+	w.Gated("sto_far", "host 2", 1)
+	w.Gated("sto_near", factory.Worker, 1)
 	want := []string{"sto_near engine.started left@desk", "sto_near engine.revised ", "sto_near engine.created ann", "sto_far engine.started left@nut", "sto_far engine.revised ", "sto_far engine.created ann"}
 	if got := did(6); !slices.Equal(got, want) {
 		t.Errorf("who did it is %q, and not %q", got, want)
@@ -231,8 +181,8 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 	if len(far) != 1 {
 		t.Fatalf("under way for sto_far is %+v", far)
 	}
-	must(t, w.Book.Finish(far[0].Answer(engine.Passed, ""), satelle))
-	must(t, w.Book.Pause("sto_near", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
+	hosttest.Must(t, w.Book.Finish(far[0].Answer(engine.Passed, ""), factory.Satelle))
+	hosttest.Must(t, w.Book.Pause("sto_near", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
 	want = []string{"sto_near engine.paused conductor", "sto_far engine.finished left@nut"}
 	if got := did(2); !slices.Equal(got, want) {
 		t.Errorf("who did it is %q, and not %q", got, want)
@@ -240,24 +190,24 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 }
 
 func TestTheLiveViewHoldsTheUnansweredMessages(t *testing.T) {
-	t.Parallel()
-	w := newGated(t)
-	v := w.liveView()
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
+	v := w.LiveView()
 	for _, id := range []string{"sto_1", "sto_2"} {
-		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+		hosttest.Must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, hosttest.Ann))
 	}
-	if l := w.lives(v); l.Wishes != nil {
+	if l := w.Lives(v); l.Wishes != nil {
 		t.Errorf("without a message the view holds %+v", l.Wishes)
 	}
 	tells := func(id, text string) uint64 {
 		t.Helper()
-		n, err := w.Tell(id, text, writer)
-		must(t, err)
+		n, err := w.Tell(id, text, hosttest.Writer)
+		hosttest.Must(t, err)
 		return n
 	}
 	first, second, third := tells("sto_2", "Hold it"), tells("sto_1", "Cancel it"), tells("sto_2", "Soon")
-	must(t, w.AnswerWish(second, "It is cancelled", writer))
-	l := w.lives(v)
+	hosttest.Must(t, w.AnswerWish(second, "It is cancelled", hosttest.Writer))
+	l := w.Lives(v)
 	if l.Wishes == nil || len(l.Wishes.Entries) != 2 {
 		t.Fatalf("the view holds %+v", l.Wishes)
 	}
@@ -339,56 +289,23 @@ end = true
 carried = "pass"
 `
 
-func newLined(t *testing.T) *trial {
+func newLined(t *testing.T) *hosttest.Trial {
 	t.Helper()
-	w := newTrial(t)
-	flows := filepath.Join(w.Root, folder, "workflows")
-	must(t, os.RemoveAll(flows))
-	write(t, filepath.Join(flows, "line.toml"), nextFlow)
-	write(t, filepath.Join(flows, "ride.toml"), rideFlow)
-	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\n")
-	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
-	w.edit(configFile, "[machine]", "[trial]\nends = [\"shelf\", \"margin\", \"table\"]\n[machine]")
-	git(t, w.Root, "add", "--all")
-	git(t, w.Root, "commit", "--quiet", "-m", "A line")
-	w.apply()
+	w := hosttest.NewTrial(t)
+	flows := filepath.Join(w.Root, factory.Folder, "workflows")
+	hosttest.Must(t, os.RemoveAll(flows))
+	hosttest.Write(t, filepath.Join(flows, "line.toml"), nextFlow)
+	hosttest.Write(t, filepath.Join(flows, "ride.toml"), rideFlow)
+	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "scripts", "small"), "#!/bin/sh\n")
+	hosttest.Must(t, os.Chmod(filepath.Join(w.Root, factory.Folder, "scripts", "small"), 0o755))
+	w.Edit(factory.ConfigFile, "[machine]", "[trial]\nends = [\"shelf\", \"margin\", \"table\"]\n[machine]")
+	hosttest.Git(t, w.Root, "add", "--all")
+	hosttest.Git(t, w.Root, "commit", "--quiet", "-m", "A line")
+	w.ApplyNow()
 	return w
 }
 
-func (w *trial) brings(id string, steps ...string) {
-	w.t.Helper()
-	must(w.t, w.Book.Create(id, engine.Created{Title: "Title of " + id, Repository: "child"}, ann))
-	must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
-	for _, step := range steps {
-		must(w.t, w.Book.Move(id, step, "", "it is so", ann))
-	}
-}
-
-func (w *trial) dueOf(fits func(a engine.Action) bool) engine.Action {
-	w.t.Helper()
-	due, err := w.Book.Due()
-	must(w.t, err)
-	i := slices.IndexFunc(due, fits)
-	if i < 0 {
-		w.t.Fatalf("what is looked for is not due: %+v", due)
-	}
-	return due[i]
-}
-
-func (w *trial) begins(id string) {
-	w.t.Helper()
-	a := w.dueOf(func(a engine.Action) bool { return a.Item == id && a.Kind != engine.KindWait })
-	must(w.t, w.Book.Do(a, satelle, worker))
-}
-
-func (w *trial) passes(id string) {
-	w.t.Helper()
-	w.begins(id)
-	under := w.Book.Begun(func(a engine.Action) bool { return a.Item == id })
-	must(w.t, w.Book.Finish(under[0].Answer(engine.Passed, ""), satelle))
-}
-
-func entriesOf(l Live, kind string) (ids []string) {
+func entriesOf(l work.Live, kind string) (ids []string) {
 	for _, v := range l.Views {
 		if v.Kind == kind {
 			for _, e := range v.Entries {
@@ -400,7 +317,7 @@ func entriesOf(l Live, kind string) (ids []string) {
 }
 
 func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.T) {
-	t.Parallel()
+	testutil.Beside(t)
 	w := newLined(t)
 	type span struct{ from, to time.Time }
 	since := map[string]span{}
@@ -410,32 +327,34 @@ func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.
 		do()
 		since[id] = span{from, time.Now()}
 	}
-	w.brings("sto_yard")
-	w.brings("sto_paused", "work")
-	must(t, w.Book.Pause("sto_paused", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
-	w.brings("sto_runs", "work")
-	w.begins("sto_runs")
-	w.brings("sto_person", "table")
-	w.begins("sto_person")
-	later("sto_carried", func() { w.brings("sto_carried", "shelf") })
+	w.Brings("sto_yard")
+	w.Brings("sto_paused", "work")
+	hosttest.Must(t, w.Book.Pause("sto_paused", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
+	w.Brings("sto_runs", "work")
+	w.Begins("sto_runs")
+	w.Brings("sto_person", "table")
+	w.Begins("sto_person")
+	later("sto_carried", func() { w.Brings("sto_carried", "shelf") })
 	const task = "tsk_1"
 	later(task, func() {
-		offer := w.dueOf(func(a engine.Action) bool { return a.Kind == engine.KindOffer })
+		offer := w.DueOf(func(a engine.Action) bool { return a.Kind == engine.KindOffer })
 		offer.Item = task
-		must(t, w.Book.Do(offer, ann, ""))
+		hosttest.Must(t, w.Book.Do(offer, hosttest.Ann, ""))
 	})
-	later("sto_queue", func() { w.brings("sto_queue", "shelf") })
-	later("sto_outside", func() { w.brings("sto_outside", "margin"); w.passes("sto_outside") })
-	later("sto_cellar", func() { w.brings("sto_cellar", "work", "cellar") })
-	later("sto_told", func() { w.brings("sto_told", "work") })
-	w.brings("sto_gate", "work")
-	later("sto_gate", func() { w.passes("sto_gate") })
-	later("sto_step", func() { w.brings("sto_step", "work") })
+	later("sto_queue", func() { w.Brings("sto_queue", "shelf") })
+	later("sto_outside", func() { w.Brings("sto_outside", "margin"); w.Passes("sto_outside") })
+	later("sto_cellar", func() { w.Brings("sto_cellar", "work", "cellar") })
+	later("sto_told", func() { w.Brings("sto_told", "work") })
+	w.Brings("sto_gate", "work")
+	later("sto_gate", func() { w.Passes("sto_gate") })
+	later("sto_step", func() { w.Brings("sto_step", "work") })
 
-	v := w.liveView()
+	v := w.LiveView()
 	hosts := func(all ...cloud.Host) {
 		t.Helper()
-		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: all} }))
+		hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
+			return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: all}
+		}))
 	}
 	says := func(when string, changes map[string]string) {
 		t.Helper()
@@ -445,7 +364,7 @@ func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.
 			"sto_outside": "gate ruler waits for an answer from outside", "sto_cellar": "set aside from work: it is so",
 		}
 		maps.Copy(want, changes)
-		l := w.lives(v)
+		l := w.Lives(v)
 		var ids []string
 		now := map[string]engine.Item{}
 		for _, it := range w.Items() {
@@ -478,14 +397,14 @@ func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.
 }
 
 func TestTheLiveViewHasAStoryWithAnUnansweredMessageUnderMessagesAndNotUnderNext(t *testing.T) {
-	t.Parallel()
+	testutil.Beside(t)
 	w := newLined(t)
-	w.brings("sto_told", "work")
-	w.brings("sto_other", "work")
-	v := w.liveView()
-	next := func(when string, want ...string) Live {
+	w.Brings("sto_told", "work")
+	w.Brings("sto_other", "work")
+	v := w.LiveView()
+	next := func(when string, want ...string) work.Live {
 		t.Helper()
-		l := w.lives(v)
+		l := w.Lives(v)
 		var ids []string
 		for _, e := range l.Next.Entries {
 			ids = append(ids, e.ID)
@@ -496,24 +415,24 @@ func TestTheLiveViewHasAStoryWithAnUnansweredMessageUnderMessagesAndNotUnderNext
 		return l
 	}
 	next("before the message", "sto_told", "sto_other")
-	n, err := w.Tell("sto_told", "Hold it", writer)
-	must(t, err)
+	n, err := w.Tell("sto_told", "Hold it", hosttest.Writer)
+	hosttest.Must(t, err)
 	if l := next("while it waits", "sto_other"); l.Wishes == nil || len(l.Wishes.Entries) != 1 || l.Wishes.Entries[0].ID != "sto_told" {
 		t.Errorf("while it waits the messages are %+v", l.Wishes)
 	}
-	must(t, w.AnswerWish(n, "Go on", writer))
+	hosttest.Must(t, w.AnswerWish(n, "Go on", hosttest.Writer))
 	next("after the answer", "sto_told", "sto_other")
 }
 
 func TestTheLiveViewPutsWhatIsStoppedUnderActionsAndATrialUnderWaiting(t *testing.T) {
-	t.Parallel()
+	testutil.Beside(t)
 	w := newLined(t)
-	w.brings("sto_person", "table")
-	w.begins("sto_person")
-	w.brings("sto_stops", "work", "attic")
-	tried := w.tried(w.beside(func() { w.edit("workflows/line.toml", "queue = \"train\"\n", "") }))
-	must(t, w.Book.Move(tried, "attic", "", "no ink", ann))
-	l := w.lives(w.liveView())
+	w.Brings("sto_person", "table")
+	w.Begins("sto_person")
+	w.Brings("sto_stops", "work", "attic")
+	tried := w.Tried(w.Beside(func() { w.Edit("workflows/line.toml", "queue = \"train\"\n", "") }))
+	hosttest.Must(t, w.Book.Move(tried, "attic", "", "no ink", hosttest.Ann))
+	l := w.Lives(w.LiveView())
 	if got, want := entriesOf(l, engine.InActions), []string{"sto_person", "sto_stops"}; !slices.Equal(got, want) {
 		t.Errorf("under Actions are %q, and not %q", got, want)
 	}

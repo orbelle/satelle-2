@@ -14,7 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -38,7 +38,7 @@ func (m *inMemory) Append(events []ledger.Event) error {
 
 func (w *world) agesTo(length int) {
 	w.t.Helper()
-	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	store, err := factory.OpenStore(w.path("runtime/ledger.db"))
 	w.must(err)
 	defer store.Close()
 	events, err := store.Read(0)

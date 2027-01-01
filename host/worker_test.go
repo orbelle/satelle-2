@@ -1,4 +1,4 @@
-package host
+package host_test
 
 import (
 	"bufio"
@@ -11,16 +11,19 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/hosttest"
 )
 
 func TestANewWorkerJudgesAnAgentThatDoesNotWorkOnceItsFallbackHasAnswered(t *testing.T) {
 	bin := t.TempDir()
 	for _, name := range []string{"claude", "git", "sh"} {
 		at, err := exec.LookPath(name)
-		must(t, err)
+		hosttest.Must(t, err)
 		at, err = filepath.Abs(at)
-		must(t, err)
-		must(t, os.Symlink(at, filepath.Join(bin, name)))
+		hosttest.Must(t, err)
+		hosttest.Must(t, os.Symlink(at, filepath.Join(bin, name)))
 	}
 	t.Setenv("PATH", bin)
 	agent := func(name, program, more string) string {
@@ -38,24 +41,24 @@ func TestANewWorkerJudgesAnAgentThatDoesNotWorkOnceItsFallbackHasAnswered(t *tes
 		"the agent crashes, the fallback works": {"claude", &works, "claude is failing, and its fallback spare does its work here", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := newSmall(t)
-			f.put(map[string]string{agentsFile: agent("coder", c.program, "fallback = \"spare\"\n") + agent("spare", "claude", "") + agent("other", "claude", "")})
+			f := hosttest.NewSmall(t)
+			f.Put(map[string]string{factory.AgentsFile: agent("coder", c.program, "fallback = \"spare\"\n") + agent("spare", "claude", "") + agent("other", "claude", "")})
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			source, err := f.source()
-			must(t, err)
-			agents, err := f.agentsAt(ctx, source)
-			must(t, err)
-			must(t, f.heard("coder", agents["coder"], works))
-			must(t, f.heard("spare", agents["spare"], fails))
+			source, err := f.Source()
+			hosttest.Must(t, err)
+			agents, err := f.AgentsAt(ctx, source)
+			hosttest.Must(t, err)
+			hosttest.Must(t, f.Heard("coder", agents["coder"], works))
+			hosttest.Must(t, f.Heard("spare", agents["spare"], fails))
 
-			said, ended := make(chan Step, 2*len(agents)), make(chan error, 1)
-			w := &newWorker{handedTo: handedTo{Machine: "nut"}, steps: steps{say: func(s Step) { said <- s }}, home: t.TempDir(), root: f.Root, f: f.Factory}
+			said, ended := make(chan host.Step, 2*len(agents)), make(chan error, 1)
+			w := &host.NewWorker{HandedTo: host.HandedTo{Machine: "nut"}, Steps: host.Steps{Say: func(s host.Step) { said <- s }}, Home: t.TempDir(), AtRoot: f.Root, F: f.Factory}
 			go func() {
-				ended <- w.agents(ctx)
+				ended <- w.Agents(ctx)
 				close(said)
 			}()
-			for f.asked().IsZero() {
+			for f.Asked().IsZero() {
 				select {
 				case err := <-ended:
 					t.Fatalf("it ended before it asked: %v", err)
@@ -63,16 +66,16 @@ func TestANewWorkerJudgesAnAgentThatDoesNotWorkOnceItsFallbackHasAnswered(t *tes
 				}
 			}
 			if c.program == "claude" {
-				must(t, f.heard("coder", agents["coder"], fails))
+				hosttest.Must(t, f.Heard("coder", agents["coder"], fails))
 			}
-			must(t, f.heard("other", agents["other"], works))
+			hosttest.Must(t, f.Heard("other", agents["other"], works))
 			if first := <-said; first.What != "agent other" {
 				t.Errorf("before the fallback has answered it says %+v", first)
 			}
 			if c.spare == nil {
 				cancel()
 			} else {
-				must(t, f.heard("spare", agents["spare"], *c.spare))
+				hosttest.Must(t, f.Heard("spare", agents["spare"], *c.spare))
 			}
 			lines := 0
 			for s := range said {
@@ -93,20 +96,20 @@ func TestANewWorkerJudgesAnAgentThatDoesNotWorkOnceItsFallbackHasAnswered(t *tes
 
 func TestANewWorkerWithoutWorkOfAnAgentIsJudgedForNone(t *testing.T) {
 	barePath(t, "agy")
-	w := newSmall(t)
-	files := someAgentWork("coder")
+	w := hosttest.NewSmall(t)
+	files := hosttest.SomeAgentWork("coder")
 	for _, program := range []string{"agy", "grok"} {
-		files[agentsFile] += "[agents." + program + "]\nprogram = \"" + program + "\"\nmodel = \"other\"\nfamily = \"two\"\nlimit = \"5m\"\n"
+		files[factory.AgentsFile] += "[agents." + program + "]\nprogram = \"" + program + "\"\nmodel = \"other\"\nfamily = \"two\"\nlimit = \"5m\"\n"
 	}
-	w.put(files)
-	w.canRunByFile("tester")
+	w.Put(files)
+	w.CanRunByFile("tester")
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	var said []Step
-	n := &newWorker{handedTo: handedTo{Machine: "nut"}, steps: steps{say: func(s Step) { said = append(said, s) }}, in: bufio.NewReader(strings.NewReader("")), home: t.TempDir(), root: w.Root, f: w.Factory}
-	must(t, n.trusts(ctx))
-	must(t, n.agents(ctx))
-	if len(said) != 0 || n.wrong != 0 || ctx.Err() != nil {
+	var said []host.Step
+	n := &host.NewWorker{HandedTo: host.HandedTo{Machine: "nut"}, Steps: host.Steps{Say: func(s host.Step) { said = append(said, s) }}, In: bufio.NewReader(strings.NewReader("")), Home: t.TempDir(), AtRoot: w.Root, F: w.Factory}
+	hosttest.Must(t, n.Trusts(ctx))
+	hosttest.Must(t, n.Agents(ctx))
+	if len(said) != 0 || n.Wrong != 0 || ctx.Err() != nil {
 		t.Errorf("it says %+v, and ends with %v", said, ctx.Err())
 	}
 }

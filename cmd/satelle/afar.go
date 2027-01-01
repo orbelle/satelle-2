@@ -14,6 +14,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 type sending struct {
@@ -23,7 +25,7 @@ type sending struct {
 	commit  string
 	by      engine.Actor
 	goes    bool
-	from    *host.Carried
+	from    *work.Carried
 	changes bool
 	away    atomic.Bool
 }
@@ -37,7 +39,7 @@ var ofPrime = []string{
 	"move", "hold", "unhold", "order", "answer", "ask", "raise", "finding settle", "begin", "leave", "reply", "take-back", "seen", "explain",
 	"action pass", "action withdraw", "action resolve",
 	"message tell", "message answer", "message decline", "message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed",
-	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold", host.ExceptionBegin, host.ExceptionEnd,
+	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold", factory.ExceptionBegin, factory.ExceptionEnd,
 }
 
 func forPrime(name string) bool { return slices.Contains(ofPrime, name) }
@@ -85,7 +87,7 @@ func (c call) withFile(do func(file string) (string, error)) (string, error) {
 func (c call) afar(f *host.Factory, name string) error {
 	c.given.away.Store(true)
 	defer c.given.away.Store(false)
-	if err := host.Ended(c.ctx); err != nil {
+	if err := factory.Ended(c.ctx); err != nil {
 		return err
 	}
 	text := c.given.text
@@ -110,7 +112,7 @@ func (c call) afar(f *host.Factory, name string) error {
 	return endedThere(*a.Exit)
 }
 
-func (c call) carries(ctx context.Context, f *host.Factory, from host.Carried) (cloud.Answer, error) {
+func (c call) carries(ctx context.Context, f *host.Factory, from work.Carried) (cloud.Answer, error) {
 	do, name := c.commands[from.Act], from.Act
 	no := cloud.Answer{Refused: "the prime does not carry out this command for another machine: " + name}
 	if !forPrime(name) {
@@ -125,7 +127,7 @@ func (c call) carries(ctx context.Context, f *host.Factory, from host.Carried) (
 	if err == nil {
 		err = do.run(c, f)
 	}
-	var later host.NotYet
+	var later work.NotYet
 	switch {
 	case errors.As(err, &later):
 		return cloud.Answer{}, later

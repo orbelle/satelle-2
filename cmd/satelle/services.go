@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 type notWell string
@@ -18,11 +18,11 @@ func (c call) services(dir string) error {
 	if len(c.args) != 0 {
 		return errUsage
 	}
-	root, err := host.Find(dir)
+	root, err := factory.Find(dir)
 	if err != nil {
 		return err
 	}
-	said, err := host.Services(c.ctx, root)
+	said, err := factory.Services(c.ctx, root)
 	if err != nil {
 		return err
 	}

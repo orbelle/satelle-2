@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func TestAStoryGoesFromStoryNewToACommitOnMain(t *testing.T) {
@@ -65,7 +65,7 @@ func TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo(t *testing.T) {
 	w.serve()
 	w.at("approved", one, two, big)
 	w.until("the queue is offered", func() bool {
-		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+		return slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Do == "start release" })
 	})
 	task := w.ok("start", "release")
 	if got := w.items()[task].Carries; len(got) != 3 {
@@ -83,7 +83,7 @@ func TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo(t *testing.T) {
 		t.Fatalf("the story does not say why it came back:\n%s", out)
 	}
 	w.until("the queue is offered again", func() bool {
-		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+		return slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Do == "start release" })
 	})
 	again := w.ok("start", "release")
 	w.at("done", big, again)
@@ -109,7 +109,7 @@ func TestStoriesOfTwoRepositoriesInOneQueueAreReleasedInATaskForEach(t *testing.
 	var released []string
 	for range 2 {
 		w.until("the queue is offered", func() bool {
-			return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+			return slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Do == "start release" })
 		})
 		task := w.ok("start", "release")
 		carries := w.items()[task].Carries
@@ -146,7 +146,7 @@ func TestAReleaseNamedByItsScriptIsShownByNameAndToldToItsReviewer(t *testing.T)
 				task = r.ID
 			}
 		}
-		return task != "" && slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Item == task })
+		return task != "" && slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Item == task })
 	})
 	line := func(args ...string) string {
 		t.Helper()
@@ -205,7 +205,7 @@ func TestAReleaseTakesAlongAStoryThatWaitsAndLandsBoth(t *testing.T) {
 	w.at("approved", two)
 	w.write(filepath.Join(w.stage, "along"), two+" it belongs to the same work\n")
 	w.until("the queue is offered", func() bool {
-		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+		return slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Do == "start release" })
 	})
 	task := w.ok("start", "release")
 	w.at("done", one, two, task)

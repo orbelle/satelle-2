@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -29,9 +31,9 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	may := engine.Call{Kind: "decide", Title: "May it go?", Reason: "gate must-hold judges revision one", Gate: "must-hold", Options: []engine.Option{{Title: "yes", Follows: "it goes", Recommended: true}, {Title: "no", Follows: "it stays"}}}
-	s.Actions = []host.Action{{ID: 9, Item: "sto_gate", Call: may, Mark: "the verdict of gate must-hold", Advice: &engine.Advice{By: "claude", Answer: "yes", Reason: "It is small."}}}
+	s.Actions = []work.Action{{ID: 9, Item: "sto_gate", Call: may, Mark: "the verdict of gate must-hold", Advice: &engine.Advice{By: "claude", Answer: "yes", Reason: "It is small."}}}
 	build := engine.Call{Kind: "decide", Title: "Shall it be built?", Reason: "step agree asks about revision one", Work: true, Options: []engine.Option{{Title: "yes", Follows: "it is planned"}, {Title: "no", Follows: "it is set aside"}}}
-	s.Actions = append(s.Actions, host.Action{ID: 10, Item: "sto_step", Call: build, Unmarked: true})
+	s.Actions = append(s.Actions, work.Action{ID: 10, Item: "sto_step", Call: build, Unmarked: true})
 	s.Views = []engine.View{
 		{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{{ID: "sto_ask", Step: "agree", Title: "Ask", Asks: engine.Operator, Since: *ago(61 * time.Second)}, {Queue: "press", What: "queue press waits to be started", Asks: engine.Operator},
 			{ID: "sto_gate", Step: "agree", Title: "Gate", Asks: engine.Operator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: may}},
@@ -44,13 +46,13 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 		{Kind: engine.InQueue, Name: "release", Label: "release"},
 		{Kind: engine.InQueue, Name: "idle", Label: "idle"},
 	}
-	s.Person = []host.Line{{Item: "sto_ask", What: "gate approval asks owner", Question: &engine.Call{Title: `Does "Ask" pass gate approval at step agree?`, Options: []engine.Option{{Title: "yes", Follows: "The story goes to step print."}, {Title: "no", Follows: "The story goes to step draft."}}}, Do: "answer sto_ask approval yes|no REASON"}, {Queue: "press", What: "queue press waits to be started", Do: "start press"},
+	s.Person = []factory.Line{{Item: "sto_ask", What: "gate approval asks owner", Question: &engine.Call{Title: `Does "Ask" pass gate approval at step agree?`, Options: []engine.Option{{Title: "yes", Follows: "The story goes to step print."}, {Title: "no", Follows: "The story goes to step draft."}}}, Do: "answer sto_ask approval yes|no REASON"}, {Queue: "press", What: "queue press waits to be started", Do: "start press"},
 		{Item: "sto_run", Title: "Run", Step: "code", What: "its result came too late", Do: "seen 7"}}
-	s.Orchestrator = []host.Line{{Item: "sto_stop", What: "it is not clear", Do: "move sto_stop STEP"}}
-	s.Runs = []host.Line{{Item: "sto_old", What: "the work of the step", Who: "coder@nut"}, {Item: "sto_run", Gate: "review", Who: "reviewer@nut"}, {Item: "sto_run", Gate: "unit", Who: "unit@mac"}}
-	s.Waits = []host.Line{{Item: "sto_kept", Title: "Kept", What: "the new story waits for the server"}, {Item: "sto_wait", What: "waits for sto_run"}}
-	s.Queues = []host.Line{{Queue: "release", What: "queue release holds 0 and starts with 1", Do: "start release"}}
-	s.Others = []host.Line{{Item: "sto_old", What: "on commit 0123"}}
+	s.Orchestrator = []factory.Line{{Item: "sto_stop", What: "it is not clear", Do: "move sto_stop STEP"}}
+	s.Runs = []factory.Line{{Item: "sto_old", What: "the work of the step", Who: "coder@nut"}, {Item: "sto_run", Gate: "review", Who: "reviewer@nut"}, {Item: "sto_run", Gate: "unit", Who: "unit@mac"}}
+	s.Waits = []factory.Line{{Item: "sto_kept", Title: "Kept", What: "the new story waits for the server"}, {Item: "sto_wait", What: "waits for sto_run"}}
+	s.Queues = []factory.Line{{Queue: "release", What: "queue release holds 0 and starts with 1", Do: "start release"}}
+	s.Others = []factory.Line{{Item: "sto_old", What: "on commit 0123"}}
 	s.Held = []engine.Held{{ID: "sto_in", Raised: engine.Raised{By: "ann", Kind: ledger.KindAgent, At: *ago(2 * time.Hour)}, Said: "shape failed: say who wants it", Awaits: "waits for a change", Declined: "not yet", To: []string{"backlog", "returned"}}}
 	s.Waiting = []engine.Waited{{ID: "sto_wait", Raised: *ago(25 * time.Hour), Looked: ago(time.Hour), Answer: "keep"}}
 	s.Next = &engine.Next{Stories: []engine.Blocker{{ID: "sto_run", Holds: 3}}, Above: []engine.Above{{ID: "sto_wait", At: *ago(time.Hour), Reason: "the site is down"}}}
@@ -191,7 +193,7 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 	if text := printed(s); strings.Contains(text, "places: ") {
 		t.Errorf("status speaks of places that no service shares:\n%s", text)
 	}
-	s.Shared = &host.Shared{Number: 4, Most: 12, Here: 1, Others: 3, Why: "cpu use is 93% and the most is 80%"}
+	s.Shared = &work.Shared{Number: 4, Most: 12, Here: 1, Others: 3, Why: "cpu use is 93% and the most is 80%"}
 	want := "\nplaces: this machine has 4 of at most 12, this factory holds 1 and others hold 3: cpu use is 93% and the most is 80%"
 	if text := printed(s); !strings.Contains(text, want+"\n") {
 		t.Errorf("status does not say %q:\n%s", want, text)
@@ -209,7 +211,7 @@ func TestStatusNamesTheMemoryOfARunAndTheFaultOfItsFile(t *testing.T) {
 		t.Errorf("status speaks of a limit that nobody set:\n%s", text)
 	}
 	const fault = `machine.toml: run_memory is "8", and it is a whole number above 0`
-	for want, m := range map[string]host.RunMemory{
+	for want, m := range map[string]factory.RunMemory{
 		"at most 8G, from machines.toml":                                       {Most: 8 << 30, From: "machines.toml"},
 		"at most 1536M, from machine.toml":                                     {Most: 1536 << 20, From: "machine.toml"},
 		"at most 8G, from machines.toml; " + fault + ", and it does not count": {Most: 8 << 30, From: "machines.toml", Fault: fault},
@@ -229,8 +231,8 @@ func TestStatusShowsThePoolWithItsNumbersAndWhyItStandsStill(t *testing.T) {
 		t.Errorf("without a pool status says:\n%s", text)
 	}
 	at := time.Now()
-	s.Pool = &host.PoolStatus{At: at, Roles: []host.PoolRole{{Role: "builder", Waiting: 5, There: 2, Coming: 1, Wanted: 4, Fewest: 1, Most: 4}}, Used: "3 of 20 hours",
-		Lost: []string{"builder-7"}, Call: "start builder", Since: &at, Failure: &host.PoolFailure{Call: "stop builder-1", Why: "it cannot be reached", Next: at}}
+	s.Pool = &factory.PoolStatus{At: at, Roles: []share.PoolRole{{Role: "builder", Waiting: 5, There: 2, Coming: 1, Wanted: 4, Fewest: 1, Most: 4}}, Used: "3 of 20 hours",
+		Lost: []string{"builder-7"}, Call: "start builder", Since: &at, Failure: &factory.PoolFailure{Call: "stop builder-1", Why: "it cannot be reached", Next: at}}
 	text := printed(s)
 	for _, want := range []string{`\npool, as of ` + clock(at) + `\n +builder +5 waiting +2 there, 1 of them on their way +4 wanted +fewest 1, most 4\n`, `\n +used today: 3 of 20 hours\n`,
 		`\n +not heard and perhaps at work, so neither counted on nor stopped: builder-7\n`, `\n +asked to start builder since ` + clock(at) + `\n`,
@@ -239,7 +241,7 @@ func TestStatusShowsThePoolWithItsNumbersAndWhyItStandsStill(t *testing.T) {
 			t.Errorf("status does not say %q:\n%s", want, text)
 		}
 	}
-	s.Pool = &host.PoolStatus{Why: "no machine that serves can read secret KEY"}
+	s.Pool = &factory.PoolStatus{Why: "no machine that serves can read secret KEY"}
 	if text := printed(s); !strings.Contains(text, "\npool\n    nothing is started or stopped: no machine that serves can read secret KEY\n") {
 		t.Errorf("status does not say why the pool stands still:\n%s", text)
 	}
@@ -361,7 +363,7 @@ func TestStatusSaysForWhichRolesAScheduleWaits(t *testing.T) {
 func TestStatusSaysWhichKeysHoldAllWorkBack(t *testing.T) {
 	t.Parallel()
 	const line, gone = "no work is given out: ", "machines.toml: machines.nut.labels is not read any more"
-	for what, joined := range map[string]*host.Joined{"beside others": busy().Joined, "alone": nil} {
+	for what, joined := range map[string]*factory.Joined{"beside others": busy().Joined, "alone": nil} {
 		s := busy()
 		s.Joined = joined
 		if text := printed(s); strings.Contains(text, line) {
@@ -372,7 +374,7 @@ func TestStatusSaysWhichKeysHoldAllWorkBack(t *testing.T) {
 			t.Errorf("%s: status does not say %q:\n%s", what, gone, text)
 		}
 		var programs bytes.Buffer
-		var read host.Status
+		var read work.Status
 		if err := (call{out: &programs}).encode(s); err != nil {
 			t.Fatal(err)
 		}
@@ -389,7 +391,7 @@ func TestStatusSaysWhetherASessionIsThereAndWhenItWasLastHeard(t *testing.T) {
 		t.Errorf("where no time is set it says of a session:\n%s", text)
 	}
 	heard := ago(2*time.Hour + time.Second)
-	for want, now := range map[string]host.Orchestrates{
+	for want, now := range map[string]work.Orchestrates{
 		"orchestrator: a session is there, last heard 2h ago":                       {There: true, Heard: heard},
 		"orchestrator: no session is there, last heard 2h ago, at " + clock(*heard): {Heard: heard},
 		"orchestrator: no session is there, and none was heard yet":                 {},

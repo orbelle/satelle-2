@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func (w *world) limit(model, until string) {
@@ -40,7 +40,7 @@ func (w *world) asked(model string) (prompts []string) {
 func (w *world) waits(id string, said ...string) {
 	w.t.Helper()
 	w.until(fmt.Sprintf("%s waits: %q", id, said), func() bool {
-		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool {
+		return slices.ContainsFunc(w.status().Waits, func(l factory.Line) bool {
 			return l.Item == id && !slices.ContainsFunc(said, func(s string) bool { return !strings.Contains(l.What, s) })
 		})
 	})

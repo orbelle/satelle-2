@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const risky = "repository = \"child\"\ntags = [\"risk:high\"]"
@@ -102,7 +102,7 @@ func TestAGateWithoutWordsShowsTheChangeByFile(t *testing.T) {
 	story := w.story("Part one", part("one", "2", "2"), risky)
 	article := w.story("On ledgers", "Say what a ledger is.\nmake attachments/article.txt A ledger only grows. | A ledger only grows, still.", `category = "article"`)
 	w.serve()
-	asked := map[string]host.Line{}
+	asked := map[string]factory.Line{}
 	w.until("the owner and the editor are asked", func() bool {
 		for _, l := range w.status().Person {
 			asked[l.Item] = l
@@ -115,7 +115,7 @@ func TestAGateWithoutWordsShowsTheChangeByFile(t *testing.T) {
 			t.Fatalf("of %s status shows %+v", id, change)
 		}
 		for path, text := range files {
-			i := slices.IndexFunc(change.Files, func(c host.Changed) bool { return strings.HasSuffix(c.Path, path) })
+			i := slices.IndexFunc(change.Files, func(c factory.Changed) bool { return strings.HasSuffix(c.Path, path) })
 			if i < 0 || !strings.Contains(change.Files[i].Text, text) {
 				t.Errorf("%s of %s is not shown with %q: %+v", path, id, text, change.Files)
 			}
@@ -136,7 +136,7 @@ func TestAYesStandsUntilTheFilesItWasAskedAboutChangeOtherwise(t *testing.T) {
 		w.until("the editor is asked about "+revision, func() bool {
 			var now shown
 			w.json(&now, "story", "show", id)
-			return now.Revision == revision && slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Item == id && l.Gate == "editor" })
+			return now.Revision == revision && slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Item == id && l.Gate == "editor" })
 		})
 	}
 	commits := func(name, text string) string {
@@ -165,7 +165,7 @@ func TestAYesStandsUntilTheFilesItWasAskedAboutChangeOtherwise(t *testing.T) {
 	w.contains(w.ok("status"), "last said yes to revision "+asked, "since then: changed otherwise: tests/one.sh", "\n    tests/one.sh:\n", "\n    ++true\n")
 	w.ok("reply", fmt.Sprint(again.ID), "yes", "that is safe too")
 	w.until("the editor is asked", func() bool {
-		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Item == id && l.Gate == "editor" })
+		return slices.ContainsFunc(w.status().Person, func(l factory.Line) bool { return l.Item == id && l.Gate == "editor" })
 	})
 	w.ok("answer", id, "editor", "yes", "well said")
 	w.at("done", id)

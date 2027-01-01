@@ -13,7 +13,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -143,7 +143,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{root + "cloud []", root + "cloud/client []", root + "cloud/query []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
+	want := []string{root + "cloud []", root + "cloud/client []", root + "cloud/query []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "host/factory []", root + "host/lead []", root + "host/share []", root + "host/work []", root + "internal/whole []", root + "ledger []", root + "staff []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
@@ -155,15 +155,15 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 	w := newWorld(t)
 	w.install()
 	before := w.snapshot()
-	var found []host.Finding
+	var found []factory.Finding
 	w.json(&found, "doctor")
 	for _, name := range []string{"git", "ledger", "applied", "satelle.toml", "agents.toml", "workflows", "repository child", "repository factory",
 		"service", "agent coder in child", "agent planner in factory", "agent reviewer in child", "agent writer in factory"} {
-		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == name && f.Works }) {
+		if !slices.ContainsFunc(found, func(f factory.Finding) bool { return f.What == name && f.Works }) {
 			t.Errorf("doctor does not say that %s works: %+v", name, found)
 		}
 	}
-	if slices.ContainsFunc(found, func(f host.Finding) bool { return strings.HasPrefix(f.What, "tool") }) {
+	if slices.ContainsFunc(found, func(f factory.Finding) bool { return strings.HasPrefix(f.What, "tool") }) {
 		t.Errorf("doctor names a tool of a factory without a list: %+v", found)
 	}
 	if after := w.snapshot(); after != before {
@@ -271,7 +271,7 @@ func (w *world) logsAll() int {
 	w.t.Helper()
 	got, err := w.command("log", "--json").Output()
 	w.must(err)
-	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	store, err := factory.OpenStore(w.path("runtime/ledger.db"))
 	w.must(err)
 	defer store.Close()
 	events, err := store.Read(0)

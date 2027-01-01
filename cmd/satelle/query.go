@@ -6,7 +6,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func (c call) query(dir string) error {
@@ -25,7 +25,7 @@ func (c call) query(dir string) error {
 	if err != nil {
 		return err
 	}
-	var goes host.Going
+	var goes factory.Going
 	if wait != "" {
 		var length engine.Duration
 		if err := length.UnmarshalText([]byte(wait)); err != nil {
@@ -46,19 +46,19 @@ func (c call) query(dir string) error {
 		return err
 	}
 	if server {
-		root, err := host.Find(dir)
+		root, err := factory.Find(dir)
 		if err != nil {
 			return err
 		}
-		return host.QueryServer(c.ctx, root, []byte(text), line)
+		return factory.QueryServer(c.ctx, root, []byte(text), line)
 	}
 	question, err := query.Read([]byte(text))
 	if err != nil {
 		return err
 	}
-	root, err := host.Find(dir)
+	root, err := factory.Find(dir)
 	if err != nil {
 		return err
 	}
-	return host.Query(c.ctx, root, c.opener, question, goes, line)
+	return factory.Query(c.ctx, root, c.opener, question, goes, line)
 }

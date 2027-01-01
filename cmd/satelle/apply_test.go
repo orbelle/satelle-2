@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const applyTable = "\n[apply]\nworkflow = \"substrate\"\nby = [\"owner\"]\n"
@@ -113,7 +113,7 @@ func TestLogStatusAndDoctorNameTheStoryOrSayThatThereIsNone(t *testing.T) {
 	w := newRuledWorld(t)
 	w.install()
 	note := func() (notes []string) {
-		var found []host.Finding
+		var found []factory.Finding
 		w.json(&found, "doctor")
 		for _, f := range found {
 			if !f.Works {

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -367,7 +367,7 @@ type outcome struct {
 
 func (c *penned) outcomes(before func()) (all []outcome, ran map[string]bool) {
 	c.t.Helper()
-	store, err := host.OpenStore(c.path("runtime/ledger.db"))
+	store, err := factory.OpenStore(c.path("runtime/ledger.db"))
 	c.must(err)
 	defer store.Close()
 	had, err := store.Read(0)

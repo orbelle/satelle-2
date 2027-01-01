@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -13,7 +14,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/lead"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -31,7 +33,7 @@ var (
 )
 
 func commandNames() []string {
-	ofPrograms := map[string][]string{installAutomode: host.Automodes(), installBrief: host.Briefed(), installOwns: host.Asking()}
+	ofPrograms := map[string][]string{installAutomode: factory.Automodes(), installBrief: factory.Briefed(), installOwns: factory.Asking()}
 	var names []string
 	for _, name := range slices.Concat(slices.Collect(maps.Keys(anywhere)), slices.Collect(maps.Keys(outside)), slices.Collect(maps.Keys(commands))) {
 		if ofPrograms[name] == nil {
@@ -113,7 +115,7 @@ func optionsOfTheProgram(t *testing.T) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := []string{host.Takes}
+	found := []string{lead.Takes}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -256,15 +258,24 @@ func TestWhatACommandDoesIsSaidOnlyInTheHelp(t *testing.T) {
 	}
 }
 
-func variablesOfTheProgram(t *testing.T) (found []string) {
+func variablesOfTheProgram(t *testing.T, files []string, dirs ...string) (found []string) {
 	t.Helper()
-	files := []string{"../../scripts/install.sh", "../../images.toml"}
-	for _, dir := range []string{".", "../../host", "../../engine"} {
-		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
-		if err != nil || len(names) == 0 {
-			t.Fatalf("%s holds %d files: %v", dir, len(names), err)
+	for _, dir := range dirs {
+		before := len(files)
+		err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+			switch {
+			case err != nil:
+				return err
+			case d.IsDir() && slices.Contains([]string{"testdata", "hosttest"}, d.Name()):
+				return filepath.SkipDir
+			case !d.IsDir() && strings.HasSuffix(path, ".go") && !strings.HasSuffix(path, "_test.go"):
+				files = append(files, path)
+			}
+			return nil
+		})
+		if err != nil || len(files) == before {
+			t.Fatalf("%s holds no file of the program: %v", dir, err)
 		}
-		files = append(files, slices.DeleteFunc(names, func(name string) bool { return strings.HasSuffix(name, "_test.go") })...)
 	}
 	for _, name := range files {
 		data, err := os.ReadFile(name)
@@ -286,7 +297,7 @@ func variablesOf(text string) []string {
 
 func TestThePagesNameEveryVariableAndNoOther(t *testing.T) {
 	t.Parallel()
-	has := variablesOfTheProgram(t)
+	has := variablesOfTheProgram(t, []string{"../../scripts/install.sh", "../../images.toml"}, ".", "../../host", "../../engine")
 	named := variablesOf(page(t, "docs/RUN.md") + page(t, "docs/SUBSTRATE.md"))
 	if missing := testutil.Without(has, named); len(missing) != 0 {
 		t.Errorf("neither RUN.md nor SUBSTRATE.md names %q", missing)
@@ -296,5 +307,17 @@ func TestThePagesNameEveryVariableAndNoOther(t *testing.T) {
 	}
 	if got := testutil.Without(variablesOf("Set `SATELLE_COLOUR` and `SATELLE_TEST_BROWSER`."), has); !slices.Equal(got, []string{"SATELLE_COLOUR"}) {
 		t.Errorf("the check finds %q", got)
+	}
+	dir := t.TempDir()
+	for below, name := range map[string]string{"work": "SATELLE_COLOUR", "hosttest": "SATELLE_SMELL"} {
+		if err := os.Mkdir(filepath.Join(dir, below), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, below, "env.go"), []byte("package sample\n\nvar of = \""+name+"=\"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := variablesOfTheProgram(t, nil, dir); !slices.Equal(got, []string{"SATELLE_COLOUR"}) {
+		t.Errorf("the variables of a package below are %q", got)
 	}
 }

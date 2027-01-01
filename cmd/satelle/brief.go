@@ -10,6 +10,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 const (
@@ -32,7 +34,7 @@ An answer moves the item only where the file has a table [[moves]] with answer, 
 `
 
 func briefUsage() (text string) {
-	for _, program := range host.Briefed() {
+	for _, program := range factory.Briefed() {
 		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its settings here, and") +
 			fmt.Sprintf("%36s%s\n", "", "replace hooks of satelle that call a command which this program does not have")
 	}
@@ -43,8 +45,8 @@ func (c call) brief(here string) error {
 	if len(c.args) != 0 {
 		return errUsage
 	}
-	root, err := host.Find(here)
-	if errors.As(err, new(host.NotInFactory)) {
+	root, err := factory.Find(here)
+	if errors.As(err, new(factory.NotInFactory)) {
 		return nil
 	}
 	if err != nil {
@@ -55,7 +57,7 @@ func (c call) brief(here string) error {
 		return err
 	}
 	defer f.Close()
-	if err := host.Ended(c.ctx); err != nil {
+	if err := factory.Ended(c.ctx); err != nil {
 		return err
 	}
 	f.Tells(warned)
@@ -77,7 +79,7 @@ func (c call) brief(here string) error {
 	if err != nil {
 		return err
 	}
-	if err := host.Ended(c.ctx); err != nil {
+	if err := factory.Ended(c.ctx); err != nil {
 		return err
 	}
 	_, err = fmt.Fprint(c.out, briefOf(s, root, words))
@@ -111,7 +113,7 @@ func followsOf(t engine.Trouble) string {
 	return "nobody said what would mend it"
 }
 
-func briefOf(s host.Status, root, words string) string {
+func briefOf(s work.Status, root, words string) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
 	if words = strings.TrimSpace(words); words != "" {
@@ -181,7 +183,7 @@ func briefLine(format string, args ...any) string {
 	return string(line) + "\n"
 }
 
-func awaited(s host.Status, e engine.Entry) string {
+func awaited(s work.Status, e engine.Entry) string {
 	for _, a := range s.Actions {
 		if a.Item == e.ID && a.Unmarked {
 			return fmt.Sprintf("action %d, %s: %s", a.ID, a.Kind, a.Title)
@@ -208,7 +210,7 @@ func (c call) installBrief(here string) error {
 		return errUsage
 	}
 	program := c.args[0]
-	b, err := host.InstallBrief(here, program, c.knows)
+	b, err := factory.InstallBrief(here, program, c.knows)
 	if err != nil {
 		return err
 	}
@@ -217,8 +219,8 @@ func (c call) installBrief(here string) error {
 }
 
 func (c call) briefs(top string) {
-	for _, program := range host.Briefed() {
-		b, err := host.InstallBrief(top, program, c.knows)
+	for _, program := range factory.Briefed() {
+		b, err := factory.InstallBrief(top, program, c.knows)
 		if err != nil {
 			c.say("wrote no brief for %s into %s: %s", program, plain(b.Path), plain(err.Error()))
 			continue
@@ -227,7 +229,7 @@ func (c call) briefs(top string) {
 	}
 }
 
-func (c call) tellsBrief(program string, b host.Briefing) {
+func (c call) tellsBrief(program string, b factory.Briefing) {
 	if !b.Changed {
 		c.say("nothing to change: %s has the hook that gives a session the brief", b.Path)
 		return

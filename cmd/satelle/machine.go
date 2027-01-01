@@ -6,6 +6,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func (c call) machineCheck(f *host.Factory) error {
@@ -33,7 +34,7 @@ func (c call) machineCheck(f *host.Factory) error {
 }
 
 func (c call) machineTools(f *host.Factory) error {
-	if err := host.MachineMayAct(f.Root, "machine tools"); err != nil {
+	if err := factory.MachineMayAct(f.Root, "machine tools"); err != nil {
 		return err
 	}
 	return f.InstallTools(c.ctx, func(line string) { c.say("%s", line) }, warned)

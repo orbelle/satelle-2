@@ -26,7 +26,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	hostfactory "github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -163,7 +163,7 @@ func TestTheLiveRowsOfABusyHourAreMeasured(t *testing.T) {
 	events := []ledger.Event(nil)
 	if path := os.Getenv("MEASURED_LEDGER"); path != "" {
 		var err error
-		if events, err = host.ReadCopy(path); err != nil {
+		if events, err = hostfactory.ReadCopy(path); err != nil {
 			t.Fatalf("the copy of the ledger cannot be read: %v", err)
 		}
 	} else {

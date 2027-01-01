@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -457,7 +457,7 @@ func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
 	crowded.until("the busy factory has every place", func() bool { return len(order()) == 3 })
 	one := single.story("Single", "a text", "")
 	single.until("the single story waits for a place", func() bool {
-		return slices.ContainsFunc(single.status().Places, func(l host.Line) bool {
+		return slices.ContainsFunc(single.status().Places, func(l factory.Line) bool {
 			return l.Item == one && strings.Contains(l.What, "it has 3, this factory holds 0 and others hold 3")
 		})
 	})
@@ -717,7 +717,7 @@ func (w *world) wants(when string, want map[string]string) {
 
 func linger(t *testing.T) string {
 	t.Helper()
-	name, err := host.Username()
+	name, err := factory.Username()
 	if err != nil {
 		t.Fatal(err)
 	}

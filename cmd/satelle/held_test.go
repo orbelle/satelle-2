@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -51,7 +51,7 @@ func listsAndMoves(t *testing.T, w *world, who, by string) {
 		t.Fatalf("status is\n%s", out)
 	}
 	s := w.status()
-	if slices.ContainsFunc(slices.Concat(s.Waits, s.Person), func(l host.Line) bool { return l.Item == id }) {
+	if slices.ContainsFunc(slices.Concat(s.Waits, s.Person), func(l factory.Line) bool { return l.Item == id }) {
 		t.Fatalf("a held story is listed twice: %+v %+v", s.Waits, s.Person)
 	}
 	w.ok("move", other, "backlog", "agreed")

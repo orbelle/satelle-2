@@ -14,7 +14,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -24,13 +25,13 @@ func ago(d time.Duration) *time.Time {
 	return &at
 }
 
-func busy() host.Status {
-	return host.Status{Name: "trial", Version: version(), Applied: "0123456789abcdef", Newer: "fedcba9876543210", Serving: true, Items: 4,
-		Joined: &host.Joined{Server: "https://satelle.example", Name: "trial", Page: "https://satelle.example/f/trial/", SignedIn: "ann",
+func busy() work.Status {
+	return work.Status{Name: "trial", Version: version(), Applied: "0123456789abcdef", Newer: "fedcba9876543210", Serving: true, Items: 4,
+		Joined: &factory.Joined{Server: "https://satelle.example", Name: "trial", Page: "https://satelle.example/f/trial/", SignedIn: "ann",
 			Hosts: []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Principal: "ann", Does: staff.Lead, Manages: true}}}}
 }
 
-func printed(s host.Status) string {
+func printed(s work.Status) string {
 	var out bytes.Buffer
 	call{out: &out}.print(s)
 	return out.String()
@@ -39,25 +40,25 @@ func printed(s host.Status) string {
 func TestStatusNamesTheServerTheRoleAndThePage(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		change func(*host.Status)
+		change func(*work.Status)
 		want   []string
 	}{
-		"prime":     {func(*host.Status) {}, []string{"joined to https://satelle.example as trial: signed in as ann, 0 events", "this machine: lead, leads now, of ann, does lead", "this machine: takes every workflow", "page https://satelle.example/f/trial/", "a newer commit fedcba987654 waits"}},
-		"stands by": {func(s *host.Status) { s.Joined.Hosts[0].Prime = false }, []string{"this machine: worker, of ann, does lead"}},
-		"only lead": {func(s *host.Status) {
-			s.Joined.Hosts[0].Prime, s.Joined.CanRun = false, map[int64]host.CanRun{1: {Roles: []string{"lead"}, Takes: &engine.RoleWork{}}}
+		"prime":     {func(*work.Status) {}, []string{"joined to https://satelle.example as trial: signed in as ann, 0 events", "this machine: lead, leads now, of ann, does lead", "this machine: takes every workflow", "page https://satelle.example/f/trial/", "a newer commit fedcba987654 waits"}},
+		"stands by": {func(s *work.Status) { s.Joined.Hosts[0].Prime = false }, []string{"this machine: worker, of ann, does lead"}},
+		"only lead": {func(s *work.Status) {
+			s.Joined.Hosts[0].Prime, s.Joined.CanRun = false, map[int64]factory.CanRun{1: {Roles: []string{"lead"}, Takes: &engine.RoleWork{}}}
 		}, []string{"this machine: lead, of ann, does lead", "this machine: takes no workflow"}},
-		"lead and more": {func(s *host.Status) {
-			s.Joined.Hosts[0].Prime, s.Joined.CanRun = false, map[int64]host.CanRun{1: {Roles: []string{"lead", "smith"}, Takes: &engine.RoleWork{Workflows: []string{"small"}}}}
+		"lead and more": {func(s *work.Status) {
+			s.Joined.Hosts[0].Prime, s.Joined.CanRun = false, map[int64]factory.CanRun{1: {Roles: []string{"lead", "smith"}, Takes: &engine.RoleWork{Workflows: []string{"small"}}}}
 		}, []string{"this machine: worker, of ann, does lead", "this machine: takes workflow small"}},
-		"handed back": {func(s *host.Status) { s.Joined.Hosts[0].HandedBack = true }, []string{"this machine: lead, leads now, handed the role back, of ann, does lead"}},
-		"not signed in": {func(s *host.Status) {
+		"handed back": {func(s *work.Status) { s.Joined.Hosts[0].HandedBack = true }, []string{"this machine: lead, leads now, handed the role back, of ann, does lead"}},
+		"not signed in": {func(s *work.Status) {
 			s.Joined.SignedIn, s.Joined.Fault, s.Joined.Hosts = "", "run satelle login", nil
 		}, []string{"as trial: run satelle login", "this machine: its role is not known yet"}},
-		"removed": {func(s *host.Status) {
+		"removed": {func(s *work.Status) {
 			s.Joined.Removed, s.Joined.Hosts = true, []cloud.Host{{ID: 2, Machine: "mac", Prime: true}}
 		}, []string{"this machine: removed from the factory, and satelle join brings it back"}},
-		"no server": {func(s *host.Status) { s.Joined, s.Newer = nil, "" }, []string{"no server: this machine works alone", "this machine: lead, leads now\n", "this machine: takes every workflow\n", "no newer commit waits"}},
+		"no server": {func(s *work.Status) { s.Joined, s.Newer = nil, "" }, []string{"no server: this machine works alone", "this machine: lead, leads now\n", "this machine: takes every workflow\n", "no newer commit waits"}},
 	} {
 		s := busy()
 		c.change(&s)
@@ -78,7 +79,7 @@ func TestStatusSaysWhichHostCannotWorkAndWhy(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
 		cloud.Host{ID: 3, Machine: "pi", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is lost"}`)})
-	s.Runs = []host.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	s.Runs = []factory.Line{{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "mac (host 2)"}}
 	var out bytes.Buffer
 	call{out: &out}.print(s)
 	for _, want := range []string{`mac  +.*cannot work: the commit is away, does sto_a validate`, `pi  +.*cannot work: the commit is lost  +does not say`} {
@@ -184,7 +185,7 @@ func TestStatusSaysWhichHostDoesWhat(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Principal: "bo", Does: staff.Own, Chose: staff.Work}, cloud.Host{ID: 3, Machine: "pi", Principal: "cy", Does: staff.Watch})
-	s.Runs = []host.Line{
+	s.Runs = []factory.Line{
 		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nut (host 1)", Gate: "tests", Who: "tests@nut"},
 		{Item: "sto_a", Step: "validate", What: "gate review", Since: ago(time.Minute), Host: "mac (host 2)", Gate: "review", Who: "reviewer@mac"},
 	}
@@ -212,7 +213,7 @@ func TestStatusSaysUntilWhenTheWorkOfAMachineIsKept(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"}, cloud.Host{ID: 3, Machine: "pi"})
 	since := time.Date(2026, 12, 23, 14, 3, 0, 0, time.Local)
-	s.Unheard = []host.Unheard{{Machine: 2, Since: since, Until: since.Add(5 * time.Minute)}}
+	s.Unheard = []factory.Unheard{{Machine: 2, Since: since, Until: since.Add(5 * time.Minute)}}
 	var out bytes.Buffer
 	call{out: &out}.print(s)
 	want := "not heard since 2026-12-23 14:03:00, its work is kept until 2026-12-23 14:08:00"
@@ -226,7 +227,7 @@ func TestStatusNamesWorkThatWaitsToBeBroughtOver(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
 	const commit = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567"
-	s.Unbrought = []host.Unbrought{{Event: 7, Machine: 2, Item: "sto_1", Step: "code", Commit: commit, For: "the token\nmay not write", Until: time.Date(2026, 12, 30, 22, 56, 0, 0, time.Local)}}
+	s.Unbrought = []factory.Unbrought{{Event: 7, Machine: 2, Item: "sto_1", Step: "code", Commit: commit, For: "the token\nmay not write", Until: time.Date(2026, 12, 30, 22, 56, 0, 0, time.Local)}}
 	said := printed(s)
 	if !regexp.MustCompile(`\nwork that waits to be brought over\n +sto_1 +code +mac +commit ` + commit + ` +waits until 2026-12-30 22:56:00 for: the token may not write\n`).MatchString(said) {
 		t.Errorf("status does not say where the work is, what it waits for and until when:\n%s", said)
@@ -383,8 +384,8 @@ func TestProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
-	s.Joined.CanRun = map[int64]host.CanRun{2: {Roles: []string{"lead"}}}
-	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)", Who: "coder@mac"}}
+	s.Joined.CanRun = map[int64]factory.CanRun{2: {Roles: []string{"lead"}}}
+	s.Runs = []factory.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)", Who: "coder@mac"}}
 	s.Views = []engine.View{{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{{ID: "sto_a", Step: "code", Since: *ago(time.Minute), Runs: []engine.Working{{Who: "coder@mac"}}}}}}
 	var people, programs bytes.Buffer
 	call{out: &people}.print(s)
@@ -456,7 +457,7 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
-	s.Joined.Stories = map[int64]host.Stories{1: {Max: -1, Now: 3}, 2: {Max: -1, UpTo: 4, Now: 2}, 3: {Max: 4}}
+	s.Joined.Stories = map[int64]factory.Stories{1: {Max: -1, Now: 3}, 2: {Max: -1, UpTo: 4, Now: 2}, 3: {Max: 4}}
 	s.Joined.HeavyGates = map[int64]int{1: 2, 2: 1}
 	text := printed(s)
 	for _, want := range []string{`\nmax_stories dynamic, 3 in force\nheavy_gates 2\n`, `\n  nut .*  max_stories dynamic, 3 in force +heavy_gates 2`, `\n  box .*  max_stories dynamic up to 4, 2 in force +heavy_gates 1`, `\n  attic .*  max_stories 4(  .*)?\n`} {
@@ -467,20 +468,20 @@ func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
 	if n := strings.Count(text, "heavy_gates"); n != 3 {
 		t.Errorf("status says heavy_gates %d times, and not only of the machines that have a number:\n%s", n, text)
 	}
-	s.Joined, s.Stories, s.HeavyGates = nil, &host.Stories{Max: 4, Now: 3}, 1
+	s.Joined, s.Stories, s.HeavyGates = nil, &factory.Stories{Max: 4, Now: 3}, 1
 	s.Machine = &cloud.Load{Number: 3, Most: 3, Why: "all is within the limits", Dynamic: true}
 	for _, want := range []string{"\nmax_stories 4, 3 in force\nheavy_gates 1\n", "\nload: takes 3 items at once, dynamic: all is within the limits\n"} {
 		if text := printed(s); !strings.Contains(text, want) {
 			t.Errorf("status of a machine alone does not say %q:\n%s", want, text)
 		}
 	}
-	s.Items, s.Stories, s.HeavyGates = 0, &host.Stories{}, 0
+	s.Items, s.Stories, s.HeavyGates = 0, &factory.Stories{}, 0
 	s.Machine.Measures = []cloud.Measure{{Name: "cpu use", Value: 20}}
 	rests := busy()
 	rests.Items = 0
 	rests.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true},
 		{ID: 2, Machine: "box", Serves: true, Offer: json.RawMessage(`{"load":{"number":2,"most":4,"why":"all is within the limits","measures":[{"name":"cpu use","value":3}]}}`)}}
-	rests.Joined.Stories = map[int64]host.Stories{1: {Max: 4, Now: 3}, 2: {}}
+	rests.Joined.Stories = map[int64]factory.Stories{1: {Max: 4, Now: 3}, 2: {}}
 	for want, text := range map[string]string{`\nmax_stories 0, takes nothing new\n(.*\n)?load: cpu use 20%\n`: printed(s), `\n  box .*  max_stories 0, takes nothing new +cpu use 3%`: printed(rests)} {
 		if !regexp.MustCompile(want).MatchString(text) || strings.Contains(text, "at once") {
 			t.Errorf("status of a machine that takes nothing new does not say %q, or says how many it takes:\n%s", want, text)
@@ -555,9 +556,9 @@ func TestStatusSaysWhyAMachineTakesNothing(t *testing.T) {
 func TestAHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
+	s.Change = &factory.Change{Next: "satelle 2.9.2", Since: time.Now()}
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true}, {ID: 2, Machine: "mac", This: true}}
-	s.Runs = []host.Line{
+	s.Runs = []factory.Line{
 		{Item: "sto_a", Step: "code", What: "work", Host: "nut (host 1)"},
 		{Item: "sto_b", Step: "code", What: "work", Host: "mac (host 2)"},
 	}
@@ -661,21 +662,21 @@ func TestStatusSaysWhyNothingNewStarts(t *testing.T) {
 	late, early := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
 	other := cloud.Host{ID: 2, Machine: "attic"}
 	for name, c := range map[string]struct {
-		change func(*host.Joined)
+		change func(*factory.Joined)
 		want   string
 	}{
-		"a prime within its time": {func(j *host.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &early },
+		"a prime within its time": {func(j *factory.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &early },
 			"new work starts until " + early.Format(time.TimeOnly) + ", when its time as lead ends"},
-		"a prime after its time": {func(j *host.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &late },
+		"a prime after its time": {func(j *factory.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &late },
 			"nothing new starts, because its time as lead ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
-		"a worker": {func(j *host.Joined) { j.Hosts = []cloud.Host{{ID: 1, This: true}, {ID: 2, Prime: true}} },
+		"a worker": {func(j *factory.Joined) { j.Hosts = []cloud.Host{{ID: 1, This: true}, {ID: 2, Prime: true}} },
 			"nothing new starts, because the lead gives work through the server; what runs goes on"},
-		"a started machine that is alone, after its time": {func(j *host.Joined) { j.Started, j.Until = true, &late },
+		"a started machine that is alone, after its time": {func(j *factory.Joined) { j.Started, j.Until = true, &late },
 			"nothing new starts, because its time as lead ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
-		"a prime after its time, beside a machine that has left the list": {func(j *host.Joined) { j.Others, j.Until = true, &late },
+		"a prime after its time, beside a machine that has left the list": {func(j *factory.Joined) { j.Others, j.Until = true, &late },
 			"nothing new starts, because its time as lead ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
-		"a machine that is alone": {func(*host.Joined) {}, "work goes on, because no other machine can lead"},
-		"a machine that cannot work": {func(j *host.Joined) {
+		"a machine that is alone": {func(*factory.Joined) {}, "work goes on, because no other machine can lead"},
+		"a machine that cannot work": {func(j *factory.Joined) {
 			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
 		}, "nothing new starts, because this machine cannot work: the commit is away"},
 	} {
@@ -773,7 +774,7 @@ func TestTheListOfMachinesHasBothNames(t *testing.T) {
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "omarchy-ann-home", Prime: true, This: true}, {ID: 2, Machine: "omarchy-ann-agents"}, {ID: 3, Machine: "pi"}}
 	s.Joined.Shorts = map[int64]string{1: "home", 2: "agents", 3: "pi"}
-	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "the work of the step", Who: "coder@agents", Since: ago(time.Minute), Host: "omarchy-ann-agents (host 2)"}}
+	s.Runs = []factory.Line{{Item: "sto_a", Step: "code", What: "the work of the step", Who: "coder@agents", Since: ago(time.Minute), Host: "omarchy-ann-agents (host 2)"}}
 	var people, programs bytes.Buffer
 	call{out: &people}.print(s)
 	if want := `\nmachines\n  omarchy-ann-home    home    lead, leads now .*\n  omarchy-ann-agents  agents  worker .*\n  pi {26}worker `; !regexp.MustCompile(want).MatchString(people.String()) {
@@ -812,7 +813,7 @@ func TestTheListOfMachinesNamesWhatEachCanRun(t *testing.T) {
 	t.Parallel()
 	s := busy()
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}, {ID: 4, Machine: "barn", Gone: true}}
-	s.Joined.CanRun = map[int64]host.CanRun{1: {Roles: []string{"lead", "worker"}, Takes: &engine.RoleWork{Workflows: []string{"ode"}, Gates: []string{"rhyme"}}, Renamed: true}, 2: {Roles: []string{"tester", "testr"}, Unknown: []string{"testr"}, Takes: &engine.RoleWork{}}, 3: {Takes: &engine.RoleWork{All: true}}}
+	s.Joined.CanRun = map[int64]factory.CanRun{1: {Roles: []string{"lead", "worker"}, Takes: &engine.RoleWork{Workflows: []string{"ode"}, Gates: []string{"rhyme"}}, Renamed: true}, 2: {Roles: []string{"tester", "testr"}, Unknown: []string{"testr"}, Takes: &engine.RoleWork{}}, 3: {Takes: &engine.RoleWork{All: true}}}
 	const renamed = "SATELLE_CAN_RUN said orchestrator at its start, which is now called lead"
 	const testr = "gets no work: SATELLE_CAN_RUN names role testr, which the workflows do not list"
 	_, list, _ := strings.Cut(printed(s), "\nmachines\n")
@@ -830,7 +831,7 @@ func TestTheListOfMachinesNamesWhatEachCanRun(t *testing.T) {
 		t.Errorf("without a list status says what each can run:\n%s", said)
 	}
 	s.Joined = nil
-	for want, can := range map[string]host.CanRun{"can run tester": {Roles: []string{"tester"}}, "can run every role": {}, testr: {Roles: []string{"testr"}, Unknown: []string{"testr"}}, renamed: {Roles: []string{"lead"}, Renamed: true}} {
+	for want, can := range map[string]factory.CanRun{"can run tester": {Roles: []string{"tester"}}, "can run every role": {}, testr: {Roles: []string{"testr"}, Unknown: []string{"testr"}}, renamed: {Roles: []string{"lead"}, Renamed: true}} {
 		s.CanRun = &can
 		if said := printed(s); !strings.Contains(said, "\nthis machine: "+want+"\n") {
 			t.Errorf("a machine alone does not say %q:\n%s", want, said)

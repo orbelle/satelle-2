@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -25,6 +24,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 const (
@@ -35,7 +36,7 @@ const (
 	cutOff    = 255
 )
 
-const findPath = `path=$(printf '%s\n' "$said" | sed -n '/^` + marked + `$/{n;p;q;}')
+const findPath = `path=$(printf '%s\n' "$said" | sed -n '/^` + factory.Marked + `$/{n;p;q;}')
 PATH=${path:-$PATH}
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH=$PATH:$HOME/.local/bin ;; esac
 export PATH
@@ -50,15 +51,6 @@ look satelle-2
 look satelle
 `
 
-var bare = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
-
-func word(text string) string {
-	if bare.MatchString(text) {
-		return text
-	}
-	return "'" + strings.ReplaceAll(text, "'", `'\''`) + "'"
-}
-
 type Step struct {
 	What  string
 	Did   bool
@@ -68,19 +60,21 @@ type Step struct {
 	Fix   string
 }
 
-type steps struct {
-	say   func(Step)
-	wrong int
+type Steps struct {
+	Say   func(Step)
+	Wrong int
 }
 
-func (s *steps) ok(what, said string)  { s.say(Step{What: what, Said: veil(said)}) }
-func (s *steps) did(what, said string) { s.say(Step{What: what, Did: true, Said: veil(said)}) }
+func (s *Steps) ok(what, said string)  { s.Say(Step{What: what, Said: factory.Veil(said)}) }
+func (s *Steps) did(what, said string) { s.Say(Step{What: what, Did: true, Said: factory.Veil(said)}) }
 
-func (s *steps) asks(what, said string) { s.say(Step{What: what, Asks: true, Said: veil(said)}) }
+func (s *Steps) asks(what, said string) {
+	s.Say(Step{What: what, Asks: true, Said: factory.Veil(said)})
+}
 
-func (s *steps) fault(what string, err error, fix string) {
-	s.wrong++
-	s.say(Step{What: what, Fault: veil(err.Error()), Fix: fix})
+func (s *Steps) fault(what string, err error, fix string) {
+	s.Wrong++
+	s.Say(Step{What: what, Fault: factory.Veil(err.Error()), Fix: fix})
 }
 
 type Remote struct {
@@ -95,7 +89,7 @@ type Remote struct {
 	Say      func(Step)
 }
 
-type handedTo struct {
+type HandedTo struct {
 	Machine      string
 	Name         string
 	Root         string
@@ -117,21 +111,21 @@ func (f *Factory) MakeWorker(ctx context.Context, to Remote) error {
 	if to.Machine == "" || strings.HasPrefix(to.Machine, "-") || len(strings.Fields(to.Machine)) != 1 || strings.TrimSpace(to.Machine) != to.Machine {
 		return fmt.Errorf("%q is not the ssh name of a machine", to.Machine)
 	}
-	s := &steps{say: to.Say}
+	s := &Steps{Say: to.Say}
 	h := f.handsTo(ctx, to, s)
-	if s.wrong != 0 {
+	if s.Wrong != 0 {
 		return to.unfinished()
 	}
 	s.ok("this machine", fmt.Sprintf("the factory %s of %s, and %s", h.Name, h.Server, to.Line))
 	program := to.program(ctx, s)
-	if s.wrong != 0 {
+	if s.Wrong != 0 {
 		return to.unfinished()
 	}
 	order, err := json.Marshal(h)
 	if err != nil {
 		return err
 	}
-	cmd := to.ssh(ctx, word(program)+" worker --here")
+	cmd := to.ssh(ctx, factory.Word(program)+" worker --here")
 	cmd.Stdout = to.Out
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -155,13 +149,13 @@ func (f *Factory) MakeWorker(ctx context.Context, to Remote) error {
 	return nil
 }
 
-func (f *Factory) handsTo(ctx context.Context, to Remote, s *steps) handedTo {
+func (f *Factory) handsTo(ctx context.Context, to Remote, s *Steps) HandedTo {
 	const what = "this machine"
-	h := handedTo{Machine: to.Machine, Trust: to.Trust, Tools: to.Tools, Repositories: map[string]string{}}
+	h := HandedTo{Machine: to.Machine, Trust: to.Trust, Tools: to.Tools, Repositories: map[string]string{}}
 	if !to.Released {
 		s.fault(what, errors.New("this program is no release, and the other machine is given the same one"), "satelle update")
 	}
-	if err := plain("SATELLE_RELEASE_BASE", releaseBase()); err != nil {
+	if err := factory.Plain("SATELLE_RELEASE_BASE", factory.ReleaseBase()); err != nil {
 		s.fault(what, err, "SATELLE_RELEASE_BASE=ADDRESS satelle worker "+to.Machine)
 	}
 	switch j, err := f.Joined(); {
@@ -178,33 +172,33 @@ func (f *Factory) handsTo(ctx context.Context, to Remote, s *steps) handedTo {
 		}
 	}
 	var err error
-	if h.Applied, err = f.source(); err != nil {
+	if h.Applied, err = f.Source(); err != nil {
 		s.fault(what, err, "satelle apply")
 		return h
 	}
-	c, err := f.configAt(ctx, h.Applied)
+	c, err := f.ConfigAt(ctx, h.Applied)
 	if err != nil {
 		s.fault(what, err, "satelle check")
 		return h
 	}
-	address := func(of string, r Repository) (remote, url string) {
-		remote, err := r.remote(ctx)
+	address := func(of string, r factory.Repository) (remote, url string) {
+		remote, err := r.Remote(ctx)
 		if err != nil {
-			s.fault(what, err, "git -C "+word(r.Path)+" remote add origin ADDRESS")
+			s.fault(what, err, "git -C "+factory.Word(r.Path)+" remote add origin ADDRESS")
 			return "", ""
 		}
-		if url, err = r.tree().line(ctx, "remote", "get-url", remote); err == nil {
-			err = plain(of, url)
+		if url, err = r.Tree().Line(ctx, "remote", "get-url", remote); err == nil {
+			err = factory.Plain(of, url)
 		}
 		if err != nil {
-			s.fault(what, err, "git -C "+word(r.Path)+" remote set-url "+remote+" ADDRESS")
+			s.fault(what, err, "git -C "+factory.Word(r.Path)+" remote set-url "+remote+" ADDRESS")
 		}
 		return remote, url
 	}
-	h.Branch, _ = f.tree().line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	h.Branch, _ = f.Tree().Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
 	remote := ""
-	remote, h.Address = address("the factory", Repository{Path: f.Root, Branch: h.Branch})
-	h.Push = strings.Join([]string{"git -C", word(f.Root), "push", remote, word(cmp.Or(h.Branch, "HEAD:BRANCH"))}, " ")
+	remote, h.Address = address("the factory", factory.Repository{Path: f.Root, Branch: h.Branch})
+	h.Push = strings.Join([]string{"git -C", factory.Word(f.Root), "push", remote, factory.Word(cmp.Or(h.Branch, "HEAD:BRANCH"))}, " ")
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		_, h.Repositories[name] = address("repository "+name, c.Repositories[name])
 	}
@@ -216,9 +210,9 @@ func (f *Factory) handsTo(ctx context.Context, to Remote, s *steps) handedTo {
 }
 
 func (f *Factory) isSent(ctx context.Context) error {
-	last, err := f.store.last()
-	for end := time.Now().Add(answering); err == nil; wait(ctx, every) {
-		j, err := f.joined()
+	last, err := f.Store.Last()
+	for end := time.Now().Add(factory.Answering); err == nil; factory.Wait(ctx, factory.Every) {
+		j, err := f.Membership()
 		if err != nil || j.Sent >= last {
 			return err
 		}
@@ -274,7 +268,7 @@ func lastLine(text []byte) string {
 
 func (to Remote) script(ctx context.Context, text string) (string, error) {
 	cmd := to.ssh(ctx, "/bin/sh -s")
-	cmd.Stdin = strings.NewReader("said=$(\"${SHELL:-/bin/sh}\" -l -i -c " + word(sayPath) + " < /dev/null 2> /dev/null)\n" + findPath + text)
+	cmd.Stdin = strings.NewReader("said=$(\"${SHELL:-/bin/sh}\" -l -i -c " + factory.Word(factory.SayPath) + " < /dev/null 2> /dev/null)\n" + findPath + text)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := through(cmd)
@@ -298,16 +292,16 @@ func (to Remote) programs(ctx context.Context) (found []programThere, err error)
 	return found, err
 }
 
-func (to Remote) program(ctx context.Context, s *steps) string {
+func (to Remote) program(ctx context.Context, s *Steps) string {
 	const what = "program"
 	is := func(p programThere) bool { return p.line == to.Line }
 	found, err := to.programs(ctx)
 	if errors.Is(err, errNoWay) {
-		s.fault("ssh", err, "ssh "+word(to.Machine)+" once, to accept the machine, or ssh-copy-id "+word(to.Machine)+", so that it asks for no password")
+		s.fault("ssh", err, "ssh "+factory.Word(to.Machine)+" once, to accept the machine, or ssh-copy-id "+factory.Word(to.Machine)+", so that it asks for no password")
 		return ""
 	}
 	if err != nil {
-		s.fault("ssh", err, "ssh "+word(to.Machine)+" /bin/sh -c true")
+		s.fault("ssh", err, "ssh "+factory.Word(to.Machine)+" /bin/sh -c true")
 		return ""
 	}
 	if i := slices.IndexFunc(found, is); i >= 0 {
@@ -315,17 +309,17 @@ func (to Remote) program(ctx context.Context, s *steps) string {
 		return found[i].path
 	}
 	for _, p := range found {
-		if v := strings.Fields(p.line); len(v) > 1 && newerThan(v[1], to.Version) {
+		if v := strings.Fields(p.line); len(v) > 1 && factory.NewerThan(v[1], to.Version) {
 			s.fault(what, fmt.Errorf("%s there is %s, which is newer than this %s", p.path, p.line, to.Version), "satelle update")
 			return ""
 		}
 	}
 	var installer strings.Builder
-	if err := download(ctx, releaseBase()+"/download/v"+to.Version+"/install.sh", &installer); err != nil {
+	if err := factory.Download(ctx, factory.ReleaseBase()+"/download/v"+to.Version+"/install.sh", &installer); err != nil {
 		s.fault(what, err, "satelle update, when this release is no longer there")
 		return ""
 	}
-	if _, err := to.script(ctx, "SATELLE_VERSION="+word(to.Version)+"\nSATELLE_RELEASE_BASE="+word(releaseBase())+"\nexport SATELLE_VERSION SATELLE_RELEASE_BASE\n"+installer.String()); err != nil {
+	if _, err := to.script(ctx, "SATELLE_VERSION="+factory.Word(to.Version)+"\nSATELLE_RELEASE_BASE="+factory.Word(factory.ReleaseBase())+"\nexport SATELLE_VERSION SATELLE_RELEASE_BASE\n"+installer.String()); err != nil {
 		s.fault(what, err, "satelle worker "+to.Machine+", once that is mended there")
 		return ""
 	}
@@ -336,40 +330,40 @@ func (to Remote) program(ctx context.Context, s *steps) string {
 		}
 		err = fmt.Errorf("%s was installed, and is not found there", to.Line)
 	}
-	s.fault(what, err, "ssh "+word(to.Machine)+", and look for satelle on the PATH of the login shell")
+	s.fault(what, err, "ssh "+factory.Word(to.Machine)+", and look for satelle on the PATH of the login shell")
 	return ""
 }
 
 var errStops = errors.New("this step failed")
 
-type newWorker struct {
-	handedTo
-	steps
-	in      *bufio.Reader
+type NewWorker struct {
+	HandedTo
+	Steps
+	In      *bufio.Reader
 	program string
-	home    string
-	root    string
-	f       *Factory
+	Home    string
+	AtRoot  string
+	F       *Factory
 	lacks   error
 	allows  string
 	missing []string
 }
 
 func BecomeWorker(ctx context.Context, in io.Reader, say func(Step)) error {
-	w := &newWorker{steps: steps{say: say}, in: bufio.NewReader(in)}
-	line, err := w.in.ReadString('\n')
-	if err != nil || json.Unmarshal([]byte(line), &w.handedTo) != nil || w.Machine == "" || w.Root == "" {
+	w := &NewWorker{Steps: Steps{Say: say}, In: bufio.NewReader(in)}
+	line, err := w.In.ReadString('\n')
+	if err != nil || json.Unmarshal([]byte(line), &w.HandedTo) != nil || w.Machine == "" || w.Root == "" {
 		return errors.New("satelle worker --here is run over ssh by satelle worker MACHINE, on another machine")
 	}
 	if w.program, err = os.Executable(); err != nil {
 		return err
 	}
 	defer func() {
-		if w.f != nil {
-			w.f.Close()
+		if w.F != nil {
+			w.F.Close()
 		}
 	}()
-	for _, do := range []func(context.Context) error{w.environment, w.factory, w.repositories, w.signIn, w.join, w.tools, w.trusts, w.service, w.agents, w.seen} {
+	for _, do := range []func(context.Context) error{w.environment, w.factory, w.repositories, w.signIn, w.join, w.tools, w.Trusts, w.service, w.Agents, w.seen} {
 		if err := do(ctx); err != nil {
 			break
 		}
@@ -377,30 +371,30 @@ func BecomeWorker(ctx context.Context, in io.Reader, say func(Step)) error {
 	if w.lacks != nil {
 		w.fault("start at boot", w.lacks, w.over(true, w.allows))
 	}
-	if w.wrong != 0 {
+	if w.Wrong != 0 {
 		return Remote{Machine: w.Machine}.unfinished()
 	}
 	return nil
 }
 
-func (w *newWorker) stops(what string, err error, fix string) error {
+func (w *NewWorker) stops(what string, err error, fix string) error {
 	w.fault(what, err, fix)
 	return errStops
 }
 
-func (w *newWorker) over(asks bool, command string) string {
+func (w *NewWorker) over(asks bool, command string) string {
 	way := "ssh "
 	if asks {
 		way = "ssh -t "
 	}
-	return way + word(w.Machine) + " " + word(command)
+	return way + factory.Word(w.Machine) + " " + factory.Word(command)
 }
 
-func (w *newWorker) again() string { return "satelle worker " + w.Machine }
+func (w *NewWorker) again() string { return "satelle worker " + w.Machine }
 
-func (w *newWorker) environment(ctx context.Context) error {
+func (w *NewWorker) environment(ctx context.Context) error {
 	const what = "login shell"
-	path, config, err := loginEnvironment(ctx, os.Getenv("PATH"))
+	path, config, err := factory.LoginEnvironment(ctx, os.Getenv("PATH"))
 	if err == nil {
 		err = os.Setenv("PATH", path)
 	}
@@ -410,12 +404,12 @@ func (w *newWorker) environment(ctx context.Context) error {
 		err = os.Unsetenv("XDG_CONFIG_HOME")
 	}
 	if err == nil {
-		w.home, err = realHome()
+		w.Home, err = realHome()
 	}
 	if err != nil {
-		return w.stops(what, err, "ssh -t "+word(w.Machine)+", and mend what its login shell runs")
+		return w.stops(what, err, "ssh -t "+factory.Word(w.Machine)+", and mend what its login shell runs")
 	}
-	w.ok(what, loginShell()+" says where the programs are")
+	w.ok(what, factory.LoginShell()+" says where the programs are")
 	return nil
 }
 
@@ -427,18 +421,18 @@ func vacant(dir string) (bool, error) {
 	return err == nil && len(files) == 0, err
 }
 
-func (w *newWorker) clone(ctx context.Context, what, address, to string, more ...string) error {
+func (w *NewWorker) clone(ctx context.Context, what, address, to string, more ...string) error {
 	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
-		return w.stops(what, err, "make "+word(filepath.Dir(to))+" there, or make the path relative in "+configFile+" and apply it")
+		return w.stops(what, err, "make "+factory.Word(filepath.Dir(to))+" there, or make the path relative in "+factory.ConfigFile+" and apply it")
 	}
-	if _, err := (tree{dir: w.home}).git(ctx, slices.Concat([]string{"clone", "--quiet"}, more, []string{"--", address, to})...); err != nil {
+	if _, err := (factory.Tree{Dir: w.Home}).Git(ctx, slices.Concat([]string{"clone", "--quiet"}, more, []string{"--", address, to})...); err != nil {
 		return w.stops(what, err, "give "+w.Machine+" access to "+address+", and run "+w.again())
 	}
 	return nil
 }
 
 func nameIn(root string) (string, error) {
-	data, err := os.ReadFile(filepath.Join(root, folder, configFile))
+	data, err := os.ReadFile(filepath.Join(root, factory.Folder, factory.ConfigFile))
 	if err != nil {
 		return "", err
 	}
@@ -446,13 +440,13 @@ func nameIn(root string) (string, error) {
 	return c.Name, toml.Unmarshal(data, &c)
 }
 
-func (w *newWorker) factory(ctx context.Context) error {
+func (w *NewWorker) factory(ctx context.Context) error {
 	const what = "factory"
 	root := w.Root
 	if !filepath.IsAbs(root) {
-		root = filepath.Join(w.home, root)
+		root = filepath.Join(w.Home, root)
 	}
-	away := w.over(false, "mv "+word(root)+" "+word(root+".old"))
+	away := w.over(false, "mv "+factory.Word(root)+" "+factory.Word(root+".old"))
 	empty, err := vacant(root)
 	if err != nil {
 		return w.stops(what, err, away)
@@ -467,8 +461,8 @@ func (w *newWorker) factory(ctx context.Context) error {
 		}
 	}
 	name, err := nameIn(root)
-	inGit := tree{dir: root, ceiling: filepath.Dir(root)}
-	_, noGit := inGit.line(ctx, "rev-parse", "--git-dir")
+	inGit := factory.Tree{Dir: root, Ceiling: filepath.Dir(root)}
+	_, noGit := inGit.Line(ctx, "rev-parse", "--git-dir")
 	switch {
 	case errors.Is(err, os.ErrNotExist) && noGit == nil:
 		return w.stops(what, fmt.Errorf("%s is a repository there with no factory, and it is left as it is", root), away)
@@ -484,38 +478,38 @@ func (w *newWorker) factory(ctx context.Context) error {
 	if root, err = filepath.EvalSymlinks(root); err != nil {
 		return w.stops(what, err, away)
 	}
-	w.root = root
+	w.AtRoot = root
 	push := fmt.Errorf("the applied commit %s is not at %s", w.Applied, w.Address)
-	if inGit.commit(ctx, w.Applied) == "" {
-		if _, err := inGit.git(ctx, "fetch", "--quiet", "--all"); err != nil {
+	if inGit.Commit(ctx, w.Applied) == "" {
+		if _, err := inGit.Git(ctx, "fetch", "--quiet", "--all"); err != nil {
 			push = fmt.Errorf("%w: %w", push, err)
 		}
-		if inGit.commit(ctx, w.Applied) == "" {
+		if inGit.Commit(ctx, w.Applied) == "" {
 			return w.stops(what, push, w.Push)
 		}
 	}
-	if w.f, err = Open(root); err != nil {
+	if w.F, err = Open(root); err != nil {
 		return w.stops(what, err, w.again())
 	}
-	w.f.Tells(func(said string) { w.ok("address", said) })
+	w.F.Tells(func(said string) { w.ok("address", said) })
 	if empty {
 		w.did(what, "cloned "+w.Address+" to "+root)
 		return nil
 	}
-	changed, err := inGit.git(ctx, "status", "--porcelain", "-z", "--no-renames")
+	changed, err := inGit.Git(ctx, "status", "--porcelain", "-z", "--no-renames")
 	if err != nil {
 		return w.stops(what, err, away)
 	}
 	said := root + " is there"
-	if n := len(names(changed)); n != 0 {
+	if n := len(factory.Names(changed)); n != 0 {
 		said += fmt.Sprintf(", and what is not committed in it is left as it is: %d", n)
 	}
 	w.ok(what, said)
 	return nil
 }
 
-func (w *newWorker) repositories(ctx context.Context) error {
-	c, err := w.f.configAt(ctx, w.Applied)
+func (w *NewWorker) repositories(ctx context.Context) error {
+	c, err := w.F.ConfigAt(ctx, w.Applied)
 	if err != nil {
 		return w.stops("repositories", err, "satelle check")
 	}
@@ -527,9 +521,9 @@ func (w *newWorker) repositories(ctx context.Context) error {
 	return nil
 }
 
-func (w *newWorker) repository(ctx context.Context, name string, r Repository) error {
+func (w *NewWorker) repository(ctx context.Context, name string, r factory.Repository) error {
 	what, address := "repository "+name, w.Repositories[name]
-	away := w.over(false, "mv "+word(r.Path)+" "+word(r.Path+".old"))
+	away := w.over(false, "mv "+factory.Word(r.Path)+" "+factory.Word(r.Path+".old"))
 	empty, err := vacant(r.Path)
 	if err != nil {
 		return w.stops(what, err, away)
@@ -540,21 +534,21 @@ func (w *newWorker) repository(ctx context.Context, name string, r Repository) e
 			return err
 		}
 		did = append(did, "cloned "+address+" to "+r.Path)
-	} else if _, err := r.tree().line(ctx, "rev-parse", "--git-dir"); err != nil {
+	} else if _, err := r.Tree().Line(ctx, "rev-parse", "--git-dir"); err != nil {
 		return w.stops(what, fmt.Errorf("%s is a folder with files there and no repository, and it is left as it is", r.Path), away)
 	}
 	left := ""
-	remote, err := r.remote(ctx)
+	remote, err := r.Remote(ctx)
 	if err != nil {
-		return w.stops(what, err, w.over(false, "git -C "+word(r.Path)+" remote add origin "+word(address)))
+		return w.stops(what, err, w.over(false, "git -C "+factory.Word(r.Path)+" remote add origin "+factory.Word(address)))
 	}
-	if at, err := r.tree().line(ctx, "remote", "get-url", remote); err == nil && at != address {
+	if at, err := r.Tree().Line(ctx, "remote", "get-url", remote); err == nil && at != address {
 		left = ", and its address is not " + address + ", which is left as it is"
 	}
-	if r.tree().commit(ctx, "refs/heads/"+r.Branch) == "" {
-		_, err := r.tree().git(ctx, "fetch", "--quiet", remote)
+	if r.Tree().Commit(ctx, "refs/heads/"+r.Branch) == "" {
+		_, err := r.Tree().Git(ctx, "fetch", "--quiet", remote)
 		if err == nil {
-			_, err = r.tree().git(ctx, "branch", "--quiet", "--track", r.Branch, remote+"/"+r.Branch)
+			_, err = r.Tree().Git(ctx, "branch", "--quiet", "--track", r.Branch, remote+"/"+r.Branch)
 		}
 		if err != nil {
 			return w.stops(what, err, "push the branch "+r.Branch+" to "+address+", and run "+w.again())
@@ -569,14 +563,14 @@ func (w *newWorker) repository(ctx context.Context, name string, r Repository) e
 	return nil
 }
 
-func (w *newWorker) head(ctx context.Context, s client.SignIn) error {
-	ctx, cancel := context.WithTimeout(ctx, answering)
+func (w *NewWorker) head(ctx context.Context, s client.SignIn) error {
+	ctx, cancel := context.WithTimeout(ctx, factory.Answering)
 	defer cancel()
 	_, err := s.Head(ctx, w.Name)
 	return err
 }
 
-func (w *newWorker) signIn(ctx context.Context) error {
+func (w *NewWorker) signIn(ctx context.Context) error {
 	const what = "sign-in"
 	all, err := client.SignIns()
 	if err != nil {
@@ -585,7 +579,7 @@ func (w *newWorker) signIn(ctx context.Context) error {
 	var s client.SignIn
 	i := slices.IndexFunc(all, func(s client.SignIn) bool { return s.Server == w.Server })
 	if i >= 0 {
-		if s, err = w.f.signedIn(ctx, w.Server); err == nil {
+		if s, err = w.F.SignedIn(ctx, w.Server); err == nil {
 			err = w.head(ctx, s)
 		}
 	}
@@ -600,7 +594,7 @@ func (w *newWorker) signIn(ctx context.Context) error {
 	switch {
 	case client.Status(err) == http.StatusNotFound:
 		return w.stops(what, fmt.Errorf("%s has no factory %s for %s, who is signed in there", w.Server, w.Name, s.Principal),
-			w.over(false, word(w.program)+" logout "+w.Server)+", then "+w.again()+", and confirm it as one who has the factory")
+			w.over(false, factory.Word(w.program)+" logout "+w.Server)+", then "+w.again()+", and confirm it as one who has the factory")
 	case err != nil:
 		return w.stops(what, err, w.again()+", once "+w.Server+" answers")
 	case made:
@@ -611,35 +605,35 @@ func (w *newWorker) signIn(ctx context.Context) error {
 	return nil
 }
 
-func (w *newWorker) join(ctx context.Context) error {
+func (w *NewWorker) join(ctx context.Context) error {
 	const what = "join"
-	was, err := w.f.joined()
+	was, err := w.F.Membership()
 	if err != nil {
 		return w.stops(what, err, w.again())
 	}
 	if was != nil && (was.Server != w.Server || was.Name != w.Name) {
 		return w.stops(what, fmt.Errorf("it has joined %s as %s, and that is left as it is", was.Server, was.Name),
-			w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" join "+w.Server))
+			w.over(false, "cd "+factory.Word(w.AtRoot)+" && "+factory.Word(w.program)+" join "+w.Server))
 	}
 	if was == nil {
-		if _, err := w.f.Join(ctx, w.Server, ""); err != nil {
+		if _, err := w.F.Join(ctx, w.Server, ""); err != nil {
 			return w.stops(what, err, w.again())
 		}
 	}
-	source, err := w.f.source()
+	source, err := w.F.Source()
 	if err == nil {
-		err = w.f.hold(ctx, source)
+		err = w.F.HoldCommit(ctx, source)
 	}
 	if err != nil {
 		return w.stops(what, err, w.Push)
 	}
 	said := "joined to " + w.Server + " as " + w.Name
-	hosts, err := w.f.askHosts(ctx, w.Server, w.Name)
+	hosts, err := w.F.AskHosts(ctx, w.Server, w.Name)
 	if err != nil {
 		return w.stops(what, err, w.again())
 	}
 	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.This && h.Signed != cloud.ByDevice }) {
-		said += ", signed in as a person, which is left as it is; as a device it only works: " + w.over(false, word(w.program)+" login --device "+w.Server)
+		said += ", signed in as a person, which is left as it is; as a device it only works: " + w.over(false, factory.Word(w.program)+" login --device "+w.Server)
 	}
 	if was == nil {
 		w.did(what, said)
@@ -649,62 +643,64 @@ func (w *newWorker) join(ctx context.Context) error {
 	return nil
 }
 
-func (w *newWorker) named(ctx context.Context) (map[string]Agent, error) {
-	source, err := w.f.source()
+func (w *NewWorker) named(ctx context.Context) (map[string]factory.Agent, error) {
+	source, err := w.F.Source()
 	if err != nil {
 		return nil, err
 	}
-	return w.f.agentsHere(ctx, source)
+	return w.F.AgentsHere(ctx, source)
 }
 
-func (w *newWorker) says(what, question string) (yes bool) {
+func (w *NewWorker) says(what, question string) (yes bool) {
 	w.asks(what, question+"? yes or no")
-	said, _ := w.in.ReadString('\n')
+	said, _ := w.In.ReadString('\n')
 	return slices.Contains([]string{"yes", "y"}, strings.ToLower(strings.TrimSpace(said)))
 }
 
-func (w *newWorker) tools(ctx context.Context) error {
-	source, err := w.f.source()
-	var tools map[string]Tool
+func (w *NewWorker) tools(ctx context.Context) error {
+	source, err := w.F.Source()
+	var tools map[string]factory.Tool
 	if err == nil {
-		tools, err = w.f.toolsAt(ctx, source)
+		tools, err = w.F.ToolsAt(ctx, source)
 	}
-	var agents map[string]Agent
+	var agents map[string]factory.Agent
 	if err == nil {
-		agents, err = w.f.agentsAt(ctx, source)
+		agents, err = w.F.AgentsAt(ctx, source)
 	}
-	var c Config
+	var c factory.Config
 	if err == nil {
-		c, err = w.f.configAt(ctx, source)
+		c, err = w.F.ConfigAt(ctx, source)
 	}
 	if err != nil {
 		return w.stops("tools", err, "satelle check")
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		t := tools[name]
-		if len(t.Secrets) != 0 && !w.f.readsAny(ctx, c, t.Secrets) {
-			w.ok(toolOf(name, t.Version), "not needed: this machine reads none of its secrets")
+		if len(t.Secrets) != 0 && !w.F.ReadsAny(ctx, c, t.Secrets) {
+			w.ok(factory.ToolOf(name, t.Version), "not needed: this machine reads none of its secrets")
 			continue
 		}
-		narrow := func(err error) bool { return t.gone(name, err.Error()) && len(usersOf(t.program(name), agents)) != 0 }
-		if err := w.tool(ctx, name, t); err != nil && t.everywhere() && !narrow(err) {
+		narrow := func(err error) bool {
+			return t.Gone(name, err.Error()) && len(factory.UsersOf(t.Program(name), agents)) != 0
+		}
+		if err := w.tool(ctx, name, t); err != nil && t.Everywhere() && !narrow(err) {
 			w.missing = append(w.missing, name)
 		}
 	}
 	return nil
 }
 
-func (w *newWorker) tool(ctx context.Context, name string, t Tool) error {
-	what := toolOf(name, t.Version)
-	at, err := w.f.toolFault(ctx, name, t)
+func (w *NewWorker) tool(ctx context.Context, name string, t factory.Tool) error {
+	what := factory.ToolOf(name, t.Version)
+	at, err := w.F.ToolFault(ctx, name, t)
 	if err == nil {
 		w.ok(what, at)
 		return nil
 	}
 	if w.Tools || w.says(what, fmt.Sprintf("%v; may Satelle install %s %s from %s on %s, for its own use", err, name, t.Version, t.URL, w.Machine)) {
-		failed := t.install(ctx, name, w.f.toolsDir())
+		failed := t.Install(ctx, name, w.F.ToolsDir())
 		if failed == nil {
-			w.did(what, "installed for the use of Satelle alone: "+filepath.Join(w.f.toolsDir(), "bin", t.program(name)))
+			w.did(what, "installed for the use of Satelle alone: "+filepath.Join(w.F.ToolsDir(), "bin", t.Program(name)))
 			return nil
 		}
 		w.fault(what, failed, w.again()+" --tools")
@@ -714,39 +710,39 @@ func (w *newWorker) tool(ctx context.Context, name string, t Tool) error {
 	return err
 }
 
-func (w *newWorker) without() error {
+func (w *NewWorker) without() error {
 	return errors.New("it gets no work until it has " + strings.Join(w.missing, ", ") + " as the list has it")
 }
 
-func (w *newWorker) trusts(ctx context.Context) error {
+func (w *NewWorker) Trusts(ctx context.Context) error {
 	agents, err := w.named(ctx)
 	if err != nil {
 		return w.stops("trust", err, "satelle check")
 	}
-	asks := map[string]*trust{}
+	asks := map[string]*factory.Trust{}
 	for _, a := range agents {
-		if _, err := w.f.finds(a.Program); err == nil && adapters[a.Program].trust != nil {
-			asks[a.Program] = adapters[a.Program].trust
+		if _, err := w.F.Finds(a.Program); err == nil && factory.Adapters[a.Program].Trust != nil {
+			asks[a.Program] = factory.Adapters[a.Program].Trust
 		}
 	}
 	for _, program := range slices.Sorted(maps.Keys(asks)) {
-		w.trusted(program, asks[program])
+		w.Trusted(program, asks[program])
 	}
 	return nil
 }
 
-func (w *newWorker) trusting(program string, t *trust) (is bool, fix string, err error) {
-	is, err = t.holds(w.home, w.root)
+func (w *NewWorker) trusting(program string, t *factory.Trust) (is bool, fix string, err error) {
+	is, err = t.Holds(w.Home, w.AtRoot)
 	switch {
 	case err != nil:
-		return false, w.over(true, "cd "+word(w.root)+" && "+program), err
-	case !is && within(w.root, w.home):
-		return false, "move the factory to a folder of its own", fmt.Errorf("the factory is the home folder %s, and no program is told to trust that", w.root)
+		return false, w.over(true, "cd "+factory.Word(w.AtRoot)+" && "+program), err
+	case !is && within(w.AtRoot, w.Home):
+		return false, "move the factory to a folder of its own", fmt.Errorf("the factory is the home folder %s, and no program is told to trust that", w.AtRoot)
 	}
 	return is, w.again() + " --trust", nil
 }
 
-func (w *newWorker) trusted(program string, t *trust) {
+func (w *NewWorker) Trusted(program string, t *factory.Trust) {
 	what := "trust of " + program
 	is, fix, err := w.trusting(program, t)
 	switch {
@@ -754,39 +750,39 @@ func (w *newWorker) trusted(program string, t *trust) {
 		w.fault(what, err, fix)
 		return
 	case is:
-		w.ok(what, program+" trusts "+w.root)
+		w.ok(what, program+" trusts "+w.AtRoot)
 		return
 	}
 	if !w.Trust {
-		if !w.says(what, fmt.Sprintf("may %s on %s trust the folder %s, and no other", program, w.Machine, w.root)) {
+		if !w.says(what, fmt.Sprintf("may %s on %s trust the folder %s, and no other", program, w.Machine, w.AtRoot)) {
 			w.ok(what, "it is not set; "+w.again()+" --trust sets it")
 			return
 		}
 	}
-	if err := t.add(w.home, w.root); err != nil {
-		w.fault(what, err, w.over(true, "cd "+word(w.root)+" && "+program))
+	if err := t.Add(w.Home, w.AtRoot); err != nil {
+		w.fault(what, err, w.over(true, "cd "+factory.Word(w.AtRoot)+" && "+program))
 		return
 	}
-	w.did(what, program+" trusts "+w.root+" now")
+	w.did(what, program+" trusts "+w.AtRoot+" now")
 }
 
-func (w *newWorker) service(ctx context.Context) error {
+func (w *NewWorker) service(ctx context.Context) error {
 	const what = "service"
-	did, err := Install(ctx, false, "")
-	if errors.As(err, new(Another)) {
-		for _, part := range LookAtService(ctx, w.root, false).Parts[:2] {
+	did, err := factory.Install(ctx, false, "")
+	if errors.As(err, new(factory.Another)) {
+		for _, part := range factory.LookAtService(ctx, w.AtRoot, false).Parts[:2] {
 			if !part.Works {
-				return w.stops(what, errors.New(part.What+": "+part.Fault+": "+part.Fix), w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
+				return w.stops(what, errors.New(part.What+": "+part.Fault+": "+part.Fix), w.over(false, "cd "+factory.Word(w.AtRoot)+" && "+factory.Word(w.program)+" status"))
 			}
 		}
 		err = nil
 	}
 	if err != nil {
-		return w.stops(what, err, w.over(false, word(w.program)+" service install"))
+		return w.stops(what, err, w.over(false, factory.Word(w.program)+" service install"))
 	}
-	said, err := Give(w.root)
+	said, err := factory.Give(w.AtRoot)
 	if err != nil {
-		return w.stops(what, err, w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
+		return w.stops(what, err, w.over(false, "cd "+factory.Word(w.AtRoot)+" && "+factory.Word(w.program)+" status"))
 	}
 	if said != "" {
 		did = append(did, said)
@@ -794,26 +790,26 @@ func (w *newWorker) service(ctx context.Context) error {
 	if len(did) != 0 {
 		w.did(what, strings.Join(did, ", "))
 	} else {
-		w.ok(what, "it runs, and works for "+w.root)
+		w.ok(what, "it runs, and works for "+w.AtRoot)
 	}
-	if ServedByHand(w.root) {
-		w.ok(what, waitsForHand(w.root))
+	if ServedByHand(w.AtRoot) {
+		w.ok(what, waitsForHand(w.AtRoot))
 	}
-	w.lacks, w.allows = BootLacks(ctx)
+	w.lacks, w.allows = factory.BootLacks(ctx)
 	return nil
 }
 
-func (f *Factory) askAgents() (time.Time, error) {
+func (f *Factory) AskAgents() (time.Time, error) {
 	now := time.Now()
-	return now, replace(f.runtime(askedFile), now.Format(time.RFC3339Nano))
+	return now, factory.Replace(f.Runtime(work.AskedFile), now.Format(time.RFC3339Nano))
 }
 
-func answers(name string, a Agent, kept cloud.Agent, asked, now time.Time) bool {
-	n := stateOf(name, a, kept, engine.Limit{}, now)
+func Answers(name string, a factory.Agent, kept cloud.Agent, asked, now time.Time) bool {
+	n := factory.StateOf(name, a, kept, engine.Limit{}, now)
 	return n.State == cloud.AtLimit || n.Checked.After(asked)
 }
 
-func (w *newWorker) agents(ctx context.Context) error {
+func (w *NewWorker) Agents(ctx context.Context) error {
 	agents, err := w.named(ctx)
 	if err != nil {
 		return w.stops("agents", err, "satelle check")
@@ -821,37 +817,37 @@ func (w *newWorker) agents(ctx context.Context) error {
 	left := slices.Sorted(maps.Keys(agents))
 	var gone []string
 	for name, a := range agents {
-		if _, err := w.f.finds(a.Program); err != nil {
+		if _, err := w.F.Finds(a.Program); err != nil {
 			gone = append(gone, name)
 		}
 	}
-	asked, err := w.f.askAgents()
+	asked, err := w.F.AskAgents()
 	if err != nil {
 		return w.stops("agents", err, w.again())
 	}
-	for end := time.Now().Add(toAnswer); ; wait(ctx, every) {
-		kept, err := w.f.checked()
+	for end := time.Now().Add(toAnswer); ; factory.Wait(ctx, factory.Every) {
+		kept, err := w.F.Checked()
 		if err != nil {
 			return w.stops("agents", err, w.again())
 		}
 		over, now := ctx.Err() != nil || time.Now().After(end), time.Now()
 		for _, name := range gone {
 			a := agents[name]
-			kept[name] = resultOf(name, a, engine.Report{Verdict: engine.Cannot, Reason: cloud.NotInstalled(a.Program)}, now)
+			kept[name] = factory.ResultOf(name, a, engine.Report{Verdict: engine.Cannot, Reason: cloud.NotInstalled(a.Program)}, now)
 		}
 		var states []cloud.Agent
 		for name, a := range agents {
-			states = append(states, stateOf(name, a, kept[name], engine.Limit{}, now))
+			states = append(states, factory.StateOf(name, a, kept[name], engine.Limit{}, now))
 		}
 		waits := func(name string) bool {
-			return slices.Contains(left, name) && !answers(name, agents[name], kept[name], asked, now)
+			return slices.Contains(left, name) && !Answers(name, agents[name], kept[name], asked, now)
 		}
 		left = slices.DeleteFunc(slices.Clone(left), func(name string) bool {
 			a, n := agents[name], kept[name]
 			answered := !waits(name)
 			done := answered && !(n.State == cloud.Failing && waits(a.Fallback))
 			if done || over {
-				w.judge(name, a, n, answered, cloud.StandIn(states, name))
+				w.Judge(name, a, n, answered, cloud.StandIn(states, name))
 			}
 			return done
 		})
@@ -861,9 +857,9 @@ func (w *newWorker) agents(ctx context.Context) error {
 	}
 }
 
-func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool, standIn string) {
-	what, use := "agent "+name, adapters[a.Program]
-	if !a.counts(kept) || kept.Checked.IsZero() {
+func (w *NewWorker) Judge(name string, a factory.Agent, kept cloud.Agent, now bool, standIn string) {
+	what, use := "agent "+name, factory.Adapters[a.Program]
+	if !a.Counts(kept) || kept.Checked.IsZero() {
 		w.fault(what, errors.New("it is not checked yet: the service did not ask it in "+toAnswer.String()), w.again())
 		return
 	}
@@ -872,8 +868,8 @@ func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool, stan
 		then = ", when it was last asked at " + kept.Checked.Local().Format(time.DateTime)
 	}
 	trusts, fix, untold := true, "", error(nil)
-	if use.trust != nil {
-		trusts, fix, untold = w.trusting(a.Program, use.trust)
+	if use.Trust != nil {
+		trusts, fix, untold = w.trusting(a.Program, use.Trust)
 	}
 	switch {
 	case kept.State == cloud.AtLimit && kept.Until.After(time.Now()):
@@ -885,26 +881,26 @@ func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool, stan
 	case standIn != "":
 		w.ok(what, a.Program+" is "+cloud.Away(kept.Reason)+then+", and its fallback "+standIn+" does its work here")
 	case cloud.Absent(kept.Reason):
-		w.fault(what, fmt.Errorf("%s is not installed%s", a.Program, then), w.over(true, use.install))
+		w.fault(what, fmt.Errorf("%s is not installed%s", a.Program, then), w.over(true, use.Install))
 	case cloud.SignedOut(kept.Reason):
-		w.fault(what, fmt.Errorf("%s is not signed in%s: %s", a.Program, then, kept.Reason), w.over(true, systemOf(runtime.GOOS).within(use.signIn)))
+		w.fault(what, fmt.Errorf("%s is not signed in%s: %s", a.Program, then, kept.Reason), w.over(true, factory.SystemOf(runtime.GOOS).Within(use.SignIn)))
 	case untold != nil:
 		w.fault(what, fmt.Errorf("%s does not work%s: %s; %w", a.Program, then, kept.Reason, untold), fix)
 	case !trusts:
-		w.fault(what, fmt.Errorf("%s does not trust the folder %s%s: %s", a.Program, w.root, then, kept.Reason), fix)
+		w.fault(what, fmt.Errorf("%s does not trust the folder %s%s: %s", a.Program, w.AtRoot, then, kept.Reason), fix)
 	default:
-		w.fault(what, fmt.Errorf("%s does not work%s: %s", a.Program, then, kept.Reason), w.over(true, "cd "+word(w.root)+" && "+word(w.program)+" doctor"))
+		w.fault(what, fmt.Errorf("%s does not work%s: %s", a.Program, then, kept.Reason), w.over(true, "cd "+factory.Word(w.AtRoot)+" && "+factory.Word(w.program)+" doctor"))
 	}
 }
 
-func (w *newWorker) seen(ctx context.Context) error {
+func (w *NewWorker) seen(ctx context.Context) error {
 	const what = "worker"
 	agents, err := w.named(ctx)
 	if err != nil {
 		return w.stops(what, err, "satelle check")
 	}
-	for end := time.Now().Add(toShow); ; wait(ctx, every) {
-		hosts, err := w.f.askHosts(ctx, w.Server, w.Name)
+	for end := time.Now().Add(toShow); ; factory.Wait(ctx, factory.Every) {
+		hosts, err := w.F.AskHosts(ctx, w.Server, w.Name)
 		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This && h.Serves && len(h.Agents) == len(agents) }); i >= 0 {
 			name, page := cloud.NameOf(hosts, hosts[i].ID), w.Server+cloud.PageOf(w.Name)
 			if len(w.missing) != 0 {
@@ -918,7 +914,7 @@ func (w *newWorker) seen(ctx context.Context) error {
 			if err == nil {
 				err = fmt.Errorf("%s does not show it at work in %s", w.Server, toShow)
 			}
-			return w.stops(what, err, w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" status"))
+			return w.stops(what, err, w.over(false, "cd "+factory.Word(w.AtRoot)+" && "+factory.Word(w.program)+" status"))
 		}
 	}
 }

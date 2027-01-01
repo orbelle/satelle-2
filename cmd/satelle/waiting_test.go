@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const one = "[waiting]\nmin = 1\nmax = 1\nlast = \"2d\"\nwindow = \"1d\"\ntags = [\"urgent\"]\n\n[depends]"
@@ -41,7 +41,7 @@ func TestWaitingLimitIsShownByStatus(t *testing.T) {
 	if out := w.ok("status"); !strings.Contains(out, "\n"+line+"\n") {
 		t.Fatal(out)
 	}
-	if slices.ContainsFunc(s.Waits, func(l host.Line) bool { return l.Item == "" }) {
+	if slices.ContainsFunc(s.Waits, func(l factory.Line) bool { return l.Item == "" }) {
 		t.Fatalf("%+v", s.Waits)
 	}
 	if i := s.Intake; i == nil || i.Waiting != 1 || i.Limit != 1 || i.Finished != 0 || i.Window.String() != "24h0m0s" {

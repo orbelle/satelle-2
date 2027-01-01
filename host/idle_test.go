@@ -1,11 +1,10 @@
-package host
+package host_test
 
 import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,8 +18,10 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/hosttest"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 var eventsRead atomic.Int64
@@ -32,75 +33,10 @@ func init() {
 	})
 }
 
-func (w *trial) countsEvents() {
-	w.t.Helper()
-	rows, err := w.store.db.Query("SELECT name, sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'events' AND sql IS NOT NULL")
-	must(w.t, err)
-	var change, counts []string
-	for rows.Next() {
-		var name, made string
-		must(w.t, rows.Scan(&name, &made))
-		counted := strings.Replace(strings.Replace(made, "ON events", "ON kept", 1), "(event,", "(counted(event) COLLATE BINARY,", 1)
-		if counted == strings.Replace(made, "ON events", "ON kept", 1) {
-			w.t.Fatalf("the reads through %s are not counted: %s", name, made)
-		}
-		change, counts = append(change, "DROP INDEX "+name), append(counts, counted)
-	}
-	must(w.t, rows.Err())
-	change = append(append(change, "ALTER TABLE events RENAME TO kept"), counts...)
-	for _, do := range append(change, "CREATE VIEW events AS SELECT sequence, counted(event) AS event FROM kept",
-		"CREATE TRIGGER passed_on INSTEAD OF INSERT ON events BEGIN INSERT INTO kept VALUES (new.sequence, new.event); END") {
-		_, err := w.store.db.Exec(do)
-		must(w.t, err)
-	}
-}
-
 func eventsBy(do func()) int64 {
 	before := eventsRead.Load()
 	do()
 	return eventsRead.Load() - before
-}
-
-type inMemory struct{ events []ledger.Event }
-
-func (m *inMemory) Read(after uint64) ([]ledger.Event, error) {
-	return slices.Clone(m.events[after:]), nil
-}
-
-func (m *inMemory) Append(events []ledger.Event) error {
-	m.events = append(m.events, events...)
-	return nil
-}
-
-func (w *trial) hasFinished(n int) {
-	w.t.Helper()
-	events, err := w.store.Read(0)
-	must(w.t, err)
-	m, clock := &inMemory{events}, time.Now().AddDate(-1, 0, 0)
-	book, err := engine.Open(m, "before", func() time.Time { clock = clock.Add(time.Second); return clock })
-	must(w.t, err)
-	tip := git(w.t, w.child, "rev-parse", "HEAD")
-	for i := range n {
-		id := fmt.Sprintf("sto_old%05d", i)
-		must(w.t, book.Create(id, engine.Created{Title: "an old story", Repository: "child"}, ann))
-		must(w.t, book.Revise(id, engine.Revision{ID: tip, Base: tip}, satelle))
-		for over := false; !over; {
-			due, err := book.Due()
-			must(w.t, err)
-			for _, a := range due {
-				if a.Item != id {
-					continue
-				}
-				must(w.t, book.Do(a, satelle, worker))
-				if a.Kind != engine.KindMove {
-					must(w.t, book.Finish(a.Answer(engine.Passed, "it is done"), satelle))
-				}
-			}
-			book.View(func(_ engine.Applied, state engine.State) { over = state.Items[id].Ended })
-		}
-	}
-	must(w.t, w.store.Append(m.events[len(events):]))
-	must(w.t, w.Book.Follow())
 }
 
 const few, more = 2, 60
@@ -108,33 +44,33 @@ const few, more = 2, 60
 func TestOneMoreEventCostsTheSameWithALongLedger(t *testing.T) {
 	cost := map[int][]int64{}
 	for _, old := range []int{few, more} {
-		w := newSmall(t)
-		w.put(agentWork())
-		w.hasFinished(old)
-		w.story("sto_1", "child")
-		w.recorded("sto_1")
-		w.countsEvents()
-		if all := eventsBy(func() { w.store.Read(0) }); all < int64(4*old) {
+		w := hosttest.NewSmall(t)
+		w.Put(hosttest.AgentWork())
+		w.HasFinished(old)
+		w.Story("sto_1", "child")
+		w.Recorded("sto_1")
+		w.CountsEvents()
+		if all := eventsBy(func() { w.Store.Read(0) }); all < int64(4*old) {
 			t.Fatalf("the ledger of %d old stories counts %d events", old, all)
 		}
 		var a engine.Action
 		for _, does := range []func(){
-			func() { a = w.begin("sto_1", worker) },
+			func() { a = w.Begin("sto_1", factory.Worker) },
 			func() {
 				a.Family = "one"
-				_, _, _, err := w.session(t.Context(), a)
-				must(t, err)
+				_, _, _, err := w.Session(t.Context(), a)
+				hosttest.Must(t, err)
 			},
 			func() {
-				_, err := w.fixed("sto_1")
-				must(t, err)
+				_, err := w.Fixed("sto_1")
+				hosttest.Must(t, err)
 			},
-			func() { must(t, w.Book.Finish(a.Answer(engine.Passed, "done"), satelle)) },
-			func() { w.begin("sto_1", worker) },
+			func() { hosttest.Must(t, w.Book.Finish(a.Answer(engine.Passed, "done"), factory.Satelle)) },
+			func() { w.Begin("sto_1", factory.Worker) },
 		} {
 			cost[old] = append(cost[old], eventsBy(does))
 		}
-		if it, err := w.item("sto_1"); err != nil || !it.Ended {
+		if it, err := w.Item("sto_1"); err != nil || !it.Ended {
 			t.Error("the story has not ended")
 		}
 	}
@@ -143,102 +79,83 @@ func TestOneMoreEventCostsTheSameWithALongLedger(t *testing.T) {
 	}
 }
 
-func countsGit(t *testing.T) (started func() []string) {
-	t.Helper()
-	real, err := exec.LookPath("git")
-	must(t, err)
-	bin := t.TempDir()
-	list := filepath.Join(bin, "started")
-	write(t, list, "")
-	write(t, filepath.Join(bin, "git"), fmt.Sprintf("#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' \"$@\"\n", list, real))
-	must(t, os.Chmod(filepath.Join(bin, "git"), 0o755))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	return func() []string {
-		t.Helper()
-		data, err := os.ReadFile(list)
-		must(t, err)
-		must(t, os.WriteFile(list, nil, 0o644))
-		return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")[:strings.Count(string(data), "\n")]
-	}
-}
-
 func TestAPrimeStartsNoGitForFilesThatItHolds(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.apply()
-	p := w.story("sto_1", "")
-	write(t, filepath.Join(p.dir, "a.txt"), "x\n")
-	made := w.revision("sto_1")
-	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
-	must(t, err)
-	must(t, past.Revise("sto_1", made, satelle))
-	must(t, w.Book.Follow())
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
-	offers := func() (o offer) {
-		must(t, json.Unmarshal(w.offerWith(t.Context(), nil), &o))
+	started := hosttest.CountsGit(t)
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	p := w.Story("sto_1", "")
+	hosttest.Write(t, filepath.Join(p.Dir, "a.txt"), "x\n")
+	made := w.RevisionOf("sto_1")
+	past, err := engine.Open(w.Store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
+	hosttest.Must(t, err)
+	hosttest.Must(t, past.Revise("sto_1", made, factory.Satelle))
+	hosttest.Must(t, w.Book.Follow())
+	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
+	offers := func() (o factory.Offer) {
+		hosttest.Must(t, json.Unmarshal(w.OfferWith(t.Context(), nil), &o))
 		return o
 	}
-	testutil.Until(t, fileTick, "files that are there are not asked for again", func() bool {
+	testutil.Until(t, factory.FileTick, "files that are there are not asked for again", func() bool {
 		started()
 		if o := offers(); len(o.Files) != 0 {
 			t.Fatalf("the prime lacks %v", o.Files)
 		}
 		return !slices.ContainsFunc(started(), func(did string) bool { return strings.Contains(did, made.ID) })
 	}, func() string { return "git is asked each time" })
-	object := filepath.Join(p.gitDir, "objects", made.ID[:2], made.ID[2:])
-	must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
+	object := filepath.Join(p.GitDir, "objects", made.ID[:2], made.ID[2:])
+	hosttest.Must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
 	before := time.Now().Add(-time.Hour)
-	must(t, os.Chtimes(filepath.Dir(object), before, before))
+	hosttest.Must(t, os.Chtimes(filepath.Dir(object), before, before))
 	if o := offers(); !slices.Equal(o.Files, []string{"sto_1"}) {
 		t.Errorf("once they are gone the prime lacks %v", o.Files)
 	}
 }
 
 func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
-	started := countsGit(t)
-	type work struct {
+	started := hosttest.CountsGit(t)
+	type job struct {
 		events int64
 		git    int
 	}
-	cost := map[int][]work{}
+	cost := map[int][]job{}
 	for _, old := range []int{few, more} {
-		s := newSite(t, cloudtest.Migrated(t))
-		w := newSmall(t)
-		w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"one\"\n[machine]")
-		w.edit(configFile, "[repositories.child]\n", "[repositories.child]\nsecrets = [\"ONE\"]\n")
-		w.put(map[string]string{
+		s := hosttest.NewSite(t, cloudtest.Migrated(t))
+		w := hosttest.NewSmall(t)
+		w.Edit(factory.ConfigFile, "[machine]", "[secrets.ONE]\ncommand = \"one\"\n[machine]")
+		w.Edit(factory.ConfigFile, "[repositories.child]\n", "[repositories.child]\nsecrets = [\"ONE\"]\n")
+		w.Put(map[string]string{
 			"workflows/rests.toml": "name = \"rests\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n",
 			"workflows/lacks.toml": "name = \"lacks\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 			"scripts/one":          "#!/bin/sh\nexit 1\n",
 		})
-		w.upstream("origin", "main")
-		w.hasFinished(old)
-		m, _ := s.pairOf(w)
-		j, err := m.joined()
-		must(t, err)
-		m.role.know(append(j.Hosts, cloud.Host{ID: j.Hosts[0].ID + 100, Machine: "another"}))
-		m.role.set(false, true, 1, time.Now().Add(time.Hour))
+		w.Upstream("origin", "main")
+		w.HasFinished(old)
+		m, _ := s.PairOf(w)
+		j, err := m.Membership()
+		hosttest.Must(t, err)
+		m.Role.Know(append(j.Hosts, cloud.Host{ID: j.Hosts[0].ID + 100, Machine: "another"}))
+		m.Role.Set(false, true, 1, time.Now().Add(time.Hour))
 		for _, workflow := range []string{"rests", "lacks"} {
 			id := "sto_" + workflow
-			must(t, m.Book.Create(id, engine.Created{Title: workflow, Repository: "child", Workflow: workflow}, ann))
-			p, err := m.made(t.Context(), id)
-			must(t, err)
-			m.commit(p, workflow)
+			hosttest.Must(t, m.Book.Create(id, engine.Created{Title: workflow, Repository: "child", Workflow: workflow}, hosttest.Ann))
+			p, err := m.Made(t.Context(), id)
+			hosttest.Must(t, err)
+			m.Commit(p, workflow)
 		}
-		m.countsEvents()
+		m.CountsEvents()
 		tell := func(s string) { t.Logf("with %d old stories: %s", old, s) }
-		turn, err := m.shift(t.Context(), os.Args[0], m.line, tell)
-		must(t, err)
-		rounds := m.rounds(os.Args[0], tell, func(do func()) { do() })
+		turn, err := m.Shift(t.Context(), os.Args[0], m.Line, tell)
+		hosttest.Must(t, err)
+		rounds := m.Rounds(os.Args[0], tell, func(do func()) { do() })
 		parts := []func(){
-			func() { must(t, turn.loop.Settle(t.Context())) },
-			func() { must(t, m.take(t.Context(), nil)) },
+			func() { hosttest.Must(t, turn.Loop.Settle(t.Context())) },
+			func() { hosttest.Must(t, m.TakeLeases(t.Context(), nil)) },
 			func() {
-				must(t, (&watch{f: m.Factory, began: time.Now(), tell: tell, asking: map[string]bool{}}).look(t.Context()))
+				hosttest.Must(t, (&work.Watch{F: m.Factory.Factory.Factory.Factory, Began: time.Now(), Tell: tell, Asking: map[string]bool{}}).Look(t.Context()))
 			},
 		}
 		for _, r := range rounds {
-			parts = append(parts, func() { r.do(t.Context()) })
+			parts = append(parts, func() { r.Do(t.Context()) })
 		}
 		for range 3 {
 			for _, does := range parts {
@@ -252,14 +169,14 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 				}
 			}
 		})
-		m.compared, m.swept = time.Time{}, time.Time{}
+		m.Compared, m.Swept = time.Time{}, time.Time{}
 		started()
 		for _, does := range parts {
 			events := eventsBy(does)
-			cost[old] = append(cost[old], work{events, len(started())})
+			cost[old] = append(cost[old], job{events, len(started())})
 		}
 		for _, id := range []string{"sto_rests", "sto_lacks"} {
-			if it, err := m.item(id); err != nil || it.Ended || it.Revision.ID == "" || it.Tries[""] != 0 {
+			if it, err := m.Item(id); err != nil || it.Ended || it.Revision.ID == "" || it.Tries[""] != 0 {
 				t.Errorf("%s does not wait: %+v %v", id, it, err)
 			}
 		}
@@ -273,15 +190,15 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 }
 
 func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n"})
+	started := hosttest.CountsGit(t)
+	w := hosttest.NewSmall(t)
+	w.Put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n"})
 	const items = 500
 	ids := make(chan string, items)
 	for i := range items {
 		id := fmt.Sprintf("sto_%d", i)
-		must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
-		write(t, filepath.Join(w.workDir(id), "paper"), id+"\n")
+		hosttest.Must(t, w.Book.Create(id, engine.Created{Title: id}, hosttest.Ann))
+		hosttest.Write(t, filepath.Join(w.WorkDir(id), "paper"), id+"\n")
 		ids <- id
 	}
 	close(ids)
@@ -291,7 +208,7 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 			for id := range ids {
 				r, err := w.Revision(t.Context(), id)
 				if err == nil {
-					err = w.Book.Revise(id, r, satelle)
+					err = w.Book.Revise(id, r, factory.Satelle)
 				}
 				if err != nil {
 					t.Errorf("%s: %v", id, err)
@@ -300,11 +217,11 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 		})
 	}
 	all.Wait()
-	turn, err := w.shift(t.Context(), os.Args[0], "2.0.0", func(s string) { t.Log(s) })
-	must(t, err)
-	startsNone(t, started, func() { must(t, turn.loop.Settle(t.Context())) })
+	turn, err := w.Shift(t.Context(), os.Args[0], "2.0.0", func(s string) { t.Log(s) })
+	hosttest.Must(t, err)
+	hosttest.StartsNone(t, started, func() { hosttest.Must(t, turn.Loop.Settle(t.Context())) })
 	for i := range items {
-		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
+		if it, err := w.Item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
 			t.Fatalf("it is not open with its revision: %+v %v", it, err)
 		}
 	}

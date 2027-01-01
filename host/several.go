@@ -19,18 +19,18 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const (
 	PhaseStopping = "stopping"
 	PhaseEnded    = "ended"
-
-	isApart      = "SATELLE_APART"
-	factoryRoot  = "SATELLE_FACTORY"
-	factoryFrom  = "SATELLE_FACTORY_URL"
-	signInWith   = "SATELLE_AGENT_SIGNIN_KEY"
-	healthAt     = "SATELLE_HEALTH_PORT"
-	forFactories = "FACTORY_"
+	factoryRoot   = "SATELLE_FACTORY"
+	factoryFrom   = "SATELLE_FACTORY_URL"
+	signInWith    = "SATELLE_AGENT_SIGNIN_KEY"
+	healthAt      = "SATELLE_HEALTH_PORT"
+	forFactories  = "FACTORY_"
 
 	everyLook = time.Second
 	toEnd     = 10 * time.Second
@@ -38,10 +38,10 @@ const (
 
 var (
 	givenToOne = regexp.MustCompile(`^` + forFactories + `([1-9][0-9]{0,8})_(.+)$`)
-	wouldLeak  = []string{factoryFrom, signInWith, gitToken}
+	wouldLeak  = []string{factoryFrom, signInWith, factory.GitToken}
 	notOf      = map[string]string{
-		shutOut:       "the server refuses its sign-in",
-		standingStill: fmt.Sprintf("satelle serve has not turned for %.0f minutes", stillAfter.Minutes()),
+		factory.ShutOut:       "the server refuses its sign-in",
+		factory.StandingStill: fmt.Sprintf("satelle serve has not turned for %.0f minutes", factory.StillAfter.Minutes()),
 	}
 )
 
@@ -101,7 +101,7 @@ func GivenFactories(environment []string) (*Several, error) {
 			return nil, err
 		}
 		if found[number] == nil {
-			found[number] = &oneOf{given: map[string]string{}, now: FactoryState{Number: number, Phase: signingIn, Well: true}}
+			found[number] = &oneOf{given: map[string]string{}, now: FactoryState{Number: number, Phase: factory.SigningIn, Well: true}}
 		}
 		found[number].given[of[2]] = value
 		several = several || strings.HasPrefix(of[2], "SATELLE_")
@@ -135,7 +135,7 @@ func (o *oneOf) program() string { return filepath.Join(o.home, ".local", "bin",
 
 func (o *oneOf) temporary() string { return filepath.Join(o.home, "tmp") }
 
-func (o *oneOf) start() Start { return Start{Home: o.home, Root: o.root()} }
+func (o *oneOf) start() factory.Start { return factory.Start{Home: o.home, Root: o.root()} }
 
 func (o *oneOf) name() string {
 	if name, err := nameIn(o.root()); err == nil && name != "" {
@@ -154,7 +154,7 @@ func (s *Several) environment(o *oneOf) (environment []string) {
 	of := maps.Clone(s.shared)
 	maps.Copy(of, o.given)
 	maps.DeleteFunc(of, func(name, _ string) bool { return strings.HasPrefix(name, "XDG_") || name == healthAt })
-	of["HOME"], of["TMPDIR"], of[factoryRoot], of[isApart] = o.home, o.temporary(), o.root(), "1"
+	of["HOME"], of["TMPDIR"], of[factoryRoot], of[factory.IsApart] = o.home, o.temporary(), o.root(), "1"
 	of["PATH"] = filepath.Dir(o.program()) + string(os.PathListSeparator) + of["PATH"]
 	for _, name := range slices.Sorted(maps.Keys(of)) {
 		environment = append(environment, name+"="+of[name])
@@ -168,7 +168,7 @@ func (s *Several) Prepare() error {
 			return fmt.Errorf("%s is given beside variables with %sN_, and every factory would get it: give it to one, as in %s1_%s", name, forFactories, forFactories, name)
 		}
 	}
-	if err := errors.Join(Closes(), inDomain(s.folder, "", func() error { return nil })); err != nil {
+	if err := errors.Join(factory.Closes(), factory.InDomain(s.folder, "", func() error { return nil })); err != nil {
 		return fmt.Errorf("the factories that it is given cannot be kept apart here, because this is not allowed: %w", err)
 	}
 	program, err := os.Executable()
@@ -220,7 +220,7 @@ func (s *Several) keep() error {
 	if err != nil {
 		return err
 	}
-	return writeSynced(s.stateFile(), data)
+	return factory.WriteSynced(s.stateFile(), data)
 }
 
 func (s *Several) States() (all []FactoryState, err error) {
@@ -247,7 +247,7 @@ func (s *Several) marks(o *oneOf, phase, fault string, mends bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	was := o.now
-	o.now.Name, o.now.Phase, o.now.Fault, o.now.Well, o.mends = o.name(), phase, strings.Join(strings.Fields(veil(fault)), " "), fault == "", mends
+	o.now.Name, o.now.Phase, o.now.Fault, o.now.Well, o.mends = o.name(), phase, strings.Join(strings.Fields(factory.Veil(fault)), " "), fault == "", mends
 	if o.now == was {
 		return
 	}
@@ -268,7 +268,7 @@ func (s *Several) Work(ctx context.Context, tell func(string), out io.Writer) {
 					return
 				}
 				s.marks(o, PhaseEnded, why, true)
-				wait(ctx, pause)
+				factory.Wait(ctx, factory.Pause)
 			}
 		})
 	}
@@ -294,17 +294,17 @@ func (s *Several) turn(ctx context.Context, o *oneOf) (why string) {
 		return err.Error()
 	}
 	last := ""
-	says := &lines{mu: &sync.Mutex{}, keep: titled{s, o}, each: func(line []byte) { last = cmp.Or(strings.TrimSpace(string(line)), last) }}
+	says := &factory.Lines{Mu: &sync.Mutex{}, Keep: titled{s, o}, Each: func(line []byte) { last = cmp.Or(strings.TrimSpace(string(line)), last) }}
 	cmd := exec.Command(o.program(), "worker", "--start")
-	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = o.home, s.environment(o), says, says, drained
-	if err := inDomain(s.folder, o.home, cmd.Start); err != nil {
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = o.home, s.environment(o), says, says, factory.Drained
+	if err := factory.InDomain(s.folder, o.home, cmd.Start); err != nil {
 		return err.Error()
 	}
 	over := make(chan struct{})
 	go func() {
 		defer close(over)
 		cmd.Wait()
-		says.end()
+		says.End()
 	}()
 	looks := time.NewTicker(everyLook)
 	defer looks.Stop()
@@ -324,7 +324,7 @@ func (s *Several) turn(ctx context.Context, o *oneOf) (why string) {
 		}
 		phase, well := start.Well()
 		why = notOf[phase]
-		if now, is := start.starting(); is {
+		if now, is := start.Starting(); is {
 			why = now.Fault
 		}
 		s.marks(o, phase, why, !well)
@@ -346,16 +346,16 @@ func (s *Several) In(ctx context.Context, number string, args []string) (*exec.C
 	if i < 0 {
 		return nil, fmt.Errorf("no factory %s is given here", number)
 	}
-	if err := Closes(); err != nil {
+	if err := factory.Closes(); err != nil {
 		return nil, err
 	}
 	o := s.all[i]
 	cmd := exec.CommandContext(ctx, o.program(), args...)
 	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.Env = slices.DeleteFunc(s.environment(o), func(e string) bool { return strings.HasPrefix(e, signInWith+"=") })
-	if cmd.Dir = o.root(); !exists(cmd.Dir) {
+	if cmd.Dir = o.root(); !factory.Exists(cmd.Dir) {
 		cmd.Dir = o.home
 	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd, inDomain(s.folder, o.home, cmd.Start)
+	return cmd, factory.InDomain(s.folder, o.home, cmd.Start)
 }

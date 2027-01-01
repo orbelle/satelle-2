@@ -14,6 +14,9 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/lead"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 var usage = `satelle COMMAND
@@ -313,19 +316,19 @@ type call struct {
 	environment []string
 	knows       func(words []string) bool
 	commands    map[string]command
-	opener      *host.Opener
+	opener      *factory.Opener
 }
 
 func main() {
-	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
-		os.Exit(host.Keep(os.Args[2:]))
+	if len(os.Args) > 3 && os.Args[1] == factory.Keeping {
+		os.Exit(factory.Keep(os.Args[2:]))
 	}
 	if len(os.Args) > 1 && !slices.Contains(os.Args[2:], asksHelp) {
 		if name, _ := resolved(os.Args[1], os.Args[2:]); slices.Contains([]string{"serve", "service run", "worker"}, name) {
-			if err := host.Closes(); err != nil {
+			if err := factory.Closes(); err != nil {
 				warned("other programs of this user can read this one: " + err.Error())
 			}
-			host.Readable()
+			factory.Readable()
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
@@ -338,13 +341,13 @@ func reports(err error, to io.Writer) int {
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(to, usage)
 	} else if err != nil && !errors.As(err, new(endedThere)) {
-		fmt.Fprintln(to, "satelle:", host.Veiled(err))
+		fmt.Fprintln(to, "satelle:", factory.Veiled(err))
 	}
 	return exitCode(err)
 }
 
 func exitCode(err error) int {
-	var later host.NotNow
+	var later factory.NotNow
 	var worker workerEnded
 	var there endedThere
 	switch {
@@ -365,7 +368,7 @@ func exitCode(err error) int {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out, err: os.Stderr, in: os.Stdin, typed: isTerminal(os.Stdin), given: &sending{}, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey), knows: known, commands: commands}
+	c := call{ctx: ctx, out: out, err: os.Stderr, in: os.Stdin, typed: isTerminal(os.Stdin), given: &sending{}, colours: isTerminal(os.Stdout), environment: os.Environ(), key: factory.Withhold(signInKey), knows: known, commands: commands}
 	if len(args) == 0 {
 		root, err := here()
 		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
@@ -375,20 +378,20 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
-	if name == host.FindsFiles {
-		return host.Files(out, args)
+	if name == factory.FindsFiles {
+		return factory.Files(out, args)
 	}
-	if name == host.JudgesCommand && len(args) == 1 {
-		return host.MayRun(os.Stdin, args[0])
+	if name == factory.JudgesCommand && len(args) == 1 {
+		return factory.MayRun(os.Stdin, args[0])
 	}
-	if name == host.ChangesCommand && (len(args) == 0 || len(args) == 3) {
-		return host.MayChange(ctx, os.Stdin, out, args)
+	if name == factory.ChangesCommand && (len(args) == 0 || len(args) == 3) {
+		return factory.MayChange(ctx, os.Stdin, out, args)
 	}
-	if name == host.GivesNotes && len(args) == 5 {
-		return host.GiveNotes(os.Stdin, out, args)
+	if name == work.GivesNotes && len(args) == 5 {
+		return work.GiveNotes(os.Stdin, out, args)
 	}
-	if name == host.GivesGit {
-		return host.GitCredential(ctx, args, os.Stdin, out)
+	if name == factory.GivesGit {
+		return factory.GitCredential(ctx, args, os.Stdin, out)
 	}
 	if slices.Contains(args, asksHelp) {
 		return helpOf(out, name, args)
@@ -417,7 +420,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	args = c.args
 	if name == "serve" || name == "service run" {
-		host.KeepFromChildren()
+		lead.KeepFromChildren()
 	}
 	here, err := os.Getwd()
 	if err != nil {
@@ -437,17 +440,17 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return c.severalStatus(s)
 		}
 	}
-	if s, is := host.StillStarting(); is && name == "status" {
+	if s, is := factory.StillStarting(); is && name == "status" {
 		return c.starting(s)
 	}
-	root, err := host.Find(here)
+	root, err := factory.Find(here)
 	if err != nil {
 		return err
 	}
 	if err := c.does(root, name, do); err != nil || name != "doctor" && !slices.Contains(onlyRead, name) {
 		return err
 	}
-	return host.Ended(ctx)
+	return factory.Ended(ctx)
 }
 
 func endsSoon(name string) bool {
@@ -469,7 +472,7 @@ func (c call) endedByForce() (done func()) {
 		case <-time.After(byItself):
 		}
 		if !c.given.away.Load() {
-			os.Exit(reports(host.ErrEnded, os.Stderr))
+			os.Exit(reports(factory.ErrEnded, os.Stderr))
 		}
 	}()
 	return func() { close(over) }
@@ -494,11 +497,11 @@ func (c call) does(root, name string, do command) (err error) {
 		return err
 	}
 	defer f.Close()
-	if err := host.Ended(c.ctx); err != nil && name != "serve" {
+	if err := factory.Ended(c.ctx); err != nil && name != "serve" {
 		return err
 	}
 	f.Tells(warned)
-	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name) {
+	if err := do.run(c, f); !errors.As(err, new(factory.Elsewhere)) || !c.given.goes || !forPrime(name) {
 		return err
 	}
 	return c.afar(f, name)
@@ -512,9 +515,9 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 		return func() {}
 	}
 	serves := name == "serve" || name == "service run" || name == "worker" && slices.Contains(args, "--start")
-	done, err = host.HearSession(ctx, dir, serves)
+	done, err = lead.HearSession(ctx, dir, serves)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", host.Veiled(err))
+		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", factory.Veiled(err))
 	}
 	return done
 }
@@ -522,7 +525,7 @@ func heard(ctx context.Context, name string, args []string) (done func()) {
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
-	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name), does == installOwns && slices.Contains(host.Asking(), name):
+	case does == installAutomode && slices.Contains(factory.Automodes(), name), does == installBrief && slices.Contains(factory.Briefed(), name), does == installOwns && slices.Contains(factory.Asking(), name):
 		return does, []string{name}
 	case slices.Contains(groups, name) && len(args) != 0:
 		return name + " " + args[0], args[1:]
@@ -538,14 +541,14 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.ChangesCommand || name == host.GivesNotes || name == host.GivesGit
+	return first || second || third || name == factory.FindsFiles || name == factory.JudgesCommand || name == factory.ChangesCommand || name == work.GivesNotes || name == factory.GivesGit
 }
 
-func opener(name string, args []string) *host.Opener {
+func opener(name string, args []string) *factory.Opener {
 	if name == "query" && slices.Contains(args, "--follow") {
 		name = ""
 	}
-	return &host.Opener{Command: name, Form: form(), Runs: version()}
+	return &factory.Opener{Command: name, Form: form(), Runs: version()}
 }
 
 func here() (string, error) {
@@ -553,7 +556,7 @@ func here() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return host.Find(dir)
+	return factory.Find(dir)
 }
 
 func version() string {
@@ -582,8 +585,8 @@ func (c call) version() error {
 	case len(c.args) == 0:
 		_, err := fmt.Fprintln(c.out, version())
 		return err
-	case slices.Equal(c.args, []string{host.Takes}):
-		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
+	case slices.Equal(c.args, []string{lead.Takes}):
+		_, err := fmt.Fprintln(c.out, factory.Before, factory.Form)
 		return err
 	case slices.Equal(c.args, []string{"--state"}):
 		_, err := fmt.Fprintln(c.out, form())

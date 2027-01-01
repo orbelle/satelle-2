@@ -14,17 +14,18 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const (
-	askingPace = 15 * time.Second
+	AskingPace = 15 * time.Second
 	titleMost  = 255
 	leftOut    = "\n(the rest was left out: it is too long)"
 )
 
 type otherAsks struct {
 	mu   sync.Mutex
-	due  map[uint64]time.Time
+	Due  map[uint64]time.Time
 	keys map[string]heldKey
 }
 
@@ -33,23 +34,23 @@ type heldKey struct {
 	read  time.Time
 }
 
-func notNamed(factory string) error {
-	return engine.Refusal(fmt.Sprintf("factory %q is not named under factories in the %s that is applied, so nothing is sent to it or read from it", factory, configFile))
+func notNamed(made string) error {
+	return engine.Refusal(fmt.Sprintf("factory %q is not named under factories in the %s that is applied, so nothing is sent to it or read from it", made, factory.ConfigFile))
 }
 
-func (f *Factory) AskFactory(ctx context.Context, factory, text string, by engine.Actor) (uint64, error) {
+func (f *Factory) AskFactory(ctx context.Context, made, text string, by engine.Actor) (uint64, error) {
 	c, err := f.Config(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if _, named := c.Factories[factory]; !named {
-		return 0, notNamed(factory)
+	if _, named := c.Factories[made]; !named {
+		return 0, notNamed(made)
 	}
 	mark, err := f.NewID("que")
 	if err != nil {
 		return 0, err
 	}
-	q := engine.AskedOther{Factory: factory, Title: titleOf(veil(text)), Text: veil(text)}
+	q := engine.AskedOther{Factory: made, Title: titleOf(factory.Veil(text)), Text: factory.Veil(text)}
 	if err := postOf(mark, q.Title, q.Text).Fault(); err != nil {
 		return 0, err
 	}
@@ -84,33 +85,33 @@ func postOf(mark, title, text string) cloud.Post {
 	return cloud.Post{Title: title, Text: text, Kind: cloud.KindQuestion, Mark: mark}
 }
 
-func (f *Factory) askAround(ctx context.Context, now time.Time, tell func(string)) error {
-	if _, may := f.role.may(); !may || f.ends.Load() {
+func (f *Factory) AskAround(ctx context.Context, now time.Time, tell func(string)) error {
+	if _, may := f.Role.May(); !may || f.Ends.Load() {
 		return nil
 	}
 	var open []engine.Asked
 	f.Book.View(func(_ engine.Applied, state engine.State) { open = state.Asks })
-	if len(open) == 0 || f.lacks(ctx) != nil {
+	if len(open) == 0 || f.Lacks(ctx) != nil {
 		return nil
 	}
 	c, err := f.Config(ctx)
 	if err != nil {
 		return err
 	}
-	j, err := f.joined()
+	j, err := f.Membership()
 	if err != nil {
 		return err
 	}
 	of := map[string][]engine.Asked{}
 	for _, a := range open {
-		if _, named := c.Factories[a.Factory]; named && (j == nil || j.Sent >= a.ID) && f.abroad.isDue(a, now) {
+		if _, named := c.Factories[a.Factory]; named && (j == nil || j.Sent >= a.ID) && f.Abroad.isDue(a, now) {
 			of[a.Factory] = append(of[a.Factory], a)
 		}
 	}
 	var all sync.WaitGroup
 	for name, asked := range of {
 		all.Go(func() {
-			within, cancel := context.WithTimeout(ctx, answering)
+			within, cancel := context.WithTimeout(ctx, factory.Answering)
 			defer cancel()
 			for _, a := range asked {
 				err := f.askOther(within, c, a, now)
@@ -130,20 +131,20 @@ func (f *Factory) askAround(ctx context.Context, now time.Time, tell func(string
 func (k *otherAsks) isDue(a engine.Asked, now time.Time) bool {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	return !now.Before(a.Until) && !now.Before(k.due[a.ID])
+	return !now.Before(a.Until) && !now.Before(k.Due[a.ID])
 }
 
 func (k *otherAsks) later(question uint64, at time.Time) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
-	if k.due == nil {
-		k.due = map[uint64]time.Time{}
+	if k.Due == nil {
+		k.Due = map[uint64]time.Time{}
 	}
-	k.due[question] = at
+	k.Due[question] = at
 }
 
-func (f *Factory) askOther(ctx context.Context, c Config, a engine.Asked, now time.Time) error {
-	f.abroad.later(a.ID, now.Add(askingPace))
+func (f *Factory) askOther(ctx context.Context, c factory.Config, a engine.Asked, now time.Time) error {
+	f.Abroad.later(a.ID, now.Add(AskingPace))
 	other := c.Factories[a.Factory]
 	server, err := cloud.Origin(other.Address)
 	if err != nil {
@@ -178,11 +179,11 @@ func (f *Factory) askOther(ctx context.Context, c Config, a engine.Asked, now ti
 	for _, m := range became.Messages {
 		answers = append(answers, engine.Heard{Text: answerText(m.Text), At: m.At})
 	}
-	return errors.Join(f.Book.HearAnswers(a.ID, answers, satelle), f.stands(a, engine.Stance{Request: a.Request, State: became.State, Reason: became.Reason}))
+	return errors.Join(f.Book.HearAnswers(a.ID, answers, factory.Satelle), f.stands(a, engine.Stance{Request: a.Request, State: became.State, Reason: became.Reason}))
 }
 
 func answerText(text string) string {
-	text = veil(strings.ReplaceAll(text, "\x00", ""))
+	text = factory.Veil(strings.ReplaceAll(text, "\x00", ""))
 	if len(text) > cloud.TextMost {
 		return cutAt(text, cloud.TextMost-len(leftOut)) + leftOut
 	}
@@ -190,8 +191,8 @@ func answerText(text string) string {
 }
 
 func (f *Factory) stands(a engine.Asked, now engine.Stance) error {
-	now.Request, now.State, now.Reason = short(now.Request), short(now.State), short(now.Reason)
-	return f.Book.AskStands(a.ID, now, satelle)
+	now.Request, now.State, now.Reason = factory.Short(now.Request), factory.Short(now.State), factory.Short(now.Reason)
+	return f.Book.AskStands(a.ID, now, factory.Satelle)
 }
 
 func (f *Factory) notTaken(a engine.Asked, secret string, err error, now time.Time) error {
@@ -200,9 +201,9 @@ func (f *Factory) notTaken(a engine.Asked, secret string, err error, now time.Ti
 		return err
 	}
 	if fault.Status == http.StatusUnauthorized {
-		f.abroad.mu.Lock()
-		delete(f.abroad.keys, secret)
-		f.abroad.mu.Unlock()
+		f.Abroad.mu.Lock()
+		delete(f.Abroad.keys, secret)
+		f.Abroad.mu.Unlock()
 	}
 	stands := engine.Stance{Request: a.Request, State: a.State, Reason: fault.Text}
 	if fault.Wait != 0 {
@@ -211,22 +212,22 @@ func (f *Factory) notTaken(a engine.Asked, secret string, err error, now time.Ti
 	return f.stands(a, stands)
 }
 
-func (f *Factory) keyFor(ctx context.Context, c Config, secret string, now time.Time) (string, error) {
-	f.abroad.mu.Lock()
-	held, ok := f.abroad.keys[secret]
-	f.abroad.mu.Unlock()
-	if ok && now.Sub(held.read) < secretGood {
+func (f *Factory) keyFor(ctx context.Context, c factory.Config, secret string, now time.Time) (string, error) {
+	f.Abroad.mu.Lock()
+	held, ok := f.Abroad.keys[secret]
+	f.Abroad.mu.Unlock()
+	if ok && now.Sub(held.read) < factory.SecretGood {
 		return held.value, nil
 	}
-	value, err := f.read(ctx, secret, c.Secrets[secret])
+	value, err := f.Read(ctx, secret, c.Secrets[secret])
 	if err != nil {
 		return "", err
 	}
-	f.abroad.mu.Lock()
-	defer f.abroad.mu.Unlock()
-	if f.abroad.keys == nil {
-		f.abroad.keys = map[string]heldKey{}
+	f.Abroad.mu.Lock()
+	defer f.Abroad.mu.Unlock()
+	if f.Abroad.keys == nil {
+		f.Abroad.keys = map[string]heldKey{}
 	}
-	f.abroad.keys[secret] = heldKey{value, now}
+	f.Abroad.keys[secret] = heldKey{value, now}
 	return value, nil
 }

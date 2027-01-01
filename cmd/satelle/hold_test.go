@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
-func only(lines []host.Line, id string) bool { return len(lines) == 1 && lines[0].Item == id }
+func only(lines []factory.Line, id string) bool { return len(lines) == 1 && lines[0].Item == id }
 
 func TestStatusShowsThreeLists(t *testing.T) {
 	t.Parallel()

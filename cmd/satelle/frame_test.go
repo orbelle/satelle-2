@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -32,13 +32,13 @@ var (
 
 func before(d time.Duration) time.Time { return noon.Add(-d) }
 
-func by(who string, e host.Event) host.Event {
+func by(who string, e work.Event) work.Event {
 	e.Who = who
 	return e
 }
 
-func happens(d time.Duration, subject, op, step, evidence string, item bool) host.Event {
-	return host.Event{Event: ledger.Event{At: before(d).UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: step, Evidence: evidence}, Item: item}
+func happens(d time.Duration, subject, op, step, evidence string, item bool) work.Event {
+	return work.Event{Event: ledger.Event{At: before(d).UTC().Format(time.RFC3339Nano), Operation: op, Subject: subject, Station: step, Evidence: evidence}, Item: item}
 }
 
 func running(n int) (all []engine.Entry) {
@@ -50,9 +50,9 @@ func running(n int) (all []engine.Entry) {
 }
 
 func trialLive() seen {
-	return seen{program: "satelle 2.9.2", live: host.Live{Name: "trial", Page: address, Server: "https://satelle.example", Serving: true, Serves: "satelle 2.9.2",
-		Process:  host.Process{Commit: commit, Date: time.Date(2026, 12, 22, 2, 59, 7, 0, time.Local), Link: source},
-		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nut", Items: 1, Places: 3, Of: "bo", Does: "own"}},
+	return seen{program: "satelle 2.9.2", live: work.Live{Name: "trial", Page: address, Server: "https://satelle.example", Serving: true, Serves: "satelle 2.9.2",
+		Process:  work.Process{Commit: commit, Date: time.Date(2026, 12, 22, 2, 59, 7, 0, time.Local), Link: source},
+		Machines: []work.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nut", Items: 1, Places: 3, Of: "bo", Does: "own"}},
 		Views: []engine.View{
 			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
 				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Stands: engine.Operator, Asks: engine.Operator, Since: before(35 * time.Minute)},
@@ -73,14 +73,14 @@ func trialLive() seen {
 		Next: engine.View{Kind: engine.InNext, Label: "Next", Entries: []engine.Entry{
 			{ID: "sto_next", Title: "The words of a page are read aloud to who asks for it", Step: "code", What: "waits for a machine: step code", Since: before(4 * time.Minute)},
 			{ID: "sto_queue", Title: "Print it", Step: "approved", What: "waits in queue release", Since: before(3 * time.Hour)}}},
-		Agents: []host.AgentAt{{Agent: "reviewer", Machine: "nut", State: "failing"}},
-		Latest: []host.Event{
+		Agents: []work.AgentAt{{Agent: "reviewer", Machine: "nut", State: "failing"}},
+		Latest: []work.Event{
 			by("integration@nut", happens(time.Minute, "tsk_1", engine.OpStarted, "integration", `{}`, true)),
 			happens(2*time.Minute, "sto_plan", engine.OpMoved, "plan", `{"To":"code"}`, true),
 			by("planner@home", happens(3*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Verdict":"passed"}`, true)),
 			by("reviewer@nut", happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true)),
 			by("ann", happens(5*time.Minute, "sha256:x", engine.OpApplied, "", `{"Set":{"Source":"0123abcd"}}`, false)),
-			happens(6*time.Minute, "", host.OpChecked, "", `{"Host":"nut (host 2)","Agent":"reviewer","State":"failing"}`, false),
+			happens(6*time.Minute, "", work.OpChecked, "", `{"Host":"nut (host 2)","Agent":"reviewer","State":"failing"}`, false),
 		}}}
 }
 
@@ -248,13 +248,13 @@ func TestUnderTheHeadStandsOneLineForEachFaultAndNothingElse(t *testing.T) {
 		"no answer":  {func(s *seen) { s.live.Away = before(3 * time.Minute) }, "the server has not answered for 3m"},
 		"unsent":     {func(s *seen) { s.live.Unsent, s.live.Waits = 7, before(2*time.Minute) }, "7 events wait to be sent, the first for 2m"},
 		"agents": {func(s *seen) {
-			s.live.Agents = []host.AgentAt{{Agent: "coder", Machine: "home", State: "failing"}, {Agent: "reviewer", Machine: "nut", State: "at its limit"}}
+			s.live.Agents = []work.AgentAt{{Agent: "coder", Machine: "home", State: "failing"}, {Agent: "reviewer", Machine: "nut", State: "at its limit"}}
 		}, "an agent does not work: coder@home is failing, reviewer@nut is at its limit"},
 		"lacks": {func(s *seen) {
-			s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}, {Machine: "nut", What: "tool pen"}}
+			s.live.Lacks = []work.LackAt{{Machine: "home", What: "the hub"}, {Machine: "nut", What: "tool pen"}}
 		}, "a machine lacks something: home lacks the hub, nut lacks tool pen"},
 		"versions": {func(s *seen) {
-			s.live.Serves, s.live.Differs = "satelle 2.9.1", []host.RunsAt{{Machine: "nut", Version: "satelle 2.9.0"}, {Machine: "pi", Version: "satelle 2.8.0"}}
+			s.live.Serves, s.live.Differs = "satelle 2.9.1", []work.RunsAt{{Machine: "nut", Version: "satelle 2.9.0"}, {Machine: "pi", Version: "satelle 2.8.0"}}
 		}, "another version: serve runs 2.9.1, this program is 2.9.2; nut runs 2.9.0; pi runs 2.8.0"},
 		"another commit": {func(s *seen) { s.live.Serves = "satelle 2.9.2 commit 0123" }, "another version: serve runs satelle 2.9.2 commit 0123, this program is satelle 2.9.2"},
 		"installed":      {func(s *seen) { s.installed = errors.New("broken") }, "a newer version is installed: q, then satelle, goes on with it: broken"},
@@ -270,7 +270,7 @@ func TestUnderTheHeadStandsOneLineForEachFaultAndNothingElse(t *testing.T) {
 	}
 	s := trialLive()
 	s.live.Serving, s.live.Away, s.live.Unsent, s.live.Waits, s.installed = false, before(time.Hour), 7, before(time.Hour), errors.New("broken")
-	s.live.Lacks = []host.LackAt{{Machine: "home", What: "the hub"}}
+	s.live.Lacks = []work.LackAt{{Machine: "home", What: "the hub"}}
 	if rows, text := shownAt(t, s, 120, 30); slices.Index(rows, "") != 8 {
 		t.Errorf("six faults have not a line each:\n%s", text)
 	}
@@ -301,7 +301,7 @@ func TestTheScreenAndStatusSayTheSameOfANewerCommit(t *testing.T) {
 	for _, applies := range []string{"", "substrate"} {
 		for _, newer := range []string{"", strings.Repeat("89abcdef", 5)} {
 			var out strings.Builder
-			call{ctx: t.Context(), out: &out}.print(host.Status{Name: "trial", Version: "satelle 2.9.2", Newer: newer, Applies: applies})
+			call{ctx: t.Context(), out: &out}.print(work.Status{Name: "trial", Version: "satelle 2.9.2", Newer: newer, Applies: applies})
 			said := regexp.MustCompile(`(?m)^.*newer commit.*$`).FindString(out.String())
 			s := trialLive()
 			s.live.Process.Newer, s.live.Process.Applies = newer, applies
@@ -402,7 +402,7 @@ func TestLatestNamesAnActionByItsIDAndNotByWhatItAsks(t *testing.T) {
 	s := trialLive()
 	asked := happens(time.Minute, "sto_a", engine.OpAsked, "code", `{"Call":{"Kind":"do","Title":"Buy ink","Reason":"it costs money","By":"coder"}}`, true)
 	asked.Sequence = 412
-	s.live.Latest = []host.Event{happens(0, "sto_a", engine.OpReleased, "code", `{"ID":412,"Reason":"it needs a key"}`, true), asked}
+	s.live.Latest = []work.Event{happens(0, "sto_a", engine.OpReleased, "code", `{"ID":412,"Reason":"it needs a key"}`, true), asked}
 	_, text := shownAt(t, s, 80, 40)
 	if !strings.Contains(text, "  sto_a  released 412\n") || !strings.Contains(text, "  sto_a  asked for action 412\n") || strings.Contains(text, "Buy ink") {
 		t.Errorf("the screen is\n%s", text)
@@ -472,7 +472,7 @@ func doingLive() seen {
 		runs[1].Runs[i].Event = uint64(2 + i)
 	}
 	s.live.Quiet = 5 * time.Minute
-	s.live.Does = map[uint64]host.Did{
+	s.live.Does = map[uint64]work.Did{
 		1: {What: "ok ./host", At: before(9 * time.Minute), Heard: before(5 * time.Minute)},
 		2: {What: "runs " + strings.Repeat("a long command ", 20), At: before(4 * time.Second), Heard: before(time.Second)},
 		3: {What: "reads \x1b[2Ja.go", At: before(20 * time.Minute), Heard: before(5*time.Minute - time.Second)},
@@ -789,9 +789,9 @@ func TestAChangeIsShownWithinThreeSecondsWhileTheServerIsSilent(t *testing.T) {
 		out, done := paper{map[string]time.Time{}}, make(chan error)
 		var stories atomic.Int64
 		go func() {
-			_, err := call{ctx: ctx, out: out}.follow(host.Live{}, readers{
-				live: func(context.Context, int) (host.Live, error) {
-					return host.Live{Views: []engine.View{{Kind: engine.InRunning, Label: "Running", Entries: running(int(stories.Load()))}}}, nil
+			_, err := call{ctx: ctx, out: out}.follow(work.Live{}, readers{
+				live: func(context.Context, int) (work.Live, error) {
+					return work.Live{Views: []engine.View{{Kind: engine.InRunning, Label: "Running", Entries: running(int(stories.Load()))}}}, nil
 				},
 				ask: func(ctx context.Context) {
 					select {

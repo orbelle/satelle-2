@@ -29,7 +29,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	hostfactory "github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/lead"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -369,7 +370,7 @@ func (c *crowd) call(what string, ask func(context.Context) error) error {
 
 func (c *crowd) beat(m *station) (n cloud.Naming, err error) {
 	now := time.Now().UTC()
-	b := host.Says()
+	b := hostfactory.Says()
 	b.Version = "2.3.0"
 	for _, name := range []string{"scribe", "grumbler", "reader"} {
 		b.Agents = append(b.Agents, cloud.Agent{Name: name, Program: "quill", Model: "goose", Effort: "high", State: cloud.Working, Checked: now})
@@ -490,19 +491,19 @@ func (c *crowd) callsOn() {
 				asked := time.Now()
 				n, err := c.beat(m)
 				if err != nil {
-					ok = waits(time.Until(asked.Add(host.Rests(cloud.LeaseLife, false))))
+					ok = waits(time.Until(asked.Add(lead.Rests(cloud.LeaseLife, false))))
 					continue
 				}
 				if !n.Prime && n.Head.Sequence > m.last {
 					var more []ledger.Event
 					if c.call("the new events for a machine", func(ctx context.Context) (err error) {
-						more, err = host.Fetched(ctx, m.SignIn, "north", m.last, m.hash)
+						more, err = hostfactory.Fetched(ctx, m.SignIn, "north", m.last, m.hash)
 						return err
 					}) == nil && len(more) != 0 {
 						m.last, m.hash = ledger.Head(more)
 					}
 				}
-				ok = waits(time.Until(asked.Add(host.Rests(time.Duration(n.Milliseconds)*time.Millisecond, !m.hears.Load() && (n.Prime || m.atWork)))))
+				ok = waits(time.Until(asked.Add(lead.Rests(time.Duration(n.Milliseconds)*time.Millisecond, !m.hears.Load() && (n.Prime || m.atWork)))))
 			}
 		})
 	}
@@ -721,7 +722,7 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	var events []ledger.Event
 	if path != "" {
 		var err error
-		if events, err = host.ReadCopy(path); err != nil {
+		if events, err = hostfactory.ReadCopy(path); err != nil {
 			t.Fatalf("the copy of the ledger cannot be read: %v", err)
 		}
 	} else {

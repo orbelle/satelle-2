@@ -13,6 +13,9 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -399,7 +402,7 @@ func (c call) status(f *host.Factory) error {
 	if err := mayRead(f, ""); err != nil {
 		return err
 	}
-	service := host.LookAtService(c.ctx, f.Root, true)
+	service := factory.LookAtService(c.ctx, f.Root, true)
 	s, err := f.Status(c.ctx)
 	if err != nil {
 		if !c.json {
@@ -419,7 +422,7 @@ func (c call) status(f *host.Factory) error {
 	return nil
 }
 
-func (c call) print(s host.Status) {
+func (c call) print(s work.Status) {
 	for _, line := range head(s) {
 		c.say("%s", line)
 	}
@@ -495,7 +498,7 @@ func poolCall(pool string) string {
 	return pool
 }
 
-func (c call) pool(p host.PoolStatus) {
+func (c call) pool(p factory.PoolStatus) {
 	title := "pool"
 	if !p.At.IsZero() {
 		title += ", as of " + clock(p.At)
@@ -563,7 +566,7 @@ func heardOf(all []engine.Asked) (answers []heardOther) {
 	return answers
 }
 
-func versions(s host.Status) []string {
+func versions(s work.Status) []string {
 	if s.Serves == "" || s.Serves == s.Version {
 		return []string{s.Version}
 	}
@@ -580,7 +583,7 @@ func newerCommit(commit, applies string) string {
 	return fmt.Sprintf("a newer commit %.12s waits: satelle apply", commit)
 }
 
-func head(s host.Status) []string {
+func head(s work.Status) []string {
 	serve := "serve runs"
 	if !s.Serving {
 		serve = "serve is not running"
@@ -642,7 +645,7 @@ func head(s host.Status) []string {
 	}
 	j := s.Joined
 	if j == nil {
-		can := host.CanRun{}
+		can := factory.CanRun{}
 		if s.CanRun != nil {
 			can = *s.CanRun
 		}
@@ -692,7 +695,7 @@ func head(s host.Status) []string {
 	return append(append(lines, takes...), "page "+j.Page)
 }
 
-func ownStories(s host.Status) (of host.Stories, known bool) {
+func ownStories(s work.Status) (of factory.Stories, known bool) {
 	if s.Stories != nil {
 		return *s.Stories, true
 	}
@@ -707,7 +710,7 @@ func ownStories(s host.Status) (of host.Stories, known bool) {
 	return of, false
 }
 
-func ownHeavy(s host.Status) int {
+func ownHeavy(s work.Status) int {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if h.This {
@@ -725,7 +728,7 @@ func heavyGates(most int) string {
 	return fmt.Sprintf("%s %d", engine.RunningHeavy, most)
 }
 
-func attended(o *host.Orchestrates) []string {
+func attended(o *work.Orchestrates) []string {
 	switch {
 	case o == nil:
 		return nil
@@ -737,7 +740,7 @@ func attended(o *host.Orchestrates) []string {
 	return []string{fmt.Sprintf("orchestrator: no session is there, last heard %s ago, at %s", age(time.Since(*o.Heard)), clock(*o.Heard))}
 }
 
-func ownType(s host.Status) string {
+func ownType(s work.Status) string {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if h.This {
@@ -748,7 +751,7 @@ func ownType(s host.Status) string {
 	return s.Type
 }
 
-func ownTags(s host.Status) []string {
+func ownTags(s work.Status) []string {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if h.This {
@@ -773,7 +776,7 @@ func heldBack(l cloud.Load) string {
 	return l.Takes() + ", held back by " + l.By
 }
 
-func outage(s host.Status) []string {
+func outage(s work.Status) []string {
 	j := s.Joined
 	if j == nil || j.Away == nil {
 		return nil
@@ -801,7 +804,7 @@ func outage(s host.Status) []string {
 	return []string{fmt.Sprintf("the server does not answer since %s, and %d events wait to be sent", clock(*j.Away), j.Unsent), starts}
 }
 
-func applied(s host.Status) string {
+func applied(s work.Status) string {
 	text := fmt.Sprintf("applied %.12s", s.Applied)
 	if !s.Commit.Date.IsZero() {
 		text += " of " + clock(s.Commit.Date)
@@ -812,7 +815,7 @@ func applied(s host.Status) string {
 	return text
 }
 
-func strayed(p *host.Strayed) []string {
+func strayed(p *work.Strayed) []string {
 	if p == nil {
 		return nil
 	}
@@ -823,7 +826,7 @@ func strayed(p *host.Strayed) []string {
 	return []string{line, fmt.Sprintf("  satelle seen %d, or satelle explain %d --story ID REASON, or satelle explain %d --meant REASON", p.Event, p.Event, p.Event)}
 }
 
-func brought(s host.Status) string {
+func brought(s work.Status) string {
 	text := "the applied commit was " + s.Brought.String()
 	if s.Applies == "" {
 		text += ", and " + engine.NoneApplies
@@ -831,7 +834,7 @@ func brought(s host.Status) string {
 	return text
 }
 
-func changes(s host.Status) string {
+func changes(s work.Status) string {
 	if s.Change.Takes {
 		return fmt.Sprintf("serve starts nothing new since %s, until it goes on as %s in a moment: what runs goes on", s.Change.Since.Local().Format(time.TimeOnly), s.Change.Next)
 	}
@@ -842,7 +845,7 @@ func changes(s host.Status) string {
 	of := s.Runs
 	if j := s.Joined; j != nil {
 		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This && !h.Prime }); i >= 0 {
-			of = slices.DeleteFunc(slices.Clone(of), func(l host.Line) bool { return l.Host != j.Hosts[i].Name() })
+			of = slices.DeleteFunc(slices.Clone(of), func(l factory.Line) bool { return l.Host != j.Hosts[i].Name() })
 		}
 	}
 	var runs []string
@@ -855,7 +858,7 @@ func changes(s host.Status) string {
 	return line + " when this has ended: " + strings.Join(runs, "; ")
 }
 
-func roleOf(h cloud.Host, can host.CanRun) string {
+func roleOf(h cloud.Host, can factory.CanRun) string {
 	role := h.Kind(can.Roles)
 	if h.Gone {
 		return role + ", gone"
@@ -869,18 +872,18 @@ func roleOf(h cloud.Host, can host.CanRun) string {
 	return role
 }
 
-func takesOf(can host.CanRun) string {
+func takesOf(can factory.CanRun) string {
 	if can.Takes == nil {
 		return "takes " + engine.RoleWork{All: true}.String()
 	}
 	return "takes " + can.Takes.String()
 }
 
-func renamed(can host.CanRun) string {
+func renamed(can factory.CanRun) string {
 	if !can.Renamed {
 		return ""
 	}
-	return host.CanRunAtStart + " said orchestrator at its start, which is now called lead"
+	return share.CanRunAtStart + " said orchestrator at its start, which is now called lead"
 }
 
 func makes(h cloud.Host) string {
@@ -911,7 +914,7 @@ type section struct {
 	does  []string
 }
 
-func (c call) views(s host.Status) {
+func (c call) views(s work.Status) {
 	lists, others := listsOf(s.Views, engine.InActions, engine.InStopped, engine.InRunning)
 	views := []engine.View{}
 	for _, l := range lists {
@@ -920,7 +923,7 @@ func (c call) views(s host.Status) {
 		}
 	}
 	for _, v := range s.Views {
-		waits := slices.ContainsFunc(s.Queues, func(l host.Line) bool { return v.Kind == engine.InQueue && l.Queue == v.Name })
+		waits := slices.ContainsFunc(s.Queues, func(l factory.Line) bool { return v.Kind == engine.InQueue && l.Queue == v.Name })
 		if slices.ContainsFunc(others, func(o engine.View) bool { return o.Kind == v.Kind && o.Name == v.Name }) || waits && len(v.Entries) == 0 {
 			views = append(views, v)
 		}
@@ -969,7 +972,7 @@ func (c call) under(lines ...detail) {
 	}
 }
 
-func (c call) apart(s host.Status, placed map[string]bool) {
+func (c call) apart(s work.Status, placed map[string]bool) {
 	var rows [][]string
 	for _, l := range slices.Concat(s.Person, s.Waits) {
 		if l.Item != "" && (!placed[l.Item] || onlyHere(l)) {
@@ -986,7 +989,7 @@ func (c call) apart(s host.Status, placed map[string]bool) {
 	}
 }
 
-func onlyHere(l host.Line) bool { return strings.HasPrefix(l.Do, "seen ") }
+func onlyHere(l factory.Line) bool { return strings.HasPrefix(l.Do, "seen ") }
 
 func idOf(e engine.Entry) string {
 	if e.Trouble != nil {
@@ -1033,7 +1036,7 @@ func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
 	if t.Call == nil {
 		return lines
 	}
-	question := host.Action{ID: t.ID, Since: t.Call.At, Call: t.Call.Call, Mark: t.Call.Mark}
+	question := work.Action{ID: t.ID, Since: t.Call.At, Call: t.Call.Call, Mark: t.Call.Mark}
 	if !t.Asked() {
 		return append(append(lines, textOf(question)...), plainly(t.Call.NoRoom())...)
 	}
@@ -1054,7 +1057,7 @@ func stopsOf(t engine.Trouble) string {
 	return holds + strings.Join(t.Stories(), ", ")
 }
 
-func details(s host.Status, e engine.Entry) (lines []detail) {
+func details(s work.Status, e engine.Entry) (lines []detail) {
 	if e.Trouble != nil {
 		return troubleOf(*e.Trouble, machinesIn(s))
 	}
@@ -1130,7 +1133,7 @@ func leads(q engine.Call) []string {
 	return lines
 }
 
-func changed(change *host.Judged) (lines []string) {
+func changed(change *factory.Judged) (lines []string) {
 	if change == nil {
 		return nil
 	}
@@ -1212,7 +1215,7 @@ func moves(h engine.Held) (lines []string) {
 	return lines
 }
 
-func asked(a host.Action) []detail {
+func asked(a work.Action) []detail {
 	lines := append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
 	if a.Unmarked && a.Judges() {
 		return append(lines, plainly(fmt.Sprintf("satelle action pass %d %s REASON", a.ID, strings.Join(a.Answers(), "|")))...)
@@ -1223,7 +1226,7 @@ func asked(a host.Action) []detail {
 	return lines
 }
 
-func textOf(a host.Action) []detail {
+func textOf(a work.Action) []detail {
 	first := detail{fmt.Sprintf("action %d, %s: %s", a.ID, kindOf(a.Kind, a.Mark, a.Unmarked), a.Title), a.Mark != ""}
 	under := strings.Split(a.Reason, "\n")
 	switch {
@@ -1275,7 +1278,7 @@ func textOf(a host.Action) []detail {
 	return append([]detail{first}, plainly(under...)...)
 }
 
-func equipment(s host.Status) []section {
+func equipment(s work.Status) []section {
 	all, change := section{title: "agents"}, section{title: "agents to change"}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {
@@ -1319,7 +1322,7 @@ func equipment(s host.Status) []section {
 	return []section{all, change, ill, old, unchecked(s), lacking(s), keptFrom(s)}
 }
 
-func keptFrom(s host.Status) section {
+func keptFrom(s work.Status) section {
 	part := section{title: "kept from machines"}
 	for _, l := range s.KeptFrom {
 		at := l.Step
@@ -1332,7 +1335,7 @@ func keptFrom(s host.Status) section {
 	return part
 }
 
-func unchecked(s host.Status) section {
+func unchecked(s work.Status) section {
 	part := section{title: "machine check not passed"}
 	for _, u := range s.Unpassed {
 		if len(u.Lacks) == 0 {
@@ -1347,7 +1350,7 @@ func unchecked(s host.Status) section {
 	return part
 }
 
-func lacking(s host.Status) section {
+func lacking(s work.Status) section {
 	part := section{title: "machines lack"}
 	add := func(name string, lacks []cloud.Lack) {
 		for _, l := range lacks {
@@ -1381,21 +1384,21 @@ func stateText(state string, until time.Time) string {
 
 func clock(at time.Time) string { return at.Local().Format("2006-01-02 15:04:05") }
 
-func machinesOf(j *host.Joined, _ error) []cloud.Host {
+func machinesOf(j *factory.Joined, _ error) []cloud.Host {
 	if j == nil {
 		return nil
 	}
 	return j.Hosts
 }
 
-func machinesIn(s host.Status) []cloud.Host { return machinesOf(s.Joined, nil) }
+func machinesIn(s work.Status) []cloud.Host { return machinesOf(s.Joined, nil) }
 
-func stories(runs []host.Line, hosts []cloud.Host) (rows []host.Line) {
+func stories(runs []factory.Line, hosts []cloud.Host) (rows []factory.Line) {
 	for _, l := range runs {
 		if l.Host != "" {
 			l.What += " on " + cloud.Called(l.Host, hosts)
 		}
-		i := slices.IndexFunc(rows, func(r host.Line) bool { return r.Item == l.Item })
+		i := slices.IndexFunc(rows, func(r factory.Line) bool { return r.Item == l.Item })
 		if i < 0 {
 			rows = append(rows, l)
 			continue
@@ -1415,7 +1418,7 @@ func offersOf(words []string) string {
 	return "offers " + strings.Join(words, ", ")
 }
 
-func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard) {
+func (c call) hosts(joined factory.Joined, runs []factory.Line, unheard []factory.Unheard) {
 	hosts := joined.Hosts
 	if len(hosts) == 0 {
 		return
@@ -1504,7 +1507,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 	}
 }
 
-func settings(all []host.Setting) (rows [][]string) {
+func settings(all []factory.Setting) (rows [][]string) {
 	for _, s := range all {
 		on, by := "", s.Reason
 		if s.Machine != "" {

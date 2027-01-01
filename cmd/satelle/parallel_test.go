@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -15,7 +16,7 @@ func TestStatusSaysWhatRunsWhatIsParkedAndWhatDecides(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 6",
 		"satelle.toml", "[repositories.child]", "[parallel]\nlimit = 6\n\n[repositories.child]")
-	says := func(want host.Parallel, line string) {
+	says := func(want work.Parallel, line string) {
 		t.Helper()
 		if got := w.status().Parallel; got == nil || *got != want {
 			t.Errorf("AC5: status holds %+v and not %+v", got, want)
@@ -25,7 +26,7 @@ func TestStatusSaysWhatRunsWhatIsParkedAndWhatDecides(t *testing.T) {
 		}
 	}
 	const free = "neither the load nor the history asks for fewer"
-	says(host.Parallel{Number: 6, Limit: 6, By: engine.ByLimit, Reason: free}, "0 run and 0 are parked, at most 6 now of the hard limit 6, by the hard limit: "+free)
+	says(work.Parallel{Number: 6, Limit: 6, By: engine.ByLimit, Reason: free}, "0 run and 0 are parked, at most 6 now of the hard limit 6, by the hard limit: "+free)
 
 	one, two := w.story("One", "one"), w.story("Two", "two")
 	f, err := host.Open(w.factory)
@@ -53,7 +54,7 @@ func TestStatusSaysWhatRunsWhatIsParkedAndWhatDecides(t *testing.T) {
 		{engine.Pace{Number: 4, Limit: 6, History: 4, By: engine.ByHistory, Reason: "5 finished no more"}, "at most 4 now of the hard limit 6, by history: 5 finished no more"},
 	} {
 		w.must(f.Book.Note(engine.OpParallel, "", c.pace, satelle))
-		says(host.Parallel{Runs: 1, Parked: 1, Number: c.pace.Number, Limit: 6, By: c.pace.By, Reason: c.pace.Reason}, "1 run and 1 are parked, "+c.line)
+		says(work.Parallel{Runs: 1, Parked: 1, Number: c.pace.Number, Limit: 6, By: c.pace.By, Reason: c.pace.Reason}, "1 run and 1 are parked, "+c.line)
 	}
 	w.must(f.Close())
 	if log := w.ok("log"); !strings.Contains(log, "parallel.changed") || !strings.Contains(log, "it is hot") {
@@ -79,7 +80,7 @@ func TestStatusSaysThatTheNumberComesFromTheMachines(t *testing.T) {
 		if c.pace.Limit, c.pace.Reach = 4, 4; c.pace.By != engine.ByMachines {
 			w.must(f.Book.Note(engine.OpParallel, "", c.pace, satelle))
 		}
-		want := host.Parallel{Number: c.pace.Number, Limit: 4, Reach: 4, By: c.pace.By, Reason: c.pace.Reason}
+		want := work.Parallel{Number: c.pace.Number, Limit: 4, Reach: 4, By: c.pace.By, Reason: c.pace.Reason}
 		if got := w.status().Parallel; got == nil || *got != want {
 			t.Errorf("status holds %+v and not %+v", got, want)
 		}

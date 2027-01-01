@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const (
@@ -30,7 +31,7 @@ type workerEnded struct{ code int }
 func (e workerEnded) Error() string { return fmt.Sprintf("the worker ended with %d", e.code) }
 
 type answers struct {
-	start host.Start
+	start factory.Start
 	end   atomic.Value
 }
 
@@ -89,7 +90,7 @@ func (c call) answersWhile(port string) error {
 		return err
 	}
 	defer at.Close()
-	a := &answers{start: host.Start{Root: os.Getenv("SATELLE_FACTORY")}}
+	a := &answers{start: factory.Start{Root: os.Getenv("SATELLE_FACTORY")}}
 	if err := a.start.Forget(); err != nil {
 		return err
 	}

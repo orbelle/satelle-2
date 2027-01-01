@@ -121,6 +121,7 @@ func TestACheckOfTheRepositoryMayImportNothingThatBringsADatabaseDockerOrTheNetw
 		"net/http":                                 false,
 		"database/sql":                             false,
 		modulePath + "host":                        false,
+		modulePath + "host/factory":                false,
 		modulePath + "ledger":                      false,
 		modulePath + "internal/pgtest":             false,
 		"github.com/jackc/pgx/v5":                  false,

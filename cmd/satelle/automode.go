@@ -9,12 +9,13 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const installAutomode = "install automode"
 
 func automodeUsage() (text string) {
-	for _, program := range host.Automodes() {
+	for _, program := range factory.Automodes() {
 		text += fmt.Sprintf("  %-34s%s\n", program+" "+installAutomode, "for a person at a terminal: show what this factory asks the auto mode to permit,") +
 			fmt.Sprintf("%36s%s\n", "", "and write it into your own settings of "+program+" once you say yes")
 	}

@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func TestAnAutoQueueIsStartedOnDemandFromTheCommandLine(t *testing.T) {
@@ -15,7 +15,7 @@ func TestAnAutoQueueIsStartedOnDemandFromTheCommandLine(t *testing.T) {
 	one := w.story("Part one", part("one", "2", "2"))
 	w.serve()
 	w.at("approved", one)
-	var queues []host.Line
+	var queues []factory.Line
 	w.until("the queue waits for more", func() bool {
 		queues = w.status().Queues
 		return len(queues) == 1

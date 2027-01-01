@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const (
@@ -121,7 +121,7 @@ func TestTheOrderIsSetFromTheCommandLine(t *testing.T) {
 	if log := w.ok("log"); !strings.Contains(log, "line.ordered") {
 		t.Error(log)
 	}
-	if err := host.MayAct(host.Caller{Inside: "script"}, "order"); err == nil {
+	if err := factory.MayAct(factory.Caller{Inside: "script"}, "order"); err == nil {
 		t.Error("a script of the factory may set the order")
 	}
 }

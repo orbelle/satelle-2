@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -61,7 +62,7 @@ func (c call) join(f *host.Factory) error {
 	return nil
 }
 
-func thisHost(j *host.Joined) (h cloud.Host, known bool) {
+func thisHost(j *factory.Joined) (h cloud.Host, known bool) {
 	if j == nil {
 		return h, false
 	}
@@ -72,7 +73,7 @@ func thisHost(j *host.Joined) (h cloud.Host, known bool) {
 	return j.Hosts[i], true
 }
 
-func (c call) joinAs(f *host.Factory, server, as string) (*host.Joined, error) {
+func (c call) joinAs(f *host.Factory, server, as string) (*factory.Joined, error) {
 	if as != "" {
 		return f.Join(c.ctx, server, as)
 	}
@@ -123,7 +124,7 @@ func (c call) joinAs(f *host.Factory, server, as string) (*host.Joined, error) {
 		if client.Status(err) != http.StatusForbidden {
 			return j, err
 		}
-		c.say("%s", host.Veiled(err))
+		c.say("%s", factory.Veiled(err))
 	}
 }
 

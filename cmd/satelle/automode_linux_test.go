@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -169,17 +169,17 @@ func TestAutoModeIsInstalledOnlyByAPersonAtATerminal(t *testing.T) {
 func TestDoctorSaysWhenAutoModeDiffersFromWhatTheFactoryAsksFor(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	finds := func() *host.Finding {
+	finds := func() *factory.Finding {
 		t.Helper()
 		settings, record := w.read(settingsFile), w.read(recordFile)
 		out, _ := w.run("doctor", "--json")
 		out, _, _ = strings.Cut(out, "\nsatelle:")
-		var found []host.Finding
+		var found []factory.Finding
 		w.must(json.Unmarshal([]byte(out), &found))
 		if w.read(settingsFile) != settings || w.read(recordFile) != record {
 			t.Error("doctor changed the settings or the record")
 		}
-		if i := slices.IndexFunc(found, func(f host.Finding) bool { return f.What == "auto mode of claude" }); i >= 0 {
+		if i := slices.IndexFunc(found, func(f factory.Finding) bool { return f.What == "auto mode of claude" }); i >= 0 {
 			return &found[i]
 		}
 		return nil

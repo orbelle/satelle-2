@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 func TestStatusNamesACommitPastTheWorkflowUntilAPersonSaysWhatItWas(t *testing.T) {
@@ -27,7 +27,7 @@ func TestStatusNamesACommitPastTheWorkflowUntilAPersonSaysWhatItWas(t *testing.T
 		commits[name] = w.git(w.child, "rev-parse", "HEAD")
 	}
 	w.serve()
-	var past host.Strayed
+	var past work.Strayed
 	named := func(name string, older int) {
 		t.Helper()
 		w.until("status names the "+name+" commit", func() bool {

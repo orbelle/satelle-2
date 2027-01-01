@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func TestTheWorkflowChangesWhileOneStoryIsStoppedAndAnotherRuns(t *testing.T) {
@@ -196,7 +196,7 @@ func TestAStoryThatWaitedForItsTurnIsWorkedOnByTheWorkflowInForce(t *testing.T) 
 		}
 	})
 	f.until("the story waits for its turn", func() bool {
-		return slices.ContainsFunc(f.status().Waits, func(l host.Line) bool {
+		return slices.ContainsFunc(f.status().Waits, func(l factory.Line) bool {
 			return l.Item == id && strings.Contains(l.What, "gate turn waits for an answer from outside")
 		})
 	})

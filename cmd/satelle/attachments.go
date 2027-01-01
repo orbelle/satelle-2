@@ -9,6 +9,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -18,7 +20,7 @@ func (c call) attachment(f *host.Factory) (err error) {
 	if err != nil {
 		return errUsage
 	}
-	if err := host.MachineMayAct(f.Root, "attachment"); err != nil {
+	if err := factory.MachineMayAct(f.Root, "attachment"); err != nil {
 		return err
 	}
 	item, err := f.ItemOf(event)
@@ -63,7 +65,7 @@ func addedOf(all []ledger.Attachment) []string {
 	return []string{"with attachment", strings.Join(said, "; ")}
 }
 
-func attachedTo(s host.Status, item string) (all []engine.Attached) {
+func attachedTo(s work.Status, item string) (all []engine.Attached) {
 	for _, a := range s.Attached {
 		if a.Item == item {
 			all = append(all, a.Attached...)
@@ -83,7 +85,7 @@ func attachedLines(all []engine.Attached) (lines []string) {
 	return lines
 }
 
-func attachedWith(s host.Status, w engine.Unanswered) string {
+func attachedWith(s work.Status, w engine.Unanswered) string {
 	var with []engine.Attached
 	for _, a := range attachedTo(s, w.Item) {
 		if a.Event == w.ID {

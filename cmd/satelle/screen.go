@@ -17,6 +17,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -39,7 +41,7 @@ const (
 )
 
 type seen struct {
-	live      host.Live
+	live      work.Live
 	err       error
 	program   string
 	installed error
@@ -51,14 +53,14 @@ type found struct {
 }
 
 type readers struct {
-	live func(ctx context.Context, latest int) (host.Live, error)
+	live func(ctx context.Context, latest int) (work.Live, error)
 	ask  func(ctx context.Context)
 	next func(ctx context.Context) found
 }
 
 func (c call) screen(root string) error {
 	f, err := host.Look(c.ctx, root, "")
-	if errors.Is(err, host.ErrEnded) {
+	if errors.Is(err, factory.ErrEnded) {
 		return err
 	}
 	if err == nil {
@@ -126,7 +128,7 @@ func (c call) show(root string, own *host.Own, ended <-chan struct{}) (goes bool
 	view := host.OpenLive(root, exports)
 	defer view.Close()
 	return c.follow(unread(root), readers{
-		live: func(ctx context.Context, latest int) (host.Live, error) {
+		live: func(ctx context.Context, latest int) (work.Live, error) {
 			l, err := view.Read(ctx, latest)
 			if err != nil {
 				return unread(root), err
@@ -141,7 +143,7 @@ func (c call) show(root string, own *host.Own, ended <-chan struct{}) (goes bool
 	}, func() (width, height int) { return size(os.Stdout) }, ended)
 }
 
-func (c call) follow(first host.Live, from readers, size func() (width, height int), ended <-chan struct{}) (goes bool, err error) {
+func (c call) follow(first work.Live, from readers, size func() (width, height int), ended <-chan struct{}) (goes bool, err error) {
 	ctx, stop := context.WithCancel(c.ctx)
 	var all sync.WaitGroup
 	defer all.Wait()
@@ -185,9 +187,9 @@ func (c call) follow(first host.Live, from readers, size func() (width, height i
 	}
 }
 
-func unread(root string) host.Live {
+func unread(root string) work.Live {
 	serves := host.Serves(root)
-	return host.Live{Name: filepath.Base(root), Serving: serves != "", Serves: serves}
+	return work.Live{Name: filepath.Base(root), Serving: serves != "", Serves: serves}
 }
 
 func repeat[T any](ctx context.Context, every time.Duration, news chan<- T, read func() T) {
@@ -254,7 +256,7 @@ func frame(s seen, now time.Time, width, height int) []string {
 		if line := versionsOf(s); line != "" {
 			rows = append(rows, cut(line, width))
 		}
-		return filled(append(rows, wrapped(host.Veiled(s.err).Error(), width, headRows)...), "", height)
+		return filled(append(rows, wrapped(factory.Veiled(s.err).Error(), width, headRows)...), "", height)
 	}
 	for _, line := range faultsOf(s, now) {
 		rows = append(rows, cut(line, width))
@@ -412,7 +414,7 @@ func versionsOf(s seen) string {
 	}
 	line := strings.Join(said, "; ")
 	if s.installed != nil {
-		return line + ": " + host.Veiled(s.installed).Error()
+		return line + ": " + factory.Veiled(s.installed).Error()
 	}
 	return "another version: " + line
 }
@@ -460,7 +462,7 @@ func fit(lists []list, height int, gives ...string) (left int) {
 	return left
 }
 
-func tell(lists []list, l host.Live, now time.Time, width, most int) (lines int) {
+func tell(lists []list, l work.Live, now time.Time, width, most int) (lines int) {
 	for i := range lists {
 		if lists[i].Kind != engine.InActions && lists[i].Kind != engine.InRunning {
 			continue
@@ -492,7 +494,7 @@ func posed(q engine.Call, width int) (all []deed) {
 	return all
 }
 
-func deeds(l host.Live, e engine.Entry, now time.Time) (all []deed) {
+func deeds(l work.Live, e engine.Entry, now time.Time) (all []deed) {
 	for _, r := range e.Runs {
 		did, ok := l.Does[r.Event]
 		d := deed{what: did.What, end: ", " + age(now.Sub(did.At)) + " ago"}
@@ -695,7 +697,7 @@ func sizeOf(v engine.View) string {
 	return fmt.Sprint(len(v.Entries))
 }
 
-func latest(l host.Live, n int, to func(string) string, width int) (rows []string) {
+func latest(l work.Live, n int, to func(string) string, width int) (rows []string) {
 	var events []ledger.Event
 	for _, e := range l.Latest[:n] {
 		events = append(events, e.Event)

@@ -3,13 +3,13 @@ package main
 import (
 	"fmt"
 
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 const installOwns = "install owns"
 
 func ownsUsage() (text string) {
-	for _, program := range host.Asking() {
+	for _, program := range factory.Asking() {
 		text += fmt.Sprintf("  %-34s%s\n", program+" "+installOwns, "have each session of "+program+" in this repository ask before a command, in its") +
 			fmt.Sprintf("%36s%s\n", "", "files here, whether owns.toml gives that command to another repository")
 	}
@@ -21,7 +21,7 @@ func (c call) installOwns(here string) error {
 		return errUsage
 	}
 	program := c.args[0]
-	b, err := host.InstallOwns(here, program)
+	b, err := factory.InstallOwns(here, program)
 	if err != nil {
 		return err
 	}

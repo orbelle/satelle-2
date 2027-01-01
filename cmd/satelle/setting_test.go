@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -294,7 +295,7 @@ func TestSatelleHasNoCommandForRemotes(t *testing.T) {
 func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	me, err := host.Username()
+	me, err := factory.Username()
 	w.must(err)
 	person, satelle := engine.Actor{Name: me, Kind: ledger.KindPerson}, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
 	f, err := host.Open(w.factory)

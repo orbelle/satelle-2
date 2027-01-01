@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -55,7 +56,7 @@ func (w *world) carrier(does, account string) func(c cloud.Command) cloud.Answer
 		}
 		defer f.Close()
 		c.ID, c.Host, c.Account = fmt.Sprintf("cmd_%d", time.Now().UnixNano()), 2, account
-		a, err := call{commands: commands}.carries(w.t.Context(), f, host.Carried{Command: c, Hosts: []cloud.Host{{ID: 2, Principal: account, Does: does}}})
+		a, err := call{commands: commands}.carries(w.t.Context(), f, work.Carried{Command: c, Hosts: []cloud.Host{{ID: 2, Principal: account, Does: does}}})
 		if err != nil {
 			w.t.Errorf("%s %q has no answer: %v", c.Act, c.Args, err)
 		}

@@ -18,7 +18,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 func (w *world) in(dir string, env []string, name string, args ...string) (out, fault string, err error) {
@@ -91,7 +92,7 @@ func TestTheBriefIsSilentOutsideOfAFactory(t *testing.T) {
 func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 	t.Parallel()
 	words := strings.Repeat("é", 4000)
-	status := func(waits, messages int) (s host.Status) {
+	status := func(waits, messages int) (s work.Status) {
 		s.Name = "trial"
 		v := engine.View{Kind: engine.InStopped}
 		for i := range waits {
@@ -100,7 +101,7 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 		s.Views = []engine.View{v}
 		for i := range messages {
 			s.Wishes = append(s.Wishes, engine.Unanswered{Item: "sto_1", Wish: engine.Wish{ID: uint64(i), From: "ann", Text: "Hold it"}})
-			s.Messages = append(s.Messages, host.Line{Item: fmt.Sprintf("sto_%d", i), Title: "A lamp", What: "1 new"})
+			s.Messages = append(s.Messages, factory.Line{Item: fmt.Sprintf("sto_%d", i), Title: "A lamp", What: "1 new"})
 		}
 		return s
 	}
@@ -269,7 +270,7 @@ func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
 			}
 			w.contains(out, "wrote "+filepath.Join(w.factory, name)+":")
 		}
-		for _, program := range host.Briefed() {
+		for _, program := range factory.Briefed() {
 			w.contains(w.ok(program, "install", "brief"), "nothing to change")
 		}
 		if after := held(); !maps.Equal(after, before) {

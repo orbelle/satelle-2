@@ -12,7 +12,8 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 const (
@@ -20,7 +21,7 @@ const (
 	toCopy = "kind = \"do\"\ntitle = \"Run the script\"\nreason = \"it needs a hand\"\nsteps = [\"Copy it\", \"Look at it\"]\nlinks = [\"https://example.com/pull/7\"]\ncommand = \"\"\"\nmake one\nmake two\"\"\"\nvalue = \"the number\"\n"
 )
 
-func (w *world) action(id string) (found host.Action) {
+func (w *world) action(id string) (found work.Action) {
 	w.t.Helper()
 	w.until("the operator is asked about "+id, func() bool {
 		for _, a := range w.status().Actions {
@@ -45,7 +46,7 @@ func TestAnAgentAsksAndGoesOnWithTheAnswerOfTheOperator(t *testing.T) {
 	other := w.story("Part other", part("other", "2", "2"))
 	w.at("done", other)
 	s, said := w.status(), w.ok("status")
-	if slices.ContainsFunc(slices.Concat(s.Waits, s.Person, s.Runs, s.Places), func(l host.Line) bool { return l.Item == id }) {
+	if slices.ContainsFunc(slices.Concat(s.Waits, s.Person, s.Runs, s.Places), func(l factory.Line) bool { return l.Item == id }) {
 		t.Errorf("the item is listed again: %+v", s)
 	}
 	for _, want := range []string{fmt.Sprintf("\n    action %d, decide: Which part\n    both cost money\n", open.ID), "\n    1: the red one: it is dear\n",
@@ -252,7 +253,7 @@ esac
 	lack := f.lackIsListed()
 	id := f.story("A part", "a text", "")
 
-	reads := func(title string) (open host.Action) {
+	reads := func(title string) (open work.Action) {
 		t.Helper()
 		f.until("status lists "+title, func() bool {
 			for _, a := range f.status().Actions {
@@ -334,7 +335,7 @@ func TestAnActionReachesTheOperatorOnceAReviewerLetsItThrough(t *testing.T) {
 	w.serve()
 	lack := w.lackIsListed()
 	w.until("the reviewer reads", func() bool {
-		return slices.ContainsFunc(w.status().Runs, func(l host.Line) bool { return l.Item == id && l.What == "reviewing the action" })
+		return slices.ContainsFunc(w.status().Runs, func(l factory.Line) bool { return l.Item == id && l.What == "reviewing the action" })
 	})
 	if s, said := w.status(), w.ok("status"); len(s.Actions)+len(s.Orchestrator)+len(s.Person) != 0 || countIn(said, "Actions") != lack || strings.Contains(said, "Which part") {
 		t.Errorf("before its review the action is shown: %+v\n%s", s.Actions, said)
@@ -365,7 +366,7 @@ func TestTheOrchestratorPassesOrWithdrawsAnActionThatWasRefused(t *testing.T) {
 	first, second := w.story("Part first", part("first", "2", "2")), w.story("Part second", part("second", "2", "2"))
 	withdrawn, passed := w.ok("ask", first, file), w.ok("ask", second, file)
 	w.serve()
-	var s host.Status
+	var s work.Status
 	w.until("both were refused", func() bool { s = w.status(); return len(s.Orchestrator) == 2 })
 	if a := s.Orchestrator[0].Action; len(s.Actions) != 0 || a == nil || a.Title != "Run the script" || !strings.Contains(s.Orchestrator[0].What, "an agent can run it") {
 		t.Errorf("status lists %+v and %+v", s.Actions, s.Orchestrator)

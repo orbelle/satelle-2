@@ -1,0 +1,293 @@
+package factory
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+var (
+	agyRefusal = regexp.MustCompile(`(?s)\bPermission denied for (\w+)\((.*)\)`)
+	agyLimit   = regexp.MustCompile(`(?i)\bquota (reached|exhausted)\b`)
+	agyResets  = regexp.MustCompile(`(?i)\bresets in ((?:\d+[dhms] ?)+)`)
+	agyPlain   = regexp.MustCompile(`^[\w./:=@%+,~-]+$`)
+	agyEscaped = regexp.MustCompile(`[^\w./:=@+,~-]`)
+)
+
+var agyTrust = &Trust{File: ".gemini/antigravity-cli/settings.json", Key: "trustedWorkspaces"}
+
+const agyTold = `- how to list a folder: %[1]s list FOLDER
+- how to search all files under a folder: %[1]s search 'EXPRESSION' FOLDER (EXPRESSION is a regular expression of Go in single quotes, with \x27 for a single quote in it; the answer is PATH:LINE:TEXT for each line that matches)
+- which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
+`
+
+const agyRuns = "- how to run %s: outside the terminal sandbox, which hides what they need. Where run_command takes BypassSandbox, set it to true for them. Write each alone on one line, with nothing joined to it\n"
+
+const agyPasses = 191985
+
+const agyCut = `The end of this prompt is cut off, because the prompt is longer than what reaches you. The whole prompt is in the file %s: read there what is missing here.
+
+`
+
+func agyFolders(s AgentSession) []string {
+	folders := []string{filepath.Dir(s.File), s.Dir}
+	if s.Git != "" {
+		folders = append(folders, s.Git)
+	}
+	if s.Attached != "" {
+		folders = append(folders, s.Attached)
+	}
+	if s.Applied != "" {
+		folders = append(folders, s.Applied)
+	}
+	return folders
+}
+
+func agyFinds(s AgentSession) string {
+	program, err := os.Executable()
+	if len(s.Commands) != 0 || err != nil || !agyPlain.MatchString(program) {
+		return ""
+	}
+	words := []string{"PATH=", program, FindsFiles}
+	for _, folder := range agyFolders(s) {
+		words = append(words, agyEscaped.ReplaceAllStringFunc(folder, func(c string) string {
+			escaped := ""
+			for _, b := range []byte(c) {
+				escaped += fmt.Sprintf("%%%02X", b)
+			}
+			return escaped
+		}))
+	}
+	return strings.Join(append(words, "--"), " ")
+}
+
+func AgyOther(text string) string {
+	if len(text) == 1 {
+		return "(?:[^" + regexp.QuoteMeta(text) + "]|$)"
+	}
+	left, right := text[:len(text)/2], text[len(text)/2:]
+	return "(?:" + AgyOther(left) + "|" + regexp.QuoteMeta(left) + AgyOther(right) + ")"
+}
+
+func agyNone(texts ...string) string {
+	if len(texts) == 1 {
+		return AgyOther(texts[0])
+	}
+	same := 0
+	for !slices.ContainsFunc(texts, func(text string) bool { return text[same] != texts[0][same] }) {
+		same++
+	}
+	next, after := "", map[string][]string{}
+	for _, text := range texts {
+		first := text[same : same+1]
+		if after[first] == nil {
+			next += first
+		}
+		after[first] = append(after[first], text[same+1:])
+	}
+	ways := []string{"[^" + regexp.QuoteMeta(next) + "]", "$"}
+	for _, first := range strings.Split(next, "") {
+		ways = append(ways, regexp.QuoteMeta(first)+agyNone(after[first]...))
+	}
+	split := "(?:" + strings.Join(ways, "|") + ")"
+	if same == 0 {
+		return split
+	}
+	return "(?:" + AgyOther(texts[0][:same]) + "|" + regexp.QuoteMeta(texts[0][:same]) + split + ")"
+}
+
+func agyCommands(expressions ...string) (rules []string) {
+	for _, expression := range expressions {
+		rules = append(rules, "command(regex:(?s)"+expression+")", "unsandboxed(regex:(?s)"+expression+")")
+	}
+	return rules
+}
+
+var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
+	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
+
+func agySaid(line []byte) string {
+	var m struct {
+		Event          string
+		ConversationID string `json:"conversation_id"`
+		Result         struct {
+			ConversationID string `json:"conversation_id"`
+		}
+	}
+	if json.Unmarshal(line, &m) != nil || m.Event != "init" && m.Event != "result" {
+		return ""
+	}
+	return cmp.Or(m.ConversationID, m.Result.ConversationID)
+}
+
+const AgyLog = "agy.log"
+
+func init() {
+	Hooked["agy"] = &Hooks{
+		File:   ".agents/hooks.json",
+		Key:    "satelle-owns",
+		Each:   []HookLine{asksOwner("run_command")},
+		Change: ClaudeHooks,
+	}
+}
+
+var Agy = adapter{
+	Stores: stores{
+		folder: ".gemini/antigravity-cli",
+		files:  []string{"conversations/ID.db", "conversations/ID.db-wal", "conversations/ID.db-shm", "brain/ID", "presence/ID.lock"},
+		said:   agySaid,
+		log:    AgyLog,
+	},
+	Markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
+	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
+	Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+	SignIn:  "agy login",
+	Trust:   agyTrust,
+	Records: agyTrust.record,
+	Stdin: func(s AgentSession) string {
+		told := func(named string) string {
+			if len(s.Commands) != 0 {
+				var called []string
+				for _, script := range s.Commands {
+					called = append(called, CalledAs(script))
+				}
+				return fmt.Sprintf(agyRuns, strings.Join(called, ", "))
+			}
+			finds, also := agyFinds(s), ""
+			if finds == "" {
+				return ""
+			}
+			if len(s.Reads) != 0 {
+				also = " and the four for the ledger that are " + named
+			}
+			return fmt.Sprintf(agyTold, finds, also)
+		}
+		content := s.Prompt
+		if after := told("named above"); after != "" {
+			content = strings.TrimSuffix(s.Prompt, "\n") + "\n" + after
+		}
+		if len(content) > agyPasses {
+			content = fmt.Sprintf(agyCut, s.File) + told("named in that file") + "\n" + s.Prompt
+		}
+		var line bytes.Buffer
+		write := json.NewEncoder(&line)
+		write.SetEscapeHTML(false)
+		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
+		return line.String()
+	},
+	Args: func(s AgentSession) []string {
+		var allow []string
+		for _, folder := range agyFolders(s) {
+			allow = append(allow, "read_file("+folder+")")
+		}
+		for _, pattern := range s.Writes {
+			if at := strings.IndexAny(pattern, "*?"); at >= 0 {
+				pattern = pattern[:strings.LastIndex(pattern[:at], "/")+1]
+			}
+			allow = append(allow, "write_file("+filepath.Join(s.Dir, pattern)+")")
+		}
+		deny := []string{"read_url(*)", "execute_url(*)", "mcp(*)"}
+		finds := agyFinds(s)
+		if len(s.Commands) == 0 && finds == "" {
+			deny = append(deny, "command(*)")
+		}
+		if len(s.Writes) == 0 {
+			deny = append(deny, "write_file(*)")
+		}
+		allow = append(allow, s.rules(nil, "", "command")...)
+		set := map[string]any{}
+		if finds != "" {
+			allow = append(allow, agyCommands(regexp.QuoteMeta(finds)+" .*")...)
+			deny = append(deny, agyCommands(`\S+`, agyNone(slices.Concat([]string{finds + " "}, s.Reads, s.Notes)...)+".*",
+				`(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`)...)
+			for _, begins := range s.Reads {
+				begins = regexp.QuoteMeta(begins)
+				allow = append(allow, agyCommands(begins+`[A-Za-z]\w*`)...)
+				deny = append(deny, agyCommands(begins+`(?:[^A-Za-z].*|\w+\W.*)?`)...)
+			}
+			for _, begins := range s.Notes {
+				begins = regexp.QuoteMeta(begins)
+				allow = append(allow, agyCommands(begins+`'[^'\n]+'`)...)
+				deny = append(deny, agyCommands(begins+`(?:[^'].*|'|''.*|'[^'\n]*\n.*|'[^'\n]+'.+)?`)...)
+			}
+			set["toolPermission"] = "request-review"
+		}
+		set["permissions"] = map[string][]string{"allow": allow, "deny": deny}
+		settings, _ := json.Marshal(set)
+		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.Schema()},
+			s.option("--model", s.Model), s.option("--effort", s.Effort),
+			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server",
+				"--log-file", filepath.Join(filepath.Dir(s.File), AgyLog)},
+			s.option("--add-dir", s.Facts), s.option("--add-dir", s.Repositories), s.option("--add-dir", s.Attached))
+	},
+	Out: func(line []byte, a *Answer) {
+		var m struct {
+			Event          string
+			ConversationID string `json:"conversation_id"`
+			Step           struct {
+				State string
+				Type  string `json:"step_type"`
+				Text  string `json:"text_delta"`
+				Tool  string `json:"tool_name"`
+				Info  struct {
+					Parameters map[string]any
+					Error      struct{ Message string }
+				} `json:"tool_info"`
+			} `json:"step_update"`
+			Result struct {
+				ConversationID string `json:"conversation_id"`
+				Error          json.RawMessage
+				Output         json.RawMessage           `json:"structured_output"`
+				Denied         []struct{ Action string } `json:"denied_actions"`
+			}
+		}
+		if json.Unmarshal(line, &m) != nil {
+			return
+		}
+		a.Began = a.Began || m.ConversationID != "" || m.Result.ConversationID != "" || m.Event == "step_update"
+		if m.Step.Tool != "" {
+			a.Calls[""] = target(m.Step.Info.Parameters)
+		}
+		switch {
+		case m.Step.Tool != "" && m.Step.State == "ACTIVE":
+			a.does(block{Type: "tool_use", Name: m.Step.Tool, Input: m.Step.Info.Parameters}, agyVerbs)
+		case m.Step.Type == "agent_response" && m.Step.Text != "":
+			a.does(block{Type: "text"}, agyVerbs)
+		}
+		if denied := agyRefusal.FindStringSubmatch(m.Step.Info.Error.Message); denied != nil {
+			a.refuse(denied[1] + " " + denied[2])
+		}
+		if m.Event != "result" {
+			return
+		}
+		a.Session = m.Result.ConversationID
+		for i, d := range m.Result.Denied {
+			if i == len(m.Result.Denied)-1 {
+				d.Action += " " + a.Calls[""]
+			}
+			a.refuse(d.Action)
+		}
+		if fault := strings.Trim(string(m.Result.Error), `"`); fault != "" && fault != "null" {
+			a.Fault = fault
+			return
+		}
+		a.Began = true
+		a.Judged(m.Result.Output)
+	},
+	Limit: func(said string, now time.Time) (until time.Time, reached bool) {
+		var wait engine.Duration
+		if m := agyResets.FindStringSubmatch(said); m != nil && wait.UnmarshalText([]byte(strings.ReplaceAll(m[1], " ", ""))) == nil {
+			until = now.Add(time.Duration(wait))
+		}
+		return until, agyLimit.MatchString(said)
+	},
+}

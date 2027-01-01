@@ -11,6 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func (c call) exceptionBegin(f *host.Factory) error {
@@ -27,8 +28,8 @@ func (c call) exceptionBegin(f *host.Factory) error {
 			return err
 		}
 	}
-	by, err := c.excepting(f, host.ExceptionBegin)
-	var away host.Away
+	by, err := c.excepting(f, factory.ExceptionBegin)
+	var away factory.Away
 	kept := errors.As(err, &away)
 	if err != nil && !kept {
 		return err
@@ -51,7 +52,7 @@ func (c call) exceptionBegin(f *host.Factory) error {
 	return nil
 }
 
-func (c call) excepting(f *host.Factory, act string) (host.Caller, error) {
+func (c call) excepting(f *host.Factory, act string) (factory.Caller, error) {
 	by, err := c.who(f, act)
 	if err != nil {
 		return by, err
@@ -70,7 +71,7 @@ func (c call) excepting(f *host.Factory, act string) (host.Caller, error) {
 	return by, err
 }
 
-func (c call) tellsKept(away host.Away) {
+func (c call) tellsKept(away factory.Away) {
 	if !away.Since.IsZero() {
 		c.say("the server has not answered since %s: this holds on this machine now, and the ledger and the request follow once the server answers", clock(away.Since))
 	}
@@ -78,8 +79,8 @@ func (c call) tellsKept(away host.Away) {
 
 func (c call) exceptionEnd(f *host.Factory) error {
 	what := strings.Join(c.args, " ")
-	by, err := c.excepting(f, host.ExceptionEnd)
-	var away host.Away
+	by, err := c.excepting(f, factory.ExceptionEnd)
+	var away factory.Away
 	kept := errors.As(err, &away)
 	if err != nil && !kept {
 		return err

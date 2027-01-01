@@ -13,7 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 )
 
 func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(t *testing.T) {
@@ -37,7 +37,7 @@ func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(
 	for how, reason := range reasons {
 		w.at("blocked", ids[how])
 		lines := w.status().Person
-		i := slices.IndexFunc(lines, func(l host.Line) bool { return l.Item == ids[how] })
+		i := slices.IndexFunc(lines, func(l factory.Line) bool { return l.Item == ids[how] })
 		if i < 0 || !strings.Contains(lines[i].What, reason) || lines[i].Do != "move "+ids[how]+" STEP" {
 			t.Errorf("status does not say why %s stopped: %+v", how, lines)
 		}
@@ -459,7 +459,7 @@ func TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree(t *testing.T) {
 	w.serve()
 	w.until("one waits for room", func() bool {
 		return strings.Contains(w.ok("status"), "\n    this machine works on 2 of 2 items\n") &&
-			slices.ContainsFunc(w.status().Places, func(l host.Line) bool { return l.What == "this machine works on 2 of 2 items" })
+			slices.ContainsFunc(w.status().Places, func(l factory.Line) bool { return l.What == "this machine works on 2 of 2 items" })
 	})
 	w.at("done", ids...)
 	most := 0

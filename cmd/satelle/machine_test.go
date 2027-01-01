@@ -14,7 +14,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -72,7 +73,7 @@ func TestMachineCheckPrintsEachPart(t *testing.T) {
 		t.Errorf("of a repository that fails it says:\n%s", out)
 	}
 	waits := func() bool {
-		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool {
+		return slices.ContainsFunc(w.status().Waits, func(l factory.Line) bool {
 			return l.Item == id && strings.Contains(l.What, "no machine can do it: it has not got "+remote+": "+unread)
 		})
 	}
@@ -98,7 +99,7 @@ func TestMachineCheckPrintsEachPart(t *testing.T) {
 func TestStatusNamesEachMachineWhoseCheckHasNotPassed(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Unpassed = []host.Unpassed{
+	s.Unpassed = []work.Unpassed{
 		{Machine: "nut", State: cloud.CheckFailed, Lacks: []cloud.Lack{{What: "agent coder", Why: "Not logged in"}, {What: "tool pen", Why: "pen is not on the PATH"}}},
 		{Machine: "mac", State: cloud.CheckRuns, Why: "its machine check has not ended"},
 	}

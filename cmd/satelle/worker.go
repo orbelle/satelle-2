@@ -10,6 +10,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/share"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -48,7 +50,7 @@ func rolesAtStart(said string) (roles []string, err error) {
 		}
 	}
 	if said != "" && len(roles) == 0 {
-		return nil, fmt.Errorf("a worker cannot start: %s is %q, which names no role", host.CanRunAtStart, said)
+		return nil, fmt.Errorf("a worker cannot start: %s is %q, which names no role", share.CanRunAtStart, said)
 	}
 	return roles, nil
 }
@@ -60,7 +62,7 @@ func (c call) startWorker() error {
 		return c.startSeveral(s)
 	}
 	if _, set := os.LookupEnv("SATELLE_DOES"); set {
-		return fmt.Errorf("a worker cannot start: SATELLE_DOES is not read any more, and %s takes its place: name %s among its roles for a machine that leads", host.CanRunAtStart, staff.Lead)
+		return fmt.Errorf("a worker cannot start: SATELLE_DOES is not read any more, and %s takes its place: name %s among its roles for a machine that leads", share.CanRunAtStart, staff.Lead)
 	}
 	machineType := os.Getenv(typeOfMachine)
 	if _, known := engine.MachineType(machineType); !known {
@@ -74,7 +76,7 @@ func (c call) startWorker() error {
 	if err != nil {
 		return err
 	}
-	canRun, err := rolesAtStart(os.Getenv(host.CanRunAtStart))
+	canRun, err := rolesAtStart(os.Getenv(share.CanRunAtStart))
 	if err != nil {
 		return err
 	}
@@ -82,12 +84,12 @@ func (c call) startWorker() error {
 		return c.answersWhile(port)
 	}
 	if slices.Contains(canRun, staff.Orchestrator) {
-		logged(host.CanRunAtStart + ": " + staff.LeadNow)
+		logged(share.CanRunAtStart + ": " + staff.LeadNow)
 	}
 	if machineType == engine.Dedicated {
 		logged(typeOfMachine + ": " + engine.NowServer)
 	}
-	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, Tags: tags, MaxStories: most, CanRun: canRun}
+	s := factory.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType, Tags: tags, MaxStories: most, CanRun: canRun}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}
 	var lacks []string
 	if s.Key == "" {
@@ -123,7 +125,7 @@ func (c call) startWorker() error {
 	if c.ctx.Err() != nil {
 		return nil
 	}
-	return host.Become(program, []string{program, "serve"}, os.Environ())
+	return factory.Become(program, []string{program, "serve"}, os.Environ())
 }
 
 func (c call) startSeveral(s *host.Several) error {
@@ -175,7 +177,7 @@ func (c call) severalStatus(s *host.Several) error {
 	return nil
 }
 
-func (c call) starting(s host.Starting) error {
+func (c call) starting(s factory.Starting) error {
 	if c.json {
 		return c.encode(s)
 	}
@@ -210,7 +212,7 @@ func (c call) worker(here string) error {
 	if len(args) != 1 {
 		return errUsage
 	}
-	root, err := host.Find(here)
+	root, err := factory.Find(here)
 	if err != nil {
 		return err
 	}

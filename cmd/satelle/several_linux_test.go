@@ -18,7 +18,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -60,7 +60,7 @@ func (b *box) factory(name, flow string, more ...string) *boxed {
 	f := &boxed{world: made, box: b, number: len(b.all) + 1, name: name, server: newCloud(b.t)}
 	f.server.only = name
 	made.ok("apply")
-	store, err := host.OpenStore(made.path("runtime/ledger.db"))
+	store, err := factory.OpenStore(made.path("runtime/ledger.db"))
 	b.must(err)
 	f.server.events[name], err = store.Read(0)
 	b.must(errors.Join(err, store.Close()))
