@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 )
@@ -28,16 +29,18 @@ func init() {
 	}
 }
 
-func bytesRead() (read int, err error) {
-	data, err := os.ReadFile("/proc/self/io")
+func bytesRead() (before, after int, err error) {
+	data, err := os.ReadFile("/proc/thread-self/io")
 	if err == nil {
-		_, err = fmt.Sscanf(string(data), "rchar: %d", &read)
+		_, err = fmt.Sscanf(string(data), "rchar: %d", &before)
 	}
-	return read, err
+	return before, before + len(data), err
 }
 
 func findsItsChildren() error {
+	runtime.LockOSThread()
 	var started []int
+	listed := 0
 	for range 20 {
 		cmd := exec.Command("sleep", "300")
 		if err := cmd.Start(); err != nil {
@@ -46,13 +49,14 @@ func findsItsChildren() error {
 		defer cmd.Wait()
 		defer cmd.Process.Kill()
 		started = append(started, cmd.Process.Pid)
+		listed += len(fmt.Sprintf("%d ", cmd.Process.Pid))
 	}
-	before, err := bytesRead()
+	_, before, err := bytesRead()
 	if err != nil {
 		return err
 	}
 	found := below(0)
-	after, err := bytesRead()
+	after, _, err := bytesRead()
 	if err != nil {
 		return err
 	}
@@ -61,8 +65,8 @@ func findsItsChildren() error {
 	if !slices.Equal(started, found) {
 		return fmt.Errorf("it started %v and finds %v", started, found)
 	}
-	if read := after - before; read > 1024 {
-		return fmt.Errorf("it read %d bytes to find %d children", read, len(found))
+	if read := after - before; read != listed {
+		return fmt.Errorf("it read %d bytes, and the list of its children has %d", read, listed)
 	}
 	return nil
 }

@@ -8,8 +8,10 @@ import (
 	"strings"
 )
 
+var statOf = "/proc/%d/stat"
+
 func above(pid int) (parent, group int, err error) {
-	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	data, err := os.ReadFile(fmt.Sprintf(statOf, pid))
 	if err != nil {
 		return 0, 0, err
 	}
