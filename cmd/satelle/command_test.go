@@ -348,11 +348,13 @@ func TestTwoProcessesWriteAtOnceAndNoStoryIsLost(t *testing.T) {
 func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	released := filepath.Join(dir, "released")
-	if out, err := exec.Command("go", "build", "-ldflags", release.LDFlags("2.9.2", "0123abcd"), "-o", released, ".").CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
+	released, next := filepath.Join(dir, "released"), filepath.Join(dir, "next")
+	for path, flags := range map[string]string{released: release.LDFlags("2.9.2", "0123abcd"), next: release.LDFlags("2.9.3", "4567cdef")} {
+		if out, err := exec.Command("go", "build", "-ldflags", flags, "-o", path, ".").CombinedOutput(); err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
 	}
-	for path, want := range map[string]string{released: "satelle 2.9.2 commit 0123abcd release\n", program: "satelle dev dev\n"} {
+	for path, want := range map[string]string{released: "satelle 2.9.2 commit 0123abcd release\n", next: "satelle 2.9.3 commit 4567cdef release\n", program: "satelle dev dev\n"} {
 		cmd := exec.Command(path, "version")
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil || string(out) != want {
@@ -370,8 +372,26 @@ func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 	w := newWorld(t)
 	w.program = released
 	w.ok("status")
-	if kept, says := w.keptForm(), w.ok("version", "--state"); kept == "" || kept != says {
+	kept, says := w.keptForm(), w.ok("version", "--state")
+	if kept == "" || kept != says {
 		t.Errorf("state.db has the form %q, and version --state says %q", kept, says)
+	}
+	if w.program = program; w.ok("version", "--state") == says {
+		t.Error("a build that is no release has the form of a release")
+	}
+	w.program = next
+	if other := w.ok("version", "--state"); other != says {
+		t.Errorf("a release with another version and commit has the form %q, and not %q", other, says)
+	}
+	made := func() int {
+		lines, err := os.ReadDir(w.path("runtime/remade"))
+		w.must(err)
+		return len(lines)
+	}
+	before := made()
+	w.ok("status")
+	if after := made(); after != before {
+		t.Errorf("the next release made the state again: %d lines say so, and before it %d", after, before)
 	}
 }
 

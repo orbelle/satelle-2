@@ -18,6 +18,7 @@ type inMemory struct {
 	sequence uint64
 	hash     string
 	rest     []byte
+	past     []byte
 	items    map[string]KeptItem
 	sets     map[string][]byte
 	acts     map[string]KeptAct
@@ -25,7 +26,7 @@ type inMemory struct {
 }
 
 func (s *inMemory) puts(k *Kept) {
-	s.sequence, s.hash, s.rest = k.Sequence, k.Hash, k.Rest
+	s.sequence, s.hash, s.rest, s.past = k.Sequence, k.Hash, k.Rest, k.Past
 	for _, it := range k.Items {
 		s.items[it.ID] = it
 	}
@@ -44,6 +45,12 @@ func (s *inMemory) Act(act string) (string, uint64, bool, error) {
 	a, ok := s.acts[act]
 	return a.Subject, a.Sequence, ok, s.unread
 }
+
+func (s *inMemory) Acts() ([]KeptAct, error) { return slices.Collect(maps.Values(s.acts)), s.unread }
+
+func (s *inMemory) Sets() (map[string][]byte, error) { return s.sets, nil }
+
+func (s *inMemory) Past() ([]byte, error) { return s.past, nil }
 
 func (s *inMemory) Head() (uint64, string) { return s.sequence, s.hash }
 
@@ -78,6 +85,40 @@ func (s *inMemory) Set(version string) ([]byte, error) {
 		return set, nil
 	}
 	return nil, errors.New("no set " + version)
+}
+
+type inFull struct{ *inMemory }
+
+func (s inFull) Rows() ([]ShelfRow, error) {
+	rows := make([]ShelfRow, len(s.items))
+	for id, it := range s.items {
+		rows[it.Place] = ShelfRow{ID: id, Data: it.Whole}
+	}
+	return rows, nil
+}
+
+func goesLike(t *testing.T, events []ledger.Event, kept *inMemory, all *Book, at func() time.Time, same func(what string, got, want any)) {
+	t.Helper()
+	b, err := Reopen(&memory{events: events}, inFull{kept}, "host", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	where := fmt.Sprintf(" of a book that goes on from event %d of %d", kept.sequence, len(events))
+	holds := func(b *Book) map[string]any {
+		f, state := b.f, b.f.state
+		state.Ends = slices.DeleteFunc(slices.Clone(state.Ends), func(e End) bool { it := state.Items[e.ID]; return !it.Ended || it.end.seq != e.seq })
+		return map[string]any{"what is applied": f.applied, "the state": state, "the acts": f.acts, "what is called": f.called, "what has a place": f.placed,
+			"the places": f.places, "the time": f.at, "the head": []any{f.head.Sequence, f.head.Hash}}
+	}
+	want := holds(all)
+	for what, got := range holds(b) {
+		if what == "the state" && len(got.(State).Ends) == 0 && len(want[what].(State).Ends) == 0 {
+			state := got.(State)
+			state.Ends = want[what].(State).Ends
+			got = state
+		}
+		same(what+where, got, want[what])
+	}
 }
 
 type byName struct{ *inMemory }
@@ -227,13 +268,12 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 		if t.Failed() {
 			return
 		}
-		from := Shelf(shelf)
 		first := &memory{events: events[:cut]}
 		var b *Book
 		if i == 0 {
 			b, err = Open(first, "host", at)
 		} else {
-			b, err = Restore(first, from, "host", at)
+			b, err = Restore(first, shelf, 0, "host", at)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -246,7 +286,10 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			t.Fatalf("what was kept before event %d was given up", cut)
 		}
 		shelf.puts(k)
-		b, err = Restore(&memory{events: events}, shelf, "host", at)
+		if goesLike(t, events, shelf, all, at, same); t.Failed() {
+			return
+		}
+		b, err = Restore(&memory{events: events}, shelf, 0, "host", at)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -484,7 +527,7 @@ func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
 		s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 		s.puts(k)
 		change(s)
-		b, err := Restore(w.store, s, "host", w.now)
+		b, err := Restore(w.store, s, 0, "host", w.now)
 		w.must(err)
 		return b
 	}
@@ -502,6 +545,7 @@ func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
 		},
 		"the sets": func(s *inMemory) { clear(s.sets) },
 		"the rest": func(s *inMemory) { s.rest, _ = whole.Write("no rest") },
+		"the past": func(s *inMemory) { s.past = nil },
 	} {
 		b := broken(change)
 		if born, found, err := b.Born("sto_1"); err != nil || !found || born.Raised != want.Raised {
@@ -539,7 +583,7 @@ func TestAnEntryOfAnEndedItemIsAnsweredFromAKeptState(t *testing.T) {
 		it := s.items["plain"]
 		change(&it)
 		s.items["plain"] = it
-		b, err := Restore(&memory{events: slices.Clone(w.store.events)}, s, "host", w.now)
+		b, err := Restore(&memory{events: slices.Clone(w.store.events)}, s, 0, "host", w.now)
 		w.must(err)
 		return b
 	}
@@ -579,7 +623,7 @@ func (w *world) restored(k *Kept, change func(*inMemory)) *Book {
 	s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	s.puts(k)
 	change(s)
-	b, err := Restore(w.store, s, "host", w.now)
+	b, err := Restore(w.store, s, 0, "host", w.now)
 	w.must(err)
 	return b
 }

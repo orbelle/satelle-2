@@ -21,6 +21,13 @@ type Shelf interface {
 	Act(act string) (subject string, sequence uint64, found bool, err error)
 }
 
+type WholeShelf interface {
+	Shelf
+	Sets() (map[string][]byte, error)
+	Acts() ([]KeptAct, error)
+	Past() ([]byte, error)
+}
+
 type Stock interface {
 	Shelf
 	Small(ids []string) ([]ShelfRow, error)
@@ -28,7 +35,7 @@ type Stock interface {
 	Read(data []byte, into any) error
 }
 
-func Shelved() []any { return []any{rest{}, shade{}, Item{}, (*Set)(nil)} }
+func Shelved() []any { return []any{rest{}, bygone{}, shade{}, Item{}, (*Set)(nil)} }
 
 type ShelfRow struct {
 	ID    string
@@ -41,6 +48,7 @@ type Kept struct {
 	Sequence uint64
 	Hash     string
 	Rest     []byte
+	Past     []byte
 	Items    []KeptItem
 	Sets     map[string][]byte
 	Acts     []KeptAct
@@ -85,6 +93,11 @@ type rest struct {
 	Places  int
 }
 
+type bygone struct {
+	Ran      map[uint64][]Working
+	Landings map[string]*landings
+}
+
 type shade struct {
 	Item   Item
 	Source string
@@ -102,7 +115,7 @@ func (f *folder) unfit(err error) error {
 	return Unfit{err}
 }
 
-func Restore(store Store, shelf Shelf, host string, now func() time.Time) (*Book, error) {
+func Restore(store Store, shelf WholeShelf, after int, host string, now func() time.Time) (*Book, error) {
 	b := &Book{store: store, now: now, host: host, f: newFolder(), shelf: shelf}
 	sequence, hash := shelf.Head()
 	var err error
@@ -116,7 +129,69 @@ func Restore(store Store, shelf Shelf, host string, now func() time.Time) (*Book
 		}
 		head = e
 	}
+	if len(b.later) >= after {
+		b.past = shelf.Past
+	}
 	return b, nil
+}
+
+func Reopen(store Store, shelf WholeShelf, host string, now func() time.Time) (*Book, error) {
+	f, err := unshelve(shelf, whole.Read)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.takesAll(shelf); err != nil {
+		return nil, err
+	}
+	f.shelf, f.read, f.small, f.shades = nil, nil, nil, nil
+	events, err := store.Read(f.head.Sequence)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range events {
+		if err := f.follow(e); err != nil {
+			return nil, err
+		}
+	}
+	return &Book{store: store, now: now, host: host, f: f}, nil
+}
+
+func (f *folder) takesAll(shelf WholeShelf) error {
+	sets, err := shelf.Sets()
+	if err != nil {
+		return err
+	}
+	for version, data := range sets {
+		var set *Set
+		if err := f.read(data, &set); err != nil {
+			return err
+		}
+		f.applied.Sets[version] = set
+	}
+	acts, err := shelf.Acts()
+	if err != nil {
+		return err
+	}
+	for _, a := range acts {
+		f.acts[a.Act] = made{a.Subject, a.Sequence}
+	}
+	if err := f.recalls(shelf.Past); err != nil {
+		return err
+	}
+	return f.shelved()
+}
+
+func (f *folder) recalls(past func() ([]byte, error)) error {
+	data, err := past()
+	if err != nil {
+		return err
+	}
+	var b bygone
+	if err := f.read(data, &b); err != nil {
+		return err
+	}
+	f.state.Ran, f.state.landings = b.Ran, b.Landings
+	return nil
 }
 
 func Resume(store Store, stock Stock, host string, now func() time.Time) (*Book, error) {
@@ -156,6 +231,9 @@ func (b *Book) load() error {
 	f, err := unshelve(b.shelf, whole.Read)
 	if err == nil {
 		err = f.shelved()
+	}
+	if err == nil && b.past != nil {
+		err = f.recalls(b.past)
 	}
 	for _, e := range b.later {
 		if err == nil {
@@ -661,6 +739,11 @@ func (b *Book) Keep() (*Kept, error) {
 	var err error
 	if k.Rest, err = whole.Write(r); err != nil {
 		return nil, err
+	}
+	if f.stock == nil {
+		if k.Past, err = whole.Write(bygone{f.state.Ran, f.state.landings}); err != nil {
+			return nil, err
+		}
 	}
 	for id := range f.called {
 		f.changes(id)

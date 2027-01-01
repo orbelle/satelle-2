@@ -128,6 +128,10 @@ func (s *Store) told(id string, after uint64) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", id, engine.OpWishTold, int64(after))
 }
 
+func (s *Store) did(operation string, after uint64) ([]ledger.Event, error) {
+	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", operation, int64(after))
+}
+
 func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
 
 func (s *Store) applied(to uint64) (engine.Applied, error) {

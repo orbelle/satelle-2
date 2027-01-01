@@ -437,6 +437,23 @@ func (t *told) read(events []ledger.Event) error {
 	return nil
 }
 
+func (f *Factory) toldNow() (now told, err error) {
+	if kept := f.saidAt.Load(); kept != nil {
+		now = told{kept.last, maps.Clone(kept.of), maps.Clone(kept.at)}
+	}
+	last, err := f.store.last()
+	if err != nil {
+		return told{}, err
+	}
+	events, err := f.store.did(OpChecked, now.last)
+	if err != nil {
+		return told{}, err
+	}
+	err = now.read(events)
+	now.last = last
+	return now, err
+}
+
 func recordedAs(h cloud.Host) string {
 	if h.ID == 0 {
 		return h.Machine
@@ -445,6 +462,13 @@ func recordedAs(h cloud.Host) string {
 }
 
 func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool) error {
+	if f.told.of == nil {
+		said, err := f.toldNow()
+		if err != nil {
+			return err
+		}
+		f.told = said
+	}
 	events, err := f.store.Read(f.told.last)
 	if err != nil {
 		return err

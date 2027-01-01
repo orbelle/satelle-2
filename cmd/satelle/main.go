@@ -559,15 +559,18 @@ func version() string {
 }
 
 func form() string {
+	if Build == released {
+		return host.StateForm()
+	}
 	program, err := os.Executable()
-	if err != nil || Build == released {
+	if err != nil {
 		return version()
 	}
 	info, err := os.Stat(program)
 	if err != nil {
 		return version()
 	}
-	return fmt.Sprintf("%s, %d bytes of %s", version(), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano))
+	return fmt.Sprintf("%s, %d bytes of %s", host.StateForm(), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano))
 }
 
 func (c call) help() error {

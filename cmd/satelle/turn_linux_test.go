@@ -258,6 +258,7 @@ func TestServeStartsWhileACommandMakesTheState(t *testing.T) {
 	first.Alive()
 	first.Kill()
 
+	w.losesItsState()
 	w.serve()
 	w.until("serve reads its ledger", func() bool { return w.usedBy(w.serving.Process.Pid) > time.Second })
 	other.losesItsState()
