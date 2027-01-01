@@ -335,6 +335,14 @@ func TestAMachineShortOfMemoryAndFullStillStartsItsOwnScheduledTask(t *testing.T
 			t.Errorf("handed over by another prime the task does not begin: %s", why)
 		}
 	}
+
+	a := workOf(own[0], "tidy")["a step"]
+	h := w.enter(a, cloud.Lease{})
+	defer w.countsBeside(t.Context(), h, a)()
+	p.crests.rises(3)
+	if most := p.crests.most(h); most != 0 {
+		t.Errorf("a limit of the task, which has no place, would count as beside %d places", most)
+	}
 }
 
 func TestAScheduledTaskWaitsForAPlaceWhileAStoryRuns(t *testing.T) {

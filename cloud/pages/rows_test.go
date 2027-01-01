@@ -299,7 +299,9 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 	t.Parallel()
 	w := busy(t)
 	const past, within = "cpu use is 90% and the most is 85%, for 1m0s, so one item less is taken", "all is within the limits"
+	const over = within + "; it takes at most 1 until 2026-12-30T22:45:00Z, because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here"
 	const full = "every place is taken by another factory of this machine"
+	until := time.Date(2026, 12, 30, 22, 45, 0, 0, time.UTC)
 	measures := []cloud.Measure{{Name: "cpu use", Value: 90}, {Name: "io pressure", Value: 3}}
 	const measured = "cpu use 90%, io pressure 3%; "
 	for name, c := range map[string]struct {
@@ -307,15 +309,22 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 		full string
 		want string
 	}{
-		"below its most":              {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, "", measured + "held back by cpu use: " + past},
-		"coming back":                 {&cloud.Load{Number: 2, Most: 4, By: "io pressure", Why: within + " for 15s", Measures: measures}, "", measured + "held back by io pressure: " + within + " for 15s"},
-		"dynamic, past a limit":       {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: past, Measures: measures}, "", measured + "dynamic: " + past},
-		"dynamic, within them":        {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: within, Measures: measures}, "", measured + "dynamic: " + within},
-		"at its most":                 {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, "", measured + "no limit holds it back: " + within},
-		"just started":                {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
-		"full":                        {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},
-		"full and below its most":     {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, full, measured + "held back by cpu use: " + past + "; held back: " + full},
-		"short of memory":             {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, full, measured + "held back: short of memory: free memory is 7% and the least is 10%"},
+		"below its most":          {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, "", measured + "held back by cpu use: " + past},
+		"coming back":             {&cloud.Load{Number: 2, Most: 4, By: "io pressure", Why: within + " for 15s", Measures: measures}, "", measured + "held back by io pressure: " + within + " for 15s"},
+		"dynamic, past a limit":   {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: past, Measures: measures}, "", measured + "dynamic: " + past},
+		"dynamic, within them":    {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: within, Measures: measures}, "", measured + "dynamic: " + within},
+		"after a limit ran out":   {&cloud.Load{Number: 1, Most: 1, Dynamic: true, By: "a limit that ran out", Why: over, Measures: measures}, "", measured + "held back by a limit that ran out: " + over},
+		"at its most":             {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, "", measured + "no limit holds it back: " + within},
+		"just started":            {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
+		"full":                    {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},
+		"full and below its most": {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, full, measured + "held back by cpu use: " + past + "; held back: " + full},
+		"short of memory":         {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, full, measured + "held back: short of memory: free memory is 7% and the least is 10%"},
+		"short after a limit ran out": {&cloud.Load{Number: 1, Most: 1, Dynamic: true, By: "a limit that ran out", Why: over, Measures: measures, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"},
+			Fewer: &cloud.Fewer{Most: 1, Until: until, For: []cloud.Overran{{Item: "sto_1", Of: "gate check at step verify", Limit: "45m0s"}}}}, "",
+			measured + "held back: short of memory: free memory is 7% and the least is 10%; it takes at most 1 until " + until.Local().Format(time.RFC3339) + ", because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here"},
+		"held back after a limit ran out": {&cloud.Load{Number: 1, Most: 1, Dynamic: true, By: "a limit that ran out", Why: over, Measures: measures, Held: []cloud.Shortage{{Measure: "swap", Why: "swap is 60% and the most is 50%"}},
+			Fewer: &cloud.Fewer{Most: 1, Until: until, For: []cloud.Overran{{Item: "sto_1", Of: "gate check at step verify", Limit: "45m0s"}}}}, "",
+			measured + "held back: swap is 60% and the most is 50%; it takes at most 1 until " + until.Local().Format(time.RFC3339) + ", because sto_1 ran out of the limit of 45m0s of gate check at step verify while other work ran here"},
 		"held back by a memory disk":  {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: []cloud.Measure{{Name: "memory disk", Value: 85, Of: "/tmp"}, {Name: "load", Value: 13, Of: "4"}}, Held: []cloud.Shortage{{Measure: "memory disk /tmp", Why: "memory disk /tmp is 85% and the most is 80%"}}}, "", "memory disk /tmp 85%, load 13 for each of 4 processors; held back: memory disk /tmp is 85% and the most is 80%"},
 		"without a load that it says": {nil, "", "not reported"},
 	} {

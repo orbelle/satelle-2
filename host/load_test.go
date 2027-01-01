@@ -291,6 +291,41 @@ func TestAnIdleMachineTakesOneMoreAtItsNextMeasurement(t *testing.T) {
 	}
 }
 
+func TestTheNumberStaysLowForAsLongAsTheLimitThatRanOut(t *testing.T) {
+	const minutes = 4
+	begins := func(most, long int) *driven {
+		d := drive(t, 0, time.Minute, time.Minute)
+		d.dynamic, d.holds, d.begun, d.settled = true, 4, 4, true
+		d.g = governor{number: 3, dynamic: true, wait: 1, past: map[string]time.Time{}, fewer: &cloud.Fewer{Most: most, Until: d.now.Add(time.Duration(long) * time.Minute)}}
+		return d
+	}
+	low := func(number, long int) []int { return slices.Repeat([]int{number}, long*minutes) }
+
+	d := begins(2, 45)
+	d.expect(10, low(2, 45)...)
+	d.expect(10, 3, 4)
+
+	d = begins(2, 45)
+	d.expect(60, low(2, 45)...)
+	d.expect(60, 2, 2, 2, 2, 3)
+
+	d = begins(2, 45)
+	d.expect(90, 2, 2, 2, 2, 1)
+	d.expect(10, low(2, 40)...)
+
+	d = begins(3, 10)
+	d.expect(10, low(3, 5)...)
+	d.g.fewer = d.g.fewer.With(&cloud.Fewer{Most: 1, Until: d.now.Add(time.Minute)}, d.now)
+	d.expect(10, low(1, 5)...)
+	d.expect(10, 2)
+
+	d = begins(1, 10)
+	d.expect(10, low(1, 5)...)
+	d.g.fewer = d.g.fewer.With(&cloud.Fewer{Most: 3, Until: d.now.Add(20 * time.Minute)}, d.now)
+	d.expect(10, low(1, 20)...)
+	d.expect(10, 2)
+}
+
 func TestAMachineThatFellHasTwoPlacesSoonAndTheSecondTestRunWaitsForTheLoadOfTheFirst(t *testing.T) {
 	for name, c := range map[string]struct {
 		service bool
@@ -808,6 +843,34 @@ func TestAMachineBeginsWithThePlacesItHadOrTheItemsItStillHas(t *testing.T) {
 				t.Errorf("it begins with %d places and offers %d, and not %d", got, o.Items, c.want)
 			}
 			if l := w.kept(); l.Number != c.want || l.Most != 4 || l.Why != c.why || l.By != c.by || !l.At.Equal(now) {
+				t.Errorf("status is left %+v", l)
+			}
+		})
+	}
+	for name, c := range map[string]struct {
+		ago, left time.Duration
+		items     int
+		want      int
+	}{
+		"a limit ran out before it stopped":             {5 * time.Minute, time.Minute, 0, 2},
+		"a limit of hours ran out before it stopped":    {2 * time.Hour, time.Hour, 5, 2},
+		"the time after a limit went by while it stood": {5 * time.Minute, -time.Minute, 0, 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newSmall(t)
+			w.stories(-1)
+			w.parallel("", "")
+			for i := range c.items {
+				w.count(fmt.Sprintf("sto_%d", i+1), 1)
+			}
+			now := time.Now()
+			less := &cloud.Fewer{Most: 2, Until: now.Add(c.left).Round(0), For: []cloud.Overran{{Item: "sto_1", Of: "step first", Limit: "3h0m0s"}}}
+			w.leftDynamic(4, less, now.Add(-c.ago))
+			w.recall(now)
+			if got := w.number(w.settings()); got != c.want {
+				t.Errorf("it begins with %d places, and not %d", got, c.want)
+			}
+			if l := w.kept(); l.Fewer.Same(less) != (c.left > 0) || strings.Contains(l.Why, less.String()) != (c.left > 0) {
 				t.Errorf("status is left %+v", l)
 			}
 		})

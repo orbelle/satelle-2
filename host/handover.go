@@ -53,6 +53,9 @@ type hand struct {
 	long   bool
 	free   func()
 	done   func()
+	within *hand
+	gate   *child
+	had    int
 }
 
 type inHand struct{}
@@ -82,6 +85,9 @@ func (h *hand) works(c *child) {
 	h.f.share.mu.Lock()
 	defer h.f.share.mu.Unlock()
 	h.child, h.phase = c, atProcess
+	if h.within != nil {
+		h.within.gate = c
+	}
 }
 
 func (h *hand) sends(p *parcel, since time.Time) {
@@ -488,6 +494,7 @@ type entry struct {
 	Process *process     `json:",omitempty"`
 	Parcel  *parcel      `json:",omitempty"`
 	Since   time.Time    `json:",omitzero"`
+	Most    int          `json:",omitempty"`
 	Long    bool         `json:",omitempty"`
 }
 
@@ -534,7 +541,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	for _, h := range s.hands {
 		a := h.action
 		e := entry{Item: a.Item, Visit: a.Visit, Step: a.Step, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Kind: a.Kind, Session: a.Session,
-			Phase: h.phase, Parcel: h.parcel, Since: h.since, Long: h.long}
+			Phase: h.phase, Parcel: h.parcel, Since: h.since, Long: h.long, Most: f.crests().most(h)}
 		if h.lease.ID != 0 {
 			e.Lease = &h.lease
 		}
@@ -734,7 +741,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		return "another serve started it"
 	}
 	i := slices.IndexFunc(open, func(a engine.Action) bool { return sameWork(a, e.work()) })
-	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, long: e.Long}
+	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, long: e.Long, had: e.Most}
 	if p != nil {
 		var err error
 		if h.child, err = p.child(f); err != nil {

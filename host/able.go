@@ -542,7 +542,9 @@ func (f *Factory) fullName() string {
 }
 
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
+	counted := f.countedOverrun()
 	o := f.ownOffer()
+	o.Overrun = counted
 	o.Runs, o.Room = f.running(), f.crowd.now()
 	still := f.still.says()
 	drains, missing, stops, kept := f.drains(), f.missingNow(), f.stops.Load(), f.share.kept()
