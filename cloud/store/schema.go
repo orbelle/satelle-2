@@ -933,6 +933,8 @@ BEGIN
 	INSERT INTO cloud.live_sections AS s SELECT of, n, 1, by, clock_timestamp() FROM (SELECT DISTINCT unnest(names) AS n) every
 		ON CONFLICT (factory, section) DO UPDATE SET (version, event, at) = (s.version + 1, greatest(s.event, excluded.event), excluded.at);
 END $$;
+`}, {Lowest: 2, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN gave boolean NOT NULL DEFAULT false, ADD COLUMN freed timestamptz NOT NULL DEFAULT 'epoch', ADD COLUMN despite boolean NOT NULL DEFAULT false;
 `}}
 
 //go:embed forms/*.json
