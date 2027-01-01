@@ -320,6 +320,9 @@ type call struct {
 }
 
 func main() {
+	if host.IsGh(os.Args[0]) {
+		os.Exit(host.Gh(os.Args[1:]))
+	}
 	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
 		os.Exit(host.Keep(os.Args[2:]))
 	}

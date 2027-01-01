@@ -155,6 +155,11 @@ func TestASecretInACommandOrAPrintedLineIsHiddenInWhatIsSeen(t *testing.T) {
 	}
 	write(t, out, "it is "+secret+"\n")
 	seen("it is " + hidden)
+	const given = "s3cret-of-the-server-2718"
+	script.signIn = t.TempDir()
+	write(t, filepath.Join(script.signIn, "call-1", ghToken), given)
+	write(t, out, "it is now "+given+"\n")
+	seen("it is now " + hidden)
 	write(t, out, "done\nit is "+secret[:12])
 	seen("done")
 	w.share.hands = w.share.hands[:1]
