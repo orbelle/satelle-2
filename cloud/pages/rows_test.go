@@ -940,7 +940,7 @@ func stocked(t *testing.T, changes ...func(*engine.Set)) *world {
 		t.Fatalf("the answer is answered %d: %s", got.Code, got.Body)
 	}
 	w.source.crew = staffed()
-	w.source.crew.Slack = true
+	w.source.crew.Slack, w.source.crew.Mail = true, true
 	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "reader", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true})
 	w.source.slack = &cloud.SlackLink{Connect: "https://slack.example/in", Workspace: "Acme", Channels: []cloud.SlackChannel{{ID: "C1", Name: "wishes"}}}
 	return w
@@ -1009,6 +1009,7 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 		{membersAt, "member-bo", "Take out", "They can open nothing here"},
 		{membersAt, "member-monitor", "Take out", "What it sends is not taken"},
 		{membersAt, "member-monitor", "Replace the key", "the new one is shown once"},
+		{membersAt, "invitation-7", "Send again", "A new link that holds for 7 days is mailed"},
 		{membersAt, "invitation-7", "Take back", "The link lets nobody in"},
 		{home + "slack", "channel-C1", "Stop listening", "raises no request"},
 	} {

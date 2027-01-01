@@ -1790,7 +1790,7 @@ The line under the title, and what Updated shows, by the kind of the row:
 | A machine | `state:` on the page Status where there is a trouble, `alias:`, `version:`, `lead:`, `check:`, `type:`, `max:`, `tag:`, `does:`, `role:`, `workflow:`, `gate:` | when it was last seen |
 | An agent | `state:`, `until:`, `machine:`, `program:`, `model:` | the newest check of it on a machine |
 | A member | `role:`, `may:`, `access:`, `kind:` of a service or a reader, and `last:` where no time is known | when the member was last here, or a service last posted |
-| An invitation | `state:invited`, `role:`, `may:`, `access:` | a dash |
+| An invitation | `state:invited`, `role:`, `may:`, `access:`, and `mail:` on a server with mail | a dash |
 | An epic | nothing | the newest of its open stories |
 | A workflow | `start:` | a dash |
 | A task on the page Tasks | `start:`, `state:`, `when:`, `due:` | a dash. How its last run ended is in the column Last run |
@@ -1837,6 +1837,7 @@ invitation is a tag with a key and a value, such as `version:2.3.401`. What each
 | | `role:` | the role that the person gets |
 | | `may:` | what the person may do then |
 | | `access:` | that the person comes in by link, and until when it is good |
+| | `mail:` | [what became of its mail](#invite-people-to-a-factory), and why |
 
 An epic has no tag there. A key means the same and has the same colour on all these pages. Only `state:` and `check:failed`
 have the colour of what they say. A press on `machine:` of an agent opens the stories of that machine.
@@ -2396,7 +2397,7 @@ answer in the same exchange:
 - At its end the mail says that a program wrote it for the factory, names the request by its ID, and says
   so when the words are a person's, without naming them. A link in the text to a page of the server that
   needs a sign-in is marked with "(needs an account)".
-- A factory sends at most 50 mails within a day, and 5 in one exchange without an answer in between. What
+- A factory sends at most 50 mails within a day, those of [invitations](#invite-people-to-a-factory) among them, and 5 in one exchange without an answer in between. What
   is above waits, and so does all mail while the quota of Resend is reached. The page of the request and
   the limit under [Actions](#what-holds-the-factory-back) say why.
 - After a mail bounced or was marked as spam, nothing more goes to that address. The page of the mail
@@ -2469,13 +2470,36 @@ The factory describes its roles first, see "What a role may do" and "Members" in
 [The files of a factory](SUBSTRATE.md). Then whoever has the right `manage` opens Members,
 below Agents in the menu of the factory and beside Status on a narrow screen. Its address is
 `SERVER/f/NAME/members`. They type the address and the name that the others see, choose the
-role, and press Invite. The link is shown only then. Satelle sends nothing: give the link to
-the person yourself. It works once, for 7 days, and only for a sign-in with that address.
+role, and press Invite. The link works once, for 7 days, and only for a sign-in with that address.
+
+On a server that [has mail](HOSTING.md#mail-to-the-factories), Satelle mails the link to that address,
+also when the factory has no address of its own or it is switched off. The mail comes from
+`no-reply@` and the mail domain of the server. Besides the link and until when it holds, it says only the
+name of the factory and who invites. The page shows the link too, only then, with a button to copy it. On a
+server without mail Satelle sends nothing: give the link to the person yourself.
+
+Each open invitation shows at `mail:`, and in its view at Mail, what became of its mail, with the reason where there is one:
+
+| `mail:` | What it says |
+|---|---|
+| `not mailed` | It was made while the server had no mail, or before Satelle mailed invitations. |
+| `waits` | It has not gone out yet: it is about to be sent, the factory sent 50 mails within a day, the quota of Resend is reached, a mail to that address came back earlier, or Resend gave no clear answer or does not let the server send. |
+| `sent` | Resend took it. |
+| `delayed` | The mail server of its reader does not take it yet. |
+| `delivered` | The mail server of its reader took it. |
+| `came back` | The mail server of its reader refused it. |
+| `refused as spam` | Its reader marked it as spam. |
+| `failed` | It was not sent, or it is not known whether it was, and it is not tried again. |
+
+**Send again** in the view of an invitation mails a new link, which holds for 7 days and is shown once too. The link before
+it lets nobody in any more. This also works after a mail came back, and lets all other mail of the
+factory go to that address again. **Take back** ends an invitation, and its mail is not sent if it has not gone out yet.
+The mails of invitations count among the 50 that a factory sends within a day.
 
 The page lists the members and the open invitations, with what each role may do, how each
 comes in and when they were last here: when they last opened a page of this factory, sent a
 form there or had their AI client call a tool for it. An open tab that refreshes itself and
-the work of a machine do not count. The view of each has what takes an invitation back, gives a member
+the work of a machine do not count. The view of each has what sends an invitation again or takes it back, gives a member
 another role, or takes one out. Before somebody is taken out, or is given or invited to a role
 with `manage`, the page asks once more. A change holds for their next request. A machine that
 they signed in does no more than the role allows, see [Sign a machine in](#sign-a-machine-in).
@@ -5055,7 +5079,7 @@ holds one test for each of these paths and no other:
 9. A person pastes a picture into an answer, and the work that goes on has it.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
-12. A person who is invited to a factory joins it, raises a request and a story with an AI client, follows only their own, and is taken out.
+12. A person who is invited to a factory by mail joins it, raises a request and a story with an AI client, follows only their own, and is taken out.
 13. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, it asks a question and reads the answer, and it is taken out.
 14. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 15. A developer hands in a commit of a fork, and sees on its request what became of it.

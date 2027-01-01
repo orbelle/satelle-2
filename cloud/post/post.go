@@ -41,6 +41,7 @@ type Settings struct {
 
 type Office struct {
 	domain string
+	base   string
 	secret []byte
 	links  *regexp.Regexp
 	resend resend
@@ -58,7 +59,7 @@ func New(s Settings, held *store.Server, log cloud.Log) (*Office, error) {
 	if !domains.MatchString(domain) {
 		return nil, errors.New("the mail domain is none, such as mail.example.com")
 	}
-	return &Office{domain: domain, secret: key, links: linksOf(s.Base), resend: resend{origin: s.Origin, key: s.Key}, store: held, log: log, turns: make(chan struct{}, atOnce)}, nil
+	return &Office{domain: domain, base: s.Base, secret: key, links: linksOf(s.Base), resend: resend{origin: s.Origin, key: s.Key}, store: held, log: log, turns: make(chan struct{}, atOnce)}, nil
 }
 
 func (o *Office) Hook(ctx context.Context, h http.Header, body []byte) error {
