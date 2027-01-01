@@ -17,6 +17,8 @@ var refusals = regexp.MustCompile(`(?m) \[remote rejected\] |The requested URL r
 
 func refusedPush(err error) bool { return refusals.MatchString(err.Error()) }
 
+func withoutToken(err error) bool { return strings.Contains(err.Error(), noToken) }
+
 func givesBack(r engine.Report) engine.Report {
 	if r.Verdict == engine.Cannot && r.Lacks != "" {
 		r.Lost = cmp.Or(r.Reason, r.Lacks)

@@ -598,7 +598,8 @@ While `satelle-server` is away:
 
 - There are no pages, and AI clients, mail, Slack and GitHub get no answer.
 - No machine signs in anew, and none gets a new key or git token. A git token that a machine has is good
-  until it ends. No machine learns of another address of the hub.
+  until it ends. The finished work of a step that cannot be pushed without one
+  [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
 - Machines that use the hub go on: the prime stays, leases are renewed, events are
   taken and files are given. The pages show what came meanwhile soon after the server is back.
 

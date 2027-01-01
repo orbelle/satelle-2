@@ -589,8 +589,9 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 		if err = f.brings(ctx, p, now.ID); err == nil {
 			break
 		}
-		refused := step && refusedPush(err)
-		if refused {
+		tokenless := step && withoutToken(err)
+		refused := step && !tokenless && refusedPush(err)
+		if refused || tokenless {
 			h.waitsLong()
 			long = true
 		}
