@@ -20,9 +20,9 @@ import (
 )
 
 const (
-	talesAtOnce   = 20
-	storiesAtOnce = 5
-	talesFor      = 25 * time.Millisecond
+	talesAtOnce = 20
+	talesFor    = 25 * time.Millisecond
+	pageFor     = 500 * time.Millisecond
 
 	ofSubject = "e.factory = $1 AND left(" + liveSubject + ", 100) = left(%[1]s, 100) AND " + liveSubject + " = %[1]s"
 
@@ -161,18 +161,13 @@ func (r *liveRows) histories(last uint64, ids []string) (map[string][]ledger.Eve
 	return all, r.breaks(err)
 }
 
-func (r *liveRows) talesOf(head engine.LiveHead, ids []string) (map[string]*engine.Tale, error) {
-	events, err := r.histories(head.Sequence, ids)
+func (r *liveRows) taleOf(head engine.LiveHead, id string) (*engine.Tale, error) {
+	events, err := r.histories(head.Sequence, []string{id})
 	if err != nil {
 		return nil, err
 	}
-	all := map[string]*engine.Tale{}
-	for _, id := range ids {
-		if all[id], _ = engine.TaleOf(head, r, id, events[id], r.crews); r.broke != nil {
-			return nil, r.broke
-		}
-	}
-	return all, nil
+	t, _ := engine.TaleOf(head, r, id, events[id], r.crews)
+	return t, r.broke
 }
 
 func (l *Live) Log(id string, took []uint64) (log []uint64, err error) {
@@ -359,14 +354,14 @@ func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err e
 				more = true
 				break
 			}
-			all, err := w.talesOf(head, []string{it.ID})
+			t, err := w.taleOf(head, it.ID)
 			if err != nil {
 				return err
 			}
 			var said struct{ Messages, Wishes []struct{} }
 			json.Unmarshal([]byte(it.State), &said)
 			it.Messages, it.Wishes = make([]engine.Message, len(said.Messages)), make([]engine.Wish, len(said.Wishes))
-			b.Queue(putsTale, append(append([]any{factory, it.ID}, taleColumns(all[it.ID], it.Item)...), len(Schema))...)
+			b.Queue(putsTale, append(append([]any{factory, it.ID}, taleColumns(t, it.Item)...), len(Schema))...)
 			ids, w.raised = append(ids, it.ID), append(w.raised, SectionOf(it.ID))
 		}
 		if b.Len() == 0 {
@@ -382,16 +377,21 @@ func (l *Live) tales(ids []string) (map[string]*engine.Tale, error) {
 	if l.made == nil {
 		l.made = map[string]*engine.Tale{}
 	}
-	lacking := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return l.made[id] != nil })
-	if room := talesAtOnce - len(l.made); len(lacking) > room {
-		lacking, l.Partly = lacking[:room], true
-	}
-	for some := range slices.Chunk(lacking, storiesAtOnce) {
-		found, err := l.talesOf(l.LiveHead, some)
+	for _, id := range ids {
+		if l.made[id] != nil {
+			continue
+		}
+		if len(l.made) >= talesAtOnce || l.spent >= pageFor {
+			l.Partly = true
+			break
+		}
+		began := time.Now()
+		t, err := l.taleOf(l.LiveHead, id)
 		if err != nil {
 			return nil, err
 		}
-		maps.Copy(l.made, found)
+		l.made[id] = t
+		l.spent += time.Since(began)
 	}
 	return l.made, nil
 }

@@ -251,9 +251,10 @@ func TestTheFormSaysThatStoriesAreStillBeingReadWhenItFindsNoExampleYet(t *testi
 		w.start("sto_old")
 		w.must(w.book.Move("sto_old", "binned", "", "no", patron))
 		for i := range 30 {
-			id := fmt.Sprintf("sto_%02d", i)
-			w.create(id, engine.Created{Title: "Draft"})
-			w.must(w.book.Move(id, "binned", "", "no", patron))
+			w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Title: "Draft"})
+		}
+		for i := range 30 {
+			w.must(w.book.Move(fmt.Sprintf("sto_%02d", i), "binned", "", "no", patron))
 		}
 		sent := w.watched()
 		w.lacks()

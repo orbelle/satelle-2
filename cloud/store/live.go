@@ -37,7 +37,7 @@ const (
 	liveOpen   = "i.open"
 	liveAsking = "i.asks"
 	liveBegun  = "i.id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE factory = $1 AND open UNION ALL SELECT id FROM cloud.live_items WHERE factory = $1 AND stopped IS NOT NULL AND NOT open))"
-	liveShut   = "i.id = $3 AND i.ended AND NOT i.open AND i.stopped IS NULL"
+	liveShut   = "i.id = $2 AND i.ended AND NOT i.open AND i.stopped IS NULL"
 	liveWithin = "i.ended AND (i.entered >= $2 OR i.closed = (SELECT max(closed) FROM cloud.live_items WHERE factory = $1 AND ended))"
 	liveSaid   = " UNION ALL SELECT '', 0, false, false, false, 0, '', '', '', '', NULL, '', '', '', 0, 0, false, NULL, false, NULL, 0, '', '', '', NULL, NULL, e.event, '', NULL FROM cloud.events e WHERE e.factory = $1 AND e.sequence "
 	saidNamed  = liveSaid + "= ANY($5)"
@@ -57,7 +57,7 @@ const (
 	liveAhead = `, coalesce(added, 0), (SELECT json_build_object('Sequence', sequence, 'At', coalesce(cloud.told(event)->>'At', '')) FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1),
 		(SELECT json_object_agg(name, state) FROM cloud.live_schedules WHERE factory = $1), (SELECT json_agg(json_build_object('Version', version, 'Event', event, 'Said', said)) FROM (` + liveSet + setsAhead + `) a (version, event, said))`
 
-	barePaths = "i.version || ' ' || i.flow = ANY($2) AND (SELECT version FROM cloud.live WHERE factory = $1) || ' ' || i.flow = ANY($2)"
+	pathsOf = "SELECT item, event, id, paths FROM cloud.live_revisions WHERE factory = $1 AND item = ANY($2)"
 
 	putsLive = `INSERT INTO cloud.live AS l (factory, sequence, hash, at, version, places, placed, worked, crowd, state, written_by, stopped, fault, program, filled, turned, turned_to, named, added)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, CASE WHEN $15::boolean THEN clock_timestamp() END, $16, $17, $2, $2)
@@ -113,8 +113,8 @@ var (
 	headAsked = fmt.Sprintf(readsLive, ", filled IS NOT NULL AND named IS NOT DISTINCT FROM sequence, coalesce((SELECT sequence FROM cloud.events WHERE factory = $1 ORDER BY sequence DESC LIMIT 1), 0)")
 
 	inWhole  = fmt.Sprintf(liveItem, "i.state", "''", "CASE WHEN NOT "+lacksTale+" THEN i.tale::text END", "false", "false")
-	inBare   = fmt.Sprintf(liveItem, "i.state", "''", "NULL", "false", barePaths)
-	inDated  = fmt.Sprintf(liveItem, "i.state", lastFor("i.id"), "NULL", "false", barePaths)
+	inBare   = fmt.Sprintf(liveItem, "i.state", "''", "NULL", "false", "true")
+	inDated  = fmt.Sprintf(liveItem, "i.state", lastFor("i.id"), "NULL", "false", "true")
 	inNarrow = fmt.Sprintf(liveItem, narrowState, "''", "NULL", liveSmall, "false")
 	inAhead  = fmt.Sprintf(liveItem, "CASE WHEN i.id = ANY($4) AND i.stands = ANY($6) AND ("+liveWithin+") IS NOT TRUE THEN '{}' ELSE "+narrowState+" END", "''", "NULL", liveSmall, "false")
 
@@ -127,42 +127,30 @@ type setAt struct {
 	event   uint64
 }
 
-type readSet struct {
-	*engine.Set
-	pathless []string
-}
-
 type liveSets struct {
 	mu sync.Mutex
-	of map[setAt]readSet
+	of map[setAt]*engine.Set
 }
 
-func (s *liveSets) known(factory int64) (versions []string, events []uint64, sets map[uint64]*engine.Set, pathless []string) {
+func (s *liveSets) known(factory int64) (versions []string, events []uint64, sets map[uint64]*engine.Set) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	versions, events, sets, pathless = []string{}, []uint64{}, map[uint64]*engine.Set{}, []string{}
+	versions, events, sets = []string{}, []uint64{}, map[uint64]*engine.Set{}
 	for at, set := range s.of {
 		if at.factory == factory {
-			versions, events, sets[at.event] = append(versions, at.version), append(events, at.event), set.Set
-			pathless = append(pathless, set.pathless...)
+			versions, events, sets[at.event] = append(versions, at.version), append(events, at.event), set
 		}
 	}
-	return versions, events, sets, pathless
+	return versions, events, sets
 }
 
 func (s *liveSets) holds(at setAt, set *engine.Set) {
-	of := readSet{Set: set}
-	for name := range set.Workflows {
-		if !set.ReadsPaths(name) {
-			of.pathless = append(of.pathless, at.version+" "+name)
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.of == nil || len(s.of) >= setsAtOnce {
-		s.of = map[setAt]readSet{}
+		s.of = map[setAt]*engine.Set{}
 	}
-	s.of[at] = of
+	s.of[at] = set
 }
 
 type liveRows struct {
@@ -354,7 +342,7 @@ func (r *liveRows) Ahead(ask engine.LiveAhead) error {
 }
 
 func (r *liveRows) asksSets(b *pgx.Batch, versions []string) {
-	_, events, sets, _ := r.sets.known(r.factory)
+	_, events, sets := r.sets.known(r.factory)
 	b.Queue(liveSet+setsNamed, r.factory, versions, events).Query(func(rows pgx.Rows) error {
 		var version string
 		var at uint64
@@ -754,6 +742,7 @@ type Live struct {
 	gap       []ledger.Event
 	told      *Told
 	made      map[string]*engine.Tale
+	spent     time.Duration
 }
 
 type stuck struct {
@@ -807,7 +796,7 @@ func (l *Live) Schedules(string) (map[string]json.RawMessage, error) { return l.
 
 func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated bool, shown string) (*Live, error) {
 	l := &Live{Lasts: map[string]time.Time{}, liveRows: &liveRows{ctx: ctx, tx: tx, factory: factory, sets: &s.by.sets}, schedules: map[string]json.RawMessage{}, settled: map[string]ledger.Event{}, heard: map[string]bool{}}
-	all, held, sets, pathless := l.sets.known(factory)
+	all, held, sets := l.sets.known(factory)
 	var last lastEvent
 	var applied []appliedSet
 	b := &pgx.Batch{}
@@ -818,9 +807,9 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated 
 		items = inDated
 	}
 	if shown == "" {
-		l.asks(b, items+liveBegun, &found, nil, pathless)
+		l.asks(b, items+liveBegun, &found, nil)
 	} else {
-		l.asks(b, items+liveBegun+" UNION ALL "+inWhole+liveShut, &found, nil, pathless, text(shown))
+		l.asks(b, items+liveBegun+" UNION ALL "+inWhole+liveShut, &found, nil, text(shown))
 	}
 	if err := l.sends(b); err != nil {
 		return l, err
@@ -834,6 +823,9 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated 
 		if err := l.applies(s.Version, s.Event, s.Said, sets); err != nil {
 			return l, l.breaks(err)
 		}
+	}
+	if err := l.paths(found); err != nil {
+		return l, err
 	}
 	for _, it := range found {
 		if it.Open {
@@ -853,6 +845,44 @@ func (s *Server) opensLive(ctx context.Context, tx pgx.Tx, factory int64, dated 
 		return l, err
 	}
 	return l, nil
+}
+
+func (l *Live) paths(found []engine.LiveItem) error {
+	versions := []string{l.Version}
+	for _, it := range found {
+		versions = append(versions, it.Version)
+	}
+	slices.Sort(versions)
+	sets, err := l.Sets(slices.DeleteFunc(slices.Compact(versions), func(version string) bool { return version == "" }))
+	if err != nil {
+		return err
+	}
+	reads := func(version, flow string) bool { return sets[version] == nil || sets[version].ReadsPaths(flow) }
+	at, ids := map[string][]engine.LiveRevision{}, []string{}
+	for _, it := range found {
+		if len(it.Revisions) != 0 && (reads(it.Version, it.Workflow) || reads(l.Version, it.Workflow)) {
+			at[it.ID], ids = it.Revisions, append(ids, it.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := l.query(pathsOf, ids)
+	if err != nil {
+		return l.breaks(err)
+	}
+	var item, id string
+	var event uint64
+	var paths []string
+	_, err = pgx.ForEachRow(rows, []any{&item, &event, &id, &paths}, func() error {
+		for i, r := range at[item] {
+			if r.Event == event && r.ID == id {
+				at[item][i].Paths = slices.Clone(paths)
+			}
+		}
+		return nil
+	})
+	return l.breaks(err)
 }
 
 func (r *liveRows) turning(head *engine.LiveHead) error {

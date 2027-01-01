@@ -92,9 +92,9 @@ func (w *world) watched() *cloudtest.Sent {
 	return sent
 }
 
-func TestAPageWorksOutAFewUnfilledStoriesAndSaysThatTheOthersAreStillBeingRead(t *testing.T) {
+func TestAPageOfFiguresLeavesOutUnfilledStoriesAndSaysThatTheyAreStillBeingRead(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := printing(t, 24)
+		w := printing(t, 28)
 		sent := w.watched()
 		const status, period = home + "status", performance + "?days=1"
 		const repository = performance + "/repository-Scriptorium?days=1"
@@ -123,25 +123,24 @@ func TestAPageWorksOutAFewUnfilledStoriesAndSaysThatTheOthersAreStillBeingRead(t
 		for _, path := range paths {
 			whole[path] = ofTheFilling.ReplaceAllString(w.page(path), "")
 		}
-		for path, want := range map[string]string{plants: "Now 24 h Average Max Fold 0 ", period: "24 ↑ better, was 0", repository: "Finished 24"} {
-			if got := says(whole[path], path); !strings.HasPrefix(got, want) || path == plants && !strings.HasSuffix(got, " 24") {
+		for path, want := range map[string]string{plants: "Now 24 h Average Max Fold 0 ", period: "28 ↑ better, was 0", repository: "Finished 28"} {
+			if got := says(whole[path], path); !strings.HasPrefix(got, want) || path == plants && !strings.HasSuffix(got, " 28") {
 				t.Fatalf("filled, %s says %q", path, got)
 			}
 		}
-		w.lacks()
+		w.newestLack(24)
 		subjects(sent)
 		for _, path := range paths {
 			body := w.page(path)
-			stories, atOnce := storiesIn(subjects(sent))
-			if want := map[bool]int{false: 20}[path == status]; stories != want || atOnce > 5 {
-				t.Errorf("%s reads the events of %d stories, and of %d at once", path, stories, atOnce)
+			if stories, _ := storiesIn(subjects(sent)); stories != 0 {
+				t.Errorf("%s reads the events of %d stories", path, stories)
 			}
 			if said := strings.Contains(words(body), stillRead); said == (path == status) {
 				t.Errorf("%s says that stories are still being read: %v", path, said)
 			}
 			got := says(body, path)
-			if ok := map[string]bool{plants: strings.HasSuffix(got, " 20 "+stillRead), status: true, period: got == "20", repository: got == "Finished 20"}[path]; !ok {
-				t.Errorf("%s says %q of the stories that it read", path, got)
+			if ok := map[string]bool{plants: strings.HasSuffix(got, " 4 "+stillRead), status: true, period: got == "4", repository: got == "Finished 4"}[path]; !ok {
+				t.Errorf("%s says %q of the four stories that are filled", path, got)
 			}
 		}
 		w.must(w.source.settled(t.Context()))
@@ -211,6 +210,41 @@ func TestThePageOfAStoryReadsNoTextAndNoRevisionOfAnotherOpenStory(t *testing.T)
 				if came != (of == id) {
 					t.Errorf("the page of %s reads %s%s: %v", id, what, of, came)
 				}
+			}
+		}
+	}
+}
+
+func TestAPageReadsTheNamesOfFilesOnlyOfStoriesWhoseGatesGoByThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		worthy := set.Gates["worthy"]
+		worthy.When.Paths = []string{"nave/**"}
+		set.Gates["worthy"] = worthy
+		set.Workflows["leaf"] = engine.Workflow{Name: "leaf", Start: "pile", Steps: map[string]engine.Step{"pile": {Command: "fold", Pass: "printed"}, "printed": {End: true}}}
+		set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "leaf", Workflow: "leaf"})
+	})
+	files := map[string]string{"sto_leaf": "nave/leaf", "sto_nave": "nave/arch", "sto_yard": "yard/gate"}
+	for _, id := range slices.Sorted(maps.Keys(files)) {
+		w.create(id, engine.Created{Title: "Ode", Category: map[bool]string{true: "leaf"}[id == "sto_leaf"]})
+		w.must(w.book.Revise(id, engine.Revision{ID: "rev-2", Base: "base", Change: "change", Paths: []string{files[id]}, Files: []engine.FileChange{{Patch: "+"}}}, patron))
+	}
+	w.must(w.source.settled(t.Context()))
+	address, sent := cloudtest.Rows(t, database.Server)
+	w.source.reopens(t, address)
+	for _, when := range []string{"just after a start", "later"} {
+		sent.Take()
+		w.page(listed)
+		rows := fmt.Sprintf("%s", sent.Take())
+		for id, file := range files {
+			if came := strings.Contains(rows, file); came != (id != "sto_leaf") {
+				t.Errorf("%s the page reads the name of the file of %s: %v", when, id, came)
+			}
+		}
+		for id, want := range map[string]bool{"sto_nave": true, "sto_yard": false} {
+			if got := strings.Contains(words(w.viewed(listed, id)), "waits for gate worthy"); got != want {
+				t.Errorf("%s %s waits for the gate that goes by files: %v\n%s", when, id, got, words(w.viewed(listed, id)))
 			}
 		}
 	}

@@ -331,18 +331,14 @@ func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 				paths = append(paths, listed+"?q="+url.QueryEscape(q)+more)
 			}
 		}
-		opens := func(all map[string]string, paths ...string) {
-			t.Helper()
-			for _, path := range paths {
-				rec := w.get(path)
-				all[w.source.person+" "+path] = strconv.Itoa(rec.Code) + ofTheFilling.ReplaceAllString(rec.Body.String(), "")
-			}
-		}
 		reads := func() map[string]string {
 			all := map[string]string{}
 			for name, rights := range map[string][]string{"ann": nil, "bo": {"see"}, "cy": {"see", "change"}} {
 				w.source.person, w.source.rights = name, rights
-				opens(all, paths...)
+				for _, path := range paths {
+					rec := w.get(path)
+					all[name+" "+path] = strconv.Itoa(rec.Code) + ofTheFilling.ReplaceAllString(rec.Body.String(), "")
+				}
 				all[name+", who sent an act,"] = ofTheFilling.ReplaceAllString(w.get(home, "Cookie", "satelle-sent="+idOf(1)).Body.String(), "")
 				a, err := w.answers().Factories(t.Context(), 1)
 				w.must(err)
@@ -383,22 +379,10 @@ func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 		if filled := added(); filled != written {
 			t.Errorf("the filling gives rows that differ from those written with their events:\n%s", apart(written, filled))
 		}
-		figured := slices.DeleteFunc(slices.Clone(paths), func(path string) bool {
-			return !strings.HasPrefix(path, plants) && !strings.HasPrefix(path, performance)
-		})
 		maps.DeleteFunc(before, func(at, said string) bool {
 			_, path, _ := strings.Cut(at, " ")
-			return slices.Contains(figured, path) && strings.Contains(said, stillRead)
+			return (strings.HasPrefix(path, plants) || strings.HasPrefix(path, performance)) && strings.Contains(said, stillRead)
 		})
-		w.newestLack(20)
-		few := map[string]string{}
-		opens(few, figured...)
-		if len(few) < 5 {
-			t.Errorf("only %d pages with figures were opened", len(few))
-		}
-		for at, said := range few {
-			before[at+" with 20 rows that lack their tale"], after[at+" with 20 rows that lack their tale"] = said, after[at]
-		}
 		for at, want := range before {
 			if got := after[at]; got != want {
 				i := 0
