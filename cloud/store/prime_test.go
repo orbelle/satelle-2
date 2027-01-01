@@ -869,3 +869,40 @@ func TestMachinesThatLeftAddNoRowsToACall(t *testing.T) {
 		t.Errorf("of those that hold work or an order it is told %v", idsOf(n.Left))
 	}
 }
+
+func TestABeatAsksAsManyStatementsWhateverKindsAMachineNames(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	address, asked := cloudtest.Asks(t, d.Hub)
+	hub, err := store.OpenHub(t.Context(), address, nil)
+	must(t, err)
+	defer hub.Close()
+	beat := func(b cloud.Beat) cloud.Naming {
+		t.Helper()
+		n, err := hub.Beat(t.Context(), d.prime, "trial", b)
+		must(t, err)
+		return n
+	}
+	for name, b := range map[string]cloud.Beat{
+		"no flag of a kind":         d.says([]string{"acts", "commands"}, nil),
+		"every flag and no kind":    d.says(allFlags, nil),
+		"every flag and every kind": d.says(allFlags, slices.Concat(ownKinds, otherKinds)),
+	} {
+		beat(b)
+		id := "act " + name
+		d.send(id)
+		for _, c := range []struct {
+			when       string
+			statements int
+		}{{"that hands an act out", 16}, {"with nothing new", 15}} {
+			asked.Take()
+			n := beat(b)
+			if got := asked.Take().Statements; got != c.statements {
+				t.Errorf("a beat %s with %s takes %d statements, and not %d", c.when, name, got, c.statements)
+			}
+			if !slices.ContainsFunc(n.Acts, func(a cloud.Act) bool { return a.ID == id }) {
+				t.Errorf("a beat %s with %s is handed %+v", c.when, name, n.Acts)
+			}
+		}
+	}
+}

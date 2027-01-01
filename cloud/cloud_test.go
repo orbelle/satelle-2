@@ -314,6 +314,76 @@ func TestAnActNamesAttachmentsOnlyWhereAPersonAddsThem(t *testing.T) {
 	}
 }
 
+func TestAnActIsTakenOnlyWithWhatItsKindMustHold(t *testing.T) {
+	t.Parallel()
+	about, since, to := func(a *cloud.Act) { a.About = "" }, func(a *cloud.Act) { a.For = 0 }, func(a *cloud.Act) { a.To = "" }
+	at, answer, reason := func(a *cloud.Act) { a.At = "" }, func(a *cloud.Act) { a.Answer = "" }, func(a *cloud.Act) { a.Reason = "" }
+	blank, story, code := func(a *cloud.Act) { a.Reason = " " }, func(a *cloud.Act) { a.Story = nil }, func(a *cloud.Act) { a.Code = nil }
+	named, dated := func(a *cloud.Act) { a.About = "sto_1" }, func(a *cloud.Act) { a.For = 7 }
+	untitled := func(a *cloud.Act) { a.Story = &cloud.Story{Title: " ", Text: "a door"} }
+	other := func(a *cloud.Act) { a.To = "other" }
+	commit := cloud.Code{Repository: "north", Branch: "lamp", Commit: "abc"}
+	door := cloud.Story{Title: "a door", Text: "of oak"}
+	type lacks []func(*cloud.Act)
+	id := "act_" + strings.Repeat("0a", 16)
+	for _, c := range []struct {
+		act   cloud.Act
+		lacks lacks
+	}{
+		{cloud.Act{What: cloud.ActMove, About: "sto_1", For: 7, To: "there"}, lacks{about, since, to}},
+		{cloud.Act{What: cloud.ActAnswer, About: "sto_1", For: 7, Answer: cloud.No}, lacks{about, since, answer, func(a *cloud.Act) { a.Answer = "maybe" }}},
+		{cloud.Act{What: cloud.ActReply, About: "sto_1", For: 7, Answer: "1"}, lacks{about, since, answer}},
+		{cloud.Act{What: cloud.ActTakeBack, About: "sto_1", For: 7}, lacks{about, since}},
+		{cloud.Act{What: cloud.ActStart, About: "post"}, lacks{about}},
+		{cloud.Act{What: cloud.ActNew, Story: &cloud.Story{}}, lacks{story, named, dated}},
+		{cloud.Act{What: cloud.ActRequest, Story: &door, Code: &commit}, lacks{story, named, dated, func(a *cloud.Act) { a.Story = &cloud.Story{Title: "a door", Text: " "} }, func(a *cloud.Act) { a.Code = &cloud.Code{Repository: "north", Branch: "lamp"} }}},
+		{cloud.Act{What: cloud.ActChange, About: "sto_1", For: 7, Story: &door}, lacks{about, since, story}},
+		{cloud.Act{What: cloud.ActSchedule, About: "night", To: cloud.ScheduleStart}, lacks{about, to, other}},
+		{cloud.Act{What: cloud.ActSchedule, About: "night", To: cloud.ScheduleHold, Reason: "wait"}, lacks{about, reason}},
+		{cloud.Act{What: cloud.ActSchedule, About: "night", To: cloud.ScheduleUnhold}, lacks{about}},
+		{cloud.Act{What: cloud.ActSetting, About: "running", Reason: "more", Settings: []cloud.Setting{{Key: "most", To: "3"}}}, lacks{about, blank, func(a *cloud.Act) { a.Settings = nil }, func(a *cloud.Act) { a.Settings = []cloud.Setting{{To: "3"}} }}},
+		{cloud.Act{What: cloud.ActHold, About: "sto_1", Reason: "wait"}, lacks{about, reason}},
+		{cloud.Act{What: cloud.ActUnhold, About: "sto_1"}, lacks{about}},
+		{cloud.Act{What: cloud.ActMessage, About: "sto_1", Reason: "look"}, lacks{about, blank}},
+		{cloud.Act{What: cloud.ActTell, About: "sto_1", Reason: "look"}, lacks{about, blank}},
+		{cloud.Act{What: cloud.ActContributor, About: "sto_1", At: "bo", To: cloud.ContributorAdd}, lacks{about, at, to, other}},
+		{cloud.Act{What: cloud.ActContributor, About: "sto_1", At: "bo", To: cloud.ContributorOut}, lacks{about, at}},
+		{cloud.Act{What: cloud.ActTalk, About: "sto_1", Reason: "look"}, lacks{about, blank}},
+		{cloud.Act{What: cloud.ActWording, About: "sto_1", For: 7, To: "1", Story: &door}, lacks{about, since, to, story, untitled}},
+		{cloud.Act{What: cloud.ActRaise, About: "sto_1", For: 7, To: "1"}, lacks{about, since, to}},
+		{cloud.Act{What: cloud.ActHandIn, About: "req_1", Code: &commit}, lacks{about, code, func(a *cloud.Act) { a.Story = &door }}},
+		{cloud.Act{What: cloud.ActTake, About: cloud.AboutProcess, Items: []string{"req_1"}}, lacks{about, named, func(a *cloud.Act) { a.Items = nil }, func(a *cloud.Act) { a.Items = []string{"req_1", ""} }}},
+		{cloud.Act{What: cloud.ActDecline, About: "req_1", Reason: "no"}, lacks{about, blank}},
+		{cloud.Act{What: cloud.ActDetach, About: "sto_1", For: 7, At: "a.png"}, lacks{about, since, at}},
+	} {
+		c.act.ID = id
+		if !c.act.Whole() {
+			t.Errorf("%+v is refused", c.act)
+		}
+		for i, lack := range append(c.lacks, func(a *cloud.Act) { a.ID = "act_1" }, func(a *cloud.Act) { a.Reason = "a\x00" }) {
+			a := c.act
+			if lack(&a); a.Whole() {
+				t.Errorf("%s is taken without what it must hold, in case %d: %+v", a.What, i, a)
+			}
+		}
+		if c.act.What != cloud.ActRequest && c.act.What != cloud.ActHandIn {
+			if c.act.Code = &commit; c.act.Whole() {
+				t.Errorf("%s is taken with a commit", c.act.What)
+			}
+		}
+	}
+	for _, what := range []string{cloud.ActMember, cloud.ActAlert, cloud.ActMail, cloud.ActLetter, cloud.ActHeard, cloud.ActCarried, cloud.ActSlack, cloud.ActGitHub, cloud.ActMachine, cloud.ActKey, cloud.ActIssue, "burn"} {
+		for _, a := range []cloud.Act{
+			{About: "sto_1", For: 7, To: "there", At: "here", Answer: cloud.Yes, Reason: "because"},
+			{Story: &door},
+		} {
+			if a.ID, a.What = id, what; a.Whole() {
+				t.Errorf("a person sends the act %s", what)
+			}
+		}
+	}
+}
+
 func TestTheAnswerToAMachineReadsBackAsItWasGiven(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 25, 10, 0, 0, 500, time.UTC)

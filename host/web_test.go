@@ -185,8 +185,41 @@ func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.send("ann", cloud.Act{ID: "act_start", What: cloud.ActStart, About: "post"})
 	is(d.settled("act_start"), engine.OpCreated, "")
 	d.a.until("the letter is sent", func() bool { return d.a.ended("sto_1") })
-	d.send("ann", cloud.Act{ID: "act_burn", What: "burn", About: "sto_1"})
-	d.refused("act_burn", "does not know the act burn")
+}
+
+func (w *trial) carried(act string) ledger.Event {
+	w.t.Helper()
+	events, err := w.Log("")
+	must(w.t, err)
+	events = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != act })
+	if len(events) != 1 {
+		w.t.Fatalf("%s left the events %+v", act, events)
+	}
+	return events[0]
+}
+
+func TestThePrimeCarriesOutEveryKindThatItSaysItKnows(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	const unknown = "burn"
+	for _, what := range append(Says().Kinds, unknown) {
+		a := cloud.Act{ID: "act_" + what, By: "ann", What: what}
+		if what == cloud.ActMember {
+			a.To, a.About, a.At = "joined", "cy", "reader"
+		}
+		must(t, w.obey(t.Context(), []cloud.Act{a}))
+		e := w.carried(a.ID)
+		actor, kind := "ann", ledger.KindPerson
+		if slices.Contains([]string{cloud.ActLetter, cloud.ActCarried, cloud.ActIssue}, what) {
+			actor, kind = satelle.Name, satelle.Kind
+		}
+		if e.Actor != actor || e.ActorKind != kind || e.Host != cloud.Web {
+			t.Errorf("the act %s is in the ledger as %+v", what, e)
+		}
+		if refused := strings.Contains(e.Evidence, "does not know the act"); refused != (what == unknown) {
+			t.Errorf("the act %s is refused as unknown: %t, %s", what, refused, e.Evidence)
+		}
+	}
 }
 
 func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {
