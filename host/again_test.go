@@ -205,7 +205,8 @@ func TestTheTimeForTheQuestionCountsTowardsTheLimitOfTheSession(t *testing.T) {
 }
 
 func TestASessionIsAskedOnceMoreAlsoWhenTheProgramChanges(t *testing.T) {
-	const id, secret = "sto_askedonce", "the-sign-in-of-the-coder-2718"
+	const secret = "the-sign-in-of-the-coder-2718"
+	id := "sto_" + newUUID()
 	t.Setenv("TRIAL_SIGN_IN", secret)
 	m := alone(t, agentWork(agentsFile, coder+"sign_in = [\"TRIAL_SIGN_IN\"]\n"))
 	goOn, answers := m.paused(id), m.paused("again-"+id)
