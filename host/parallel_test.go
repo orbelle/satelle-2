@@ -389,7 +389,7 @@ func (w *trial) readyItems(n int) {
 		id := fmt.Sprintf("sto_%d", i+1)
 		must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 		must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
-		w.pushed.Store(id, "made")
+		w.pushes(id, "made")
 	}
 }
 

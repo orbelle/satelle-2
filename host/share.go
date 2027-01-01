@@ -715,7 +715,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
 		}
 	} else if p.Now != nil {
-		f.pushed.Store(a.Item, p.Now.ID)
+		f.pushes(a.Item, p.Now.ID)
 		ctx, cancel := context.WithTimeout(ctx, answering)
 		defer cancel()
 		if at, err := f.place(ctx, a.Item); err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
@@ -747,7 +747,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 	}
 	if made.Lost == "" {
 		if now.ID != a.Revision.ID {
-			f.pushed.Store(a.Item, now.ID)
+			f.pushes(a.Item, now.ID)
 		}
 		r.Now = &now
 		return r
@@ -1526,7 +1526,7 @@ func (f *Factory) unsent(a engine.Action, target string) string {
 		return ""
 	}
 	for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
-		if at, _ := f.pushed.Load(c.Item); c.Revision.ID != "" && at != c.Revision.ID {
+		if c.Revision.ID != "" && !f.hasPushed(c.Item, c.Revision.ID) {
 			return fmt.Sprintf("commit %.12s of %s is not at the git remote yet", c.Revision.ID, c.Item)
 		}
 	}
@@ -1546,7 +1546,7 @@ func (f *Factory) onItsWay(a engine.Action) (comes bool) {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
 			id := c.Revision.ID
-			if at, _ := f.pushed.Load(c.Item); id == "" || at == id {
+			if id == "" || f.hasPushed(c.Item, id) {
 				continue
 			}
 			it := state.Items[c.Item]

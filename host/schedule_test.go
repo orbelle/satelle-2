@@ -280,7 +280,7 @@ func TestAMachineShortOfMemoryAndFullStillStartsItsOwnScheduledTask(t *testing.T
 	}
 	joins(short(), short())
 	must(t, w.Book.Revise(own[1], engine.Revision{ID: "made"}, satelle))
-	w.pushed.Store(own[1], "made")
+	w.pushes(own[1], "made")
 	w.allSent()
 	for i, who := range []string{"host 1", "host 2"} {
 		for what, a := range workOf(own[i], "tidy") {

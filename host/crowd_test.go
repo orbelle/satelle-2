@@ -61,7 +61,7 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 		all, err := w.Book.Due()
 		must(t, err)
 		for _, a := range all {
-			w.pushed.Store(a.Item, a.Revision.ID)
+			w.pushes(a.Item, a.Revision.ID)
 		}
 	}
 	var asked time.Time
@@ -99,7 +99,7 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 	asks("all are full", true, nil)
 	other(free)
 	asks("the other machine has a place", false, nil)
-	w.pushed.Delete("sto_4")
+	w.pushed.Clear()
 	asks("its commit is on its way to a machine that has a place", false, nil)
 	settle()
 	other(busy)
