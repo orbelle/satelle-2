@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,13 +40,9 @@ type source struct {
 	states    int
 	listed    int
 	about     int
-	read      int
 	asked     int
-	stopAt    int
-	takes     time.Duration
 	acts      []cloud.Act
 	settles   func()
-	stop      func()
 	person    string
 	looked    int
 	others    int
@@ -53,6 +50,8 @@ type source struct {
 	unseen    error
 	closed    string
 	staffed   bool
+	unfilled  bool
+	filling   func()
 	rights    []string
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
@@ -62,8 +61,6 @@ type source struct {
 	issues    []cloud.Issue
 	cleared   map[string][]uint64
 	files     []ledger.Attachment
-	picked    int
-	unpicked  error
 	unkept    error
 	detached  []cloud.Detached
 	detaches  []cloud.Act
@@ -105,7 +102,7 @@ func (s *source) Crew(context.Context, string) (cloud.Crew, error) { return s.cr
 
 func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (secret string, err error) {
 	s.changed = append(s.changed, c)
-	if c.Do == pages.DoService || c.Do == pages.DoRekey {
+	if c.Do == pages.DoService || c.Do == pages.DoReader || c.Do == pages.DoRekey {
 		return "the-key-of-" + c.Name, nil
 	}
 	if c.Do != pages.DoInvite {
@@ -149,29 +146,15 @@ func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	return s.factories, nil
 }
 
-func (s *source) Ledger(_ context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
-	s.mu.Lock()
-	events := slices.DeleteFunc(slices.Clone(s.events[factory]), func(e ledger.Event) bool { return e.Sequence < span.From || e.Sequence > span.To })
-	s.mu.Unlock()
-	if span.Newest {
-		slices.Reverse(events)
-	}
-	for _, e := range events[:min(most, len(events))] {
-		if !each(e) {
-			return nil
-		}
-	}
-	return nil
-}
-
-func (s *source) Picked(_ context.Context, factory string, sequences []uint64) (found []ledger.Event, err error) {
+func (s *source) Settings(_ context.Context, factory string) (applied ledger.Event, found bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.picked += len(sequences)
-	for _, sequence := range sequences {
-		found = append(found, s.events[factory][sequence-1])
+	for _, e := range slices.Backward(s.events[factory]) {
+		if e.Operation == engine.OpApplied {
+			return e, true, nil
+		}
 	}
-	return found, s.unpicked
+	return applied, false, nil
 }
 
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
@@ -205,11 +188,15 @@ func (s *source) beat(hosts ...cloud.Host) {
 func (s *source) Acts(_ context.Context, _ string, about ...string) ([]cloud.Act, error) {
 	s.about++
 	s.others++
+	s.settling()
+	return s.sent(about...), nil
+}
+
+func (s *source) settling() {
 	if settles := s.settles; settles != nil {
 		s.settles = nil
 		settles()
 	}
-	return s.sent(about...), nil
 }
 
 func (s *source) sent(about ...string) (found []cloud.Act) {
@@ -315,6 +302,7 @@ type world struct {
 	source  *source
 	book    *engine.Book
 	handler http.Handler
+	fills   *filling
 }
 
 var site = pages.Site{
@@ -463,15 +451,14 @@ func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
 	if person := r.Header.Get("Person"); person != "" {
 		r = r.WithContext(context.WithValue(r.Context(), personKey{}, person))
 	}
-	for range 100 {
-		rec := httptest.NewRecorder()
-		w.handler.ServeHTTP(rec, r)
-		if body := rec.Body.String(); !strings.Contains(body, "This factory is being read.") && !strings.Contains(body, "are still being read.") {
-			return rec
-		}
-	}
-	w.t.Fatalf("%s is being read and never shown", path)
-	return nil
+	return w.answered(r)
+}
+
+func (w *world) answered(r *http.Request) (rec *httptest.ResponseRecorder) {
+	w.t.Helper()
+	rec = httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, r)
+	return rec
 }
 
 var markup = regexp.MustCompile(`(?s)<[^>]*>`)
@@ -541,16 +528,16 @@ func filled(t *testing.T) *world {
 
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
-	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust", "Actions 3")
+	w.shows(home, "Scriptorium", "sto_2 Sonnet of dust inking ● scribe @ desk ", "Actions 3")
 	w.shows(home+"machines", "Atelier 2 0 3")
-	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku")
+	w.shows(home+"start/idea", "sto_5 Untouched haiku idea backlog ")
 	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
-	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 shelf next Ballad")
+	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 Ballad shelf next ")
 	w.has("what sto_4 waits for", w.openedAt(filter("queues/monday"), "s-sto_4"), "Why it waits waits in queue monday")
 	w.shows(home+"needs",
-		"sto_1 inking operator Ode to rain: patron is asked to pass it",
-		"sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
-		"Queue waits operator queue monday holds 1 and waits to be started by person")
+		"sto_1 Ode to rain: patron is asked to pass it inking operator ",
+		"sto_3 Lost limerick: the ink ran dry ! limbo orchestrator ",
+		"Queue queue monday holds 1 and waits to be started by person waits operator")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 2")
 	w.shows(listed+"/sto_3", "Last move the ink ran dry")
 	w.hides(listed+"/sto_3", "Needs a person")
@@ -691,23 +678,15 @@ func TestEachPageOfAFactoryNamesItAC3(t *testing.T) {
 	}
 }
 
-func TestOnlyNewEventsAreReadAC5(t *testing.T) {
+func TestThePageOfALongHistoryIsCutAndStaysUntilItsStoryChanges(t *testing.T) {
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})
-	for i := len(w.source.events["fac_1"]); i < 50_000; i++ {
+	for i := len(w.source.events["fac_1"]); i < 5_000; i++ {
 		w.must(w.book.Describe("sto_1", "verse", []string{fmt.Sprint(i)}, patron))
 	}
-	w.must(w.source.settled(t.Context()))
-	if w.source.read != 50_000 {
-		t.Fatalf("AC5: the state was made of %d events", w.source.read)
-	}
-	w.source.read = 0
 	w.serve(site)
 	w.page("/f/fac_1/")
 	first := w.get("/f/fac_1/stories/sto_1")
-	if w.source.read != 0 {
-		t.Errorf("AC5: two pages after a start read %d events", w.source.read)
-	}
 	if n := strings.Count(first.Body.String(), `<tr id="e`); n != 100 {
 		t.Errorf("AC5: the page of a story with a long ledger shows %d events at once", n)
 	}
@@ -717,8 +696,8 @@ func TestOnlyNewEventsAreReadAC5(t *testing.T) {
 	}
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
 	changed := w.get("/f/fac_1/stories/sto_1", "If-None-Match", tag)
-	if w.source.read != 1 || changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "category :prose") {
-		t.Errorf("AC5: after one event %d were read and the page answered %d", w.source.read, changed.Code)
+	if changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "category :prose") {
+		t.Errorf("AC5: after one event the page answered %d", changed.Code)
 	}
 }
 
@@ -734,10 +713,16 @@ func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
 func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
 	w.t.Helper()
 	mux := http.NewServeMux()
-	mux.Handle("/f/", w.handler)
+	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
+		rec := w.answered(r)
+		maps.Copy(rw.Header(), rec.Header())
+		rw.WriteHeader(rec.Code)
+		rw.Write(rec.Body.Bytes())
+	})
 	mux.Handle(assets.Prefix, assets.Handler())
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)
+	w.get(path)
 	b := browsertest.New(w.t, nil)
 	return b, b.Open(ts.URL + path)
 }
@@ -881,13 +866,13 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 		w.startsAt(id, "host 7", c.name, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place})
 		events := w.source.events["fac_1"]
 		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
-		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who worthy @ m7 Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who ● worthy @ m7 Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
 			t.Errorf("AC1: the page of %s says\n%s", id, body)
 		}
 		w.source.hosts = both
-		w.shows(page, "Who worthy @ m7 Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
+		w.shows(page, "Who ● worthy @ m7 Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
 		w.source.hosts = nil
-		w.shows(page, "Who worthy @ "+c.was+" Machine "+c.was+", since", "Machine "+c.gone+" Hash")
+		w.shows(page, "Who ● worthy @ "+c.was+" Machine "+c.was+", since", "Machine "+c.gone+" Hash")
 	}
 }
 
@@ -963,7 +948,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 	a := w.next("sto_1")
 	w.must(w.book.Do(a, machine, "host 4"))
 	path := "/f/fac_1/stories/sto_1"
-	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ m4 Machine ann-nut, since") {
+	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who ● scribe @ m4 Machine ann-nut, since") {
 		t.Errorf("AC3: the page of a story that is worked on says %q", said)
 	}
 	w.finish(a, engine.Passed, "", machine)
@@ -971,7 +956,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 		w.must(w.book.Do(w.next("sto_1"), machine, place))
 	}
 	said := atWork(w.page(path))
-	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ m4 , rhyme @ m7", "Machine ann-nut, since", "Machine ann-attic, since"} {
+	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who ● grumbler @ m4 , ● rhyme @ m7", "Machine ann-nut, since", "Machine ann-attic, since"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("AC3: with two at work the page does not say %q: %q", want, said)
 		}

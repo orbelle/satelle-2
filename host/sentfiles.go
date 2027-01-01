@@ -1,10 +1,13 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -47,6 +50,7 @@ func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
+	p.tree = p.stored()
 	p.env = sameCommit
 	commit, err := p.feed(ctx, "The files of "+p.id+"\n", "commit-tree", files)
 	if err != nil {
@@ -70,9 +74,13 @@ func (f *Factory) fetchFiles(ctx context.Context, p place, files string) error {
 	if err != nil {
 		return err
 	}
-	if p, err = f.made(ctx, p.id); err != nil || f.hasWork(ctx, p, files) == nil {
+	if f.hasWork(ctx, p, files) == nil {
+		return nil
+	}
+	if p, err = f.made(ctx, p.id); err != nil {
 		return err
 	}
+	p.tree = p.stored()
 	asked, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
 	ref, free := f.carrying(ctx, p)
@@ -170,6 +178,72 @@ func (f *Factory) laysOut(ctx context.Context, p place, to string) error {
 	return err
 }
 
+func (f *Factory) refills(ctx context.Context, p place) error {
+	it, err := f.item(p.id)
+	if err != nil || it.Revision.ID == "" || f.hasWork(ctx, p, it.Revision.ID) != nil {
+		return err
+	}
+	if err := p.unlock(ctx); err != nil {
+		return err
+	}
+	_, files, _, err := p.folder()
+	if err != nil {
+		return err
+	}
+	if files != 0 {
+		return f.laysOut(ctx, p, it.Revision.ID)
+	}
+	_, err = p.git(ctx, "read-tree", "--reset", "-u", it.Revision.ID)
+	return err
+}
+
+const removed = ".gone"
+
+func (f *Factory) tidyFiles(ctx context.Context, p place) error {
+	f.making.Lock()
+	defer f.making.Unlock()
+	defer f.steady(p.id)()
+	last, over := f.ended(p.id)
+	if !over || f.working(p.id) {
+		return nil
+	}
+	mark, files, holdsGit, err := p.folder()
+	if err != nil {
+		return err
+	}
+	if holdsGit {
+		return errors.New("it holds a git repository, whose files are in no revision")
+	}
+	if files != 0 {
+		if at, ok := f.stays.Load(p.id); ok && at == mark+last {
+			return nil
+		}
+		holds, err := p.files(ctx)
+		if err != nil {
+			return err
+		}
+		if holds != last {
+			if mark != "" {
+				f.stays.Store(p.id, mark+last)
+			}
+			return fmt.Errorf("it holds something else than revision %s, at which the item ended", cmp.Or(last, "none"))
+		}
+	}
+	for _, path := range []string{p.dir + ".ready", p.known()} {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	for _, of := range []*sync.Map{&f.at, &f.seen, &f.stays} {
+		of.Delete(p.id)
+	}
+	gone := p.dir + removed
+	if err := errors.Join(os.RemoveAll(gone), os.Rename(p.dir, gone)); err != nil {
+		return err
+	}
+	return os.RemoveAll(gone)
+}
+
 func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
 	if name, err := f.target(a.Item); err != nil || name != "" || a.Revision.ID == "" {
 		return ""
@@ -181,7 +255,7 @@ func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
 	if remote == "" {
 		return ""
 	}
-	if sent, _ := f.pushed.Load(a.Item); sent != a.Revision.ID {
+	if !f.hasPushed(a.Item, a.Revision.ID) {
 		return fmt.Sprintf("the files of %s at %.12s are not known to be at the git remote of the factory yet", a.Item, a.Revision.ID)
 	}
 	if at, ok := f.at.Load(a.Item); !ok || at.(aligned).revision != a.Revision.ID {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -34,18 +35,30 @@ type Holder struct {
 	Account
 	Factory string
 	Host    int64
+	Works   bool
+}
+
+func (h Holder) reaches(factory string) error {
+	if h.Factory != "" && h.Factory != factory {
+		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", h.Factory)
+	}
+	return nil
 }
 
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host)
+	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id, c.signed = '`+cloud.ByDevice+`' FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
+		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host, &h.Works)
 	return h, missing(err)
 }
 
 func (s *Server) Reads(ctx context.Context, who Holder) (Account, error) {
+	return reads(ctx, s.pool, who)
+}
+
+func reads(ctx context.Context, q querier, who Holder) (Account, error) {
 	a := who.Account
 	var all []reach
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), a.ID).Scan(&all); err != nil {
+	if err := q.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), a.ID).Scan(&all); err != nil {
 		return a, err
 	}
 	a.Access = accesses(all, a.ID)
@@ -64,10 +77,18 @@ func named(err error) error {
 }
 
 func (s *Server) endUnused(ctx context.Context) error {
-	_, err := s.pool.Exec(ctx, `WITH over AS (SELECT id FROM cloud.keys k WHERE revoked IS NULL AND `+unused+` ORDER BY id FOR NO KEY UPDATE),
-		ended AS (UPDATE cloud.keys SET revoked = now() WHERE id IN (SELECT id FROM over) RETURNING id)
-		DELETE FROM cloud.credentials WHERE key IN (SELECT id FROM ended)`)
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `WITH over AS (SELECT id FROM cloud.keys k WHERE revoked IS NULL AND `+unused+` ORDER BY id FOR NO KEY UPDATE)
+			UPDATE cloud.keys SET revoked = now() WHERE id IN (SELECT id FROM over) RETURNING id`)
+		if err != nil {
+			return err
+		}
+		ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+		if err != nil || len(ids) == 0 {
+			return err
+		}
+		return endSignIns(ctx, tx, "c.key = ANY($1)", ids)
+	})
 }
 
 func (s *Server) AllowKeys(ctx context.Context, account int64, factory string, on bool) error {
@@ -253,8 +274,7 @@ func (s *Server) RevokeKey(ctx context.Context, account int64, key string) error
 		if len(ids) == 0 {
 			return cloud.ErrNotFound
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE key = ANY($1)", ids)
-		return err
+		return endSignIns(ctx, tx, "c.key = ANY($1)", ids)
 	})
 }
 
@@ -267,16 +287,24 @@ func (s *Server) Challenge(ctx context.Context) (string, error) {
 	return value, err
 }
 
+func (s *Server) spend(ctx context.Context, value string) error {
+	spent, err := s.pool.Exec(ctx, "DELETE FROM cloud.challenges WHERE value = $1 AND expires > now()", hash(value))
+	if err == nil && spent.RowsAffected() == 0 {
+		return ErrSpent
+	}
+	return err
+}
+
 func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replaces string, signed func(public []byte) bool) (cloud.Credential, error) {
 	c := cloud.Credential{Token: Secret()}
-	spent, err := s.pool.Exec(ctx, "DELETE FROM cloud.challenges WHERE value = $1 AND expires > now()", hash(said.Value))
-	if err != nil {
+	if err := s.spend(ctx, said.Value); err != nil {
 		return c, err
 	}
-	if spent.RowsAffected() == 0 {
-		return c, ErrSpent
-	}
 	if err := s.endUnused(ctx); err != nil {
+		return c, err
+	}
+	joined, err := s.hasJoined(ctx, replaces)
+	if err != nil {
 		return c, err
 	}
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
@@ -300,7 +328,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if c.Work {
 			as = cloud.ByDevice
 		}
-		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
+		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key, joined: joined}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE cloud.keys SET used = clock_timestamp() WHERE id = $1 AND unconfirmed IS NOT NULL", key); err != nil {

@@ -27,7 +27,9 @@ type service struct {
 	watch   *programWatch
 	number  string
 	version string
+	carries Carries
 	places  places
+	opener  *Opener
 }
 
 type work struct {
@@ -60,23 +62,24 @@ func (s *service) say(about, what string) {
 	}
 }
 
-func newService(number, version string, tell func(string)) (*service, error) {
+func newService(number, version string, by *Opener, tell func(string)) (*service, error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
 	}
 	w, err := watching(program)
 	s := &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, handed: map[string]*Factory{}, later: map[string]time.Time{},
-		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version}
+		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version, opener: by}
 	s.places.tell = func(what string) { s.say("the places of the machine", what) }
 	return s, err
 }
 
-func Work(ctx context.Context, number, version string, tell func(string)) (handed []*Factory, err error) {
-	s, err := newService(number, version, tell)
+func Work(ctx context.Context, number, version string, by *Opener, carries Carries, tell func(string)) (handed []*Factory, err error) {
+	s, err := newService(number, version, by, tell)
 	if err != nil {
 		return nil, err
 	}
+	s.carries = carries
 	for ctx.Err() == nil {
 		if s.round(ctx) {
 			return slices.Collect(maps.Values(s.handed)), Replaced{s.watch.program}
@@ -291,7 +294,7 @@ func (s *service) begin(ctx context.Context, root, id string) {
 }
 
 func (s *service) carry(ctx context.Context, root string, w *work) error {
-	f, err := Open(root)
+	f, err := ToServe(root, s.opener)
 	if err != nil {
 		w.left = w.before
 		return err
@@ -307,7 +310,7 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 			f.Close()
 		}
 	}()
-	f.Version, f.lent = s.number, s.lend(w)
+	f.Version, f.Carry, f.lent = s.number, s.carries, s.lend(w)
 	s.say(root, root+": the service works for this factory")
 	looking, done := context.WithCancel(ctx)
 	var beside sync.WaitGroup

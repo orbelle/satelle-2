@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,8 @@ import (
 const (
 	OpRefused = "host.refused"
 	atATime   = 20
+
+	refusalsUnread = "a refusal that is kept here is not told: "
 )
 
 type refusedAct struct {
@@ -81,19 +84,39 @@ func (f *Factory) noteRefused(r refusedAct, place string) error {
 	return err
 }
 
-func (f *Factory) refusals() (found []refusedAct) {
-	files, _ := filepath.Glob(f.runtime("refused", "*.json"))
+func (f *Factory) refusals() ([]refusedAct, error) {
+	return unnoted(f, "refused", func(refusedAct) bool { return true })
+}
+
+func unnoted[T any](f *Factory, kind string, stands func(T) bool) (found []T, unread error) {
+	files, unread := filepath.Glob(f.runtime(kind, "*.json"))
 	for _, file := range files {
 		if f.Book.Did(strings.TrimSuffix(filepath.Base(file), ".json")) {
 			os.Remove(file)
 			continue
 		}
-		var r refusedAct
-		if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &r) == nil && len(found) < atATime {
-			found = append(found, r)
+		if len(found) == atATime {
+			continue
 		}
+		data, err := os.ReadFile(file)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		var one T
+		if err == nil {
+			err = json.Unmarshal(data, &one)
+		}
+		if err != nil {
+			unread = errors.Join(unread, fmt.Errorf("%s: %w", file, err))
+			continue
+		}
+		if !stands(one) {
+			os.Remove(file)
+			continue
+		}
+		found = append(found, one)
 	}
-	return found
+	return found, unread
 }
 
 func (f *Factory) noteRefusals(hosts []cloud.Host) error {
@@ -105,7 +128,10 @@ func (f *Factory) noteRefusals(hosts []cloud.Host) error {
 			continue
 		}
 		if h.This {
-			said.Refused = f.refusals()
+			var err error
+			if said.Refused, err = f.refusals(); err != nil {
+				f.tell(refusalsUnread + err.Error())
+			}
 		}
 		for _, r := range said.Refused {
 			if r.ID == "" || f.Book.Did(r.ID) {

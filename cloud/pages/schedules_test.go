@@ -3,7 +3,6 @@ package pages_test
 import (
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -12,6 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const tasks = home + "tasks"
@@ -59,10 +59,10 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 			w.equal("the runs of "+name, got, want...)
 		}
 		lists("dust",
-			done+" 2000-01-01 02:00 UTC 2000-01-01 02:10 UTC passed the step passed nut",
-			fails+" 2000-01-01 01:00 UTC 2000-01-01 01:10 UTC failed the broom broke box",
-			idle+" 2000-01-01 00:00 UTC 2000-01-01 00:10 UTC found nothing to do no dust nut")
-		lists("audit", audits+" 2000-01-01 03:00 UTC 2000-01-01 03:10 UTC found nothing to do — —")
+			done+" dust result :passed began :2000-01-01 02:00 UTC reason :the step passed machine :nut 1h 50m",
+			fails+" dust result :failed began :2000-01-01 01:00 UTC reason :the broom broke machine :box 2h 50m",
+			idle+" dust result :found nothing to do began :2000-01-01 00:00 UTC reason :no dust machine :nut 3h 50m")
+		lists("audit", audits+" audit result :found nothing to do began :2000-01-01 03:00 UTC 50m 0s")
 		w.has("the part of dust", words(partOf(w.page(tasks+"/workflow-sweeping"), "dust")), "box "+goes+" goes since 2000-01-01 04:00 UTC")
 		for _, id := range []string{done, fails, idle} {
 			w.has("the link of a run", w.viewed(tasks+"/workflow-sweeping", "s-"+id), id)
@@ -109,7 +109,7 @@ func TestTheOlderRunsOfAScheduleAreReachedAndARunLeadsBackToItsPlace(t *testing.
 	lists("the older runs of both", both, audit[25:], dust[25:])
 	lists("the way to the newer ones of dust", turn(both, "dust", "Newer"), audit[25:], dust[:25])
 	for _, id := range []string{audit[26], dust[26]} {
-		first := b.Click(both, id)
+		first := b.Open(browsertest.Origin(both.URL) + w.itemOf(both.URL.RequestURI(), id))
 		if at := first.URL.Path; at != listed+"/"+id {
 			t.Errorf("the first run leads to %s", at)
 		}
@@ -167,30 +167,65 @@ func TestTheRowOfATaskSaysHowItsSchedulesStandTogether(t *testing.T) {
 			}
 		})
 		ann := engine.Client("ann", "ann")
-		const times = " every 6h0m0s; every 4h0m0s "
+		const times = " when :every 6h0m0s; every 4h0m0s "
 		says := func(when, key, want string) {
 			t.Helper()
 			if got := words(w.line(tasks, key)); got != want {
 				t.Errorf("%s the row says %q, and not %q", when, got, want)
 			}
 		}
-		const by = "sweeping schedule audit; schedule dust; schedule wax"
-		says("at first", "workflow-sweeping", by+" waits"+times+"2000-01-01 04:00 UTC")
-		says("with only a queue", "workflow-press", "press queue monday — — —")
+		const by = "sweeping start :schedule audit; schedule dust; schedule wax"
+		says("at first", "workflow-sweeping", by+" state :waits"+times+"due :2000-01-01 04:00 UTC — —")
+		says("with only a queue", "workflow-press", "press start :queue monday — —")
 		w.must(w.book.HoldSchedule("dust", "the broom is away", ann))
-		says("with one on hold", "workflow-sweeping", by+" waits"+times+"2000-01-01 06:00 UTC")
+		says("with one on hold", "workflow-sweeping", by+" state :waits"+times+"due :2000-01-01 06:00 UTC — —")
 		goes := w.starts("audit", "", "host 4")[0]
-		says("with one on hold and one that runs", "workflow-sweeping", by+" runs"+times+"2000-01-01 06:00 UTC")
+		says("with one on hold and one that runs", "workflow-sweeping", by+" state :runs"+times+"due :2000-01-01 06:00 UTC — —")
 		for _, name := range []string{"audit", "wax"} {
 			w.must(w.book.HoldSchedule(name, "the broom is away", ann))
 		}
-		says("with all on hold while a run goes", "workflow-sweeping", by+" on hold"+times+"—")
+		says("with all on hold while a run goes", "workflow-sweeping", by+" state :on hold"+times+"— —")
 		w.ends(goes, engine.Passed, "", "")
 		for _, name := range []string{"audit", "dust", "wax"} {
 			w.must(w.book.UnholdSchedule(name, ann))
 		}
 		time.Sleep(5 * time.Hour)
-		says("past the time of one", "workflow-sweeping", by+" waits"+times+"is due")
+		says("past the time of one", "workflow-sweeping", by+" state :waits"+times+"due :now passed 0s —")
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestTheRowOfATaskShowsHowItsLastRunEndedAndHowLongItTook(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := swept(t)
+		says := func(when, want string) {
+			t.Helper()
+			if got := words(between(w.line(tasks, "workflow-sweeping"), `<td class="measure">`, "</td>")); got != want {
+				t.Errorf("%s the last run is %q, and not %q", when, got, want)
+			}
+		}
+		serving := []string{"host 4", "host 7"}
+		says("before any run", "—")
+		early := w.starts("dust", "host 7", serving...)[0]
+		says("while the first run goes", "—")
+		time.Sleep(5 * time.Minute)
+		late := w.starts("dust", "host 4", serving...)[0]
+		time.Sleep(10 * time.Minute)
+		w.ends(late, engine.Passed, "", "")
+		says("after a run of ten minutes", "passed 10m 0s")
+		time.Sleep(time.Minute)
+		w.ends(early, engine.Failed, "", "the broom broke")
+		says("after a run on another machine that began earlier and ended later", "failed 16m 0s")
+		audit := w.starts("audit", "", serving...)[0]
+		time.Sleep(30 * time.Second)
+		w.ends(audit, engine.Passed, engine.FoundNothing, "")
+		says("after a run of another schedule", "found nothing to do 30s")
+		last := w.starts("dust", "host 7", serving...)[0]
+		time.Sleep(2 * time.Hour)
+		says("while another run goes", "found nothing to do 30s")
+		w.ends(last, engine.Failed, "", "the broom broke")
+		w.source.hosts[1].Does = staff.Watch
+		says("once its machine takes no work any more", "failed 2h 0m")
 		time.Sleep(time.Hour)
 	})
 }
@@ -213,29 +248,19 @@ func TestTheRunsOfAScheduleAreReadOnEveryScreen(t *testing.T) {
 					t.Errorf("%s these are below 4.5:1: %q", at, bad)
 				}
 				var seen struct {
-					Rows              int
-					Wide, Cut, Narrow []string
+					Rows      int
+					Wide, Cut []string
+					Reasons   int
 				}
 				c.Run(`(() => {
 					const whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().right <= innerWidth;
 					return {Rows: document.querySelectorAll('tr.row').length,
 						Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
-						Narrow: [...document.querySelectorAll('tr.row .reason')].filter(e => e.getBoundingClientRect().width < 160).map(e => e.innerText),
-						Cut: [...document.querySelectorAll('tr.row td, tr.row .title, tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText)};
+						Reasons: [...document.querySelectorAll('tr.row .kv-reason')].filter(e => e.getBoundingClientRect().width > 90 && e.getBoundingClientRect().top < e.closest('.under').getBoundingClientRect().bottom && getComputedStyle(e).textOverflow === 'ellipsis').length,
+						Cut: [...document.querySelectorAll('tr.row .id, tr.row .updated, tr.row .title, tr.row .kv-state, tr.row .standing')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText)};
 				})()`, &seen)
-				if seen.Rows != 2 || len(seen.Wide)+len(seen.Cut)+len(seen.Narrow) != 0 {
+				if seen.Rows != 2 || len(seen.Wide)+len(seen.Cut) != 0 || path != tasks && width != 360 && seen.Reasons != 1 {
 					t.Errorf("%s the page shows %+v", at, seen)
-				}
-				if width == 360 {
-					want := []string{"began: ", "ended: ", "result: ", "reason: ", "machine: "}
-					if path == tasks {
-						want = []string{"started by: ", "state: ", "when: ", "next: "}
-					}
-					var labels []string
-					c.Run(`[...document.querySelectorAll('tr.row')[0].cells].slice(1).map(e => getComputedStyle(e, '::before').content.replaceAll('"', ''))`, &labels)
-					if !slices.Equal(labels, want) {
-						t.Errorf("%s the values are named %q", at, labels)
-					}
 				}
 			}
 		}

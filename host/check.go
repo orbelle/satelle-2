@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -26,12 +27,100 @@ const (
 	asksFolder     = "asks"
 	offPath        = " is not on the PATH"
 	takesNoPush    = " takes no push: "
+	ofScripts      = "script "
+	ofCheck        = "check "
+	ofShown        = "shown check "
 	noCheck        = "its satelle does not know the machine check: run satelle update on it"
 )
 
-func scriptOf(name string) string { return "script " + name }
+func scriptOf(name string) string { return ofScripts + name }
+
+type NamedCheck struct {
+	Script       string
+	Steps        map[string][]string
+	Gates        []string
+	Repositories []string
+}
+
+func (n NamedCheck) need(name string) string {
+	if len(n.Steps)+len(n.Gates) == 0 {
+		return ofShown + name
+	}
+	return ofCheck + name
+}
+
+func checkIn(need string) (name string, is bool) {
+	if name, is = strings.CutPrefix(need, ofCheck); is {
+		return name, true
+	}
+	return strings.CutPrefix(need, ofShown)
+}
+
+func (n NamedCheck) fault(name string) error {
+	if name != strings.TrimSpace(name) || name == "" || strings.ContainsFunc(name, unicode.IsControl) {
+		return errors.New(" has a name that is blank, begins or ends with white space, or holds a control character")
+	}
+	for _, own := range []string{cloud.OfAgent, ofTool, repositoryOf(""), cloud.OfRemote, ofScripts} {
+		if strings.HasPrefix(name, own) {
+			return fmt.Errorf(" has a name that begins with %q, as a part of satelle's own does", own)
+		}
+	}
+	lists := map[string][]string{"gates": n.Gates, "repositories": n.Repositories}
+	for flow, steps := range n.Steps {
+		lists["steps."+flow] = append([]string{}, steps...)
+	}
+	for _, key := range slices.Sorted(maps.Keys(lists)) {
+		switch list := lists[key]; {
+		case list != nil && len(list) == 0:
+			return fmt.Errorf(".%s is empty", key)
+		case slices.Contains(list, ""):
+			return fmt.Errorf(".%s holds an empty name", key)
+		}
+	}
+	switch {
+	case n.Script == "":
+		return errors.New(".script is missing")
+	case n.Steps != nil && len(n.Steps) == 0:
+		return errors.New(".steps is empty")
+	case len(n.Repositories) != 0 && len(n.Steps)+len(n.Gates) == 0:
+		return errors.New(".repositories limits the steps and gates that need the check, and it names none")
+	}
+	return nil
+}
+
+func (f *Factory) checksFor(c Config, a engine.Action) (needs []string) {
+	if len(c.Checks) == 0 {
+		return nil
+	}
+	where, err := f.target(a.Item)
+	if err != nil {
+		return nil
+	}
+	gates := []string{a.Gate}
+	if a.Gate == "" {
+		gates = f.gatesBeforePush(a)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		n := c.Checks[name]
+		if len(n.Repositories) != 0 && !slices.Contains(n.Repositories, where) {
+			continue
+		}
+		if a.Gate == "" && slices.Contains(n.Steps[a.Workflow], a.Step) || slices.ContainsFunc(n.Gates, func(gate string) bool { return slices.Contains(gates, gate) }) {
+			needs = append(needs, n.need(name))
+		}
+	}
+	return needs
+}
+
+func (f *Factory) equipmentFor(ctx context.Context, c Config, a engine.Action) []string {
+	return append(f.toolsFor(ctx, c, a), f.checksFor(c, a)...)
+}
 
 func (m Machine) checkTime() time.Duration { return cmp.Or(time.Duration(m.CheckTime), trying) }
+
+type saysWell string
+
+func (s saysWell) Error() string { return string(s) }
 
 type noRemote string
 
@@ -51,10 +140,17 @@ func (f *Factory) sourceNow() string {
 }
 
 func (f *Factory) checkNow() *cloud.Check {
-	source := f.sourceNow()
+	source, lacks := f.sourceNow(), f.commandLacksHere()
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	return f.able.check(source, time.Now())
+	c := f.able.check(source, time.Now())
+	for i, p := range c.Parts {
+		name, _ := strings.CutPrefix(p.Name, cloud.OfAgent)
+		if why := lacks[commandsOf(name)]; why != "" && p.Passed && p.Name == agentOf(name) {
+			c.Parts[i].Why = strings.TrimPrefix(p.Why+"; "+why, "; ")
+		}
+	}
+	return c
 }
 
 func (a *able) check(source string, now time.Time) *cloud.Check {
@@ -68,14 +164,21 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 		if ok && found.none {
 			continue
 		}
-		p := cloud.Part{Name: need, Passed: ok, Due: !ok || !now.Before(found.until), At: found.at}
-		if ok && found.fault != "" {
-			var known bool
-			p.Why, p.Passed, known = a.excuses(need, found.fault)
-			failed = failed || known && !p.Passed
-			p.Due = p.Due || !known
+		p := cloud.Part{Name: need, Passed: ok, Due: !ok || !now.Before(found.until), Why: found.said, At: found.at}
+		if name, is := checkIn(need); is {
+			p.Name, p.Narrow = name, true
 		}
-		waits = waits || p.Due
+		if ok && found.fault != "" {
+			p.Passed, p.Narrow, p.Why = false, a.narrow(need, found.fault), found.fault+a.instead(need)
+			failed = failed || !p.Narrow
+		}
+		if found.fault == "" && !found.late.IsZero() {
+			p.Passed, p.Due = a.passed, !a.passed
+			if a.passed {
+				p.Why = "it did not answer in time while this machine was under load, and is asked once more: " + found.slow
+			}
+		}
+		waits = waits || p.Due && !p.Narrow
 		if p.At.After(c.At) {
 			c.At = p.At
 		}
@@ -92,55 +195,39 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 	return c
 }
 
-func (a *able) excuses(need, fault string) (why string, passed, known bool) {
-	if name, is := strings.CutPrefix(need, cloud.OfAgent); is {
-		other := a.agents[name].Fallback
-		if other == "" || !cloud.Replaced(fault) {
-			return fault, false, true
-		}
-		found, there := a.found[agentOf(other)]
-		if !there {
-			return "", false, false
-		}
-		if found.fault != "" {
-			return fmt.Sprintf("%s; its fallback %s does not answer: %s", fault, other, found.fault), false, true
-		}
-		return fmt.Sprintf("%s; its fallback %s answers", cloud.Away(fault), other), true, true
+func (a *able) narrow(need, fault string) bool {
+	if _, named := checkIn(need); named || strings.HasPrefix(need, cloud.OfAgent) {
+		return true
+	}
+	if slices.ContainsFunc(a.others, func(name string) bool { return slices.Contains(repositoryParts(name), need) }) {
+		return true
 	}
 	for name, t := range a.tools {
-		if toolOf(name, t.Version) != need || !strings.HasPrefix(fault, t.program(name)+offPath) {
-			continue
-		}
-		var notes []string
-		for _, user := range usersOf(name, a.agents) {
-			found, there := a.found[agentOf(user)]
-			if !there {
-				return "", false, false
-			}
-			if found.fault == "" {
-				continue
-			}
-			note, passed, known := a.excuses(agentOf(user), found.fault)
-			if !known {
-				return "", false, false
-			}
-			if !passed {
-				return fault, false, true
-			}
-			notes = append(notes, "agent "+user+": "+note)
-		}
-		if len(notes) != 0 {
-			return name + offPath + "; " + strings.Join(notes, "; "), true, true
+		if toolOf(name, t.Version) == need && t.gone(name, fault) {
+			return len(usersOf(t.program(name), a.agents)) != 0
 		}
 	}
-	return fault, false, true
+	return false
+}
+
+func (a *able) instead(need string) string {
+	name, is := strings.CutPrefix(need, cloud.OfAgent)
+	other := a.agents[name].Fallback
+	found, known := a.found[agentOf(other)]
+	switch {
+	case !is || other == "" || !known:
+		return ""
+	case found.fault != "":
+		return fmt.Sprintf("; its fallback %s does not answer: %s", other, found.fault)
+	}
+	return fmt.Sprintf("; its fallback %s answers", other)
 }
 
 func (a *able) answered() (ids []string) {
 	for _, id := range slices.Sorted(maps.Keys(a.asked)) {
 		if a.parts != nil && !slices.ContainsFunc(a.parts, func(need string) bool {
 			found, ok := a.found[need]
-			return !ok || found.at.Before(a.asked[id])
+			return !ok || !found.late.IsZero() || found.at.Before(a.asked[id])
 		}) {
 			ids = append(ids, id)
 		}
@@ -209,13 +296,13 @@ func (f *Factory) takeAsks(now time.Time) {
 	}
 }
 
-func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, command string) (engine.Report, error) {
+func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, whole bool, command string, args ...string) (engine.Report, error) {
 	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Whole: whole, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -237,17 +324,22 @@ func (f *Factory) checkScript(ctx context.Context, c Config) error {
 }
 
 func (f *Factory) scriptPasses(ctx context.Context, c Config, script string, base, env []string) error {
+	_, err := f.scriptSays(ctx, c, script, base, env)
+	return err
+}
+
+func (f *Factory) scriptSays(ctx context.Context, c Config, script string, base, env []string) (string, error) {
 	said := inTime(ctx, c.Machine.checkTime(), script, func(ctx context.Context) (engine.Report, error) {
 		dir, err := f.substrate(ctx, c.source)
 		if err != nil {
 			return engine.Report{}, err
 		}
-		return f.runsScript(ctx, dir, base, env, script)
+		return f.runsScript(ctx, dir, base, env, true, script)
 	})
 	if said.Verdict == engine.Passed {
-		return nil
+		return said.Reason, nil
 	}
-	return errors.New(cmp.Or(said.Reason, "it did not pass, and printed nothing"))
+	return "", errors.New(cmp.Or(said.Reason, "it did not pass, and printed nothing"))
 }
 
 type learning struct {
@@ -286,7 +378,19 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if err != nil {
 		return nil, err
 	}
-	agents, err := f.agentsAt(ctx, source)
+	own, err := f.itself(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	others := slices.DeleteFunc(slices.Collect(maps.Keys(c.Repositories)), func(name string) bool { return slices.Contains(own, name) })
+	f.able.mu.Lock()
+	f.able.others = others
+	f.able.mu.Unlock()
+	all, err := f.agentsAt(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	agents, err := f.agentsHere(ctx, source)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +404,7 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	}
 	number, _ := f.allows(c)
 	f.able.may(number)
-	f.able.lists(source, many, agents, tools)
+	f.able.lists(source, many, all, tools)
 	l, began := &learning{config: c, agents: agents, known: map[string]bool{}}, time.Now()
 	idle := f.able.rests(self.TakesNone())
 	var later []func()
@@ -321,6 +425,13 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	}
 	f.lookAtParts(ctx, l, tools, look)
 	parts := slices.Sorted(maps.Keys(l.known))
+	if keepsApart != nil {
+		look(setApart, accessGood, again, keepsApart)
+	}
+	if limit := f.runMemory(c).Most; limit != 0 {
+		look(holdsRun, accessGood, secretBad, func() error { return f.holdsMemory(ctx, c, limit) })
+	}
+	f.lookAtTools(ctx, tools, Tool.scoped, look)
 	f.lookAtWords(ctx, c, look)
 	if self.TakesAny() {
 		f.lookAtSecrets(ctx, c, many, look)
@@ -335,29 +446,28 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	return l, nil
 }
 
+func (f *Factory) lookAtTools(ctx context.Context, tools map[string]Tool, which func(Tool) bool, look learner) {
+	began := time.Now()
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if t := tools[name]; which(t) {
+			look(toolOf(name, t.Version), accessGood, again, func() error {
+				err := f.lacksTool(ctx, name, t)
+				if err != nil && t.gone(name, err.Error()) {
+					f.able.losesProgram(name, t, began)
+				}
+				return err
+			})
+		}
+	}
+}
+
 func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string]Tool, look learner) {
 	c := l.config
-	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		t := tools[name]
-		look(toolOf(name, t.Version), accessGood, again, func() error {
-			_, err := f.toolFault(ctx, name, t)
-			if err == nil {
-				return nil
-			}
-			if why := f.begun.Tools[name]; why != "" {
-				err = fmt.Errorf("%w; when it was started: %s", err, why)
-			}
-			return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
-		})
-	}
+	f.lookAtTools(ctx, tools, Tool.everywhere, look)
 	concealKeys(l.agents)
 	for _, name := range slices.Sorted(maps.Keys(l.agents)) {
 		since := f.able.asksSince(agentOf(name))
-		look(agentOf(name), agentGood, agentBad, func() error {
-			ctx, cancel := context.WithTimeout(ctx, trying)
-			defer cancel()
-			return f.answers(ctx, name, l.agents[name], c, since)
-		})
+		look(agentOf(name), agentGood, agentBad, func() error { return f.answers(ctx, name, l.agents[name], c, l.agents, since) })
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r, begun := c.Repositories[name], f.begun.Repositories[name]
@@ -384,17 +494,29 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 	if c.Machine.Check != "" {
 		look(scriptOf(c.Machine.Check), accessGood, secretBad, func() error { return f.checkScript(ctx, c) })
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		n := c.Checks[name]
+		look(n.need(name), accessGood, secretBad, func() error {
+			said, err := f.scriptSays(ctx, c, n.Script, f.environ(c), nil)
+			if err != nil {
+				return err
+			}
+			return saysWell(said)
+		})
+	}
 }
 
 func (f *Factory) lookAtSecrets(ctx context.Context, c Config, many bool, look learner) {
 	names := slices.Sorted(maps.Keys(c.Secrets))
 	if !many {
 		unread := f.able.unreadSecrets()
-		names = slices.DeleteFunc(names, func(name string) bool { return !slices.Contains(unread, name) })
+		names = slices.DeleteFunc(names, func(name string) bool {
+			return (c.Pool == nil || c.Pool.Secret != name) && !slices.Contains(unread, name) && len(f.able.ofTools([]string{secretOf(name)})) == 0
+		})
 	}
 	for _, name := range names {
 		look(secretOf(name), secretGood, secretBad, func() error {
-			_, err := f.read(ctx, name, c.Secrets[name])
+			_, err := f.readWithTools(ctx, c, name)
 			return err
 		})
 	}
@@ -452,54 +574,6 @@ func (f *Factory) awaitsCheck(ctx context.Context) (why string) {
 		wait(ctx, every)
 	}
 	return ""
-}
-
-type Unpassed struct {
-	Machine string
-	State   string
-	Why     string       `json:",omitempty"`
-	Lacks   []cloud.Lack `json:",omitempty"`
-}
-
-func unpassed(name string, c *cloud.Check) (u Unpassed, is bool) {
-	switch {
-	case c == nil:
-		return Unpassed{Machine: name, State: cloud.CheckRuns, Why: noCheck}, true
-	case c.State == cloud.CheckPassed || c.State == cloud.CheckAgain:
-		return u, false
-	}
-	u = Unpassed{Machine: name, State: c.State}
-	for _, p := range c.Lacks() {
-		u.Lacks = append(u.Lacks, cloud.Lack{What: p.Name, Why: p.Why})
-	}
-	if len(u.Lacks) == 0 {
-		u.Why = c.Says()
-	}
-	return u, true
-}
-
-func (f *Factory) unpassed(hosts []cloud.Host) (all []Unpassed) {
-	add := func(name string, c *cloud.Check) {
-		if u, is := unpassed(name, c); is {
-			all = append(all, u)
-		}
-	}
-	if len(hosts) == 0 {
-		if f.Serving() {
-			add(f.fullName(), cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
-		}
-		return all
-	}
-	for _, h := range hosts {
-		switch {
-		case h.TakesNone():
-		case h.This && f.Serving():
-			add(cloud.NameOf(hosts, h.ID), cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
-		case !h.This && h.Serves && !h.Gone && h.Cannot() == "":
-			add(cloud.NameOf(hosts, h.ID), h.Check())
-		}
-	}
-	return all
 }
 
 func (c Config) called(hosts []cloud.Host, name string) (found []cloud.Host) {

@@ -239,9 +239,17 @@ func TestANoteOfTheOrchestratorWaitsForNobodyAndOtherMessagesDo(t *testing.T) {
 				if got := it.wish(n); got.State != WishNote || got.From != orchestrator.Name || got.At.IsZero() {
 					t.Errorf("the note on %s is %+v", id, got)
 				}
+				given := w.now()
+				w.must(w.book.GiveNote(id, n, "one", given, satelle))
+				w.must(w.book.GiveNote(id, n, "two", given.Add(time.Hour), satelle))
+				w.must(w.book.Restart())
+				if it := w.item(id); !it.wish(n).Given.Equal(given) {
+					t.Errorf("the note on %s was given at %v, and not %v", id, it.wish(n).Given, given)
+				}
 				w.refused(w.book.AnswerWish(n, "I do", writer), "nobody answers it")
 				w.refused(w.book.DeclineWish(n, "all", "no", orchestrator), "nobody answers it")
 			}
+			w.refused(w.book.GiveNote("plain", asked[0], "one", w.now(), satelle), "has no note")
 			_, state := w.fold()
 			var open []uint64
 			for _, u := range UnansweredWishes(state)[waits:] {

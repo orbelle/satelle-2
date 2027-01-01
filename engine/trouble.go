@@ -474,6 +474,7 @@ func resting(troubles []Trouble) (items []string) {
 
 func (f *folder) restsNow(was []Trouble, at time.Time) {
 	before, now := resting(was), resting(f.state.Troubles)
+	f.meets(slices.Concat(before, now)...)
 	for _, id := range before {
 		if !slices.Contains(now, id) {
 			f.rests(id, false, at)
@@ -504,9 +505,6 @@ func (f *folder) passesBy(it *Item, at time.Time) {
 	}
 	from := it.Away
 	it.tally(from, f.applied.set(it.Version).Workflows[it.Workflow].asks(it))
-	if it.Paused != nil {
-		from = at
-	}
 	it.away(from, at)
 }
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -73,51 +74,92 @@ func TestServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
 
 func TestACheckTakesNoPlaceFromAStory(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1",
+		"agents.toml", "limit = \"60s\"", mayBeHeld+"\nat_once = 1\ncheck = \"1s\"",
+		"agents.toml", "[agents.writer]", "[agents.writer]\ncheck = \"1s\"")
 	hold := filepath.Join(w.stage, "hold", "coder-model")
+	planning, coding := filepath.Join(w.stage, "pause-plan"), filepath.Join(w.stage, "pause-code")
+	w.write(planning, "")
+	w.write(coding, "")
 	w.serve()
 	w.until("the machine has passed its check", func() bool { return w.checks("coder-model") != 0 && len(w.status().Unpassed) == 0 })
-	w.write(hold, "")
-	held := w.checks("coder-model") + 1
-	w.until("a later check is held open", func() bool { return w.checks("coder-model") == held })
-	one := w.story("Part one", part("one", "2", "2"))
-	w.at("done", one)
-	if n := w.checks("coder-model"); n != held {
-		t.Fatalf("the agent was asked %d times and not %d, so the check did not run beside the story", n, held)
+	var id string
+	beside := func(what, session string, starts func()) {
+		t.Helper()
+		w.write(hold, "")
+		w.checkedAgain("coder-model", 1)
+		last := w.agent("coder").Checked
+		starts()
+		w.until(what, func() bool { return strings.Contains(w.read("notes"), "begin "+id+" "+session+" ") })
+		if !w.agent("coder").Checked.Equal(last) {
+			t.Fatalf("it came to this only after the open check had ended: %s", what)
+		}
+		w.must(os.Remove(hold))
+		w.until("the open check has ended", func() bool { return !w.agent("coder").Checked.Equal(last) })
 	}
-	w.must(os.Remove(hold))
-	two := w.story("Part two", part("two", "2", "2")+"\npause 5")
-	w.until("the agent works on the other story", func() bool { return strings.Contains(w.read("notes"), "begin "+two+" claude") })
-	time.Sleep(time.Second)
+	beside("the story gets the one place", "agy", func() { id = w.story("Part one", part("one", "2", "2")) })
+	beside("the agent works on the story", "claude", func() { w.must(os.Remove(planning)) })
 	before := w.checks("coder-model")
-	time.Sleep(2 * time.Second)
-	if strings.Contains(w.read("notes"), "end "+two+" claude") {
-		t.Fatal("the session ended too early to tell")
-	}
+	w.checkedAgain("writer-model", 3)
 	if n := w.checks("coder-model"); n != before {
 		t.Errorf("the agent was asked %d times while all the sessions that it may have were open", n-before)
 	}
-	w.at("done", two)
+	w.must(os.Remove(coding))
+	w.at("done", id)
+	w.checkedAgain("coder-model", 1)
 	w.stop()
 }
 
-func TestNoCheckIsMadeWhileTheAgentIsAtItsLimit(t *testing.T) {
+func TestAnAgentAtItsLimitIsAskedAgainBeforeTheEndThatItNamed(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"1s\"")
-	until := time.Now().Add(10 * time.Second).Truncate(time.Second)
-	w.limit("coder-model", fmt.Sprint(until.Unix()))
-	w.serve()
-	w.until("the agent is at its limit", func() bool { return w.agent("coder").State == cloud.AtLimit })
-	if got := w.agent("coder"); !got.Until.Equal(until) || !strings.Contains(got.Reason, "You've hit your 5-hour limit") {
-		t.Errorf("the limit is shown as %+v", got)
+	for name, c := range map[string]struct {
+		limit, more string
+		again       time.Duration
+	}{
+		"with a time for it": {"60s", "\nagain = \"3s\"", 3 * time.Second},
+		"without one":        {"4s", "", 4 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "agents.toml", "limit = \"60s\"", "limit = \""+c.limit+"\"\ncheck = \"1s\""+c.more)
+			until := time.Now().Add(time.Hour).Truncate(time.Second)
+			w.limit("coder-model", fmt.Sprint(until.Unix()))
+			w.serve()
+			w.until("the agent is asked twice more", func() bool { return w.checks("coder-model") >= 3 })
+			asked := w.checks("coder-model")
+			var last time.Time
+			for _, e := range w.entries("", "") {
+				var said struct{ Agent string }
+				if e.Did != "host.checked" && e.Did != "limit.asked" {
+					continue
+				}
+				w.must(json.Unmarshal(e.Evidence, &said))
+				if said.Agent != "coder" {
+					continue
+				}
+				at, err := time.Parse(time.RFC3339Nano, e.At)
+				w.must(err)
+				if e.Did == "limit.asked" {
+					if asked--; at.Before(last.Add(c.again)) {
+						t.Errorf("it is to be asked at %s, and the time before was %s", at, last)
+					}
+				}
+				last = at
+			}
+			if asked > 1 {
+				t.Errorf("it was asked %d times more than the ledger says", asked-1)
+			}
+			if got := w.agent("coder"); got.State != cloud.AtLimit || !got.Until.Equal(until) || !strings.Contains(got.Reason, "You've hit your 5-hour limit") {
+				t.Errorf("the limit is shown as %+v", got)
+			}
+			w.unlimit("coder-model")
+			w.until("the agent works", func() bool { return w.agent("coder").State == cloud.Working })
+			if !time.Now().Before(until) {
+				t.Error("that was after the end that it named")
+			}
+			w.stop()
+		})
 	}
-	w.unlimit("coder-model")
-	time.Sleep(time.Until(until) - time.Second)
-	if n := w.checks("coder-model"); n != 1 {
-		t.Errorf("the agent was asked %d times before its limit ended", n)
-	}
-	w.until("the agent is asked after its limit", func() bool { return w.checks("coder-model") > 1 && w.agent("coder").State == cloud.Working })
-	w.stop()
 }
 
 func TestOnlyAChangeOfStateIsRecorded(t *testing.T) {
@@ -297,19 +339,29 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	bin := filepath.Join(w.stage, "bin")
 	w.script(filepath.Join(bin, "quill"), "echo quill 1.2")
 	w.script(filepath.Join(bin, "nib"), "echo nib 1.9")
+	ink := w.path("runtime/tools/bin/ink")
+	w.script(ink, "echo ink 3")
 	w.env = append(w.env, "PATH="+bin+":"+w.shellPath())
 	const from = "https://tools.example/"
-	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", ""))
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", "")+toolOf("ink", "4", from+"ink", "", "")+
+		toolOf("seal", "5", from+"seal", "", "secrets = [\"IMAGES\", \"PRINTS\"]")+toolOf("wax", "6", from+"wax", "", "secrets = [\"IMAGES\"]")+
+		toolOf("chalk", "7", from+"chalk", "", "repositories = [\"child\"]")+toolOf("slate", "8", from+"slate", "", "workflows = [\"article\", \"delivery\"]"))
+	w.namesSecrets("PRINTS")
 	w.commit(w.factory, "The tools")
 	w.ok("apply")
 	found, text := w.doctor()
 	if n := found["tool quill 1.2"]; !n.Works {
 		t.Errorf("of a tool that is right doctor says %+v", n)
 	}
-	const ssh = "on the PATH of its login shell, or run satelle worker MACHINE --tools on a machine that reaches it by ssh"
+	const run = "run satelle machine tools in the folder of this factory on that machine"
+	const either = "on the PATH of its login shell, or " + run
 	for what, want := range map[string][2]string{
-		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + ssh},
-		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + ssh},
+		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + either},
+		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + either},
+		"tool ink 4":   {ink + " is not the right one: ink --version does not say 4: ink 3", run},
+		"tool seal 5":  {"seal is not on the PATH", "install seal 5 from " + from + "seal " + either},
+		"tool chalk 7": {"chalk is not on the PATH; it is for repository child", "install chalk 7 from " + from + "chalk " + either},
+		"tool slate 8": {"slate is not on the PATH; it is for workflow article and workflow delivery", "install slate 8 from " + from + "slate " + either},
 	} {
 		if n := found[what]; n.Works || n.Fault != want[0] || n.Fix != want[1] {
 			t.Errorf("of %s doctor says %+v", what, n)
@@ -318,31 +370,108 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 			t.Errorf("doctor does not say %q:\n%s", line, text)
 		}
 	}
+	if n, named := found["tool wax 6"]; named {
+		t.Errorf("of a tool whose secret cannot be read here doctor says %+v", n)
+	}
 }
 
-func TestAMachineAloneGivesTheWorkOfAnAgentThatIsNotSignedInToItsFallback(t *testing.T) {
+func TestAMachineAloneGivesTheWorkOfAnAgentThatFailsToItsFallback(t *testing.T) {
+	t.Parallel()
+	for fault, away := range map[string]string{"please sign in": "not signed in", "API Error: 500": cloud.Failing} {
+		t.Run(away, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"")
+			w.breaks("coder-model", fault)
+			w.serve()
+			w.until("both agents are checked", func() bool { return w.agent("coder").State == cloud.Failing && w.agent("spare").State == cloud.Working })
+			id := w.story("Part one", part("one", "2", "2"))
+			w.at("done", id)
+			if coder, stood := len(w.asked("coder-model")), len(w.asked("spare-model")); coder != 0 || stood == 0 {
+				t.Errorf("the agent was asked %d times for the work, and its fallback %d times", coder, stood)
+			}
+			found := false
+			for _, e := range w.entries(id, "started") {
+				var said struct{ Agent, For, Reason string }
+				w.must(json.Unmarshal(e.Evidence, &said))
+				found = found || said.Agent == "spare" && said.For == "coder" && strings.Contains(said.Reason, "agent coder is "+away+" on ") && strings.Contains(said.Reason, fault)
+			}
+			if !found {
+				t.Error("the ledger does not say who stood in for whom and why")
+			}
+			_, shown, _ := strings.Cut(w.ok("status"), "agents not working\n")
+			if line, _, _ := strings.Cut(shown, "\n"); !strings.Contains(line, "coder") || !strings.Contains(line, away+" here, its fallback spare does its work") {
+				t.Errorf("status says %q", line)
+			}
+			w.stop()
+		})
+	}
+}
+
+func TestAStoryGoesOnUntilItNeedsTheAgentThatFails(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.breaks("coder-model", "API Error: 500")
+	w.serve()
+	id := w.story("Part one", part("one", "2", "2"))
+	w.until("status names the agent that the story waits for, and why", func() bool {
+		return slices.ContainsFunc(w.status().Waits, func(l host.Line) bool {
+			return l.Item == id && strings.HasPrefix(l.What, "no machine can do it: it has not got agent coder: ") && strings.Contains(l.What, "API Error: 500")
+		})
+	})
+	if n := len(w.asked("planner-model")); n == 0 {
+		t.Error("the steps before that of the agent were not done")
+	}
+	if n := len(w.asked("coder-model")); n != 0 {
+		t.Errorf("the agent that fails was given the work %d times", n)
+	}
+	machine, err := os.Hostname()
+	w.must(err)
+	if out := w.ok("machine", "check", machine); !strings.Contains(out, "agent coder: failed: ") || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
+		t.Errorf("the machine check says\n%s", out)
+	}
+	w.repair("coder-model")
+	w.ok("machine", "check", machine)
+	w.at("done", id)
+	w.stop()
+}
+
+func TestAnAgentThatAnswersAndCannotStartACommandGetsNoStepWithCommandsUntilItCan(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"")
-	w.breaks("coder-model", "please sign in")
+	unrun := filepath.Join(w.stage, "unrun", "coder-model")
+	w.write(unrun, "")
+	machine, err := os.Hostname()
+	w.must(err)
 	w.serve()
-	w.until("both agents are checked", func() bool { return w.agent("coder").State == cloud.Failing && w.agent("spare").State == cloud.Working })
-	id := w.story("Part one", part("one", "2", "2"))
-	w.at("done", id)
-	if coder, stood := len(w.asked("coder-model")), len(w.asked("spare-model")); coder != 0 || stood == 0 {
-		t.Errorf("the agent was asked %d times for the work, and its fallback %d times", coder, stood)
+	w.until("serve runs", func() bool { return w.status().Serving })
+	const seen = "it cannot run a command of a step: step-satelle-runs was not started: its session ended with: ok"
+	if out := w.ok("machine", "check", machine); !strings.Contains("\n"+out, "\nagent coder: passed: "+seen+"\n") || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
+		t.Errorf("the machine check says\n%s", out)
 	}
-	found := false
-	for _, e := range w.entries(id, "started") {
-		var said struct{ Agent, For, Reason string }
-		w.must(json.Unmarshal(e.Evidence, &said))
-		found = found || said.Agent == "spare" && said.For == "coder" && strings.Contains(said.Reason, "agent coder is not signed in on ") && strings.Contains(said.Reason, "please sign in")
+	w.says(w.ok("status"), `\nmachines lack\n( .*\n)*? +this machine +commands of agent coder +.*`+regexp.QuoteMeta(seen))
+	did := func(id string) (agent, instead, why string) {
+		t.Helper()
+		w.at("done", id)
+		for _, e := range w.entries(id, "started") {
+			var said struct{ Step, Agent, For, Reason string }
+			w.must(json.Unmarshal(e.Evidence, &said))
+			if said.Agent == "coder" || said.For == "coder" {
+				agent, instead, why = said.Agent, said.For, said.Reason
+			}
+		}
+		return agent, instead, why
 	}
-	if !found {
-		t.Error("the ledger does not say who stood in for whom and why")
+	if agent, instead, why := did(w.story("Part one", part("one", "2", "2"))); agent != "spare" || instead != "coder" ||
+		!strings.Contains(why, "agent coder cannot run a command of a step on ") || len(w.asked("coder-model")) != 0 {
+		t.Errorf("the step with commands was done by %q for %q: %s", agent, instead, why)
 	}
-	_, shown, _ := strings.Cut(w.ok("status"), "agents not working\n")
-	if line, _, _ := strings.Cut(shown, "\n"); !strings.Contains(line, "coder") || !strings.Contains(line, "not signed in here, its fallback spare does its work") {
-		t.Errorf("status says %q", line)
+	w.must(os.Remove(unrun))
+	w.ok("machine", "check", machine)
+	if agent, instead, why := did(w.story("Part two", part("two", "2", "2"))); agent != "coder" || instead != "" {
+		t.Errorf("once the agent can run commands the step was done by %q for %q: %s", agent, instead, why)
+	}
+	if out := w.ok("status"); strings.Contains(out, "commands of agent") {
+		t.Errorf("status still says\n%s", out)
 	}
 	w.stop()
 }

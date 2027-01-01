@@ -37,6 +37,7 @@ type Set struct {
 	CanRun        *CanRun                        `json:",omitempty"`
 	MachinesRun   map[string][]string            `json:",omitempty"`
 	MaxStories    map[string]int                 `json:",omitempty"`
+	HeavyGates    map[string]int                 `json:",omitempty"`
 	MachinesLeave map[string]map[string]Duration `json:",omitempty"`
 	MachineTypes  map[string]string              `json:",omitempty"`
 	Schedules     map[string]Schedule            `json:",omitempty"`
@@ -188,12 +189,21 @@ type Step struct {
 	Criteria   bool     `json:",omitempty"`
 	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 
-	Orchestrates bool `json:",omitempty"`
+	Orchestrates bool     `json:",omitempty"`
+	PrimeOffers  []string `toml:"prime_offers" json:",omitempty"`
+	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
 }
 
 const briefly = Duration(2 * time.Minute)
 
-func (s Step) placeless() Duration { return cmp.Or(s.Limit, briefly) }
+func (s Step) light() bool { return s.NoPlace && s.Command != "" }
+
+func (s Step) stay() Duration {
+	if s.light() {
+		return 0
+	}
+	return s.Limit
+}
 
 type Raises struct {
 	Workflows []string
@@ -233,6 +243,8 @@ type Gate struct {
 	LabelWait   Duration `toml:"-" json:",omitempty"`
 	Role        string   `toml:"-" json:",omitempty"`
 	Apart       bool     `json:",omitempty"`
+	Heavy       bool     `json:",omitempty"`
+	NoPlace     bool     `toml:"no_place" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string
@@ -244,10 +256,24 @@ type Gate struct {
 	Room        Duration `json:",omitempty"`
 	Criteria    bool     `json:",omitempty"`
 	Satelle     bool     `json:",omitempty"`
+	NoTools     bool     `toml:"no_tools" json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 
-	Orchestrator bool `json:",omitempty"`
+	Orchestrator bool     `json:",omitempty"`
+	AddsTags     []string `toml:"adds_tags" json:",omitempty"`
+}
+
+func (g Gate) light() bool { return g.NoPlace && g.Command != "" }
+
+func (g Gate) most(asked bool) Duration {
+	switch {
+	case g.light():
+		return 0
+	case g.Ask != "" && !asked:
+		return cmp.Or(g.Limit, briefly)
+	}
+	return g.Limit
 }
 
 type Queue struct {
@@ -415,7 +441,7 @@ func (s *Set) bringsTo(workflow, repository string) (category string, tags []str
 	return "", nil
 }
 
-func (s *Set) actsOn(tag string) string {
+func (s *Set) fixes(tag string) string {
 	if s.Depends.Tag != "" && strings.HasPrefix(tag, s.Depends.Tag+":") {
 		return "depends"
 	}
@@ -426,15 +452,21 @@ func (s *Set) actsOn(tag string) string {
 		return "waiting.tags"
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
-		flow := s.Workflows[name]
-		for _, step := range slices.Sorted(maps.Keys(flow.Steps)) {
-			if flow.Steps[step].When.Tag == tag {
-				return fmt.Sprintf("step %s of workflow %s", step, name)
-			}
-		}
-		for _, r := range flow.Routes {
+		for _, r := range s.Workflows[name].Routes {
 			if r.When.Tag == tag {
 				return fmt.Sprintf("the route to %s of workflow %s", r.To, name)
+			}
+		}
+	}
+	return ""
+}
+
+func (s *Set) brings(tag string) string {
+	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
+		steps := s.Workflows[name].Steps
+		for _, step := range slices.Sorted(maps.Keys(steps)) {
+			if steps[step].When.Tag == tag {
+				return fmt.Sprintf("step %s of workflow %s", step, name)
 			}
 		}
 	}
@@ -511,8 +543,16 @@ func (w Workflow) gates() (names []string) {
 func (w Workflow) Place() string { return cmp.Or(w.Waits, w.Start) }
 
 func (w Workflow) Before(step string) bool {
-	s, ok := w.Steps[step]
-	return ok && w.Place() != w.Start && step != w.Place() && !s.End && !s.Park && w.reach(w.Start, w.Place())[step]
+	return w.before()[step]
+}
+
+func (w Workflow) before() map[string]bool {
+	if w.Place() == w.Start {
+		return nil
+	}
+	before := w.reach(w.Start, w.Place())
+	maps.DeleteFunc(before, func(step string, _ bool) bool { return !w.has(step) || step == w.Place() })
+	return before
 }
 
 func (w Workflow) has(step string) bool {

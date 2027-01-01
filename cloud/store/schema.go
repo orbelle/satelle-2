@@ -2,13 +2,16 @@ package store
 
 import (
 	"context"
+	"embed"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -41,6 +44,29 @@ var dutyRights = append([]string{"accounts.id SELECT", "accounts.principal SELEC
 var outgoingRights = append([]string{"outgoing INSERT"}, dutyRights...)
 
 var keyRights = append([]string{"credentials.key SELECT", "keys.id SELECT", "keys.unconfirmed SELECT", "keys.used SELECT", "keys.used UPDATE"}, outgoingRights...)
+
+var copyRights = append([]string{"copies DELETE", "copies INSERT", "copies SELECT", "copies UPDATE", "copy_lines DELETE", "copy_lines INSERT", "copy_lines SELECT"}, keyRights...)
+
+var contentRights = append([]string{"detached.act SELECT", "detached.factory SELECT", "detached.n SELECT", "detached.sha256 SELECT"}, copyRights...)
+
+var liveRights = append([]string{"live INSERT", "live SELECT", "live UPDATE", "live_items INSERT", "live_items SELECT", "live_items UPDATE", "live_revisions INSERT", "live_revisions SELECT", "live_revisions UPDATE",
+	"live_schedules INSERT", "live_schedules SELECT", "live_schedules UPDATE", "live_sets INSERT", "live_sets SELECT", "live_sets UPDATE"}, contentRights...)
+
+var checkRights = append([]string{"check_sessions.expires SELECT", "check_sessions.factory SELECT", "check_sessions.hash SELECT"}, liveRights...)
+
+var asideNote = isOneOf("host.set-aside", "host.not-taken", "host.seen")
+
+func isOneOf(operations ...string) string {
+	var each []string
+	for _, name := range operations {
+		each = append(each, `strpos(event, '"Operation":"`+name+`"') > 0`)
+	}
+	return "(" + strings.Join(each, " OR ") + ")"
+}
+
+var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}, checkRights...)
+var sectionRights = append([]string{"live_sections INSERT", "live_sections SELECT", "live_sections UPDATE", "live_strays INSERT", "live_strays SELECT", "live_strays UPDATE",
+	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE", "live_values DELETE", "live_values INSERT", "live_values SELECT", "live_values UPDATE"}, questionRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
@@ -654,26 +680,306 @@ CREATE INDEX hosts_heard ON cloud.hosts (factory, (rtrim(offer->>'session', 'Z')
 	WHERE removed IS NULL AND offer->>'session' ~ '^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z$';
 `}, {Lowest: 2, Rights: keyRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN lost timestamptz NOT NULL DEFAULT 'epoch';
+`}, {Lowest: 2, Rights: copyRights, Tables: `
+CREATE TABLE cloud.copies (
+	name text NOT NULL,
+	copy text NOT NULL,
+	heard timestamptz NOT NULL,
+	health jsonb NOT NULL,
+	figures text NOT NULL,
+	PRIMARY KEY (name, copy)
+);
+CREATE TABLE cloud.copy_lines (
+	name text NOT NULL,
+	copy text NOT NULL,
+	at timestamptz NOT NULL,
+	n bigint NOT NULL,
+	text text NOT NULL,
+	PRIMARY KEY (name, copy, at, n),
+	FOREIGN KEY (name, copy) REFERENCES cloud.copies ON DELETE CASCADE
+);
+`}, {Lowest: 2, Rights: contentRights}, {Lowest: 2, Rights: contentRights, Tables: `
+CREATE TABLE cloud.forms (
+	form text PRIMARY KEY,
+	layout text NOT NULL,
+	since timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.states ADD COLUMN menu bytea, ADD COLUMN until timestamptz NOT NULL DEFAULT 'epoch';
+CREATE TABLE cloud.state_rows (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	list text NOT NULL,
+	at bigint NOT NULL,
+	key text NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, list, at),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_rows (factory, form, key);
+CREATE TABLE cloud.state_lines (
+	factory bigint NOT NULL,
+	form text NOT NULL,
+	act text NOT NULL,
+	about text NOT NULL,
+	open boolean NOT NULL,
+	body bytea NOT NULL,
+	PRIMARY KEY (factory, form, act),
+	FOREIGN KEY (factory, form) REFERENCES cloud.states ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.state_lines (factory, form) WHERE open;
+CREATE INDEX ON cloud.acts (factory, event);
+`}, {Lowest: 2, Rights: contentRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN reader boolean NOT NULL DEFAULT false;
+CREATE TABLE cloud.readings (
+	hash bytea PRIMARY KEY,
+	key bytea NOT NULL,
+	expires timestamptz NOT NULL
+);
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.live (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	sequence bigint NOT NULL,
+	hash text NOT NULL,
+	at timestamptz NOT NULL,
+	version text NOT NULL,
+	places bigint NOT NULL,
+	placed integer NOT NULL,
+	worked bigint NOT NULL,
+	crowd bigint NOT NULL,
+	state jsonb NOT NULL,
+	filled timestamptz,
+	filling timestamptz,
+	written_by integer NOT NULL,
+	stopped bigint,
+	fault text,
+	program text
+) WITH (fillfactor = 50);
+CREATE TABLE cloud.live_items (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	id text NOT NULL,
+	place bigint NOT NULL,
+	raised timestamptz NOT NULL,
+	open boolean NOT NULL,
+	asks boolean NOT NULL,
+	ended boolean NOT NULL,
+	finished boolean NOT NULL,
+	closed bigint,
+	stands text NOT NULL,
+	entered timestamptz NOT NULL,
+	flow text NOT NULL,
+	version text NOT NULL,
+	category text NOT NULL,
+	tags text[] NOT NULL,
+	title text NOT NULL,
+	repository text NOT NULL,
+	carrier text NOT NULL,
+	revision text NOT NULL,
+	revised bigint,
+	worded bigint NOT NULL,
+	first timestamptz,
+	work boolean NOT NULL,
+	task boolean NOT NULL,
+	schedule text NOT NULL,
+	alert text NOT NULL,
+	people text[] NOT NULL,
+	nothing boolean NOT NULL,
+	source text NOT NULL,
+	lands boolean NOT NULL,
+	homes text[] NOT NULL,
+	writers text[] NOT NULL,
+	words text NOT NULL,
+	state jsonb NOT NULL,
+	event bigint NOT NULL,
+	written_by integer NOT NULL,
+	stopped bigint,
+	fault text,
+	program text,
+	PRIMARY KEY (factory, id)
+) WITH (fillfactor = 70);
+CREATE UNIQUE INDEX ON cloud.live_items (factory, place);
+CREATE INDEX ON cloud.live_items (factory) WHERE open;
+CREATE INDEX ON cloud.live_items (factory) WHERE asks;
+CREATE INDEX ON cloud.live_items (factory, entered) WHERE ended;
+CREATE INDEX ON cloud.live_items (factory) WHERE stopped IS NOT NULL;
+CREATE TABLE cloud.live_revisions (
+	factory bigint NOT NULL,
+	item text NOT NULL,
+	event bigint NOT NULL,
+	id text NOT NULL,
+	base text NOT NULL,
+	change text NOT NULL,
+	paths text[] NOT NULL,
+	PRIMARY KEY (factory, item, event, id)
+);
+CREATE TABLE cloud.live_schedules (
+	factory bigint NOT NULL,
+	name text NOT NULL,
+	state jsonb NOT NULL,
+	event bigint NOT NULL,
+	PRIMARY KEY (factory, name)
+) WITH (fillfactor = 70);
+CREATE TABLE cloud.live_sets (
+	factory bigint NOT NULL,
+	version text NOT NULL,
+	event bigint NOT NULL,
+	source text NOT NULL,
+	looks jsonb NOT NULL,
+	PRIMARY KEY (factory, version)
+);
+`}, {Lowest: 2, Rights: liveRights, Tables: `
+CREATE TABLE cloud.replays (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	began timestamptz NOT NULL,
+	told timestamptz NOT NULL,
+	reached bigint NOT NULL,
+	ended timestamptz,
+	fault text NOT NULL DEFAULT ''
+);
+`}, {Lowest: 2, Rights: checkRights, Tables: `
+CREATE TABLE cloud.checks (
+	fingerprint text PRIMARY KEY,
+	public bytea NOT NULL,
+	factory text NOT NULL
+);
+CREATE TABLE cloud.check_sessions (
+	hash bytea PRIMARY KEY,
+	key text NOT NULL REFERENCES cloud.checks ON DELETE CASCADE,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	expires timestamptz NOT NULL
+);
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+CREATE TABLE cloud.live_events (
+	factory bigint NOT NULL REFERENCES cloud.live,
+	item text NOT NULL,
+	event bigint NOT NULL,
+	PRIMARY KEY (factory, item, event)
+);
+ALTER TABLE cloud.live ADD COLUMN named bigint;
+CREATE FUNCTION cloud.told(text) RETURNS json LANGUAGE sql IMMUTABLE AS $$
+	SELECT CASE WHEN strpos($1, '\u0000') = 0 THEN $1 ELSE regexp_replace($1, '(?<!\\)((?:\\\\)*)\\u0000', '\1', 'g') END::json
+$$;
+CREATE FUNCTION cloud.said(evidence text) RETURNS text LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN
+	RETURN (SELECT coalesce(nullif(CASE json_typeof(v->'Reason') WHEN 'string' THEN v->>'Reason' END, ''), nullif(CASE json_typeof(v->'Note') WHEN 'string' THEN v->>'Note' END, ''),
+		CASE json_typeof(v->'Text') WHEN 'string' THEN v->>'Text' END, '') FROM cloud.told(evidence) v);
+EXCEPTION WHEN data_exception THEN
+	RETURN '';
+END $$;
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+CREATE INDEX ON cloud.events (factory, left(split_part(split_part(event, '"Subject":"', 2), '"', 1), 100), sequence);
+`}, {Lowest: 2, Rights: questionRights, Tables: `
+ALTER TABLE cloud.live ADD COLUMN turned jsonb, ADD COLUMN turned_to bigint;
+CREATE INDEX ON cloud.live_items (factory, closed) WHERE ended;
+DO $$
+BEGIN
+	EXECUTE 'ALTER TABLE cloud.live_items ALTER COLUMN state SET COMPRESSION lz4';
+EXCEPTION WHEN syntax_error OR feature_not_supported THEN
+	NULL;
+END $$;
+`}, {Lowest: 2, Rights: questionRights, Tables: "CREATE INDEX ON cloud.events (factory, sequence) WHERE " + asideNote + ";"}, {Lowest: 2, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.live_items ADD COLUMN tale jsonb, ADD COLUMN visited text[], ADD COLUMN stood timestamptz, ADD COLUMN checked timestamptz, ADD COLUMN breached boolean, ADD COLUMN talks boolean;
+ALTER TABLE cloud.live ADD COLUMN added bigint;
+CREATE INDEX ON cloud.live_items (factory) WHERE written_by < 46;
+CREATE INDEX ON cloud.live_items (factory, stood);
+CREATE INDEX ON cloud.live_items (factory, checked) WHERE checked IS NOT NULL;
+CREATE INDEX ON cloud.live_items (factory) WHERE talks AND ended;
+CREATE INDEX ON cloud.live_items (factory, flow, place);
+CREATE INDEX ON cloud.live_items (factory, schedule, place) WHERE schedule <> '';
+CREATE INDEX ON cloud.live_items (factory, alert, place) WHERE alert <> '';
+CREATE INDEX ON cloud.live_items USING gin (people);
+CREATE INDEX ON cloud.live_items USING gin (tags);
+CREATE INDEX ON cloud.live_items (factory) WHERE finished;
+CREATE INDEX ON cloud.live_items (factory, category, raised) WHERE work;
+CREATE INDEX ON cloud.live_items (factory) WHERE nothing AND ended;
+CREATE INDEX ON cloud.live_items (factory) WHERE task AND lands AND ended;
+CREATE INDEX ON cloud.live_items (factory, repository, stands) WHERE work AND lands AND ended;
+CREATE TABLE cloud.live_values (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	kind text NOT NULL,
+	value text NOT NULL,
+	place bigint NOT NULL,
+	at bigint NOT NULL,
+	PRIMARY KEY (factory, kind, value)
+);
+CREATE INDEX ON cloud.live_values (factory, kind, place DESC, at, value);
+CREATE TABLE cloud.live_troubles (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id bigint NOT NULL,
+	ended timestamptz,
+	state jsonb NOT NULL,
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.live_troubles (factory, ended);
+CREATE TABLE cloud.live_strays (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	event bigint NOT NULL,
+	reached timestamptz NOT NULL,
+	state jsonb NOT NULL,
+	PRIMARY KEY (factory, event)
+);
+CREATE INDEX ON cloud.live_strays (factory, reached);
+CREATE TABLE cloud.live_sections (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	section text NOT NULL,
+	version bigint NOT NULL,
+	event bigint NOT NULL,
+	at timestamptz NOT NULL,
+	PRIMARY KEY (factory, section)
+) WITH (fillfactor = 70);
+CREATE FUNCTION cloud.raises(of bigint, names text[], by bigint) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+	PERFORM pg_advisory_xact_lock(hashtextextended('sections', of));
+	INSERT INTO cloud.live_sections AS s SELECT of, n, 1, by, clock_timestamp() FROM (SELECT DISTINCT unnest(names) AS n) every
+		ON CONFLICT (factory, section) DO UPDATE SET (version, event, at) = (s.version + 1, greatest(s.event, excluded.event), excluded.at);
+END $$;
+`}, {Lowest: 2, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN gave boolean NOT NULL DEFAULT false, ADD COLUMN freed timestamptz NOT NULL DEFAULT 'epoch', ADD COLUMN despite boolean NOT NULL DEFAULT false;
 `}}
+
+//go:embed forms/*.json
+var forms embed.FS
+
+func formsOf(names ...string) string {
+	var all strings.Builder
+	for _, name := range names {
+		layout, err := forms.ReadFile("forms/" + name + ".json")
+		if err != nil {
+			panic(err)
+		}
+		all.WriteString("INSERT INTO cloud.forms (form, layout) VALUES ('" + name + "', '" + strings.ReplaceAll(string(layout), "'", "''") + "');\n")
+	}
+	return all.String()
+}
 
 type plain string
 
 func (p plain) Error() string { return string(p) }
 
+type caused struct {
+	plain
+	by error
+}
+
+func (c caused) Unwrap() error { return c.by }
+
 func cause(err error) error {
 	var refused *pgconn.PgError
 	var said plain
+	var own cloud.Own
 	switch {
 	case errors.As(err, &refused) && refused.Code[:2] == "28":
-		return plain("the database refuses the login (SQLSTATE " + refused.Code + ")")
+		return caused{plain("the database refuses the login (SQLSTATE " + refused.Code + ")"), err}
 	case errors.As(err, &refused):
-		return plain(refused.Message + " (SQLSTATE " + refused.Code + ")")
+		return caused{plain(refused.Message + " (SQLSTATE " + refused.Code + ")"), err}
 	case errors.As(err, &said):
 		return said
+	case errors.As(err, &own):
+		return own
 	case errors.Is(err, context.DeadlineExceeded):
-		return plain("the database took too long")
+		return caused{"the database took too long", err}
 	}
-	return plain("the database does not answer")
+	return caused{"the database does not answer", err}
 }
 
 func connect(ctx context.Context, address string, tracer pgx.QueryTracer, set ...func(*pgxpool.Config)) (*pgxpool.Pool, error) {
@@ -690,10 +996,10 @@ func connect(ctx context.Context, address string, tracer pgx.QueryTracer, set ..
 
 func (v Versions) fits(at, lowest int) error {
 	if at < len(v) {
-		return plain(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(v)))
+		return cloud.Own(fmt.Sprintf("the schema cloud is at version %d, and this program needs %d, which satelle-server makes when it starts", at, len(v)))
 	}
 	if lowest > len(v) {
-		return plain(fmt.Sprintf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d", at, lowest, len(v)))
+		return cloud.Own(fmt.Sprintf("the schema cloud is at version %d, which needs a program of version %d or later, and this program is of version %d", at, lowest, len(v)))
 	}
 	return nil
 }

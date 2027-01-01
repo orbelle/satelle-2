@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -26,6 +27,8 @@ const (
 
 const uuidLength = 36
 
+var rank = []string{"", ofScript, ofGate, ofAgent}
+
 func (f *Factory) registered(kind, item string) (file string, through []string, err error) {
 	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
 		return "", nil, err
@@ -49,9 +52,18 @@ type group struct {
 
 func groupIn(file string) group {
 	data, _ := os.ReadFile(file)
-	id, began, _ := strings.Cut(string(data), "\n")
+	id, rest, _ := strings.Cut(string(data), "\n")
+	began, _, _ := strings.Cut(rest, "\n")
 	n, _ := strconv.Atoi(id)
 	return group{n, strings.TrimSpace(began), isKept(file)}
+}
+
+func spentIn(file string) (limit int64) {
+	data, _ := os.ReadFile(file)
+	if said := strings.Split(string(data), "\n"); len(said) > 2 {
+		limit, _ = strconv.ParseInt(said[2], 10, 64)
+	}
+	return limit
 }
 
 func (g group) ours() (same, known bool) {
@@ -81,17 +93,16 @@ func (g group) kill() {
 }
 
 func end(file string) (left int) {
-	defer os.Remove(file)
 	g := groupIn(file)
-	if !g.alive() {
-		return 0
+	if g.alive() {
+		same, known := g.ours()
+		if same {
+			g.kill()
+		} else if !known {
+			return g.id
+		}
 	}
-	same, known := g.ours()
-	if same {
-		g.kill()
-	} else if !known {
-		return g.id
-	}
+	os.Remove(file)
 	return 0
 }
 
@@ -201,7 +212,6 @@ func (f *Factory) ForWork() (bool, error) {
 }
 
 func (f *Factory) inside() (inside, item, run string, err error) {
-	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
 	item = os.Getenv("SATELLE_ITEM")
 	if item != "" {
@@ -213,10 +223,15 @@ func (f *Factory) inside() (inside, item, run string, err error) {
 	if os.Getenv("SATELLE_SESSION") != "" {
 		kind = 3
 	}
-	above, err := ancestors()
+	above, err := ancestors(os.Getpid())
 	if err != nil && kind != 3 {
 		return "", "", "", err
 	}
+	most, of, run := f.runAmong(above)
+	return rank[max(kind, most)], cmp.Or(of, item), run, nil
+}
+
+func (f *Factory) runAmong(above []int) (kind int, item, run string) {
 	for _, file := range f.runningFiles() {
 		of, rest, _ := strings.Cut(filepath.Base(file), "-")
 		g := groupIn(file)
@@ -233,10 +248,10 @@ func (f *Factory) inside() (inside, item, run string, err error) {
 			}
 		}
 	}
-	return rank[kind], item, run, nil
+	return kind, item, run
 }
 
-func ancestors() ([]int, error) {
+func ancestors(of int) ([]int, error) {
 	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
 	if err != nil {
 		return nil, fmt.Errorf("the processes of this machine cannot be read: %w", err)
@@ -251,11 +266,11 @@ func ancestors() ([]int, error) {
 			table[pid] = entry{parent, group}
 		}
 	}
-	if _, ok := table[os.Getpid()]; !ok {
+	if _, ok := table[of]; !ok {
 		return nil, errors.New("ps does not list this process")
 	}
-	ids := []int{syscall.Getpgrp()}
-	for at := os.Getpid(); at > 1 && len(ids) < 1000; at = table[at].parent {
+	var ids []int
+	for at := of; at > 1 && len(ids) < 1000; at = table[at].parent {
 		ids = append(ids, at, table[at].group)
 	}
 	return ids, nil

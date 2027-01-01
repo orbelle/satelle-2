@@ -347,3 +347,85 @@ func TestEachEntrySaysHowItsItemStands(t *testing.T) {
 		t.Errorf("in no view are %v", want)
 	}
 }
+
+func TestAHoldHidesNoOpenAction(t *testing.T) {
+	t.Parallel()
+	asked := func(t *testing.T, set *Set) *world {
+		w := newWorld(t, set)
+		w.create("sto_1", Created{})
+		w.asks("sto_1", toDecide())
+		return w
+	}
+	for name, c := range map[string]struct {
+		id, kind, asks string
+		open           func(t *testing.T) *world
+	}{
+		"for the operator": {"sto_1", InActions, Operator, func(t *testing.T) *world { return asked(t, manned(startingAt(t, "code"))) }},
+		"passed on to the operator": {"sto_1", InActions, Operator, func(t *testing.T) *world {
+			w := asked(t, firstly(startingAt(t, "code")))
+			w.must(w.book.Release(w.called("sto_1").ID, "the account", orchestrator))
+			return w
+		}},
+		"for the orchestrator first": {"sto_1", InActions, Orchestrator, func(t *testing.T) *world { return asked(t, firstly(startingAt(t, "code"))) }},
+		"refused by its review": {"sto_1", InActions, Orchestrator, func(t *testing.T) *world {
+			w := asked(t, judging(startingAt(t, "code"), 9))
+			w.judges("judge-decide", Failed)
+			w.settle()
+			w.isFor("sto_1", ForOrchestrator)
+			return w
+		}},
+		"still in review": {"sto_1", InHold, "", func(t *testing.T) *world { return asked(t, judging(startingAt(t, "code"), 9)) }},
+		"over the limit": {"sto_2", InHold, "", func(t *testing.T) *world {
+			w := asked(t, allowing(startingAt(t, "code"), 1))
+			w.create("sto_2", Created{})
+			w.asks("sto_2", toDecide())
+			return w
+		}},
+		"of a trial": {"try_1", InHold, "", func(t *testing.T) *world {
+			w := tryingOut(t)
+			w.trialOf("try_1", w.item("sto_1").Revision.ID, tryOut+waysOut)
+			w.stays("try_1")
+			w.asks("try_1", toDecide())
+			return w
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := c.open(t)
+			w.pass(time.Hour)
+			w.pause(c.id)
+			w.pass(time.Hour)
+			held := *w.item(c.id).Paused
+			stands := func(when, kind, asks string, since time.Time) {
+				t.Helper()
+				applied, state := w.fold()
+				due, err := w.book.Due()
+				w.must(err)
+				for _, v := range Views(applied, state, due, w.now(), nil) {
+					for _, e := range v.Entries {
+						if e.ID == c.id && (v.Kind != kind || e.Asks != asks || !e.Since.Equal(since)) {
+							t.Errorf("%s it is in %s for %q since %s, and not in %s for %q since %s", when, v.Kind, e.Asks, e.Since, kind, asks, since)
+						}
+					}
+				}
+			}
+			if c.kind == InHold {
+				stands("on hold", InHold, "", held.At)
+				return
+			}
+			stands("on hold", InActions, c.asks, w.called(c.id).At)
+			if w.called(c.id).For == ForOrchestrator {
+				w.must(w.book.Release(w.called(c.id).ID, "it is needed", orchestrator))
+				stands("once it is passed on", InActions, Operator, w.called(c.id).At)
+			}
+			w.replies(c.id, "2", "")
+			stands("after the answer", InHold, "", held.At)
+			if now := w.item(c.id).Paused; now == nil || *now != held {
+				t.Errorf("the answer changes the hold from %+v to %+v", held, now)
+			}
+			if kinds := w.kinds(c.id); !slices.Equal(kinds, []Kind{KindWait}) {
+				t.Errorf("after the answer %v is due", kinds)
+			}
+		})
+	}
+}

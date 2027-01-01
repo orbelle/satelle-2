@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -29,6 +30,14 @@ const agyTold = `- how to list a folder: %[1]s list FOLDER
 - which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
 `
 
+const agyRuns = "- how to run %s: outside the terminal sandbox, which hides what they need. Where run_command takes BypassSandbox, set it to true for them. Write each alone on one line, with nothing joined to it\n"
+
+const agyPasses = 191985
+
+const agyCut = `The end of this prompt is cut off, because the prompt is longer than what reaches you. The whole prompt is in the file %s: read there what is missing here.
+
+`
+
 func agyFolders(s session) []string {
 	folders := []string{filepath.Dir(s.file), s.dir}
 	if s.git != "" {
@@ -36,6 +45,9 @@ func agyFolders(s session) []string {
 	}
 	if s.attached != "" {
 		folders = append(folders, s.attached)
+	}
+	if s.applied != "" {
+		folders = append(folders, s.applied)
 	}
 	return folders
 }
@@ -109,13 +121,13 @@ const (
 	agyStart = "SessionStart"
 )
 
-func agyHooks(value []byte, brief string, known func([]string) bool) ([]byte, []Hook, error) {
+func agyHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, []Hook, error) {
 	fields, err := fieldsOf(value)
 	if err != nil {
 		return nil, nil, err
 	}
 	if slices.ContainsFunc(fields, func(f jsonField) bool { return f.name == "enabled" && string(f.value) == "false" }) {
-		if brief == "" {
+		if wanted.event == "" {
 			return value, nil, nil
 		}
 		return nil, nil, fmt.Errorf(`the hook %s is switched off there with "enabled": false`, agyNamed)
@@ -128,7 +140,7 @@ func agyHooks(value []byte, brief string, known func([]string) bool) ([]byte, []
 		}
 	}
 	var taken []Hook
-	briefed := brief == ""
+	briefed := wanted.event == ""
 	for _, handler := range handlers {
 		does := struct{ Type, Command string }{Type: "command"}
 		if err := json.Unmarshal(handler, &does); err != nil {
@@ -137,8 +149,8 @@ func agyHooks(value []byte, brief string, known func([]string) bool) ([]byte, []
 		words, ours := callOf(does.Command)
 		ours = ours && does.Type == "command"
 		replaced := ours && !known(words)
-		if ours && brief != "" && len(words) != 0 && words[0] == "brief" {
-			replaced = briefed || !sameJSON(handler, []byte(agyHook))
+		if ours && wanted.event != "" && len(words) != 0 && words[0] == "brief" {
+			replaced = briefed || !sameJSON(handler, []byte(wanted.handler))
 			briefed = briefed || !replaced
 		}
 		if replaced {
@@ -151,7 +163,7 @@ func agyHooks(value []byte, brief string, known func([]string) bool) ([]byte, []
 		return value, nil, nil
 	}
 	if !briefed {
-		kept = append(kept, json.RawMessage(agyHook))
+		kept = append(kept, json.RawMessage(wanted.handler))
 	}
 	if at < 0 {
 		fields, at = append(fields, jsonField{name: agyStart}), len(fields)
@@ -174,32 +186,73 @@ func agyBrief(input []byte, brief string) string {
 	return string(given) + "\n"
 }
 
+func agySaid(line []byte) string {
+	var m struct {
+		Event          string
+		ConversationID string `json:"conversation_id"`
+		Result         struct {
+			ConversationID string `json:"conversation_id"`
+		}
+	}
+	if json.Unmarshal(line, &m) != nil || m.Event != "init" && m.Event != "result" {
+		return ""
+	}
+	return cmp.Or(m.ConversationID, m.Result.ConversationID)
+}
+
+const agyLog = "agy.log"
+
+func init() {
+	hooked["agy"] = &hooks{
+		file:   ".agents/hooks.json",
+		key:    "satelle-owns",
+		each:   []hook{{name: briefName, key: agyNamed, event: agyStart, handler: agyHook, change: agyHooks, form: agyBrief}, asksOwner("run_command")},
+		change: claudeHooks,
+	}
+}
+
 var agy = adapter{
+	stores: stores{
+		folder: ".gemini/antigravity-cli",
+		files:  []string{"conversations/ID.db", "conversations/ID.db-wal", "conversations/ID.db-shm", "brain/ID", "presence/ID.lock"},
+		said:   agySaid,
+		log:    agyLog,
+	},
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	signIn:  "agy login",
 	trust:   agyTrust,
 	records: agyTrust.record,
-	hooks: &hooks{
-		file:   ".agents/hooks.json",
-		key:    agyNamed,
-		event:  agyStart,
-		change: agyHooks,
-		form:   agyBrief,
-	},
 	stdin: func(s session) string {
-		if finds := agyFinds(s); finds != "" {
-			also := ""
-			if len(s.reads) != 0 {
-				also = " and the four for the ledger that are named above"
+		told := func(named string) string {
+			if len(s.commands) != 0 {
+				var called []string
+				for _, script := range s.commands {
+					called = append(called, calledAs(script))
+				}
+				return fmt.Sprintf(agyRuns, strings.Join(called, ", "))
 			}
-			s.prompt = strings.TrimSuffix(s.prompt, "\n") + "\n" + fmt.Sprintf(agyTold, finds, also)
+			finds, also := agyFinds(s), ""
+			if finds == "" {
+				return ""
+			}
+			if len(s.reads) != 0 {
+				also = " and the four for the ledger that are " + named
+			}
+			return fmt.Sprintf(agyTold, finds, also)
+		}
+		content := s.prompt
+		if after := told("named above"); after != "" {
+			content = strings.TrimSuffix(s.prompt, "\n") + "\n" + after
+		}
+		if len(content) > agyPasses {
+			content = fmt.Sprintf(agyCut, s.file) + told("named in that file") + "\n" + s.prompt
 		}
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)
 		write.SetEscapeHTML(false)
-		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": s.prompt}})
+		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
 		return line.String()
 	},
 	args: func(s session) []string {
@@ -243,13 +296,15 @@ var agy = adapter{
 		settings, _ := json.Marshal(set)
 		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.schema()},
 			s.option("--model", s.model), s.option("--effort", s.effort),
-			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
-			s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
+			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server",
+				"--log-file", filepath.Join(filepath.Dir(s.file), agyLog)},
+			s.option("--add-dir", s.facts), s.option("--add-dir", s.repositories), s.option("--add-dir", s.attached))
 	},
 	out: func(line []byte, a *answer) {
 		var m struct {
-			Event string
-			Step  struct {
+			Event          string
+			ConversationID string `json:"conversation_id"`
+			Step           struct {
 				State string
 				Type  string `json:"step_type"`
 				Text  string `json:"text_delta"`
@@ -269,6 +324,7 @@ var agy = adapter{
 		if json.Unmarshal(line, &m) != nil {
 			return
 		}
+		a.began = a.began || m.ConversationID != "" || m.Result.ConversationID != "" || m.Event == "step_update"
 		if m.Step.Tool != "" {
 			a.calls[""] = target(m.Step.Info.Parameters)
 		}
@@ -295,6 +351,7 @@ var agy = adapter{
 			a.fault = fault
 			return
 		}
+		a.began = true
 		a.judged(m.Result.Output)
 	},
 	limit: func(said string, now time.Time) (until time.Time, reached bool) {

@@ -30,6 +30,7 @@ const (
 	HubName    = "satelle-hub"
 
 	HealthPath    = "/healthz"
+	LogzPath      = "/logz"
 	DevicePath    = "/v1/device"
 	TokenPath     = "/v1/token"
 	RevokePath    = "/v1/revoke"
@@ -39,8 +40,10 @@ const (
 	ChallengePath = "/v1/challenge"
 	KeyTokenPath  = "/v1/keys/token"
 	FactoriesPath = "/v1/factories"
+	ServicesPath  = "/v1/services"
 	HeadPath      = "/v1/head"
 	EventsPath    = "/v1/events"
+	QueryPath     = "/v1/query"
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	NoticesPath   = "/v1/notices"
@@ -49,6 +52,7 @@ const (
 	OrdersPath    = "/v1/orders"
 	CommandsPath  = "/v1/commands"
 	GitTokenPath  = "/v1/git-token"
+	GitHubPath    = "/v1/github"
 	AddressPath   = "/v1/address"
 	RequestsPath  = "/v1/requests"
 	ItemsPath     = "/v1/items/"
@@ -64,7 +68,10 @@ const (
 	GitHubConnectedPath = "/github/connected"
 	GitHubHookPath      = "/hooks/github"
 
-	signedFor = "satelle login --key\n"
+	signedFor      = "satelle login --key\n"
+	checkSignedFor = "satelle check\n"
+
+	CheckMark = "check."
 
 	LeaseLife = 20 * time.Second
 
@@ -231,10 +238,13 @@ func Absent(reason string) bool { return strings.Contains(reason, notInstalled) 
 func Replaced(reason string) bool { return SignedOut(reason) || Absent(reason) }
 
 func Away(reason string) string {
-	if Absent(reason) {
+	switch {
+	case Absent(reason):
 		return "not installed"
+	case SignedOut(reason):
+		return "not signed in"
 	}
-	return "not signed in"
+	return "failing"
 }
 
 func StandIn(agents []Agent, name string) string {
@@ -246,7 +256,7 @@ func StandIn(agents []Agent, name string) string {
 		return agents[i]
 	}
 	a := named(name)
-	if a.Fallback == "" || a.State != Failing || !Replaced(a.Reason) {
+	if a.Fallback == "" || a.State != Failing {
 		return ""
 	}
 	if other := named(a.Fallback); other.State != Working && other.State != AtLimit {
@@ -356,6 +366,24 @@ func (h Host) Stopped() bool {
 	return said.Stops
 }
 
+func (h Host) Making() bool {
+	var said struct{ Making, Stops bool }
+	json.Unmarshal(h.Offer, &said)
+	return said.Making && !said.Stops
+}
+
+type Turn struct {
+	Host    int64     `json:"host"`
+	Release string    `json:"release"`
+	Since   time.Time `json:"since"`
+}
+
+func (h Host) Turn() (t Turn) {
+	var said struct{ Turn Turn }
+	json.Unmarshal(h.Offer, &said)
+	return said.Turn
+}
+
 func (h Host) Given() string {
 	var said struct{ Short string }
 	json.Unmarshal(h.Offer, &said)
@@ -373,6 +401,8 @@ func (h Host) Nowhere() []string {
 	json.Unmarshal(h.Offer, &said)
 	return said.Nowhere
 }
+
+func (h Host) Number() string { return fmt.Sprintf("m%d", h.ID) }
 
 func Shorts(hosts []Host) map[int64]string {
 	var names [][]string
@@ -395,7 +425,7 @@ func Shorts(hosts []Host) map[int64]string {
 	for _, h := range hosts {
 		made := ""
 		if h.ID != 0 {
-			made = fmt.Sprintf("m%d", h.ID)
+			made = h.Number()
 		} else if h.Machine != "" {
 			made = strings.Join(strings.Split(h.Machine, "-")[shared:], "-")
 		}
@@ -427,19 +457,72 @@ type Load struct {
 	Why      string    `json:"why"`
 	By       string    `json:"by,omitempty"`
 	Dynamic  bool      `json:"dynamic,omitempty"`
+	Short    *Shortage `json:"short,omitempty"`
+
+	Held []Shortage `json:"held,omitempty"`
+}
+
+type Shortage struct {
+	Measure string    `json:"measure"`
+	Why     string    `json:"why"`
+	Since   time.Time `json:"since"`
+}
+
+func (s Shortage) String() string { return "short of memory: " + s.Why }
+
+const (
+	MeasureSwap = "swap"
+	MeasureDisk = "memory disk"
+	MeasureLoad = "load"
+)
+
+func (s Shortage) OfRoom() bool { return s.Measure != MeasureLoad }
+
+func (l Load) HeldBy() string {
+	var whys []string
+	for _, s := range l.Held {
+		whys = append(whys, s.Why)
+	}
+	return strings.Join(whys, "; ")
+}
+
+func (l Load) OutOfRoom() (held []Shortage) {
+	for _, s := range l.Held {
+		if s.OfRoom() {
+			held = append(held, s)
+		}
+	}
+	return held
 }
 
 type Measure struct {
 	Name  string  `json:"name"`
 	Value float64 `json:"value"`
 	Fault string  `json:"fault,omitempty"`
+	Of    string  `json:"of,omitempty"`
+}
+
+func (m Measure) Called() string {
+	if m.Name == MeasureDisk && m.Of != "" {
+		return m.Name + " " + m.Of
+	}
+	return m.Name
+}
+
+func (m Measure) Amount() string {
+	if m.Name == MeasureLoad {
+		return fmt.Sprintf("%v for each of %s processors", m.Value, m.Of)
+	}
+	return fmt.Sprintf("%v%%", m.Value)
 }
 
 const (
-	OfAgent  = "agent "
-	OfSecret = "secret "
-	OfRemote = "a git remote of repository "
-	OfWord   = "the word "
+	OfAgent    = "agent "
+	OfCommands = "commands of agent "
+	OfSecret   = "secret "
+	OfRemote   = "a git remote of repository "
+	OfWord     = "the word "
+	OnPrime    = " on the prime"
 )
 
 type Lack struct {
@@ -470,6 +553,7 @@ const (
 type Part struct {
 	Name   string    `json:"name"`
 	Passed bool      `json:"passed"`
+	Narrow bool      `json:"narrow,omitempty"`
 	Due    bool      `json:"due,omitempty"`
 	Why    string    `json:"why,omitempty"`
 	At     time.Time `json:"at,omitzero"`
@@ -484,7 +568,7 @@ type Check struct {
 
 func (c Check) Lacks() (parts []Part) {
 	for _, p := range c.Parts {
-		if !p.Passed && p.Why != "" {
+		if !p.Passed && !p.Narrow && p.Why != "" {
 			parts = append(parts, p)
 		}
 	}
@@ -500,7 +584,7 @@ func (c Check) Says() string {
 		return "its machine check has not ended"
 	case CheckAgain:
 		for _, p := range c.Parts {
-			if p.Due {
+			if p.Due && !p.Narrow {
 				said = append(said, p.Name)
 			}
 		}
@@ -523,7 +607,7 @@ func WithoutParts(lacks []Lack, c *Check) []Lack {
 		return lacks
 	}
 	return slices.DeleteFunc(slices.Clone(lacks), func(l Lack) bool {
-		return slices.ContainsFunc(c.Parts, func(p Part) bool { return p.Name == l.What })
+		return slices.ContainsFunc(c.Parts, func(p Part) bool { return p.Name == l.What && !p.Narrow })
 	})
 }
 
@@ -541,6 +625,11 @@ func (h Host) Load() *Load {
 		return nil
 	}
 	return offer.Load
+}
+
+func (h Host) ShortOfMemory() bool {
+	var offer struct{ Load struct{ Short *Shortage } }
+	return json.Unmarshal(h.Offer, &offer) == nil && offer.Load.Short != nil
 }
 
 type can struct {
@@ -564,6 +653,14 @@ func (h Host) Type() string {
 	return offer.Type
 }
 
+func (h Host) Tags() []string {
+	var offer struct{ Tags []string }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.Tags
+}
+
 func (h Host) MaxStories() int {
 	var offer struct {
 		MaxStories int `json:"max_stories"`
@@ -585,8 +682,15 @@ func (h Host) CanRun() []string {
 }
 
 func (h Host) LastResort() bool {
-	roles := h.CanRun()
-	return len(roles) != 0 && !slices.Contains(roles, staff.Orchestrator)
+	roles := staff.MachineRoles(h.CanRun())
+	return len(roles) != 0 && !slices.Contains(roles, staff.Lead)
+}
+
+func (h Host) Kind(roles []string) string {
+	if h.Prime || slices.Equal(roles, []string{staff.Lead}) {
+		return staff.Lead
+	}
+	return "worker"
 }
 
 func (h Host) Full() string { return h.can().Full }
@@ -610,6 +714,8 @@ func (h Host) Takes() (number, most int, limit string, ok bool) {
 	switch {
 	case l == nil:
 		return 0, 0, "", false
+	case l.Short != nil:
+		return 0, l.Most, limits(l.Short.Measure), true
 	case c.Full != "":
 		return 0, l.Most, limits(c.Pressed), true
 	case l.Number < l.Most:
@@ -659,6 +765,12 @@ func (h Host) HeldBack() string {
 	if l == nil {
 		return ""
 	}
+	if l.Short != nil {
+		return "held back: " + l.Short.String()
+	}
+	if len(l.Held) != 0 {
+		return "held back: " + l.HeldBy()
+	}
 	var by []string
 	switch {
 	case l.By != "":
@@ -675,6 +787,12 @@ func (h Host) HeldBack() string {
 }
 
 func (l Load) Takes() string {
+	if l.Short != nil {
+		return "takes no new work, " + l.Short.String()
+	}
+	if len(l.Held) != 0 {
+		return "takes no further item, held back: " + l.HeldBy()
+	}
 	if l.Dynamic && l.Number == l.Most {
 		items := "items"
 		if l.Number == 1 {
@@ -694,7 +812,7 @@ func (l Load) Measured() string {
 		if m.Fault != "" {
 			said = append(said, m.Name+" cannot be read")
 		} else {
-			said = append(said, fmt.Sprintf("%s %v%%", m.Name, m.Value))
+			said = append(said, m.Called()+" "+m.Amount())
 		}
 	}
 	return strings.Join(said, ", ")
@@ -706,6 +824,7 @@ type Program struct {
 	Build   string `json:"build"`
 	Unread  string `json:"unread,omitempty"`
 	Stays   string `json:"stays,omitempty"`
+	Waits   bool   `json:"waits,omitempty"`
 }
 
 const unsaid = "does not say which satelle it runs"
@@ -755,12 +874,12 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no machine is the orchestrator now"
+		return "no machine leads now"
 	}
 	if p := prime.Runs(); p != nil {
-		return "the orchestrator runs " + p.String()
+		return "the lead runs " + p.String()
 	}
-	return "the orchestrator " + unsaid
+	return "the lead " + unsaid
 }
 
 type Compared struct {
@@ -768,6 +887,7 @@ type Compared struct {
 	Differs bool
 	Unread  string
 	Stays   string
+	Waits   bool
 }
 
 func (h Host) Compared(hosts []Host) Compared {
@@ -785,8 +905,9 @@ func (h Host) Compared(hosts []Host) Compared {
 	}
 	of := prime.Runs()
 	c.Differs = of != nil && !p.Same(*of)
+	c.Waits = c.Differs && p.Waits
 	if p.Stays != "" && (of == nil || c.Differs) {
-		c.Stays = "it does not follow the orchestrator: " + p.Stays
+		c.Stays = "it does not follow the lead: " + p.Stays
 	}
 	return c
 }
@@ -869,6 +990,7 @@ type Act struct {
 	Proposed string `json:"proposed,omitempty"`
 	Maker    string `json:"maker,omitempty"`
 	Service  bool   `json:"service,omitempty"`
+	Reader   bool   `json:"reader,omitempty"`
 
 	BackAt time.Time `json:"back_at,omitzero"`
 
@@ -1150,6 +1272,7 @@ type Beat struct {
 	Letters bool `json:"letters,omitempty"`
 
 	Services bool `json:"services,omitempty"`
+	Readers  bool `json:"readers,omitempty"`
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
 	GitHub   bool `json:"github,omitempty"`
@@ -1263,6 +1386,67 @@ type Health struct {
 	Schema   int    `json:"schema"`
 }
 
+type Errors struct {
+	Route string `json:"route"`
+	Shows string `json:"shows"`
+	Count uint64 `json:"count"`
+}
+
+type Vitals struct {
+	Started    time.Time `json:"started,omitzero"`
+	DatabaseMS *float64  `json:"database_ms,omitempty"`
+	Errors     []Errors  `json:"errors,omitzero"`
+}
+
+func Milliseconds(took time.Duration) float64 { return float64(took.Microseconds()) / 1000 }
+
+type CopyStands struct {
+	Name     string    `json:"name"`
+	Version  string    `json:"version"`
+	Commit   string    `json:"commit"`
+	Machine  string    `json:"machine,omitempty"`
+	Heard    time.Time `json:"heard"`
+	Silent   bool      `json:"silent"`
+	Database bool      `json:"database"`
+	Vitals
+}
+
+type HubStands struct {
+	Answers *bool    `json:"answers,omitempty"`
+	MS      *float64 `json:"ms,omitempty"`
+	Own     bool     `json:"server_does_its_work,omitempty"`
+}
+
+type LiveRows struct {
+	Behind uint64    `json:"events_behind"`
+	Since  time.Time `json:"since,omitzero"`
+}
+
+type Services struct {
+	Factory  string       `json:"factory"`
+	Copies   []CopyStands `json:"copies"`
+	Hub      HubStands    `json:"hub"`
+	LiveRows LiveRows     `json:"live_rows"`
+}
+
+const LinesKept = 500
+
+type Line struct {
+	At   time.Time
+	N    int64
+	Text string
+}
+
+type Copy struct {
+	Health
+	Vitals
+	ID      string
+	Heard   time.Time
+	Silent  bool
+	Figures string
+	Lines   []Line
+}
+
 type Person struct {
 	Name    string
 	Role    string
@@ -1272,6 +1456,7 @@ type Person struct {
 	Stays   string
 	Roles   []string
 	Service bool
+	Reader  bool
 }
 
 type Invitation struct {
@@ -1339,6 +1524,43 @@ type GitToken struct {
 	Token string    `json:"token"`
 	Ends  time.Time `json:"ends"`
 	Host  string    `json:"host"`
+}
+
+const (
+	GitHubConnect    = "connect"
+	GitHubRemove     = "remove"
+	GitHubDisconnect = "disconnect"
+
+	GitHubBelongs   = "belongs"
+	GitHubFree      = "free"
+	GitHubUnreached = "unreached"
+	GitHubElsewhere = "elsewhere"
+)
+
+type AskGitHub struct {
+	Factory      string   `json:"factory"`
+	Do           string   `json:"do,omitempty"`
+	Organisation string   `json:"organisation,omitempty"`
+	Repositories []string `json:"repositories,omitempty"`
+}
+
+type GitHubTold struct {
+	Connected    bool          `json:"connected"`
+	Organisation string        `json:"organisation,omitempty"`
+	Uninstalled  bool          `json:"uninstalled,omitempty"`
+	Suspended    bool          `json:"suspended,omitempty"`
+	Repositories []GitHubHeld  `json:"repositories"`
+	Named        []GitHubNamed `json:"named,omitempty"`
+}
+
+type GitHubHeld struct {
+	Name string `json:"name"`
+	Lost bool   `json:"lost,omitempty"`
+}
+
+type GitHubNamed struct {
+	Name string `json:"name"`
+	Is   string `json:"is"`
 }
 
 type GitHubInstallation struct {
@@ -1449,6 +1671,8 @@ type Signed struct {
 }
 
 func (s Signed) Message() []byte { return []byte(signedFor + s.Statement) }
+
+func CheckMessage(statement string) []byte { return []byte(checkSignedFor + statement) }
 
 func Fingerprint(public []byte) string {
 	sum := sha256.Sum256(public)

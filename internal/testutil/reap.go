@@ -1,7 +1,9 @@
 package testutil
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,8 +78,12 @@ func under(path, dir string) bool {
 	return path == dir || strings.HasPrefix(path, dir+string(filepath.Separator))
 }
 
-func carries(pid int, mark string) bool {
-	for _, f := range fields(pid, "environ") {
+func carries(pid int, mark, folder string) bool {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+	if errors.Is(err, fs.ErrPermission) {
+		return strings.Contains(strings.Join(fields(pid, "cmdline"), " "), folder)
+	}
+	for _, f := range strings.Split(string(b), "\x00") {
 		if f == mark {
 			return true
 		}
@@ -153,10 +159,13 @@ while kill -0 "$binary" 2>/dev/null; do sleep 0.5; done
 found=1
 while [ -n "$found" ]; do
 	found=
-	for p in /proc/[0-9]*; do
+	for f in $(grep -slzxF -- "$mark" /proc/[0-9]*/environ; grep -slzF -- "$folder" /proc/[0-9]*/cmdline); do
+		p=${f%/*}
 		n=${p#/proc/}
 		[ "$n" = "$$" ] && continue
-		tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qxF "$mark" || continue
+		if [ "$f" = "$p/cmdline" ]; then
+			[ -e "$p/environ" ] && [ ! -r "$p/environ" ] || continue
+		fi
 		found=1
 		s=$(cat "$p/stat" 2>/dev/null) || continue
 		set -- ${s##*") "}
@@ -194,7 +203,7 @@ func Main(m interface{ Run() int }) int {
 	os.Setenv(k, v)
 	os.Setenv("TMPDIR", folder)
 	os.Setenv("GOTMPDIR", folder)
-	code := stopped(m.Run(), mark, dog)
+	code := stopped(m.Run(), mark, folder, dog)
 	if err := os.RemoveAll(folder); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return max(code, 1)
@@ -202,9 +211,11 @@ func Main(m interface{ Run() int }) int {
 	return code
 }
 
-func stopped(code int, mark string, dog *exec.Cmd) int {
+func stopped(code int, mark, folder string, dog *exec.Cmd) int {
 	marked := func() []int {
-		return matching(func(pid int) bool { return carries(pid, mark) && (dog.Process == nil || pid != dog.Process.Pid) })
+		return matching(func(pid int) bool {
+			return carries(pid, mark, folder) && (dog.Process == nil || pid != dog.Process.Pid)
+		})
 	}
 	left := marked()
 	for deadline := time.Now().Add(2 * time.Second); len(left) != 0 && time.Now().Before(deadline); left = marked() {

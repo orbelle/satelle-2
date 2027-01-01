@@ -221,7 +221,8 @@ func (v viewing) place(it *Item) (kind, name string) {
 	}
 	queue = cmp.Or(queue, v.queued[it.ID])
 	aside, set := v.asides[it.ID]
-	_, _, stuck := v.view(it).stuck()
+	at := v.view(it)
+	_, _, stuck := at.stuck()
 	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
 	switch {
 	case it.Process:
@@ -230,7 +231,7 @@ func (v viewing) place(it *Item) (kind, name string) {
 		return InRunning, ""
 	case stuck && it.Paused == nil:
 		return InStopped, ""
-	case is(person), v.held[it.ID], set && listed(aside.For) == InActions:
+	case is(person), v.held[it.ID], it.AsksOnHold(), set && listed(aside.For) == InActions:
 		return InActions, ""
 	case set && listed(aside.For) == InStopped:
 		return InStopped, ""
@@ -238,7 +239,7 @@ func (v viewing) place(it *Item) (kind, name string) {
 		return InHold, ""
 	case it.Run != nil:
 		return InWaiting, ""
-	case flow.Before(it.Step):
+	case at.early(it.Step):
 		return InBefore, it.Step
 	case it.Step == flow.Place():
 		return InStart, it.Step
@@ -246,6 +247,10 @@ func (v viewing) place(it *Item) (kind, name string) {
 		return InQueue, queue
 	}
 	return InWaiting, ""
+}
+
+func (it *Item) AsksOnHold() bool {
+	return it.Paused != nil && it.Trial == nil && it.Call != nil && it.Call.For != ForReview && it.Call.Waits == 0
 }
 
 func worked(open Attempt) bool { return open.Worker != "" }
@@ -256,6 +261,9 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered, Fault: v.view(it).faulted()}
 	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
 		e.Since = aside.Since
+	}
+	if it.AsksOnHold() {
+		e.Since = it.Call.At
 	}
 	if it.Call != nil && (it.Call.First || it.Call.Mark != "") && it.Call.For != ForReview && (kind == InActions || kind == InStopped) {
 		e.Call = it.Call
@@ -291,8 +299,11 @@ func (v viewing) entry(it *Item, kind string) Entry {
 }
 
 func (v viewing) asks(it *Item) string {
+	if it.AsksOnHold() && it.Call.For == ForOrchestrator {
+		return Orchestrator
+	}
 	var calls []*OpenCall
-	if it.Call != nil && it.Call.For == ForPerson && it.Paused == nil {
+	if it.Call != nil && it.Call.For == ForPerson {
 		calls = append(calls, it.Call)
 	}
 	for _, open := range it.Open {
@@ -336,8 +347,9 @@ func (v viewing) empty(used map[string][]string) []View {
 		queues = slices.Collect(maps.Keys(set.Queues))
 		for _, name := range set.order() {
 			flow := set.Workflows[name]
+			early := flow.before()
 			for _, step := range slices.Concat(flow.Chain(), slices.Sorted(maps.Keys(flow.Steps))) {
-				if flow.Before(step) {
+				if early[step] {
 					before = append(before, step)
 				}
 			}

@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -37,6 +38,8 @@ type view struct {
 	Mailbox   store.Mailbox
 	Writes    string
 	Open      string
+	Copies    []cloud.Copy
+	Replays   []store.Replay
 
 	Layout assets.Layout
 }
@@ -50,6 +53,10 @@ func (view) SignIn() string { return signInPath }
 func (view) Device() string { return devicePath }
 
 func (view) KeysPage() string { return keysPath }
+
+func (view) Logz() string { return cloud.LogzPath }
+
+func (view) ReplayPage() string { return replayPath }
 
 func (view) ClientsPage() string { return clientsPath }
 
@@ -79,13 +86,18 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 {{if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
 <p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
+{{else if eq .Page "key"}}<h1>Sign in with the key of a reader</h1>
+<p>A reader sees the pages of one factory for an hour, and changes nothing.</p>
+<form class="filters" method="post" action="{{.ReaderSignIn}}">
+<label>Key <input name="key" type="password" autocomplete="off" autofocus required></label>
+<button type="submit">Sign in</button></form>
 {{else if eq .Page "device"}}<h1>Confirm what a machine asks</h1>
 <form class="filters" method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}">
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
 <button type="submit">Go on</button></form>
 {{else if eq .Page "confirm"}}{{with .Key}}<h1>Make the key {{.Name}}?</h1>
 <p>The machine <strong>{{$.Machine}}</strong> asks for a key that signs machines in {{if .Work}}for the factory {{.Factory}}{{else}}as {{$.Session.Principal}}{{end}}, with nobody present. Approve it only if you started this yourself, and the machine shows the same fingerprint.</p>
-{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. While one of them is prime, it leads the factory as its orchestrator. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
+{{if .Work}}<p>Several machines may use it at once. They may join the factory {{.Factory}}, take its work, record what they did and leave. While one of them is prime, it leads the factory. The key reaches no other factory, does no act of a person, and makes or lists no key.</p>
 {{end}}<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Fingerprint</dt><dd><code>{{.Fingerprint}}</code></dd><dt>Machine</dt><dd>{{$.Machine}}</dd><dt>Good for</dt><dd>{{with .Factory}}the factory {{.}} only{{else}}every factory of {{$.Session.Principal}}{{end}}{{if .Work}}, for work only{{end}}</dd></dl>
 {{else}}<h1>Sign {{.Machine}} in?</h1>
 <p>The machine <strong>{{.Machine}}</strong> asks to act for {{.Session.Principal}}{{if .AsDevice}}, as a device that is only there to work{{end}}. Approve it only if you started this yourself.</p>
@@ -103,6 +115,26 @@ var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.
 <form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
 {{end}}{{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
+{{end}}{{if .Session.Owner}}<h2>The server</h2>
+<p><a href="{{.Logz}}">How the services do</a></p>
+<p><a href="{{.ReplayPage}}">Write live rows anew</a></p>
+{{end}}{{else if eq .Page "logz"}}<h1>How the services do</h1>
+<p>Each copy of a service says how it does at least every 15 seconds. The log keeps the newest lines of each. The full text of what is (left out) is in the logs of the provider.</p>
+{{range $copy := .Copies}}<section class="panel"><h2>{{.Name}} {{.ID}}</h2>
+<p>{{if .Silent}}It does not answer, last heard at {{$.Time .Heard}}. What it last said:{{else}}It answers, last heard at {{$.Time .Heard}}.{{end}}</p>
+<dl class="fields"><dt>Name</dt><dd>{{.Name}}</dd><dt>Version</dt><dd>{{.Version}}</dd><dt>Commit</dt><dd>{{or .Commit "not known"}}</dd><dt>Machine</dt><dd>{{or .Machine "not named"}}</dd><dt>Database</dt><dd>{{if .Database}}yes{{else}}no{{end}}</dd><dt>Schema</dt><dd>{{.Schema}}</dd></dl>
+<h3>Log</h3>
+{{if .Lines}}<pre class="text">{{range .Lines}}{{$.Time .At}} {{$copy.Name}} {{$copy.ID}}: {{.Text}}
+{{end}}</pre>{{else}}<p class="empty">It has written no line.</p>{{end}}
+<details><summary>Figures</summary><pre class="text">{{.Figures}}</pre></details></section>
+{{else}}<p class="empty">No copy has said anything yet.</p>
+{{end}}{{else if eq .Page "replay"}}<h1>Write live rows anew</h1>
+<p>The list of stories is read from live rows. When a fault has made those of a factory wrong, they can be written anew from its ledger. The factory goes on meanwhile, and shows the rows as they were until the end. Load this page again to see how far it is.</p>
+{{if .Replays}}<section class="panel"><table class="grid-table stack">
+<thead><tr><th scope="col">Factory</th><th scope="col">Made by</th><th scope="col">Last written anew</th><th scope="col"></th></tr></thead>
+<tbody>{{range .Replays}}<tr id="factory-{{.Factory}}"><td>{{.Name}}</td><td data-label="Made by">{{.Maker}}</td><td data-label="Last written anew">{{if not .Began}}never{{else if .Runs}}runs since {{$.Time .Began}}, event {{.Reached}} of {{.Last}}{{else if .CutOff}}cut off after event {{.Reached}} of {{.Last}}. The rows are as they were before.{{else if .Fault}}failed at {{$.Time .Ended}} after event {{.Reached}}: {{.Fault}}. The rows are as they were before.{{else}}ended at {{$.Time .Ended}} with event {{.Reached}}{{end}}</td><td>{{if not .Filled}}Its rows have not been filled for the first time yet.{{else if not .Runs}}<form method="post" action="{{$.ReplayPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="factory" value="{{.Factory}}" aria-label="Write {{.Name}} of {{.Maker}} anew">Write anew</button></form>{{end}}</td></tr>
+{{end}}</tbody></table></section>
+{{else}}<p class="empty">There is no factory yet.</p>
 {{end}}{{else if eq .Page "clients"}}<h1>Connected AI clients</h1>
 <p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>
 {{if .Clients}}<p>These AI clients read what {{.Session.Principal}} may see. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
@@ -178,6 +210,8 @@ func (w *web) layout(s *session, path string) assets.Layout {
 		l.Last = assets.Link{Href: signInPath, Label: "Sign in"}
 	} else {
 		l.Nav = append([]assets.Link{{Href: pages.Root, Label: "Factories"}}, l.Nav...)
+	}
+	if s != nil && !s.reader {
 		l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, Clients: clientsPath, SignOut: signOutPath, Form: s.form()}
 	}
 	for i, link := range l.Nav {
@@ -195,6 +229,7 @@ func (w *web) strict(out http.ResponseWriter) {
 func (w *web) show(out http.ResponseWriter, status int, v view) error {
 	named, target := v.Layout, v.Asking.origin()
 	v.Layout = w.layout(v.Session, "")
+	v.Layout.Refused = v.Page == "fault" && slices.Contains([]int{http.StatusForbidden, http.StatusNotFound, http.StatusGone}, status)
 	if v.Layout.Factory, v.Layout.Switch = named.Factory, named.Switch; named.Switch != nil {
 		target += "; connect-src 'self'"
 	}
@@ -231,6 +266,7 @@ func (w *web) fault(out http.ResponseWriter, r *http.Request, f cloud.Fault) {
 		out.Header().Set("Retry-After", "5")
 	}
 	if err := w.show(out, f.Status, view{Page: "fault", Session: who, Text: f.Text}); err != nil {
-		w.Log.Print(err)
+		w.Log.Printf("a page cannot be made: %v", err)
+		service.Fail(r.Context(), err)
 	}
 }

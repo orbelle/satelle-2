@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -31,6 +33,17 @@ func (k *kept) schedulesOf(name string) (all []string) {
 		}
 	}
 	return all
+}
+
+func (k *kept) lastRun(name string) (last *engine.Run) {
+	for _, schedule := range k.schedulesOf(name) {
+		for _, of := range k.state.Schedules[schedule].Runs {
+			if run := of.Last; run != nil && (last == nil || cmp.Or(run.Ended.Compare(last.Ended), cmp.Compare(run.Event, last.Event)) > 0) {
+				last = run
+			}
+		}
+	}
+	return last
 }
 
 func (k *kept) isTask(name string) bool {
@@ -97,26 +110,26 @@ func (k *kept) startedBy(name string) string {
 }
 
 func (p page) Flows() table {
-	t := p.table("Workflows", "No workflow is applied.", "Workflow", "Started by")
-	t.Class = "flows"
+	t := p.table("Workflows", "No workflow is applied.")
+	t.Bare = true
 	for _, name := range p.kept.flows(false) {
-		key := workflowKey(name)
-		r := p.row(key, viewAt(atWorkflows, key), name)
-		r.Cells = append(r.Cells, cell{Class: "starts", Text: p.kept.startedBy(name)})
+		r := p.row(cell{}, workflowKey(name), viewAt(atWorkflows, workflowKey(name)), name)
+		r.tag("start", p.kept.startedBy(name))
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
 func (p page) Tasks() table {
-	t := p.table("Tasks", "No queue or schedule starts a workflow.", "Task", "Started by", "State", "When", "Next")
-	t.Class = "tasks"
-	all := p.Schedules()
+	t, all := p.table("Tasks", "No queue or schedule starts a workflow."), p.Schedules()
+	t.Measure, t.Bare = "Last run", true
 	for _, name := range p.kept.flows(true) {
-		key := workflowKey(name)
-		r := p.row(key, viewAt(atTasks, key), name)
-		r.Cells = append(r.Cells, cell{Class: "starts", Label: "started by", Text: p.kept.startedBy(name)})
-		r.Cells = append(r.Cells, together(startedIn(all, name))...)
+		r := p.row(cell{}, workflowKey(name), viewAt(atTasks, workflowKey(name)), name)
+		r.tag("start", p.kept.startedBy(name))
+		r.together(startedIn(all, name))
+		if last := p.kept.lastRun(name); last != nil {
+			r.Measure = []cell{{Text: last.Result()}, {Text: age(last.Ended.Sub(last.Began))}}
+		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t

@@ -3,6 +3,7 @@ package main
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -18,15 +19,46 @@ import (
 const (
 	standInState  = "SATELLE_STAND_IN"
 	registryToken = "the-token-of-the-run"
+	flyToken      = "the-token-of-the-app"
+	flyRegistry   = "registry" + ".fly.io"
+	flyApp        = "app-of-somebody"
+	flyAddress    = "https://satelle.example"
+	privateValue  = "ann@satelle.example"
 )
 
 type standInRelease struct {
 	Draft, Latest bool
-	Target        string
+	Target, Notes string
 	Assets        map[string]string
 }
 
 type standInPush struct{ Title, Status, Conclusion string }
+
+type standInHealth struct {
+	Version, Commit string
+	Database        bool
+}
+
+type standInFly struct {
+	App      string
+	Address  string
+	Org      string
+	Settings map[string]any
+	Machines []map[string]any
+	Releases []string
+	Health   map[string]standInHealth
+	Changes  string
+	Leaks    string
+}
+
+func (f *standInFly) machine(id string) map[string]any {
+	for _, m := range f.Machines {
+		if m["id"] == id {
+			return m
+		}
+	}
+	return nil
+}
 
 type world struct {
 	Commit   string
@@ -35,10 +67,11 @@ type world struct {
 	Pushes   []standInPush
 	Ends     []string
 	Images   map[string]string
-	SignedIn bool
+	SignedIn string
 	Alters   bool
 	Private  bool
 	Fail     map[string]int
+	Fly      *standInFly
 }
 
 var standIns = []string{"gh", "docker", "flyctl", "curl", "skopeo"}
@@ -72,7 +105,7 @@ func standInMain() int {
 			return 1
 		}
 	}
-	err = map[string]func(*world, string, []string) error{"gh": (*world).gh, "docker": (*world).refuse, "flyctl": (*world).refuse, "curl": (*world).curl, "skopeo": (*world).skopeo}[filepath.Base(os.Args[0])](&w, dir, os.Args[1:])
+	err = map[string]func(*world, string, []string) error{"gh": (*world).gh, "docker": (*world).refuse, "flyctl": (*world).flyctl, "curl": (*world).curl, "skopeo": (*world).skopeo}[filepath.Base(os.Args[0])](&w, dir, os.Args[1:])
 	w.save(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -111,6 +144,14 @@ func answer(value any, filter string) error {
 	return jq.Run()
 }
 
+func keep(dir, tag, name string, data []byte) error {
+	folder := filepath.Join(dir, "files", tag)
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(folder, name), data, 0o600)
+}
+
 func digest(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }
 
 func (w *world) gh(dir string, args []string) error {
@@ -119,6 +160,14 @@ func (w *world) gh(dir string, args []string) error {
 	tag := ""
 	if len(args) > 2 {
 		tag = args[2]
+	}
+	if what == "release download" && strings.HasPrefix(tag, "-") {
+		tag = ""
+		for name, r := range w.Releases {
+			if r.Latest && !r.Draft {
+				tag = name
+			}
+		}
 	}
 	held := w.Releases[tag]
 	if strings.HasPrefix(what, "release ") && what != "release create" && held == nil {
@@ -133,6 +182,12 @@ func (w *world) gh(dir string, args []string) error {
 			}
 		}
 		return answer(refs, jq)
+	case args[0] == "api" && strings.HasPrefix(args[1], "repos/orbelle/satelle-2/commits/tags/"):
+		commit, ok := w.Tags[filepath.Base(args[1])]
+		if !ok {
+			return fmt.Errorf("HTTP 422: no commit found")
+		}
+		return answer(map[string]string{"sha": commit}, jq)
 	case what == "release view":
 		assets := []any{}
 		for name, sum := range held.Assets {
@@ -143,7 +198,7 @@ func (w *world) gh(dir string, args []string) error {
 		if held != nil {
 			return fmt.Errorf("the release exists")
 		}
-		w.Releases[tag] = &standInRelease{Draft: slices.Contains(args, "--draft"), Target: after(args, "--target"), Assets: map[string]string{}}
+		w.Releases[tag] = &standInRelease{Draft: slices.Contains(args, "--draft"), Target: after(args, "--target"), Notes: after(args, "--notes"), Assets: map[string]string{}}
 		return nil
 	case what == "release upload":
 		data, err := os.ReadFile(args[3])
@@ -152,20 +207,27 @@ func (w *world) gh(dir string, args []string) error {
 		}
 		name := filepath.Base(args[3])
 		held.Assets[name] = digest(data)
-		return os.WriteFile(filepath.Join(dir, "files", name), data, 0o600)
+		return keep(dir, tag, name, data)
 	case what == "release edit":
 		if slices.Contains(args, "--draft=false") {
 			held.Draft = false
 			w.Tags[tag] = held.Target
 		}
-		held.Latest = held.Latest || slices.Contains(args, "--latest")
+		if slices.Contains(args, "--notes") {
+			held.Notes = after(args, "--notes")
+		}
+		if slices.Contains(args, "--latest") {
+			for _, r := range w.Releases {
+				r.Latest = r == held
+			}
+		}
 		return nil
 	case what == "release download":
-		data, err := os.ReadFile(filepath.Join(dir, "files", after(args, "--pattern")))
+		data, err := os.ReadFile(filepath.Join(dir, "files", tag, after(args, "--pattern")))
 		if err != nil {
 			return fmt.Errorf("no assets match the file pattern")
 		}
-		return os.WriteFile(after(args, "--pattern"), data, 0o600)
+		return os.WriteFile(cmp.Or(after(args, "--output"), after(args, "--pattern")), data, 0o600)
 	case what == "workflow run" && tag == "worker.yml":
 		given := map[string]string{}
 		for i, arg := range args {
@@ -230,14 +292,15 @@ func (w *world) skopeo(_ string, args []string) error {
 	}
 	if args[0] == "login" {
 		word, err := io.ReadAll(os.Stdin)
-		w.SignedIn = err == nil && args[1] == "ghcr.io" && slices.Contains(args, "--password-stdin") && strings.TrimSpace(string(word)) == os.Getenv("GH_TOKEN")
-		if !w.SignedIn {
+		token := map[string]string{"ghcr.io": os.Getenv("GH_TOKEN"), flyRegistry: os.Getenv("FLY_API_TOKEN")}[args[1]]
+		if err != nil || token == "" || !slices.Contains(args, "--password-stdin") || strings.TrimSpace(string(word)) != token {
 			return fmt.Errorf("invalid username/password")
 		}
+		w.SignedIn = args[1]
 		return nil
 	}
 	ref, ok := strings.CutPrefix(last, "docker://")
-	if !ok || !w.SignedIn {
+	if !ok || w.SignedIn == "" || !strings.HasPrefix(ref, w.SignedIn+"/") {
 		return fmt.Errorf("unauthorized: %q", args)
 	}
 	switch strings.Join(args[:2], " ") {
@@ -278,7 +341,107 @@ func (w *world) curl(_ string, args []string) error {
 		}
 		return answer(map[string]string{"token": "for everybody"}, "")
 	}
+	if w.Fly != nil && args[len(args)-1] == w.Fly.Address+"/healthz" {
+		id := strings.TrimPrefix(after(args, "-H"), "Fly-Force-Instance-Id: ")
+		m := w.Fly.machine(id)
+		if m == nil || m["state"] != "started" {
+			return fmt.Errorf("curl: (22) The requested URL returned error: 502")
+		}
+		image := m["config"].(map[string]any)["image"].(string)
+		h := w.Fly.Health[image[strings.Index(image, "@")+1:]]
+		if err := answer(map[string]any{"version": h.Version, "commit": h.Commit, "machine": id, "database": h.Database}, ""); err != nil {
+			return err
+		}
+		if !h.Database {
+			return fmt.Errorf("curl: (22) The requested URL returned error: 503")
+		}
+		return nil
+	}
 	return fmt.Errorf("the stand-in for curl does not know %q", args)
+}
+
+func (w *world) flyctl(dir string, args []string) error {
+	f := w.Fly
+	if f == nil {
+		return w.refuse(dir, args)
+	}
+	if os.Getenv("FLY_API_TOKEN") != flyToken {
+		return fmt.Errorf("unauthorized")
+	}
+	if here, err := os.ReadDir("."); err != nil || len(here) != 0 {
+		return fmt.Errorf("a configuration could be taken from this folder: %v %v", here, err)
+	}
+	call := strings.Join(args, " ")
+	if f.Leaks != "" && strings.HasPrefix(call, f.Leaks) {
+		fmt.Println(flyToken, privateValue)
+		return fmt.Errorf("%s %s", flyToken, privateValue)
+	}
+	of := " --app " + f.App
+	switch {
+	case call == "status"+of+" --json":
+		return answer(map[string]any{"Name": f.App, "Organization": map[string]string{"Slug": f.Org}}, "")
+	case call == "machines list"+of+" --json":
+		return answer(f.Machines, "")
+	case call == "config show"+of:
+		return answer(f.Settings, "")
+	case args[0] == "machine" && len(args) == 5 && f.machine(args[2]) != nil && strings.HasSuffix(call, of):
+		m := f.machine(args[2])
+		was, is := "stopped", "started"
+		if args[1] == "stop" {
+			was, is = is, was
+		} else if args[1] != "start" {
+			break
+		}
+		if m["state"] != was {
+			return fmt.Errorf("machine %s is %s", args[2], m["state"])
+		}
+		m["state"] = is
+		return nil
+	case args[0] == "deploy":
+		return f.deploy(call, after(args, "--image"), after(args, "--only-machines"), w.Images)
+	}
+	return fmt.Errorf("the stand-in for flyctl does not know %q", args)
+}
+
+func (f *standInFly) deploy(call, image, id string, images map[string]string) error {
+	m := f.machine(id)
+	repo, sum, _ := strings.Cut(image, "@")
+	held := false
+	for ref, manifest := range images {
+		held = held || strings.HasPrefix(ref, repo+":") && digest([]byte(manifest)) == sum
+	}
+	want := "deploy --app " + f.App + " --image " + image + " --only-machines " + id + " --update-only --ha=false --deploy-retries 0 --yes"
+	if call != want || m == nil || !held || repo != flyRegistry+"/"+f.App {
+		return fmt.Errorf("this is no deployment of one machine to an image that is there: %q", call)
+	}
+	f.Releases = append(f.Releases, image)
+	f.Settings["build"] = map[string]any{"image": image}
+	config := m["config"].(map[string]any)
+	config["image"] = image
+	config["metadata"] = map[string]any{"fly_process_group": "app", "fly_flyctl_version": "0.5.39", "fly_release_id": image,
+		"fly_release_version": fmt.Sprint(len(f.Releases)), "fly_flyctl_deploy_update_id": fmt.Sprint("update ", len(f.Releases))}
+	switch f.Changes {
+	case "a machine is new":
+		f.Machines = append(f.Machines, flyMachine("m3", "started", image))
+	case "a machine is gone":
+		f.Machines = slices.DeleteFunc(f.Machines, func(m map[string]any) bool { return m["id"] == "m1" })
+	case "the size":
+		config["guest"].(map[string]any)["cpus"] = 8
+	case "the region":
+		m["region"] = "private-region"
+	case "a setting of a machine":
+		config["env"].(map[string]any)["OWNER"] = "bob@satelle.example"
+	case "a setting of the app":
+		f.Settings["env"].(map[string]any)["OWNER"] = "bob@satelle.example"
+	}
+	return nil
+}
+
+func flyMachine(id, state, image string) map[string]any {
+	return map[string]any{"id": id, "state": state, "region": "sin", "host_status": "ok", "config": map[string]any{
+		"image": image, "guest": map[string]any{"cpu_kind": "shared", "cpus": 4, "memory_mb": 1024}, "env": map[string]any{"OWNER": privateValue},
+		"metadata": map[string]any{"fly_process_group": "app", "fly_release_id": "before", "fly_release_version": "1", "fly_flyctl_version": "0.5.38"},
+	}}
 }
 
 type stage struct {

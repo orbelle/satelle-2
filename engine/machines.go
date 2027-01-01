@@ -19,7 +19,10 @@ type Removal struct {
 	At     time.Time
 }
 
-type Led struct{ From, To string }
+type Led struct {
+	From, To string
+	Reason   string `json:",omitempty"`
+}
 
 func (b *Book) Led(v Led, by Actor) error {
 	return b.judged(by, func() (string, error) { return b.f.applied.orOrchestrator(by, RightManage) }, one(func() (entry, error) {

@@ -206,7 +206,7 @@ func Strands(ctx context.Context, dir string) (notes []string, err error) {
 		return nil, err
 	}
 	defer os.RemoveAll(exports)
-	f, err := Look(root, exports)
+	f, err := Look(ctx, root, exports)
 	if errors.Is(err, errNothingApplied) {
 		return []string{"no ledger is here, so it was not checked whether an open item still uses what this change takes away"}, nil
 	}
@@ -311,7 +311,12 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := toolsIn(dir); err != nil {
+	tools, err := toolsIn(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	owns, err := ownsIn(dir)
+	if err != nil {
 		return nil, nil, err
 	}
 	set, err := engine.Load(filepath.Join(dir, "workflows"))
@@ -328,7 +333,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	set.People = c.People
 	set.Trial = c.Trial
 	set.Actions = c.Actions
-	set.MachinesRun, set.MachinesLeave, set.MaxStories, set.MachineTypes = c.runs, c.leaves, c.stories, c.types
+	set.MachinesRun, set.MachinesLeave, set.MaxStories, set.HeavyGates, set.MachineTypes = c.runs, c.leaves, c.stories, c.heavy, c.types
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
 		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
@@ -339,7 +344,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, notes, err
 	}
-	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents)
+	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents, tools, owns.Owns)
 }
 
 func goneIn(c Config, loaded error) string {
@@ -437,7 +442,7 @@ func unfilled(set *engine.Set, c Config) []string {
 	return notes
 }
 
-func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) error {
+func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, tools map[string]Tool, owns []owned) error {
 	var faults []string
 	scripts := func(at string, list ...string) {
 		for _, name := range list {
@@ -465,6 +470,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			}
 		}
 	}
+	worker := func(at, name string) {
+		agent(at, name)
+		for _, who := range withFallback(agents, name) {
+			if agents[who].NoTools {
+				faults = append(faults, fmt.Sprintf("%s: agent %s has no_tools, and only a cold reader can go without tools", at, who))
+			}
+		}
+	}
 	secret := func(at string, list ...string) {
 		for _, name := range list {
 			if _, ok := c.Secrets[name]; !ok {
@@ -477,7 +490,52 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
 		}
 	}
+	workflow := func(at, name string) (known bool) {
+		if _, known = set.Workflows[name]; !known {
+			faults = append(faults, fmt.Sprintf("%s names workflow %q, and workflows/ does not hold it", at, name))
+		}
+		return known
+	}
+	steps := func(at string, of map[string][]string) {
+		for _, flow := range slices.Sorted(maps.Keys(of)) {
+			if !workflow(at, flow) {
+				continue
+			}
+			for _, name := range of[flow] {
+				if _, ok := set.Workflows[flow].Steps[name]; !ok {
+					faults = append(faults, fmt.Sprintf("%s names step %q, and workflow %s does not hold it", at, name, flow))
+				}
+			}
+		}
+	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		at, n := fmt.Sprintf("%s: checks.%q", configFile, name), c.Checks[name]
+		scripts(at, n.Script)
+		steps(at, n.Steps)
+		for _, gate := range n.Gates {
+			if _, ok := set.Gates[gate]; !ok {
+				faults = append(faults, fmt.Sprintf("%s names gate %q, and the factory does not hold it", at, gate))
+			}
+		}
+		for _, where := range n.Repositories {
+			repository(at, where)
+		}
+	}
+	if c.Pool != nil {
+		scripts(configFile+": pool.command", c.Pool.Command)
+		secret(configFile+": pool.secret", c.Pool.Secret)
+		if set.CanRun == nil || set.CanRun.Workflows == nil {
+			faults = append(faults, configFile+": pool needs can_run.roles, which says what the machines of each role do")
+		}
+	}
+	for i, o := range owns {
+		at := fmt.Sprintf("%s: entry %d", ownsFile, i+1)
+		for _, name := range o.Repositories {
+			repository(at, name)
+		}
+		steps(at, o.Steps)
+	}
 	if set.Offers != nil {
 		for _, word := range slices.Sorted(maps.Keys(set.Offers.Scripts)) {
 			scripts(set.From["table offers"]+": offers.scripts."+word, set.Offers.Scripts[word])
@@ -510,7 +568,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	if r := set.Requests; r != nil && r.Talk != nil {
 		at := set.From["table requests"] + ": requests.talk"
 		skill(at, r.Talk.Skill)
-		agent(at, r.Talk.Agent)
+		worker(at, r.Talk.Agent)
 	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)
@@ -538,7 +596,26 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
 	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		at := toolsFile + ": tools." + name
+		secret(at+".secrets", tools[name].Secrets...)
+		for _, where := range tools[name].Repositories {
+			repository(at+".repositories", where)
+		}
+		for _, flow := range tools[name].Workflows {
+			workflow(at+".workflows", flow)
+		}
+	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		if a := agents[name]; a.NoTools {
+			at := fmt.Sprintf("%s: agents.%s has no_tools, and ", agentsFile, name)
+			if adapters[a.Program].toolless == nil {
+				faults = append(faults, at+keepsTools(a.Program))
+			}
+			if a.Fallback != "" && !agents[a.Fallback].NoTools {
+				faults = append(faults, at+"its fallback "+a.Fallback+" has not")
+			}
+		}
 		for _, variable := range agents[name].SignIn {
 			if _, ok := c.Secrets[variable]; ok {
 				faults = append(faults, fmt.Sprintf("%s: agents.%s.sign_in names %s, which is a secret of %s, and no agent gets one", agentsFile, name, variable, configFile))
@@ -554,10 +631,18 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			s := steps[name]
 			at := fmt.Sprintf("workflow %s, step %s", flow, name)
 			scripts(at, append(slices.Clone(s.Commands), s.Command)...)
+			called := map[string]string{}
+			for _, script := range s.Commands {
+				as := calledAs(script)
+				if other := called[as]; other != "" && filepath.Clean(other) != filepath.Clean(script) {
+					faults = append(faults, fmt.Sprintf("%s names scripts %q and %q, and an agent would call both %s", at, other, script, as))
+				}
+				called[as] = script
+			}
 			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
 			repository(set.From["workflow "+flow]+": "+at+", when", s.When.Repository)
 			skill(at, s.Skill)
-			agent(at, s.Agent)
+			worker(at, s.Agent)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(set.Gates)) {
@@ -568,11 +653,31 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		repository(set.From[at]+": "+at+", when", g.When.Repository)
 		skill(at, g.Review)
 		agent(at, g.Agents...)
+		for _, name := range g.Agents {
+			for _, who := range withFallback(agents, name) {
+				if program := agents[who].Program; g.NoTools && adapters[program].toolless == nil {
+					faults = append(faults, fmt.Sprintf("%s: it has no_tools, and %s, which agent %s runs on", at, keepsTools(program), who))
+				}
+			}
+		}
 	}
 	if len(faults) != 0 {
 		return errors.New(strings.Join(faults, "\n"))
 	}
 	return nil
+}
+
+func withFallback(agents map[string]Agent, name string) (list []string) {
+	for _, who := range []string{name, agents[name].Fallback} {
+		if _, ok := agents[who]; ok {
+			list = append(list, who)
+		}
+	}
+	return list
+}
+
+func keepsTools(program string) string {
+	return "Satelle cannot take all tools away from " + program
 }
 
 func scriptIn(dir, name string) string { return filepath.Join(dir, "scripts", name) }

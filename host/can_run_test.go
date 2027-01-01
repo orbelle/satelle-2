@@ -24,7 +24,9 @@ func workOf(id, workflow string) map[string]engine.Action {
 	step := engine.Action{Item: id, Workflow: workflow, Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
 	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
-	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check}
+	lightStep, lightGate, ask := step, gate, check
+	lightStep.NoPlace, lightGate.NoPlace, ask.NoPlace, ask.Kind = true, true, true, engine.KindAsk
+	return map[string]engine.Action{"a step": step, "a gate": gate, "a look for an answer": check, "the script ask": ask, "a step without a place": lightStep, "a gate without a place": lightGate}
 }
 
 func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
@@ -45,7 +47,7 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	goes("roles from the file", "small", "host 2", "")
 	goes("roles from the file", "tidy", "host 3", "")
 	w.joinedBy(map[string]offer{"attic": says("smith")})
-	goes("the file before what the machine said", "tidy", "", "m1: it can run orchestrator, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
+	goes("the file before what the machine said", "tidy", "", "m1: it can run lead, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
 	w.joinedBy(map[string]offer{"box": says("smith")})
 	goes("a role from the start", "tidy", "host 2", "")
 	goes("a role from the start", "small", "", "m2: it can run smith, and workflow small is for scribe")
@@ -89,11 +91,88 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 		t.Errorf("status lists the schedule for %q", on)
 	}
 
+	empties := func() {
+		t.Helper()
+		w.sets("attic", "max_stories=0")
+		w.sets("barn", "max_stories=0")
+	}
+	w.allSent()
+	empties()
+	_, err = w.StartSchedule("tidy", "attic", by)
+	holds(t, err, "no run of schedule tidy starts: attic: it can run scribe, and workflow tidy is for smith")
+	if w.runsSchedule("tidy", "host 2") {
+		t.Error("a machine that takes nothing new has a run of a workflow that its role lacks")
+	}
+	for what, a := range workOf(ids[0], "tidy") {
+		w.goes("with nothing new: "+what+" of its own task", a, "host 3", "")
+	}
+	w.edit(machinesFile, "can_run = [\"smith\"]", "can_run = [\"scribe\"]")
+	w.put(nil)
+	empties()
+	for what, a := range workOf(ids[0], "tidy") {
+		w.goes("with nothing new and without the role: "+what+" of its own task", a, "", "it can run scribe, and workflow tidy is for smith")
+	}
+
 	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n"})
 	w.joinedBy(map[string]offer{"box": {Items: 90}})
 	w.goes("a step in a factory without a table", workOf("sto_1", "small")["a step"], "host 2", "")
 	w.joinedBy(map[string]offer{"box": {Items: 90, CanRun: []string{"smth"}}})
 	w.goes("a step beside a machine that names a role in a factory without a table", workOf("sto_1", "small")["a step"], "host 1", "")
+
+	for table, others := range map[string][]string{"lead": {"lead", "orchestrator"}, "orchestrator": {"lead"}} {
+		w.put(map[string]string{"workflows/rules.toml": "[can_run.roles]\n" + table + " = [\"small\"]\nscribe = []\nsmith = [\"tidy\"]\n" + onlyRule,
+			machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"scribe\"]\n[machines.attic]\ncan_run = [\"lead\"]\n"})
+		leads := map[string]offer{"attic from the file": says()}
+		for _, word := range others {
+			leads["box that said "+word] = says(word)
+		}
+		for name, said := range leads {
+			machine, _, _ := strings.Cut(name, " ")
+			w.joinedBy(map[string]offer{machine: said})
+			goes(table+" in the table, "+name, "small", "host 2", "")
+			goes(table+" in the table, "+name, "tidy", "", "m2: it can run lead, and workflow tidy is for smith")
+		}
+	}
+}
+
+const gatesOfSmall = "[gates.seen]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
+
+func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	lists := func(gates string) {
+		t.Helper()
+		w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "pass", "gates = [\"seen\", \"asked\"]\npass", 1),
+			"workflows/rules.toml": "[can_run.roles]\norchestrator = []\nworker = [\"small\"]\ntester = [" + gates + "]\n" + gatesOfSmall,
+			machinesFile:           "max_stories = 9\n[machines.nut]\ncan_run = [\"orchestrator\"]\n[machines.attic]\ncan_run = [\"worker\"]\n[machines.barn]\ncan_run = [\"tester\"]\n"})
+	}
+	lists("{ gate = \"seen\" }")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	work := workOf("sto_1", "small")
+	free := offer{Items: 9}
+
+	w.joinedBy(map[string]offer{"attic": free, "barn": free})
+	w.goes("beside both the step", work["a step"], "host 2", "")
+	w.goes("beside both the gate that no role lists", work["a look for an answer"], "host 2", "")
+	w.goes("beside both the script ask of that gate", work["the script ask"], "host 2", "")
+	w.goes("beside both the listed gate", work["a gate"], "host 3", "")
+	w.joinedBy(map[string]offer{"attic": free})
+	w.goes("beside a machine for the workflow the listed gate", work["a gate"], "", "m2: it can run worker, and gate seen is for tester")
+	w.joinedBy(map[string]offer{"barn": free})
+	w.goes("beside a machine for the gate that gate", work["a gate"], "host 2", "")
+	w.goes("beside a machine for the gate the step", work["a step"], "", "m2: it can run tester, and workflow small is for worker")
+	w.goes("beside a machine for the gate another gate", work["a look for an answer"], "", "m2: it can run tester, and workflow small is for worker")
+	w.joinedBy(map[string]offer{"box": free})
+	for what, a := range work {
+		w.goes("beside a machine without roles "+what, a, "host 2", "")
+	}
+
+	lists("{ gate = \"seen\" }, { gate = \"asked\" }")
+	w.joinedBy(map[string]offer{"attic": free})
+	w.goes("beside a machine for the workflow the look for an answer of a listed gate", work["a look for an answer"], "", "m2: it can run worker, and gate asked is for tester")
+	w.joinedBy(map[string]offer{"attic": free, "barn": free})
+	w.goes("beside both the look for an answer of a listed gate", work["a look for an answer"], "host 3", "")
+	w.goes("beside both the script ask of a listed gate", work["the script ask"], "host 3", "")
 }
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
@@ -172,6 +251,43 @@ func primeDoesItsOwn(t *testing.T, table, leaves string, roles map[string]string
 	}
 	for what, a := range ordinary {
 		w.goes(what+" beside another machine with nothing new", a, "host 2", "")
+	}
+}
+
+func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
+	t.Parallel()
+	const none = "its roles have no work of an agent, so its agents are not checked"
+	w := newSmall(t)
+	w.put(someAgentWork("coder"))
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	source, err := w.source()
+	must(t, err)
+	agents, err := w.agentsAt(t.Context(), source)
+	must(t, err)
+	must(t, w.heard("coder", agents["coder"], engine.Report{Verdict: engine.Passed}))
+	work := workOf("sto_1", "small")
+	step, gate := work["a step"], work["a gate"]
+	step.Kind, step.Agent, gate.Kind, gate.Agent = engine.KindAgent, "coder", engine.KindCold, "coder"
+	only := step
+	only.Prime = true
+	ofAgents := map[string]engine.Action{"a step": step, "a gate": gate, "a step with prime": only}
+	tests := []string{"tester", "checker"}
+
+	w.begun.CanRun = tests
+	w.holdsAll(repositoryOf("child"), agentOf("coder"))
+	for what, a := range ofAgents {
+		w.goes("alone "+what+" of an agent", a, "", nobody+none)
+	}
+	for what, a := range work {
+		w.goes("alone "+what+" of a command", a, w.me(), "")
+	}
+	w.joinedBy(map[string]offer{"attic": {Items: 9, CanRun: tests, Has: []string{agentOf("coder")}}})
+	for what, a := range ofAgents {
+		w.goes("beside another machine "+what+" of an agent", a, "", "m1: "+none)
+	}
+	for _, what := range []string{"a step", "a gate"} {
+		w.goes("on another machine "+what+" of an agent", ofAgents[what], "", nobody+"m1: "+none+"; m2: "+none)
+		w.goes("on another machine "+what+" of a command", work[what], "host 2", "")
 	}
 }
 
@@ -296,7 +412,7 @@ func TestAStoryBegunUnderTheEarlierFormGoesToAnyMachineThatCanRunItsWorkflow(t *
 	if len(due) != 1 || due[0].Item != "sto_1" || due[0].Gate != "seen" {
 		t.Fatalf("of the story this is due: %+v", due)
 	}
-	w.pushed.Store("sto_1", due[0].Revision.ID)
+	w.pushes("sto_1", due[0].Revision.ID)
 	w.joinedBy(map[string]offer{"attic": {Items: 9}})
 	w.goes("beside a machine with the role that it names the gate", due[0], "", "m2: it can run tester, and workflow small is for worker")
 	w.joinedBy(map[string]offer{"attic": {Items: 9}, "barn": {Items: 9}})

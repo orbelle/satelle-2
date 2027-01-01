@@ -44,6 +44,21 @@ func TestAnAlertWaitsForAPrimeThatKnowsIt(t *testing.T) {
 	}
 }
 
+func TestAReaderWaitsForAPrimeThatKnowsIt(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	_, err := d.server.AddReader(t.Context(), d.ann.ID, "trial", "looker")
+	must(t, err)
+	b := cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true}
+	if given := d.with(t, d.prime, b).Acts; len(given) != 0 {
+		t.Errorf("a prime that does not know readers is given %+v", given)
+	}
+	b.Readers = true
+	if given := d.with(t, d.prime, b).Acts; len(given) != 1 || given[0].To != staff.Joined || given[0].About != "looker" || !given[0].Reader || !given[0].Service {
+		t.Errorf("a prime that knows readers is given %+v", given)
+	}
+}
+
 func TestAFactoryWithoutRolesTakesServicesAndInvitesNobody(t *testing.T) {
 	t.Parallel()
 	d := manned(t)
@@ -80,12 +95,24 @@ func TestAFactoryWithoutRolesTakesServicesAndInvitesNobody(t *testing.T) {
 	_, err = d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf("cy"), "cy", "user")
 	says(t, err, "describe no role")
 
+	_, err = d.server.AddReader(t.Context(), d.ann.ID, "trial", "monitor")
+	says(t, err, "Another member has or had the name monitor")
+	key, err = d.server.AddReader(t.Context(), d.ann.ID, "trial", "looker")
+	must(t, err)
+	secret, factory, err := d.server.Read(t.Context(), key)
+	must(t, err)
+	looker, err := d.server.Reading(t.Context(), secret)
+	must(t, err)
+	if factory != "trial" || len(looker.Access) != 1 || looker.Owner || !slices.Equal(looker.Access[0].Rights, []string{staff.Follow, staff.See}) {
+		t.Errorf("the key of a reader opens %q as %+v", factory, looker)
+	}
+
 	bo, _ := d.signedIn("bo")
 	_, err = d.server.Accept(t.Context(), bo.ID, open)
 	says(t, err, "describe no role any more")
 	crew, err := d.server.Members(t.Context(), d.ann.ID, "trial")
 	must(t, err)
-	if len(crew.People) != 3 || len(crew.Invitations) != 1 {
+	if len(crew.People) != 4 || len(crew.Invitations) != 1 {
 		t.Fatalf("the members are %+v, and the open invitations %+v", crew.People, crew.Invitations)
 	}
 	for _, p := range crew.People {

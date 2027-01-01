@@ -9,9 +9,15 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+)
+
+var (
+	errFollows   = errors.New("a question that follows reads the whole ledger")
+	errNotJoined = errors.New("this factory has not joined a server, so there is none to ask")
 )
 
 type Going struct {
@@ -38,6 +44,7 @@ func (b *bounded) Read(after uint64) ([]ledger.Event, error) {
 }
 
 type inquiry struct {
+	ctx     context.Context
 	f       *Factory
 	by      *Opener
 	store   *bounded
@@ -55,7 +62,7 @@ type inquiry struct {
 
 func Query(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
 	if !question.NeedsState() && !goes.Follow && goes.Wait == nil {
-		return fromLedger(root, question, tell)
+		return fromLedger(ctx, root, question, tell)
 	}
 	began := time.Now()
 	f, err := Read(root, by)
@@ -86,7 +93,7 @@ func Query(ctx context.Context, root string, by *Opener, question *query.Questio
 		}
 		defer l.Close()
 	}
-	q := &inquiry{f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
+	q := &inquiry{ctx: ctx, f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
 	if err := q.meets(); err != nil {
 		return err
 	}
@@ -102,6 +109,9 @@ func Query(ctx context.Context, root string, by *Opener, question *query.Questio
 		end = began.Add(*goes.Wait)
 	}
 	if err := q.begins(question.After, goes.Wait != nil); err != nil {
+		return err
+	}
+	if err := Ended(ctx); err != nil && !q.told {
 		return err
 	}
 	for rang := true; ; {
@@ -140,13 +150,13 @@ func withoutState(root string) (f *Factory, last ledger.Event, applied engine.Ap
 	return f, last, applied, err
 }
 
-func fromLedger(root string, question *query.Question, tell func([]byte) error) error {
+func fromLedger(ctx context.Context, root string, question *query.Question, tell func([]byte) error) error {
 	f, last, applied, err := withoutState(root)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	q := &inquiry{f: f, store: &bounded{Store: f.store, to: last.Sequence}, rights: rights{f: f}, telling: question.Tell(), tell: tell}
+	q := &inquiry{ctx: ctx, f: f, store: &bounded{Store: f.store, to: last.Sequence}, rights: rights{f: f}, telling: question.Tell(), tell: tell}
 	if err := q.meets(); err != nil {
 		return err
 	}
@@ -184,6 +194,41 @@ func fromLedger(root string, question *query.Question, tell func([]byte) error) 
 	return q.says(line)
 }
 
+func QueryServer(ctx context.Context, root string, question []byte, tell func([]byte) error) error {
+	if _, err := query.ReadAsked(question); err != nil {
+		return err
+	}
+	f, _, applied, err := withoutState(root)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	r := &rights{f: f}
+	if all, err := r.all(applied); err != nil {
+		return err
+	} else if !all {
+		if err := r.may(applied, engine.Raised{}, false); err != nil {
+			return err
+		}
+	}
+	j, err := f.joined()
+	if err != nil {
+		return err
+	}
+	if j == nil {
+		return errNotJoined
+	}
+	s, err := client.SignedIn(j.Server)
+	if err != nil {
+		return err
+	}
+	answer, err := s.Query(ctx, j.Name, question)
+	if err != nil {
+		return err
+	}
+	return tell(append(answer, '\n'))
+}
+
 func (f *Factory) readTo() (uint64, error) {
 	f.keepState()
 	if r := f.reads; r.shelf != nil {
@@ -194,33 +239,43 @@ func (f *Factory) readTo() (uint64, error) {
 }
 
 func (q *inquiry) opens(after *query.Mark, goes Going) (shelf *stateShelf, err error) {
-	last, err := q.store.last()
-	if err != nil {
-		return nil, err
-	}
-	q.at, q.store.to = time.Now(), last
-	if after != nil {
-		if err := q.after(after, last); err != nil {
-			return nil, err
-		}
-	}
 	host, _ := os.Hostname()
 	clock := func() time.Time { return q.at }
-	if !goes.Follow {
-		s, why := openShelf(q.f.runtime(stateFile))
-		if why == nil {
-			if why = q.store.fits(s.stateHead, q.by.Form, q.store.to); why == nil {
-				q.book, err = q.f.restored(q.store, s, q.by, q.store.to, host, clock)
-				q.f.Book = q.book
-				return s, err
-			}
-			s.close()
+	uses := func() (why, err error) {
+		last, err := q.store.last()
+		if err != nil {
+			return nil, err
 		}
-		q.f.madeAgain(q.by, q.store.to, why)
+		q.at, q.store.to = time.Now(), last
+		if after != nil {
+			if err := q.after(after, last); err != nil {
+				return nil, err
+			}
+		}
+		if goes.Follow {
+			return errFollows, nil
+		}
+		s, why := openShelf(q.f.runtime(stateFile))
+		if why != nil {
+			return why, nil
+		}
+		if why = q.store.fits(s.stateHead, q.by.Form, q.store.to); why != nil {
+			s.close()
+			return why, nil
+		}
+		shelf = s
+		q.book, err = q.f.restored(q.store, s, q.by, q.store.to, host, clock)
+		return nil, err
 	}
-	q.book, err = engine.Open(q.store, host, clock)
+	err = q.f.usesOrMakes(q.ctx, uses, func(why error) (err error) {
+		if !goes.Follow {
+			q.f.madeAgain(q.by, q.store.to, why)
+		}
+		q.book, err = engine.Open(q.store, host, clock)
+		return err
+	})
 	q.f.Book = q.book
-	return nil, err
+	return shelf, err
 }
 
 func (q *inquiry) after(after *query.Mark, last uint64) error {
@@ -279,7 +334,7 @@ func (q *inquiry) machine(worker string) string {
 		name, _ := os.Hostname()
 		return name
 	}
-	return cloud.Called(q.facts.State.Named(q.f.whereOf(worker)), q.hosts)
+	return cloud.Called(q.facts.State.Named(cmp.Or(q.f.named(worker), worker)), q.hosts)
 }
 
 func (q *inquiry) sees() error {
@@ -329,6 +384,9 @@ func (q *inquiry) events(span ledger.Span, each func(ledger.Event) bool) error {
 }
 
 func (q *inquiry) says(line query.Line) error {
+	if err := Ended(q.ctx); err != nil && (!q.told || line.Anew) {
+		return err
+	}
 	text, err := line.JSON()
 	if err != nil {
 		return err
@@ -411,7 +469,13 @@ func (q *inquiry) anew(why error) (err error) {
 	q.f.madeAgain(q.by, q.store.to, why)
 	q.store.fresh, q.ruled = nil, 0
 	q.now(time.Now())
-	if err := q.book.Restart(); err != nil {
+	done, err := q.f.takesTurn(q.ctx)
+	if err != nil {
+		return err
+	}
+	err = q.book.Restart()
+	done()
+	if err != nil {
 		return err
 	}
 	if err := q.sees(); err != nil {

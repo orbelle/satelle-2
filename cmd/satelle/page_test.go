@@ -31,7 +31,7 @@ var (
 )
 
 func commandNames() []string {
-	ofPrograms := map[string][]string{installAutomode: host.Automodes(), installBrief: host.Briefed()}
+	ofPrograms := map[string][]string{installAutomode: host.Automodes(), installBrief: host.Briefed(), installOwns: host.Asking()}
 	var names []string
 	for _, name := range slices.Concat(slices.Collect(maps.Keys(anywhere)), slices.Collect(maps.Keys(outside)), slices.Collect(maps.Keys(commands))) {
 		if ofPrograms[name] == nil {

@@ -28,7 +28,7 @@ func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
 	w.refused("run git init first", "init")
 	w.git(dir, "init", "--quiet")
 	w.ok("init")
-	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
+	if got := w.git(dir, "status", "--porcelain", "--untracked-files=all", "--", ".satelle"); got != "?? .satelle/.gitignore\n?? .satelle/satelle.toml" {
 		t.Fatalf("init wrote:\n%s", got)
 	}
 	w.refused("is already here", "init")
@@ -56,16 +56,23 @@ const withoutFor = "note: delivery.toml: workflow delivery, step blocked is park
 	"note: release.toml: workflow release, step blocked is parked and has no for: a story there is listed under Actions as waiting for a person. for can be person, orchestrator or hold\n" +
 	"note: substrate.toml: workflow substrate, step blocked is parked and has no for: a story there is listed under Actions as waiting for a person. for can be person, orchestrator or hold\n"
 
+const withoutSkill = "note: satelle.toml: session.skill is not set, so the brief has no words of the factory\n"
+
+func withoutBrief(dir string) string {
+	return "note: " + filepath.Join(dir, ".agents/hooks.json") + ": no hook gives a session of agy the brief: satelle agy install brief, run in that checkout, adds it\n" +
+		"note: " + filepath.Join(dir, ".claude/settings.json") + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it\n" + withoutSkill
+}
+
 func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	before := w.ok("log")
 	w.env = append(w.env, "CLAUDECODE=1", "SATELLE_ITEM=sto_1", "SATELLE_GATE=validate", "SATELLE_SESSION=s")
-	if got := w.ok("check"); got != withoutWords+withoutFor+w.factory+" can be applied" {
+	if got := w.ok("check"); got != withoutWords+withoutFor+withoutBrief(w.factory)+w.factory+" can be applied" {
 		t.Errorf("check says %q", got)
 	}
 	w.edit("workflows/factory.toml", "[gates.vet]", "[principles.simple]\ntext = \"Keep it simple.\"\n\n[gates.vet]")
-	if got := w.ok("check"); got != withoutWords+"note: principle simple: no step or gate lists it\n"+withoutFor+w.factory+" can be applied" {
+	if got := w.ok("check"); got != withoutWords+"note: principle simple: no step or gate lists it\n"+withoutFor+withoutBrief(w.factory)+w.factory+" can be applied" {
 		t.Errorf("with a principle that nothing lists check says %q", got)
 	}
 	w.edit("workflows/delivery.toml", "[steps.plan]", "[steps.plan]\nprinciples = [\"simpel\"]")
@@ -97,7 +104,7 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	}
 	want := "satelle: " + id + " has not ended and still uses agent coder, which agents.toml no longer holds"
 	before := w.ok("log")
-	if out, err := w.run("check"); err == nil || out != withoutWords+withoutFor+want {
+	if out, err := w.run("check"); err == nil || out != withoutWords+withoutFor+withoutBrief(w.factory)+want {
 		t.Errorf("AC1: check says %q, %v", out, err)
 	}
 	if after := w.ok("log"); after != before {
@@ -107,7 +114,7 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	w.must(os.Mkdir(alone, 0o755))
 	w.must(exec.Command("cp", "-R", w.path(""), alone).Run())
 	w.must(os.RemoveAll(filepath.Join(alone, ".satelle", "runtime")))
-	if out := w.ok("check", alone); out != withoutWords+withoutFor+"note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
+	if out := w.ok("check", alone); out != withoutWords+withoutFor+withoutBrief(alone)+"note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
 		t.Errorf("AC1: without a ledger check says %q", out)
 	}
 }
@@ -169,7 +176,7 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 func (w *world) snapshot() string {
 	w.t.Helper()
 	files := w.git(w.stage, "hash-object", w.path("runtime/ledger.db"))
-	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock ! -path '*/runtime/remade/*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
+	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock ! -path '*/runtime/remade/*' ! -path '*/runtime/left/*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
 	w.must(err)
 	return files + string(out)
 }
@@ -356,8 +363,16 @@ func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 	if out, err := exec.Command(released, "version", "--takes").Output(); err != nil || string(out) != "1 2\n" {
 		t.Errorf("version --takes says %q, %v", out, err)
 	}
-	if err := exec.Command(released, "version", "more").Run(); err == nil {
-		t.Error("version takes an argument")
+	for _, args := range [][]string{{"version", "more"}, {"version", "--state", "more"}} {
+		if err := exec.Command(released, args...).Run(); err == nil {
+			t.Errorf("%q is not refused", args)
+		}
+	}
+	w := newWorld(t)
+	w.program = released
+	w.ok("status")
+	if kept, says := w.keptForm(), w.ok("version", "--state"); kept == "" || kept != says {
+		t.Errorf("state.db has the form %q, and version --state says %q", kept, says)
 	}
 }
 

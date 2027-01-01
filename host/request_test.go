@@ -52,7 +52,7 @@ func TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret(t *testing.T)
 			"\n- attempt: 1\n- revision: " + at.ID + "\n" + more
 	}
 	change := func(session string) string {
-		return "- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n"
+		return "- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n" + w.toldOthers(session)
 	}
 
 	got := judge("step")
@@ -218,7 +218,7 @@ func TestAReviewIsGivenOnlyTheResultsThatItsGateNames(t *testing.T) {
 				change := filepath.Join(w.sessionDir(session), "change")
 				want := skill + "\n\n# a story\n\na text\n\n" + evidence + "# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: " + gate +
 					fmt.Sprintf("\n- attempt: %d\n- revision: %s\n- changed files: change.txt\n", a.Attempt, a.Revision.ID) + more +
-					"- the change: " + filepath.Join(change, "change.diff") + "\n" + toldToAnswer
+					"- the change: " + filepath.Join(change, "change.diff") + "\n" + w.toldOthers(session) + toldToAnswer
 				if got := read(t, w.sessionDir(session), "prompt.md"); got != want {
 					t.Errorf("%s was told\n%s\nand not\n%s", gate, got, want)
 				}
@@ -315,7 +315,7 @@ func TestAnAgentIsGivenThePrinciplesOfItsStepOrGateAndNoOther(t *testing.T) {
 			got, a, session := told("plan/plan-review")
 			want = "Judge whether the plan answers the story.\n\n" + c.reviewer + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
 				": fine\n- step plan passed on revision " + a.Revision.ID + ": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: plan-review\n- attempt: 1\n- revision: " + a.Revision.ID +
-				"\n- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n"
+				"\n- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n" + w.toldOthers(session)
 			if got != want {
 				t.Errorf("the reviewer of the gate was told\n%s\nand not\n%s", got, want)
 			}

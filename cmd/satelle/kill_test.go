@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -104,20 +106,29 @@ esac
 `)
 	other := ""
 	died := 0
+	items := w.items()
+	state := func() string {
+		text := fmt.Sprint(died)
+		for _, id := range slices.Sorted(maps.Keys(items)) {
+			text += " " + id + " " + items[id].Step
+		}
+		return text
+	}
 	w.serve()
-	w.until("both stories are done", func() bool {
+	w.goesOn("both stories are done", state, func() bool {
 		if w.dead() {
 			died++
 			w.serve()
 		}
-		items := w.items()
+		items = w.items()
 		if other == "" && items[small].Step == "done" && items[big].Step == "approved" {
 			other = w.story("Part other", part("other", "1", "1"))
 		}
 		return other != "" && items[small].Step == "done" && items[big].Step == "done" && items[other].Step == "done"
 	})
-	w.until("the release ends", func() bool {
-		for _, it := range w.items() {
+	w.goesOn("the release ends", state, func() bool {
+		items = w.items()
+		for _, it := range items {
 			if !it.Ended {
 				return false
 			}
@@ -127,8 +138,9 @@ esac
 	if left, _ := filepath.Glob(filepath.Join(w.stage, "kill", "took.*")); len(left) != len(group) || died > len(group) || died == 0 && len(group) != 0 {
 		t.Fatalf("serve died %d times, and %d of %d points were reached", died, len(left), len(group))
 	}
-	for pid := range strings.FieldsSeq(w.read("stranded")) {
-		if id, _ := strconv.Atoi(pid); !gone(id) {
+	for line := range strings.Lines(w.read("stranded")) {
+		pid, began, _ := strings.Cut(strings.TrimSpace(line), " ")
+		if id, _ := strconv.Atoi(pid); !gone(id) && (began == "" || began == beganAt(id)) {
 			t.Errorf("process %s outlived the serve that started it", pid)
 		}
 	}
@@ -235,6 +247,31 @@ func allGone(pids []int) bool {
 	return !slices.ContainsFunc(pids, func(pid int) bool { return !gone(pid) })
 }
 
+func (w *world) agentOf(id, step string) (pid string) {
+	w.t.Helper()
+	w.until("an agent works on "+id+" at "+step, func() bool {
+		agent := regexp.MustCompile(`session \w+ ` + id + ` ` + step + `/ .*\nbegin ` + id + ` \w+ (\d+)\n`).FindStringSubmatch(w.read("notes"))
+		if agent != nil {
+			pid = agent[1]
+		}
+		return agent != nil
+	})
+	return pid
+}
+
+func (w *world) temporaryOf(pid string) string {
+	w.t.Helper()
+	data, err := os.ReadFile(filepath.Join("/proc", pid, "environ"))
+	w.must(err)
+	for _, e := range strings.Split(string(data), "\x00") {
+		if dir, ok := strings.CutPrefix(e, "TMPDIR="); ok {
+			return filepath.Dir(dir)
+		}
+	}
+	w.t.Fatalf("%s has no TMPDIR", pid)
+	return ""
+}
+
 func TestServeThatWasKilledLeavesNothingOfAStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -242,12 +279,17 @@ func TestServeThatWasKilledLeavesNothingOfAStep(t *testing.T) {
 	goOn := w.pause("left-" + id)
 	w.serve()
 	left := w.left(id)
+	temporary := w.temporaryOf(w.agentOf(id, "code"))
 	w.kill()
 	if slices.ContainsFunc(left, gone) {
 		t.Fatal("the programs ended with serve, and this shows nothing")
 	}
+	if _, err := os.Stat(temporary); err != nil {
+		t.Fatalf("the temporary folder went with serve, and this shows nothing: %v", err)
+	}
 	w.serve()
 	w.until("what the step started has ended", func() bool { return allGone(left) })
+	w.until("its temporary folder is gone", func() bool { _, err := os.Stat(temporary); return os.IsNotExist(err) })
 	goOn()
 	w.at("done", id)
 	w.stop()
@@ -316,6 +358,15 @@ func gone(pid int) bool {
 	return strings.HasPrefix(state, "Z")
 }
 
+func beganAt(pid int) string {
+	data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(fields) < 20 {
+		return ""
+	}
+	return fields[19]
+}
+
 func TestARunThatIsToBeKilled(t *testing.T) {
 	if !testutil.ToBeKilled() {
 		return
@@ -324,17 +375,13 @@ func TestARunThatIsToBeKilled(t *testing.T) {
 	w.pause("plan")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	var agent []string
-	w.until("an agent works on the plan", func() bool {
-		agent = regexp.MustCompile(`session \w+ ` + id + ` plan/ .*\nbegin ` + id + ` \w+ (\d+)\n`).FindStringSubmatch(w.read("notes"))
-		return agent != nil
-	})
+	agent := w.agentOf(id, "plan")
 	f := newWorld(t).small("small", oneAgent)
 	f.ok("apply")
 	f.install()
 	b := f.boot()
 	f.until("the service works", func() bool { return f.status().Serving })
-	testutil.Started(t, fmt.Sprintln(w.serving.Process.Pid, agent[1], b.cmd.Process.Pid))
+	testutil.Started(t, fmt.Sprintln(w.serving.Process.Pid, agent, b.cmd.Process.Pid, w.temporaryOf(agent)))
 }
 
 func TestAKilledRunLeavesNothingRunning(t *testing.T) {
@@ -346,9 +393,12 @@ func TestAKilledRunLeavesNothingRunning(t *testing.T) {
 			run := exec.Command(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
 			run.Env = append(os.Environ(), "TMPDIR="+dir)
 			pids := strings.Fields(testutil.Killed(t, run, sig))
-			if len(pids) != 3 {
+			if len(pids) != 4 {
 				t.Fatalf("the run started %v", pids)
 			}
+			temporary := pids[3]
+			pids = pids[:3]
+			t.Cleanup(func() { os.RemoveAll(temporary) })
 			testutil.Until(t, 100*time.Millisecond, "AC5: serve, its agent and the service end with the run", func() bool {
 				return len(testutil.ProcessesUnder(dir)) == 0 && !slices.ContainsFunc(pids, func(pid string) bool { id, _ := strconv.Atoi(pid); return !gone(id) })
 			}, func() string { return fmt.Sprintf("%v were started, and %v run", pids, testutil.ProcessesUnder(dir)) })

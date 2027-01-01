@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -151,6 +153,30 @@ func TestReadGivesWhatEachReadingToolGives(t *testing.T) {
 				t.Errorf("the part %s is of %s\n%s\nand the tool %s of %s\n%s", name, part.Page, part.Data, tool, old.Page, old.Data)
 			}
 		}
+	}
+}
+
+func TestAnAIClientReadsHowTheServicesDoAsTheCallSaysIt(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	c.hubTells()
+	asks := object{"factories": []string{"north"}, "parts": object{"services": object{}}}
+	server := c.StartServer(cloudtest.Ann, aHub(t, func(w http.ResponseWriter, _ *http.Request) { saysHealth(w, cloud.HubName) })).URL
+	part := reads(t, connected(t, c.Stage, server, c.SignIn(server, cloudtest.Ann)), asks).Data.Factories[0].Parts["services"]
+	var got cloud.Services
+	if err := json.Unmarshal(part.Data, &got); err != nil {
+		t.Fatalf("%v: %+v", err, part)
+	}
+	_, want := asksServices(t, server, "north", c.at.Token)
+	if got.Hub.MS == nil || want.Hub.MS == nil {
+		t.Fatalf("the hub is given as %+v and by the call as %+v", got.Hub, want.Hub)
+	}
+	if got.Hub.MS = want.Hub.MS; !reflect.DeepEqual(got, want) || len(got.Copies) != 1 || part.Page != "" {
+		t.Errorf("read gives\n%+v of the page %q\nand the call\n%+v", got, part.Page, want)
+	}
+	text, fault := called(t, connected(t, c.Stage, c.server, c.member("bob", "follower")), "read", asks)
+	if !fault || text != "There is no such factory." {
+		t.Errorf("who only follows is answered %s", text)
 	}
 }
 
@@ -371,7 +397,7 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 	c := newCaller(t)
 	list := reads(t, c.session, object{"help": []string{}}).Data.Help
 	parts, acts := slices.Sorted(maps.Keys(list.Parts)), slices.Sorted(maps.Keys(list.Acts))
-	if len(parts) != 15 || !slices.Equal(acts, slices.Sorted(maps.Keys(changesOf))) {
+	if len(parts) != 17 || !slices.Equal(acts, slices.Sorted(maps.Keys(changesOf))) {
 		t.Fatalf("help names the parts %q and the acts %q", parts, acts)
 	}
 	for name, says := range list.Parts {
@@ -402,6 +428,9 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 		}
 		if says.Short != "" {
 			asks = object{"give": slices.Collect(maps.Keys(says.Fields)), "order": []string{"-id"}, "most": 1}
+			if name == "work" {
+				asks["where"] = object{"id": "sto_1"}
+			}
 			for _, field := range strings.Fields(says.Short) {
 				if says.Fields[field] == "" {
 					t.Errorf("%s gives %s in short, and does not say what it is", name, field)

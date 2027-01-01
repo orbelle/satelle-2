@@ -100,6 +100,87 @@ func TestAC3PublishRefusesAnotherCommitAndAFileThatDoesNotMatch(t *testing.T) {
 	}
 }
 
+func (s *stage) before(record string) {
+	s.t.Helper()
+	const tag = "v2.3.3"
+	s.world.Releases[tag] = &standInRelease{Latest: true}
+	if err := keep(s.dir, tag, "release.json", []byte(record)); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+func (s *stage) uses(state string) {
+	s.t.Helper()
+	var record map[string]any
+	if err := json.Unmarshal(readBytes(s.t, filepath.Join(s.build, "release.json")), &record); err != nil {
+		s.t.Fatal(err)
+	}
+	record["state"] = state
+	raw, err := json.Marshal(record)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.write("release.json", string(raw))
+}
+
+func TestTheNotesSayThatEachMachineMakesItsStateAnewUnlessTheReleaseBeforeKeepsTheSameForm(t *testing.T) {
+	const same = `{"version":"v2.3.3","state":"form 7"}`
+	told := func(t *testing.T, s *stage, anew bool) {
+		t.Helper()
+		out, err := s.run("publish")
+		must(t, "publish", out, err, "published v2.3.4")
+		r := s.world.Releases[s.tag]
+		if r.Draft || !r.Latest {
+			t.Errorf("the release is not published: %+v", r)
+		}
+		for _, want := range []string{"Satelle 2 2.3.4, commit " + s.world.Commit, "releases/latest/download/install.sh | sh",
+			"can also approve a pull request that somebody else pushed", "review from code owners", "dismiss approvals"} {
+			if !strings.Contains(r.Notes, want) {
+				t.Errorf("the notes lack %q:\n%s", want, r.Notes)
+			}
+		}
+		for _, part := range []string{"Once after the update each machine makes its state anew", "whole ledger", "time and memory"} {
+			if strings.Contains(r.Notes, part) != anew {
+				t.Errorf("that the notes hold %q is not %v:\n%s", part, anew, r.Notes)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		state, before string
+		fails         int
+		anew          bool
+	}{
+		"the same form":                        {"form 7", same, 0, false},
+		"the same form, read at the last try":  {"form 7", same, 2, false},
+		"another form":                         {"form 8", same, 0, true},
+		"no release before":                    {"form 7", "", 0, true},
+		"the release before names no form":     {"form 7", `{"version":"v2.3.3"}`, 0, true},
+		"the record before cannot be read":     {"form 7", "<html>", 0, true},
+		"this release names no form":           {"", same, 0, true},
+		"neither release names a form":         {"", `{"version":"v2.3.3","state":""}`, 0, true},
+		"the release before cannot be fetched": {"form 7", same, 3, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStage(t)
+			s.uses(c.state)
+			if c.before != "" {
+				s.before(c.before)
+			}
+			s.world.Fail["release download"] = c.fails
+			told(t, s, c.anew)
+		})
+	}
+	t.Run("a later run finds out", func(t *testing.T) {
+		s := newStage(t)
+		s.uses("form 7")
+		s.before(same)
+		s.world.Fail["release download"], s.world.Fail["release edit"] = 3, 3
+		out, err := s.run("publish")
+		mustFail(t, "the edit fails", out, err, "publishing v2.3.4 failed")
+		told(t, s, false)
+	})
+}
+
 func (s *stage) published() {
 	s.t.Helper()
 	out, err := s.run("publish")
@@ -278,7 +359,7 @@ func TestAnImageThatIsNotThatOfTheReleaseIsNotPushed(t *testing.T) {
 		copies int
 	}{
 		"the archive was changed": {func(s *stage, _ *string) {
-			if err := os.WriteFile(filepath.Join(s.dir, "files", "satelle-2-worker-"+s.world.Commit+".oci.tar"), []byte("changed"), 0o600); err != nil {
+			if err := keep(s.dir, s.tag, "satelle-2-worker-"+s.world.Commit+".oci.tar", []byte("changed")); err != nil {
 				s.t.Fatal(err)
 			}
 		}, "its sha256 is " + strings.TrimPrefix(digest([]byte("changed")), "sha256:"), 0},

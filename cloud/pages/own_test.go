@@ -61,6 +61,9 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	shows("/f/fac_1/stories/sto_90", "A bell for the door", "It rings .", "How loud?", "The agent could not answer")
 	shows("/f/fac_1/acts/"+idOf(1), "was refused : no new request is taken now")
 	shows("/f/fac_1/acts/"+idOf(4), "new request A rug")
+	if seen["changes"] = w.page(changes); !strings.Contains(seen["changes"], `"seen":{}`) {
+		t.Errorf("an asking of whoever only follows answers %s", seen["changes"])
+	}
 	answers := w.answers()
 	reads := func(name string, a pages.Answer, err error) string {
 		t.Helper()
@@ -104,7 +107,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	}
 
 	nothing := w.get("/f/fac_9/").Body.String()
-	for _, path := range []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "machines/schedule-dust", "schedules", "schedules/schedule-dust", "tasks", "tasks/workflow-press", "workflows/workflow-press", "agents", "epics", "stories", "inbox", "performance", "workflows", "stories?q=bell", "changes", "before/x", "queues/monday",
+	for _, path := range []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "machines/schedule-dust", "schedules", "schedules/schedule-dust", "tasks", "tasks/workflow-press", "workflows/workflow-press", "agents", "epics", "stories", "inbox", "performance", "workflows", "stories?q=bell", "before/x", "queues/monday",
 		"stories/sto_2", "stories/sto_92", "stories/none", "acts/" + idOf(2), "acts/" + idOf(9)} {
 		if got := w.get("/f/fac_1/" + path); got.Code != http.StatusNotFound || got.Body.String() != nothing {
 			t.Errorf("%s answers %d: %s", path, got.Code, got.Body)
@@ -229,6 +232,9 @@ func TestWhoTakesBackAnAnswerIsJudgedByTheirRights(t *testing.T) {
 	if !offersBack(w.page(at), first) {
 		t.Errorf("the answer of di has no button:\n%s", words(w.page(at)))
 	}
+	if body := w.page(at); strings.Contains(body, "http-equiv") || !strings.Contains(body, `<a href="">Look again</a>`) {
+		t.Errorf("the page with the button loads itself again, or has no link that does:\n%s", body)
+	}
 	w.source.person = "cy"
 	if got := w.post(backOf(first)); got.Code != http.StatusNotFound || w.last().Back {
 		t.Errorf("whoever may only see takes back an answer with %d", got.Code)
@@ -318,4 +324,36 @@ func TestWhoeverOnlyFollowsSeesNoRepositoryInTheMenuOrOnThePageStories(t *testin
 	w.source.rights = []string{"follow", "manage"}
 	hides(membersAt)
 	w.equal("the menu of whoever follows and manages", textsOf(viewsOf(w.page(membersAt))), "Your requests", "Members")
+}
+
+func TestTheRequestsOfWhoeverFollowsComeByThemselvesOnceTheFactoryIsRead(t *testing.T) {
+	t.Parallel()
+	w, _ := unreadWorld(t)
+	w.source.rights = []string{engine.RightFollow}
+	d := w.desk(home)
+	if got := d.open(home); got != "page" {
+		t.Errorf("the page asks for %q when it is opened", got)
+	}
+	d.is("at first", readSoFar(0)+" && document.querySelector('h1').textContent === 'Your requests'")
+	if got := d.tick(9 * time.Second); got != "" {
+		t.Errorf("within 10 seconds the page asks for %q", got)
+	}
+	if got := d.tick(time.Second + 2*time.Minute); got != strings.TrimSpace(strings.Repeat("changes ", 13)) {
+		t.Errorf("in the next two minutes the page asks for %q", got)
+	}
+	w.round()
+	w.restart()
+	d.Run("void tick(10000)", nil)
+	d.Wait(readSoFar(500) + " && window.tick")
+	if got := d.requests(); got != "changes page" {
+		t.Errorf("once more was read the page asks for %q", got)
+	}
+	w.makes()
+	w.restart()
+	d.Run("void tick(10000)", nil)
+	d.Wait("!document.querySelector('[data-reading]') && document.querySelector('h1')?.textContent === 'Your requests' && window.tick")
+	d.requests()
+	if got := d.tick(10 * time.Minute); got != "" {
+		t.Errorf("once the requests have come the page asks for %q", got)
+	}
 }

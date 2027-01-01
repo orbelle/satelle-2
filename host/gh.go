@@ -35,7 +35,11 @@ func (f *Factory) signsGhIn() (dir string, err error) {
 	if err != nil {
 		return "", err
 	}
-	if dir, err = os.MkdirTemp(sharedMemory, f.ghFolders()); err != nil {
+	in := sharedMemory
+	if os.Getenv(isApart) != "" {
+		in = ""
+	}
+	if dir, err = os.MkdirTemp(in, f.ghFolders()); err != nil {
 		dir, err = os.MkdirTemp("", f.ghFolders())
 	}
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"time"
@@ -30,6 +31,8 @@ type doctor struct {
 	f        *Factory
 	findings []Finding
 	limits   map[engine.Account]engine.Limit
+	probes   map[engine.Account]engine.Probe
+	events   []ledger.Event
 	kept     map[string]cloud.Agent
 	rule     *engine.Applies
 	brought  engine.Brought
@@ -50,7 +53,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
 	d.f.begun, d.f.role.started, _ = d.f.started()
-	d.findings = LookAtService(ctx, root).Parts
+	d.findings = LookAtService(ctx, root, true).Parts
 	if runtime.GOOS == "linux" {
 		d.weight(ctx)
 	}
@@ -58,10 +61,14 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 		d.release(ctx, version)
 	}
 	d.serve(ctx)
+	d.temporary()
 	if !d.git(ctx) {
 		return d.findings
 	}
-	source := d.ledger()
+	source := d.ledger(ctx)
+	if ctx.Err() != nil {
+		return d.findings
+	}
 	d.joined(ctx)
 	head := d.f.tree().commit(ctx, "HEAD")
 	if head == "" {
@@ -127,6 +134,21 @@ func (d *doctor) serve(ctx context.Context) {
 	d.found("serve", err, again)
 }
 
+func (d *doctor) temporary() {
+	places := temporaryIn()
+	if now, err := d.f.served(); d.f.Serving() && err == nil && len(now.Temporary) != 0 {
+		places = now.Temporary
+	}
+	dir, err := madeIn(places, func(string) error { return nil })
+	if !d.found("temporary folder", err, "make room in /var/tmp, or give satelle serve a folder on a disk with TMPDIR") {
+		return
+	}
+	os.Remove(dir)
+	if liesInMemory(filepath.Dir(dir)) {
+		d.findings[len(d.findings)-1].Note = fmt.Sprintf("the temporary folders of runs are in memory, in %s: make /var/tmp a folder on a disk, or give satelle serve one with TMPDIR", filepath.Dir(dir))
+	}
+}
+
 func (d *doctor) git(ctx context.Context) bool {
 	_, err := exec.LookPath("git")
 	if !d.found("git", err, "install git and put it on PATH") {
@@ -141,17 +163,22 @@ func (d *doctor) git(ctx context.Context) bool {
 	return true
 }
 
-func (d *doctor) ledger() string {
+func (d *doctor) ledger(ctx context.Context) string {
 	path := d.f.runtime("ledger.db")
 	if !exists(path) {
 		return ""
 	}
+	done, err := d.f.takesTurn(ctx)
+	if err != nil {
+		return ""
+	}
 	fix := "cp BACKUP " + path
-	_, applied, state, err := recorded(path)
+	events, applied, state, err := recorded(path)
+	done()
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
-	d.limits, d.running = state.Limits, applied.Running
+	d.limits, d.probes, d.events, d.running = state.Limits, state.Probes, events, applied.Running
 	set := applied.Sets[applied.Current]
 	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
 	return set.Source
@@ -210,7 +237,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		return
 	}
 	defer os.RemoveAll(scratch)
-	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun, folded: d.running}
+	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun, folded: d.running, tell: func(string) {}}
 	f.role.started = d.f.role.started
 	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
 	if d.rule != nil {
@@ -220,15 +247,20 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	if !d.found(configFile, err, edit) {
 		return
 	}
+	d.memory(ctx, f, c)
 	if d.inForce {
 		d.automodes(c.Permits)
 	}
 	agents, err := f.agentsAt(ctx, commit)
 	d.found(agentsFile, err, edit)
-	d.tools(ctx, f, commit, edit)
+	d.tools(ctx, f, c, commit, edit)
 	_, _, err = f.load(ctx, commit)
 	d.found("workflows", err, edit)
-	if d.kept, err = d.f.checked(); err != nil {
+	kept, err := d.f.results()
+	d.kept = stand(kept, d.probes, func(h cloud.Head) bool {
+		return h.Sequence != 0 && h.Sequence <= uint64(len(d.events)) && d.events[h.Sequence-1].Hash == h.Hash
+	})
+	if err != nil {
 		path := d.f.runtime(checksFile)
 		d.found("results of the agents", err, "mv "+path+" "+path+".old")
 	}
@@ -247,14 +279,36 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 }
 
-func (d *doctor) tools(ctx context.Context, f *Factory, commit, edit string) {
+func (d *doctor) memory(ctx context.Context, f *Factory, c Config) {
+	limit := f.runMemory(c).Most
+	if limit == 0 {
+		return
+	}
+	n := Finding{What: "memory of a run", Works: true}
+	if d.f.Serving() {
+		for _, l := range d.f.lacking() {
+			if l.What == holdsRun {
+				n.Note = l.Why
+			}
+		}
+	} else if err := f.holdsMemory(ctx, c, limit); err != nil {
+		n.Note = veil(err.Error())
+	}
+	d.findings = append(d.findings, n)
+}
+
+func (d *doctor) tools(ctx context.Context, f *Factory, c Config, commit, edit string) {
 	tools, err := f.toolsAt(ctx, commit)
 	if err != nil {
 		d.found(toolsFile, err, edit)
 	}
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		_, err := f.toolFault(ctx, name, tools[name])
-		d.found(toolOf(name, tools[name].Version), err, f.mendsTool(name, tools[name]))
+		t := tools[name]
+		if len(t.Secrets) != 0 && !f.readsAny(ctx, c, t.Secrets) {
+			continue
+		}
+		_, err := f.toolFault(ctx, name, t)
+		d.found(toolOf(name, t.Version), err, f.mendsTool(name, t))
 	}
 }
 

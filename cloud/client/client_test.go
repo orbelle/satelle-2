@@ -255,3 +255,24 @@ func TestLogoutWithTheServerAwayStaysSignedIn(t *testing.T) {
 		t.Errorf("after it the sign-in to %q is kept, %v", s.Server, err)
 	}
 }
+
+func TestAServerWithoutTheCallForItsServicesIsToldFromAFactoryThatIsNotThere(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := cloudtest.New(t)
+	server := s.StartServer(cloudtest.Ann, s.StartHub().URL).URL
+	signed, _, err := login(t, s.SignIn(server, cloudtest.Ann), server, "approve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := signed.Services(t.Context(), "nowhere"); client.Status(err) != http.StatusNotFound || !strings.HasSuffix(err.Error(), "no such factory") {
+		t.Errorf("for a factory that is not there it says %v", err)
+	}
+	earlier := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(cloud.Fault{Text: "the hub has nothing here"})
+	}))
+	defer earlier.Close()
+	if _, err := (client.SignIn{Server: earlier.URL}).Services(t.Context(), "trial"); err == nil || err.Error() != earlier.URL+" is of an earlier release, which cannot say how its services do" {
+		t.Errorf("for a server without the call it says %v", err)
+	}
+}

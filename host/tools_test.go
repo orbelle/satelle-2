@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,21 +13,29 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 func shelfOfTools(t *testing.T, files map[string]string) (address string) {
 	t.Helper()
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
 		text, found := files[strings.TrimPrefix(r.URL.Path, "/")]
 		if !found {
 			http.NotFound(w, r)
 			return
 		}
 		w.Write([]byte(text))
-	}))
+	})
+}
+
+func shelfThat(t *testing.T, answers http.HandlerFunc) (address string) {
+	t.Helper()
+	server := httptest.NewTLSServer(answers)
 	before := http.DefaultClient.Transport
 	http.DefaultClient.Transport = server.Client().Transport
 	t.Cleanup(func() { http.DefaultClient.Transport = before; server.Close() })
@@ -53,7 +62,11 @@ func packedTool(t *testing.T, files map[string]string) string {
 }
 
 func listOf(name, version string) string {
-	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = \"https://tools.example/%s\"\nsha256 = %q\n", name, version, name, summed(name))
+	return listAt(name, version, "https://tools.example/"+name, summed(name))
+}
+
+func listAt(name, version, url, sum string) string {
+	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = %q\nsha256 = %q\n", name, version, url, sum)
 }
 
 func (w *trial) gets(name, version string) {
@@ -73,8 +86,11 @@ func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 	at := filepath.Join(dir, "tools")
 	err := tool.install(t.Context(), "quill", at)
 	holds(t, err, "the sha256 of "+from+"quill is "+summed(program)+", and tools.toml says "+summed("another"))
-	if exists(ran) || exists(filepath.Join(at, "bin", "quill")) || exists(filepath.Join(at, "quill", summed("another")[:12], "quill")) {
-		t.Error("AC3: a file with another sum was run, linked or kept")
+	if exists(ran) || exists(filepath.Join(at, "bin", "quill")) {
+		t.Error("AC3: a file with another sum was run or linked")
+	}
+	if left, err := os.ReadDir(filepath.Join(at, "quill")); err != nil || len(left) != 0 {
+		t.Errorf("of the refused file this was kept: %v, %v", left, err)
 	}
 	tool.SHA256 = summed(program)
 	must(t, tool.install(t.Context(), "quill", at))
@@ -87,7 +103,12 @@ func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 
 func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 	t.Parallel()
+	const nobodyHolds = `tools.toml: tools.quill.secrets names secret "NOBODY", and satelle.toml does not hold it`
+	const noRepository = `tools.toml: tools.quill.repositories names repository "nowhere", and satelle.toml does not hold it`
+	const noWorkflow = `tools.toml: tools.quill.workflows names workflow "nothing", and workflows/ does not hold it`
+	const both = "secrets = [\"BUILDER\"]\n"
 	w := newTrial(t)
+	w.vault("echo x")
 	sum := summed("x")
 	file := func(version, url, sum, more string) string {
 		return fmt.Sprintf("[tools.quill]\nversion = %q\nurl = %q\nsha256 = %q\n%s", version, url, sum, more)
@@ -100,6 +121,16 @@ func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 		file("1", "https://x.example/q", sum, "bin = [\"../q\"]\n"):                       "tools.quill.bin names a program outside its archive",
 		file("1", "https://x.example/q", sum, "colour = \"blue\"\n"):                      "colour",
 		strings.Replace(file("1", "https://x.example/q", sum, ""), "quill", "\"a/b\"", 1): "is no name of a file",
+		file("1", "https://x.example/q", sum, "secrets = []\n"):                           "tools.quill.secrets is empty",
+		file("1", "https://x.example/q", sum, "secrets = [\"NOBODY\"]\n"):                 nobodyHolds,
+		file("1", "https://x.example/q", sum, "repositories = []\n"):                      "tools.quill.repositories is empty",
+		file("1", "https://x.example/q", sum, "workflows = []\n"):                         "tools.quill.workflows is empty",
+		file("1", "https://x.example/q", sum, "repositories = [\"\"]\n"):                  "tools.quill.repositories holds an empty name",
+		file("1", "https://x.example/q", sum, "workflows = [\"\"]\n"):                     "tools.quill.workflows holds an empty name",
+		file("1", "https://x.example/q", sum, both+"repositories = [\"child\"]\n"):        "tools.quill has secrets beside repositories or workflows",
+		file("1", "https://x.example/q", sum, both+"workflows = [\"delivery\"]\n"):        "tools.quill has secrets beside repositories or workflows",
+		file("1", "https://x.example/q", sum, "repositories = [\"nowhere\"]\n"):           noRepository,
+		file("1", "https://x.example/q", sum, "workflows = [\"nothing\"]\n"):              noWorkflow,
 	} {
 		write(t, filepath.Join(w.Root, folder, toolsFile), text)
 		_, err := Check(w.Root)
@@ -108,9 +139,21 @@ func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 			t.Errorf("AC5: a sign-in is said: %v", err)
 		}
 	}
-	write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, "bin = [\"q/bin/quill\"]\ncheck = [\"version\"]\n"))
+	write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, "bin = [\"q/bin/quill\"]\ncheck = [\"version\"]\nsecrets = [\"BUILDER\"]\n"))
 	if _, err := Check(w.Root); err != nil {
 		t.Errorf("AC3: %v", err)
+	}
+	write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, "repositories = [\"child\"]\nworkflows = [\"delivery\"]\n"))
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("a tool of a repository and a workflow that are there is refused: %v", err)
+	}
+	w.apply()
+	for more, want := range map[string]string{"secrets = [\"NOBODY\"]\n": nobodyHolds, "repositories = [\"nowhere\"]\n": noRepository, "workflows = [\"nothing\"]\n": noWorkflow} {
+		write(t, filepath.Join(w.Root, folder, toolsFile), file("1", "https://x.example/q", sum, more))
+		git(t, w.Root, "add", "--all")
+		git(t, w.Root, "commit", "--quiet", "-m", "Name what is not there")
+		_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
+		holds(t, err, want)
 	}
 }
 
@@ -164,14 +207,44 @@ func TestANewerVersionLeavesTheOneThatRunsInItsPlace(t *testing.T) {
 		t.Fatalf("the older one says %q, %v", line, err)
 	}
 	must(t, newer.install(t.Context(), "quill", at))
+	if got, err := exec.Command(link, "--version").Output(); err != nil || string(got) != "quill 1.3\n" {
+		t.Errorf("what starts now says %q, %v", got, err)
+	}
+	must(t, older.install(t.Context(), "quill", at))
 	must(t, in.Close())
 	if line, err := said.ReadString('\n'); line != "the words of 1.2\n" {
 		t.Errorf("the one that ran says %q, %v", line, err)
 	}
 	runs.Wait()
-	if got, err := exec.Command(link, "--version").Output(); err != nil || string(got) != "quill 1.3\n" {
-		t.Errorf("what starts now says %q, %v", got, err)
+}
+
+func TestThePauseBetweenInstallsGrowsToALimitAndANewVersionDoesNotWait(t *testing.T) {
+	t.Parallel()
+	var s fits
+	now := time.Now()
+	older, newer := Tool{Version: "1.2", Bin: []string{"quill"}}, Tool{Version: "1.3", Bin: []string{"quill"}}
+	fails := func(tool Tool, seconds ...time.Duration) {
+		t.Helper()
+		for i, pause := range seconds {
+			if !s.due("quill", tool, true, now) {
+				t.Fatalf("attempt %d of %s does not begin after its pause", i+1, tool.Version)
+			}
+			s.tried("quill", tool, errors.New("gone"), now)
+			now = now.Add(pause * time.Second)
+			if s.due("quill", tool, true, now.Add(-time.Millisecond)) {
+				t.Errorf("after attempt %d of %s the pause is shorter than %d seconds", i+1, tool.Version, pause)
+			}
+		}
 	}
+	fails(older, 5, 10, 20, 40, 80, 160, 300, 300)
+	s.tried("quill", older, errors.New("gone"), now)
+	fails(newer, 5, 10)
+	s.tried("quill", newer, nil, now)
+	now = now.Add(time.Hour)
+	if s.due("quill", newer, false, now) {
+		t.Error("a tool that is there is installed again")
+	}
+	fails(newer, 5)
 }
 
 func TestAnInstalledToolIsUsedByWhatItsFactoryStartsAndByNoOther(t *testing.T) {
@@ -198,15 +271,24 @@ func TestAnInstalledToolIsUsedByWhatItsFactoryStartsAndByNoOther(t *testing.T) {
 }
 
 func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
-	t.Parallel()
-	m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2")})
+	const right = "#!/bin/sh\necho quill 1.2\n"
+	var asked atomic.Int32
+	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Write([]byte(right))
+	})
+	m := alone(t, map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(right))})
 	m.serve()
 	m.raise("sto_1")
-	const lack = "tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
+	lack := "tool quill 1.2: quill is not on the PATH; install quill 1.2 from " + from + "quill on the PATH of its login shell, or run satelle machine tools in the folder of this factory on that machine"
 	m.waits("sto_1", "no machine can do it: its machine check has not passed: "+lack)
 	m.lacking(lack)
 	if n := len(m.did("sto_1", engine.OpStarted)); n != 0 {
 		t.Errorf("the script was started %d times without its tool", n)
+	}
+	m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
+	if n := asked.Load(); n != 0 || exists(m.toolsDir()) {
+		t.Errorf("a machine that no script started asked %d times for the tool, or made a folder for it", n)
 	}
 	m.gets("quill", "1.2")
 	m.until("the script runs with its tool", func() bool { return m.ended("sto_1") })
@@ -215,6 +297,90 @@ func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
 	if len(now.Lacks)+len(now.Unpassed) != 0 {
 		t.Errorf("status still names %+v and %+v", now.Lacks, now.Unpassed)
 	}
+}
+
+const (
+	forOne    = "secrets = [\"ONE\"]\n"
+	forEither = "secrets = [\"NONE\", \"ONE\"]\n"
+	hasNone   = "[secrets.NONE]\ncommand = \"none\"\n"
+	readsNone = "#!/bin/sh\nexit 4\n"
+	plainWork = "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
+)
+
+func TestAToolOfASecretIsAskedForOnlyWhereTheSecretCanBeRead(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{
+		toolsFile:                listOf("quill", "1.2") + forEither,
+		configFile:               hasOne + hasNone,
+		"workflows/small.toml":   usesOne,
+		"workflows/plain.toml":   plainWork,
+		"workflows/guarded.toml": strings.Replace(guarded, "\"small\"", "\"guarded\"", 1),
+		"workflows/rules.toml":   cleanly + forOne,
+		"scripts/one":            "#!/bin/sh\n" + readsOne,
+		"scripts/none":           readsNone,
+		"scripts/use":            "#!/bin/sh\nquill\n",
+		"scripts/make":           sameMade,
+		"scripts/clean":          "#!/bin/sh\nquill\n",
+	})
+	m.upstream("origin", "main")
+	m.serve()
+	m.raise("sto_step")
+	m.raiseAs("sto_gate", "child", "guarded")
+	held := func(why, plain string) {
+		t.Helper()
+		m.lacking("secret ONE: " + why)
+		m.waits("sto_step", nobody+"it has not got secret ONE: "+why)
+		m.waits("sto_gate", nobody+"it has not got secret ONE: "+why)
+		m.raiseAs(plain, "child", "plain")
+		m.until("a story without the secret ends", func() bool { return m.ended(plain) })
+		if step, gate := len(m.did("sto_step", engine.OpStarted)), len(m.did("sto_gate", engine.OpStarted)); step+gate != 0 {
+			t.Errorf("the step was started %d times, and that of the gate %d times", step, gate)
+		}
+	}
+	held("secret ONE cannot be read: one ended with exit status 3", "sto_plain1")
+	if c := m.checkNow(); c.State != cloud.CheckPassed || strings.Contains(fmt.Sprintf("%+v", c), "quill") {
+		t.Errorf("a machine that cannot read the secret is asked for its tool: %+v", c)
+	}
+	now, err := m.Status(t.Context())
+	must(t, err)
+	if strings.Contains(fmt.Sprintf("%+v", now), "quill") {
+		t.Errorf("status names a tool that the machine has no use for: %+v", now)
+	}
+
+	write(t, m.vaultOne(), "a-value-of-one-4717\n")
+	m.able.ages(secretOf("ONE"))
+	held("secret ONE cannot be used here: tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle machine tools in the folder of this factory on that machine", "sto_plain2")
+
+	m.gets("quill", "1.2")
+	m.able.ages(secretOf("ONE"))
+	m.until("the step and the gate run with the tool", func() bool { return m.ended("sto_step") && m.ended("sto_gate") })
+}
+
+func TestAStoryWaitsForTheToolOfItsWorkflowWhileOthersEnd(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2") + "workflows = [\"plain\"]\n", "workflows/plain.toml": plainWork})
+	m.serve()
+	m.raiseAs("sto_needs", "child", "plain")
+	m.raise("sto_other")
+	const lack = "tool quill 1.2: quill is not on the PATH; it is for workflow plain; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle machine tools in the folder of this factory on that machine"
+	m.waits("sto_needs", nobody+"it has not got "+lack)
+	m.lacking(lack)
+	m.until("the story of the other workflow ends", func() bool { return m.ended("sto_other") })
+	now, err := m.Status(t.Context())
+	must(t, err)
+	if len(now.Unpassed) != 0 {
+		t.Errorf("status says that the machine check has not passed: %+v", now.Unpassed)
+	}
+	if n := len(m.did("sto_needs", engine.OpStarted)); n != 0 {
+		t.Errorf("the step was started %d times without its tool", n)
+	}
+	m.gets("quill", "1.2")
+	m.until("the story ends with its tool", func() bool { return m.ended("sto_needs") })
+	m.until("status names nothing that is missing", func() bool {
+		now, err := m.Status(t.Context())
+		must(t, err)
+		return len(now.Lacks)+len(now.Unpassed) == 0
+	})
 }
 
 func TestTheToolsOfAnAppliedListAreLookedForAtOnce(t *testing.T) {

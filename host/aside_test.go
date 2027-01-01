@@ -40,9 +40,9 @@ func TestAResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
-	a.cutOff()
+	s.cutsOffPrime(a)
 	a.opens("sto_1")
-	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	s.endsCutOff(a, "sto_1")
 	s.namesAnother(b)
 	b.until("the new prime has no place for it", func() bool {
 		now, err := b.Status(t.Context())
@@ -103,10 +103,10 @@ func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 		}
 	}
 	a.asked.Store(&asked)
-	a.cutOff()
+	s.cutsOffPrime(a)
 	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	a.opens("sto_1")
-	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	s.endsCutOff(a, "sto_1")
 	s.namesAnother(b)
 	a.cut.Store(false)
 	a.until("its events are set aside", func() bool { return a.asideCount() == 1 && slices.Equal(a.events0(), b.events0()) })
@@ -269,6 +269,35 @@ func TestAResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) {
 	}
 }
 
+func TestAResultThatWasSetAsideSaysThatItsPlaceWentToAnotherFactory(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	next := w.clone()
+	for _, f := range []*trial{w, next} {
+		f.apply()
+		must(t, f.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
+	}
+	common, err := w.store.last()
+	must(t, err)
+	r := w.begin("sto_1", worker).Answer(engine.Passed, "")
+	r.After = &engine.Revision{ID: "r1"}
+	must(t, w.Book.Finish(r, satelle))
+	must(t, w.Book.Note(engine.OpLeft, "sto_1", engine.Action{Cause: engine.CauseTurn, Reason: "another has it"}, satelle))
+	all, err := w.store.Read(0)
+	must(t, err)
+	found, _, err := outcomes(all[:common], all[common:], "host 1")
+	must(t, err)
+	if len(found) != 1 || found[0].Result == nil {
+		t.Fatalf("the results are offered as %+v", found)
+	}
+	must(t, next.Book.Note(OpAside, "", setAside{Host: "host 1", File: "aside", Results: found}, satelle))
+	due, err := next.Book.Due()
+	must(t, err)
+	if got, _, _ := next.had(t.Context(), due[0]); got == nil || !got.Left {
+		t.Errorf("the next prime takes %+v", got)
+	}
+}
+
 func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.t.Helper()
 	a, b = fl.hosts[0], fl.hosts[1]
@@ -276,12 +305,12 @@ func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
-	a.cutOff()
+	fl.cutsOffPrime(a)
 	if keeps {
 		git(fl.t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	}
 	a.opens("sto_1")
-	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
+	fl.endsCutOff(a, "sto_1")
 	fl.namesAnother(b)
 	b.cut.Store(true)
 	a.cut.Store(false)
@@ -296,8 +325,10 @@ func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *tes
 			t.Parallel()
 			s := newSite(t, cloudtest.Migrated(t))
 			fl := outageOf(s, "")
+			fl.ready()
+			fl.hosts[0].sets(fl.hosts[0].fullName(), "machine_tags=machine:container")
 			a, _ := fl.endsAside(keeps)
-			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 			a.until("it is prime again", func() bool { _, may := a.role.may(); return may })
 			if keeps {
 				time.Sleep(again + 4*every)
@@ -308,6 +339,11 @@ func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *tes
 			fl.begins("sto_1", 1)
 			if got := a.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" {
 				t.Errorf("AC3: the result is recorded as %+v", got)
+			}
+			for _, e := range a.events0() {
+				if e.Subject == "sto_1" && e.Station == "first" && (e.Operation == engine.OpStarted || e.Operation == engine.OpFinished) && !strings.Contains(e.Evidence, `"MachineTags":["machine:container"]`) {
+					t.Errorf("%s is recorded without the tags of the machine that did the work: %s", e.Operation, e.Evidence)
+				}
 			}
 		})
 	}

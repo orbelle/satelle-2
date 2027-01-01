@@ -41,6 +41,8 @@ type request struct {
 
 func (r request) Brought() []field { return r.code.fields() }
 
+func (r request) StepWord() chip { return stepWord(r.Step) }
+
 type OwnAnswer struct {
 	Story string    `json:"story"`
 	Title string    `json:"title,omitempty"`
@@ -72,8 +74,9 @@ func (k *kept) requestOf(it *engine.Item) request {
 }
 
 func (k *kept) requests(name string) (own []request) {
-	ids, err := k.stock.RaisedBy(name)
+	ids, err := k.live.RaisedBy(name)
 	k.fails(err)
+	k.worded(ids...)
 	for _, it := range k.items(ids...) {
 		own = append(own, k.requestOf(it))
 	}
@@ -125,8 +128,9 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			h.site.Fault(w, r, err)
 			return
 		}
+		seen, unseen := h.seen(r.Context(), f.ID)
 		var body []byte
-		_, err = h.of(r.Context(), f, func(f Factory, k *kept) (Answer, error) {
+		_, err = h.of(r.Context(), f, true, func(f Factory, k *kept) (Answer, error) {
 			l := h.layout(r, "")
 			h.heads(r, &l, f, list)
 			name := h.who(r.Context(), f.ID)
@@ -135,25 +139,44 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			if err != nil {
 				return Answer{}, err
 			}
-			o.Layout.Title = title + " · " + f.Name
+			o.Layout.Title, o.Layout.Keep = title+" · "+f.Name, keptAs(w, r, template)
 			body, err = render(template, o)
 			return Answer{}, err
 		})
-		if errors.Is(err, errReading) {
-			body, _, err = h.reading(r, f, list, nil)
+		if far := (underway{}); errors.As(err, &far) {
+			last := ""
+			if unseen == nil && !seen.Reached.Filled {
+				last = progress(seen)
+			}
+			body, _, err = h.reading(w, r, f, list, template, far, last)
 		}
 		if err != nil {
 			h.fault(w, r, err)
 			return
 		}
-		answer(w, r, body, tagOf(body))
+		answer(w, r, body, untimed(body, ""))
 	}
 }
 
-func (h *Pages) ownList(o *owned, r *http.Request, k *kept, name string) (_ string, err error) {
-	o.Requests = k.requests(name)
-	o.Hosts, err = h.source.Hosts(r.Context(), k.id)
-	return "Your requests", err
+func (h *Pages) ownList(o *owned, _ *http.Request, k *kept, name string) (string, error) {
+	o.Requests, o.now = k.requests(name), time.Now()
+	return "Your requests", nil
+}
+
+func (o *owned) Own() table {
+	t := o.table("Your requests", "You have raised no request here.")
+	for _, of := range o.Requests {
+		r := o.row(cell{ID: of.ID}, of.ID, cloud.StoryAt(of.ID), of.Title)
+		r.Key, r.Stands, r.Updated = "s-"+of.ID, []cell{plain(ofStep.chip(of.Step))}, o.age(of.Moved)
+		if of.Ended {
+			r.Stands = append(r.Stands, cell{Text: "ended"})
+		}
+		if r.Under = []cell{o.since("asked ", of.Asked, " ago")}; of.Became != "" {
+			r.under("About the process: " + of.Became)
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
 }
 
 func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
@@ -168,7 +191,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 	if o.away, err = h.away(r.Context(), k.id); err != nil {
 		return "", err
 	}
-	o.item, o.mine = k.item(id), name
+	o.item, o.mine = k.inFull(id), name
 	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
 	o.Request.Came = o.Enclosed(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
@@ -182,7 +205,7 @@ func (h *Pages) ownActs(o *owned, r *http.Request, k *kept, name string, about .
 		return err
 	}
 	if later(o.acts, k.head) {
-		if err := h.refresh(r.Context(), k); err != nil {
+		if err := h.renews(r.Context(), k); err != nil {
 			return err
 		}
 		o.applied, o.state, o.settled = k.applied, k.state, k.acts
@@ -205,7 +228,7 @@ func (h *Pages) ownAct(o *owned, r *http.Request, k *kept, name string) (string,
 	}
 	o.Content = asked{id}
 	o.Act = o.Asked().plain(k, name)
-	if o.Act.State == stateWaits {
+	if o.Act.State == stateWaits && o.Act.Takes == nil {
 		o.Layout.Again = again
 	}
 	return "An act", nil
@@ -335,7 +358,7 @@ func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r re
 		if !it.RaisedBy(h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}
-		return do(k.requestOf(it))
+		return do(k.requestOf(k.inFull(id)))
 	})
 }
 

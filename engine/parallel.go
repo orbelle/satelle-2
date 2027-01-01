@@ -218,26 +218,49 @@ func (it *Item) usesPlace() bool {
 	return false
 }
 
-func (v view) needsNoPlace() bool {
-	if !v.step.NoPlace || v.it.Place != "" {
+func (it *Item) needsNoPlace(due []Action) bool {
+	if it.Place != "" || slices.ContainsFunc(due, Action.advances) {
 		return false
 	}
-	needsNone := func(a Action) bool { return a.NoPlace }
-	return needsNone(v.it.Open[""].Action) || slices.ContainsFunc(v.item(v.it), needsNone)
+	for _, open := range it.Open {
+		if open.NoPlace && !open.Asked {
+			return true
+		}
+	}
+	return slices.ContainsFunc(due, func(a Action) bool { return a.NoPlace })
 }
 
-func (a Applied) Flow(state State, now time.Time) (f Flow) {
+func (a Applied) Flow(state State, now time.Time) Flow {
+	return a.FlowWithout(state, now, func(Action) bool { return false })
+}
+
+func OnlyWaits(due []Action, waits func(Action) bool) (only bool) {
+	for _, a := range due {
+		if a.advances() {
+			if !waits(a) {
+				return false
+			}
+			only = true
+		}
+	}
+	return only
+}
+
+func (a Applied) FlowWithout(state State, now time.Time, waits func(Action) bool) (f Flow) {
 	d := deciding(a, state, now)
 	for _, id := range state.Live {
 		it := state.Items[id]
 		v := d.view(it)
 		switch {
-		case v.needsNoPlace():
-		case it.AtWork():
+		case it.usesPlace():
 			f.Runs++
 		case !v.left():
 		default:
-			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.advances) {
+			due := d.item(it)
+			if it.needsNoPlace(due) || OnlyWaits(due, waits) {
+				continue
+			}
+			if len(it.Waiting) == 0 && slices.ContainsFunc(due, Action.advances) {
 				f.Parked++
 			}
 			if !it.IsTask() && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && it.Call == nil && !v.step.Park {
@@ -249,10 +272,19 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 }
 
 func (f *folder) elapses(at time.Time) {
+	if f.live != nil && f.live.again && at.Before(f.at) {
+		return
+	}
 	if past := at.Sub(f.at); !f.at.IsZero() && past > 0 {
+		at := time.Duration(len(f.placed))
+		if f.live != nil {
+			at += time.Duration(f.live.others)
+			f.live.worked += past
+			f.live.crowd += past * at
+		}
 		for _, it := range f.placed {
 			it.worked += past
-			it.crowd += past * time.Duration(len(f.placed))
+			it.crowd += past * at
 		}
 	}
 	f.at = at
@@ -264,15 +296,51 @@ func (f *folder) left(e ledger.Event) error {
 		return err
 	}
 	f.elapses(at)
-	if it := f.item(e.Subject); it != nil {
-		f.goesAt(it, e.Operation)
+	it := f.item(e.Subject)
+	if it == nil {
+		return nil
 	}
-	return nil
+	f.goesAt(it, e.Operation)
+	return with(e, func(v Action) {
+		if v.Cause == CauseTurn && it.Yielded.IsZero() && !it.usesPlace() && f.goesOn(it) {
+			it.Yielded = at
+		}
+	})
+}
+
+func (it *Item) yields() bool {
+	return !it.Yielded.IsZero() && len(it.Waiting) == 0 && it.Paused == nil
+}
+
+func (it *Item) yieldsFrom(at time.Time) {
+	if !it.Yielded.IsZero() {
+		it.Yielded = at
+	}
+}
+
+func (it *Item) began(now time.Time) time.Time {
+	from := it.Yielded
+	if it.Began.After(from) {
+		from = it.Began
+	}
+	if it.Began.IsZero() || !it.yields() || !now.After(from) {
+		return it.Began
+	}
+	return it.Began.Add(now.Sub(from))
+}
+
+func (it *Item) standsStill(at time.Time) {
+	if it.yields() && at.After(it.Yielded) {
+		it.Began, it.Yielded = it.began(at), at
+	}
 }
 
 func (f *folder) goesAt(it *Item, operation string) {
-	if it.Place != "" && !it.usesPlace() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
+	if it.Place != "" && !it.usesPlace() && (it.AtWork() || slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
+	}
+	if !it.Yielded.IsZero() && it.Paused == nil && !f.goesOn(it) {
+		it.Yielded = time.Time{}
 	}
 	if it.Place == "" {
 		delete(f.placed, it.ID)
@@ -286,7 +354,8 @@ func (a Action) advances() bool {
 }
 
 func (f *folder) goesOn(it *Item) bool {
-	return slices.ContainsFunc(deciding(f.applied, f.state, f.at).item(it), func(a Action) bool {
+	next := f.nextOf(it)
+	return slices.ContainsFunc(next, func(a Action) bool {
 		return a.advances() || a.Kind == KindMove || a.Kind == KindAdopt || a.Kind == KindSkip || a.Kind == KindStand || a.Kind == KindExpire
 	})
 }

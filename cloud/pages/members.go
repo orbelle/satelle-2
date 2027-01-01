@@ -19,6 +19,7 @@ const (
 	DoOut      = "out"
 	DoWithdraw = "withdraw"
 	DoService  = "service"
+	DoReader   = "reader"
 	DoRekey    = "rekey"
 	DoRegister = "register"
 	DoKeysOn   = "keys-on"
@@ -26,6 +27,7 @@ const (
 
 	unrecorded = "not recorded yet"
 	unposted   = "not posted yet"
+	invited    = "invited"
 )
 
 type people struct {
@@ -75,10 +77,17 @@ func (m member) Buttons() (all []button) {
 		if m.Person.Service {
 			follows = "What it sends is not taken any more."
 		}
+		if m.Person.Reader {
+			follows = "Its key and the pages opened with it end at once."
+		}
 		all = append(all, button{Text: "Take out", Follows: follows})
 	}
 	if m.Person.Service && m.Person.Address == "" {
-		all = append(all, button{Text: "Replace the key", Follows: "The key that it has now ends, and the new one is shown once."})
+		follows := "The key that it has now ends, and the new one is shown once."
+		if m.Person.Reader {
+			follows = "The key that it has now and the pages opened with it end at once, and the new key is shown once."
+		}
+		all = append(all, button{Text: "Replace the key", Follows: follows})
 	}
 	return all
 }
@@ -137,7 +146,9 @@ func (p page) crewOf(c people) (all []standsAs) {
 			if who.Address != "" {
 				s.in = "by mail from " + who.Address
 			}
-			if who.Last.IsZero() {
+			if who.Reader {
+				s.may += ", and change nothing"
+			} else if who.Last.IsZero() {
 				s.last.Text = unposted
 			}
 		}
@@ -150,22 +161,32 @@ func (p page) crewOf(c people) (all []standsAs) {
 	return all
 }
 
+func kindOfService(who cloud.Person) string {
+	if who.Reader {
+		return "reader"
+	}
+	return "service"
+}
+
 func (p page) People() table {
-	t := p.table("members", "Nobody is a member.", "Name", "Role", "May", "Comes in", "Last here")
-	t.Class = "people"
+	t := p.table("members", "Nobody is a member.")
+	t.Bare = true
 	for _, s := range p.crewOf(p.Content.(people)) {
-		r, enters := p.row(s.key, viewAt(atMembers, s.key), s.Name), cell{Class: "in", Text: s.in}
-		if s.Invitation != 0 {
-			r.Cells[0].Tone, r.Cells[0].Text, r.Cells[0].Badge, r.Cells[0].Label = toneSome, "invited", &chip{Class: toneSome, Text: "invited"}, "state"
+		role := cell{Chips: []chip{keyed("role", s.role)}}
+		r := p.row(cell{}, s.key, viewAt(atMembers, s.key), s.Name)
+		if r.Stands = []cell{role}; s.Invitation != 0 {
+			r.Title.Tone, r.Title.Text = toneSome, invited
+			r.Stands = []cell{stateTag(badge(toneSome, invited)), role}
 		}
-		s.last.Class = "updated"
-		if s.Person.Service {
-			enters.Text, enters.Chips = s.in+" ", []chip{ofKind.chip("service")}
-			if !s.last.Ago.IsZero() {
-				s.last.Text = "posted "
-			}
+		r.tag("may", s.may)
+		if r.tag("access", s.in); s.Person.Service {
+			r.Under = append(r.Under, cell{Chips: []chip{ofKind.chip(kindOfService(s.Person))}})
 		}
-		r.Cells = append(r.Cells, cell{Class: "role", Text: s.role, Label: "role"}, cell{Class: "may", Text: s.may}, enters, s.last)
+		if r.Updated = (cell{Text: none}); !s.last.Ago.IsZero() {
+			r.Updated = s.last
+		} else if s.Invitation == 0 {
+			r.tag("last", s.last.Text)
+		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -181,10 +202,13 @@ func (p page) showMember(v *item, t thing) bool {
 	s := all[i]
 	seen := field{Label: "Last here", Text: s.last.Text, At: s.last.Ago}
 	if s.Person.Service {
-		v.Fields, seen.Label = []field{{Label: "Kind", Chips: []chip{ofKind.chip("service")}}}, "Last posted"
+		v.Fields = []field{{Label: "Kind", Chips: []chip{ofKind.chip(kindOfService(s.Person))}}}
+		if !s.Person.Reader {
+			seen.Label = "Last posted"
+		}
 	}
 	if s.Invitation != 0 {
-		v.Fields, s.in = []field{{Label: "State", Text: "invited"}}, s.Person.Address+", "+s.in
+		v.Fields, s.in = []field{{Label: "State", Text: invited}}, s.Person.Address+", "+s.in
 	}
 	v.Title = s.Name
 	v.Fields = append(v.Fields, filledIn(field{Label: "Role", Text: s.role}, field{Label: "May", Text: s.may}, field{Label: "Has now", Text: s.now}, field{Label: "Comes in", Text: s.in}, seen)...)
@@ -247,7 +271,7 @@ func (h *Pages) changeMembers(w http.ResponseWriter, r *http.Request, c people) 
 		if c.Crew, err = h.source.Crew(r.Context(), factory); err != nil {
 			return err
 		}
-		if change.Do == DoService || change.Do == DoRekey {
+		if change.Do == DoService || change.Do == DoReader || change.Do == DoRekey {
 			c.Key, c.Of = secret, change.Name
 			return h.members(w, r, c)
 		}
@@ -281,10 +305,16 @@ func (c people) asks(change cloud.CrewChange) *sure {
 			if c.People[i].Address != "" {
 				s.Text = "Mail from its address is held from then on. It can be registered again by this name."
 			}
+			if c.People[i].Reader {
+				s.Text = "Its key and the pages opened with it end at once. It can be added again by this name, and gets another key."
+			}
 		}
 	case change.Do == DoRekey && i >= 0 && c.People[i].Service && c.People[i].Address == "":
 		s.Title, s.Says = "Replace the key of "+change.Name+" in", "Replace the key of "+change.Name
 		s.Text = "The key that it has now ends at once, and what it posts with that key is refused. The new key is shown once, for you to give to the service."
+		if c.People[i].Reader {
+			s.Text = "The key that it has now and the pages opened with it end at once. The new key is shown once, for you to give to whoever uses it."
+		}
 	case change.Do == DoRole && manages && i >= 0 && !c.People[i].Service:
 		s.Title, s.Says, s.Text = "Let "+change.Name+" manage", "Give "+change.Name+" the role "+change.Role, all
 	case change.Do == DoInvite && manages:

@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"unicode/utf8"
 
@@ -41,6 +45,7 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	asks := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
 	w.serve()
+	lack := w.lackIsListed()
 	w.action(asks)
 	w.stop()
 	other := w.story("Part other", part("other", "2", "2"), `repository = "child"`, `source = "shop"`)
@@ -51,7 +56,7 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 	said := w.brief(w.factory)
 	w.contains(said, "Satelle factory trial, in "+w.factory, "satelle ask ITEM FILE", "stands under Actions",
 		`kind = "do"`, "done, cannot, back", `kind = "decide"`, "none, back", `kind = "allow"`, "once, always, no, back")
-	w.inOrder(said, "Waits for the orchestrator: 1\n", "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
+	w.inOrder(said, fmt.Sprintf("Waits for the orchestrator: %d\n", 1+lack), "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
 		"Messages to the orchestrator without an answer", ": 1\n", "- "+told+" about "+asks+" from ", ": Take the red one\n",
 		"from outside without an answer", ": 1\n", "- "+other+": Part other: 1 new, the last from eve@shop.example by mail\n")
 	linked := filepath.Join(filepath.Dir(w.factory), "linked")
@@ -124,7 +129,11 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
 	without := w.brief(w.factory)
+	if !strings.Contains(without, recorded) {
+		t.Errorf("without words of the factory the brief is\n%s", without)
+	}
 	w.write(w.path("skills/session.md"), "Ask before a deploy.\nThen wait.\n")
 	w.edit("satelle.toml", "[machine]", "[session]\nskill = \"session\"\n\n[machine]")
 	w.commit(w.factory, "Words for a session")
@@ -132,7 +141,7 @@ func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 		t.Errorf("before it is applied the brief became\n%s", said)
 	}
 	w.ok("apply")
-	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n", "", 1) != without || said == without {
+	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n", "", 1) != without || said == without || !strings.Contains(said, recorded) {
 		t.Errorf("once applied the brief is\n%s", said)
 	}
 }
@@ -269,6 +278,190 @@ func TestCheckNamesDeadHooksUntilTheyAreReplaced(t *testing.T) {
 	w.contains(w.ok("claude", "install", "brief"), "took away the hook of Stop that calls satelle hook-v2 claude Stop\n", "took away the hook of SessionEnd that calls satelle story gone\n")
 	if got := notes(); len(got) != 0 {
 		t.Errorf("after they were replaced check names %q", got)
+	}
+}
+
+func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	source := w.factory
+	for _, x := range []struct {
+		name, below string
+		args        []string
+	}{
+		{"alone", "", []string{"init"}},
+		{"from", "", []string{"init", "--from", source}},
+		{"below", "deep/er", []string{"init"}},
+		{"from-below", "deep/er", []string{"init", "--from", source}},
+	} {
+		w.fresh(x.name)
+		dir := filepath.Join(w.factory, x.below)
+		w.must(os.MkdirAll(dir, 0o755))
+		out, fault, err := w.in(dir, w.env, w.program, x.args...)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s%s", x.name, err, out, fault)
+		}
+		held := func() map[string]string {
+			files := map[string]string{}
+			for line := range strings.Lines(w.git(w.factory, "status", "--porcelain", "--untracked-files=all")) {
+				name := strings.TrimPrefix(strings.TrimSpace(line), "?? ")
+				if strings.HasPrefix(name, ".satelle/") {
+					continue
+				}
+				data, err := os.ReadFile(filepath.Join(w.factory, name))
+				w.must(err)
+				files[name] = string(data)
+			}
+			return files
+		}
+		before := held()
+		if len(before) == 0 {
+			t.Errorf("%s: no program has the brief:\n%s", x.name, out)
+		}
+		for name := range before {
+			if strings.HasPrefix(name, "deep/") {
+				t.Errorf("%s: it wrote %s, and not at the root", x.name, name)
+			}
+			w.contains(out, "wrote "+filepath.Join(w.factory, name)+":")
+		}
+		for _, program := range host.Briefed() {
+			w.contains(w.ok(program, "install", "brief"), "nothing to change")
+		}
+		if after := held(); !maps.Equal(after, before) {
+			t.Errorf("%s: the commands made of\n%v\nthis:\n%v", x.name, before, after)
+		}
+	}
+}
+
+func TestInitKeepsWhatOthersWroteInTheSettingsOfAProgram(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	source := w.factory
+	for name, args := range map[string][]string{"alone": {"init"}, "from": {"init", "--from", source}} {
+		w.fresh(name)
+		file := filepath.Join(w.factory, ".claude/settings.json")
+		kept := []string{`"model": "large"`, `"permissions": {"allow": ["Bash(ls:*)"]}`}
+		w.write(file, "{\n  "+kept[0]+",\n  "+kept[1]+",\n  \"hooks\": {\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"./mine.sh\"}]}]}\n}\n")
+		w.contains(w.ok(args...), "wrote "+file+":")
+		data, err := os.ReadFile(file)
+		w.must(err)
+		w.contains(string(data), kept...)
+		hooks := w.harness(w.factory).Hooks
+		if stop := hooks["Stop"]; len(stop) != 1 || len(stop[0].Hooks) != 1 || stop[0].Hooks[0].Type != "command" || stop[0].Hooks[0].Command != "./mine.sh" || len(hooks["SessionStart"]) != 1 {
+			t.Errorf("%s: the hooks are\n%s", name, data)
+		}
+	}
+}
+
+func TestInitMakesTheFactoryAndNamesTheSettingsItLeaves(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	source := w.factory
+	for name, x := range map[string]struct{ link, target string }{
+		"unreadable": {},
+		"file":       {".claude/settings.json", "settings.json"},
+		"folder":     {".claude", ""},
+		"nothing":    {".claude/settings.json", "gone.json"},
+	} {
+		for way, args := range map[string][]string{"alone": {"init"}, "from": {"init", "--from", source}} {
+			w.fresh(name + "-" + way)
+			outside := filepath.Join(w.stage, name+"-"+way)
+			w.write(filepath.Join(outside, "settings.json"), "{}\n")
+			file := filepath.Join(w.factory, ".claude/settings.json")
+			target := filepath.Join(outside, x.target)
+			if x.link == "" {
+				w.write(file, "{half")
+			} else {
+				at := filepath.Join(w.factory, x.link)
+				w.must(os.MkdirAll(filepath.Dir(at), 0o755))
+				w.must(os.Symlink(target, at))
+			}
+			out := w.ok(args...)
+			if !regexp.MustCompile(`(?m)^wrote no brief for claude into `+regexp.QuoteMeta(file)+`: \S`).MatchString(out) || strings.Contains(out, "wrote "+file) {
+				t.Errorf("%s, %s: init says\n%s", name, way, out)
+			}
+			if w.file("satelle.toml") == "" || w.file(".gitignore") == "" {
+				t.Errorf("%s, %s: the factory is not whole", name, way)
+			}
+			if x.link == "" {
+				if data, err := os.ReadFile(file); err != nil || string(data) != "{half" {
+					t.Errorf("%s: the file became %q, %v", way, data, err)
+				}
+			} else if to, err := os.Readlink(filepath.Join(w.factory, x.link)); err != nil || to != target {
+				t.Errorf("%s, %s: the link leads to %q, %v", name, way, to, err)
+			}
+			left, err := os.ReadDir(outside)
+			w.must(err)
+			if data, err := os.ReadFile(filepath.Join(outside, "settings.json")); err != nil || string(data) != "{}\n" || len(left) != 1 {
+				t.Errorf("%s, %s: outside there is %v with %q, %v", name, way, left, data, err)
+			}
+		}
+	}
+}
+
+func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.factory = filepath.Join(w.stage, "fresh")
+	w.must(os.Mkdir(w.factory, 0o755))
+	w.git(w.factory, "init", "--quiet")
+	w.ok("init")
+	w.must(os.RemoveAll(filepath.Join(w.factory, ".claude")))
+	w.must(os.RemoveAll(filepath.Join(w.factory, ".agents")))
+	w.write(w.path("scripts/build"), "#!/bin/sh\n")
+	w.must(os.Chmod(w.path("scripts/build"), 0o755))
+	w.write(w.path("workflows/small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"build\"\npass = \"last\"\n[steps.last]\nend = true\n[[workflows.rule]]\nworkflow = \"small\"\n")
+	w.commit(w.factory, "Start")
+	w.ok("apply")
+	linked := filepath.Join(w.stage, "linked")
+	w.git(w.factory, "worktree", "add", "--quiet", linked)
+	says := func(dir, notes string) {
+		t.Helper()
+		if got := w.ok("check", dir); got != notes+dir+" can be applied" {
+			t.Errorf("of %s check says\n%s", dir, got)
+		}
+	}
+	installs := func(dir string) {
+		t.Helper()
+		for _, program := range host.Briefed() {
+			if out, fault, err := w.in(dir, w.env, w.program, program, "install", "brief"); err != nil {
+				t.Fatalf("%v\n%s%s", err, out, fault)
+			}
+		}
+	}
+	says(w.factory, withoutBrief(w.factory))
+	says(linked, withoutBrief(linked))
+	installs(linked)
+	says(linked, withoutSkill)
+	says(w.factory, withoutBrief(w.factory))
+	installs(w.factory)
+	says(w.factory, withoutSkill)
+	w.write(w.path("skills/session.md"), "Ask before a deploy.\n")
+	data, err := os.ReadFile(w.path("satelle.toml"))
+	w.must(err)
+	w.write(w.path("satelle.toml"), string(data)+"\n[session]\nskill = \"session\"\n")
+	says(w.factory, "")
+}
+
+func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
+	t.Parallel()
+	w, server := newWorld(t), newCloud(t)
+	var asked atomic.Int64
+	front := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		server.answers.ServeHTTP(rw, r)
+	}))
+	t.Cleanup(front.Close)
+	server.names(front.URL)
+	w.ok("login", front.URL)
+	w.ok("join", "--as", "lead", "--no-service")
+	before := asked.Load()
+	if before == 0 {
+		t.Fatal("the machine did not reach the server that counts")
+	}
+	w.contains(w.ok("check"), withoutBrief(w.factory))
+	if after := asked.Load(); after != before {
+		t.Errorf("check asked the server %d times", after-before)
 	}
 }
 

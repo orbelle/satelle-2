@@ -258,9 +258,15 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		met()
 		says("a factory that does not say what counts", "2 ended in 24 hours, 1 machine")
 		time.Sleep(23 * time.Hour)
+		w.source.beat(cloud.Host{ID: 7, Serves: true})
 		says("within the day", "2 ended in 24 hours, 1 machine")
+		ask := between(w.page("/f/"), `data-ask="`, `"`)
+		within := w.get(ask).Body.String()
 		time.Sleep(2 * time.Hour)
 		says("after the day", "0 ended in 24 hours, 1 machine")
+		if w.get(ask).Body.String() == within {
+			t.Error("a list that is open is not told that the stories of the day before no longer count")
+		}
 		again := w.source.events["fac_1"][ended-1]
 		again.At = time.Now().UTC().Format(time.RFC3339Nano)
 		w.source.events["fac_1"] = ledger.Append(w.source.events["fac_1"], again)
@@ -334,17 +340,18 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 			return said.Mark != mark
 		}
 		w.source.closed = ""
-		read, fetched := w.source.read, false
+		fetched := false
 		for range 7 {
 			time.Sleep(10 * time.Second)
 			if fetched = asked(); fetched {
 				break
 			}
 		}
-		if !fetched || w.source.read != read {
-			t.Fatalf("in 70 seconds the page is told to fetch itself: %t, and the ledgers were read %d times for it", fetched, w.source.read-read)
+		if !fetched {
+			t.Fatalf("in 70 seconds the page is told to fetch itself: %t", fetched)
 		}
 		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 2", "Running 1", "Next 1", "Backlog 1", "Inbox —")
+		time.Sleep(5 * time.Minute)
 		body = w.page("/f/")
 		ask, mark = between(body, `data-ask="`, `"`), between(body, `data-mark="`, `"`)
 		time.Sleep(5 * time.Minute)

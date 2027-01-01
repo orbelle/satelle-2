@@ -12,23 +12,13 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
-	"github.com/orbelle/satelle/v2/internal/testutil"
 )
-
-func (w *world) serveWithFiles() {
-	w.t.Helper()
-	w.db, w.issuer, w.contents = cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1"), blobtest.New(w.t)
-	server := w.pages(&service{Address: testutil.Hold(w.t)})
-	server.env = slices.DeleteFunc(server.env, func(kv string) bool { return strings.HasPrefix(kv, tellsTheHub) })
-	w.services = []*service{server}
-	server.start()
-	w.signsInAt(server)
-}
 
 func TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.serveWithFiles()
+	w.contents = blobtest.New(t)
+	w.serveThePages()
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
 		"scripts/add": "#!/bin/sh\nset -eu\nif [ -z \"${SATELLE_REPLY:-}\" ]; then\n\tcat \"$SATELLE_FACTORY/.satelle/scripts/action.toml\" > \"$SATELLE_ACTION\"\n\texit 0\nfi\n" +

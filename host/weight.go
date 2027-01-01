@@ -18,6 +18,7 @@ const (
 	gives     = "Slice=" + rootSlice + "\nCPUWeight=" + lowWeight + "\nIOWeight=" + lowWeight + "\n"
 	even      = "CPUWeight=100\nIOWeight=100\n"
 	scopes    = "satelle-serve-"
+	ofScope   = ".scope"
 	delegates = "/etc/systemd/system/user@.service.d"
 
 	GiveWayOn  = "on"
@@ -55,7 +56,7 @@ func givesNoWay(ctx context.Context) (bool, error) {
 func weighed() (bool, error) {
 	data, err := os.ReadFile("/proc/self/cgroup")
 	return slices.ContainsFunc(strings.Split(strings.TrimSpace(string(data)), "/"), func(name string) bool {
-		return name == unit || strings.HasPrefix(name, scopes) && strings.HasSuffix(name, ".scope")
+		return name == unit || strings.HasPrefix(name, scopes) && strings.HasSuffix(name, ofScope)
 	}), err
 }
 
@@ -71,11 +72,7 @@ func GiveWay(ctx context.Context) error {
 	if off, err := givesNoWay(ctx); off || err != nil {
 		return err
 	}
-	pid := strconv.Itoa(os.Getpid())
-	if _, err := ofSystem(ctx, "busctl", "--user", "call", "--", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
-		"org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", scopes+pid+".scope", "fail",
-		"5", "Slice", "s", rootSlice, "CPUWeight", "t", lowWeight, "IOWeight", "t", lowWeight,
-		"CollectMode", "s", "inactive-or-failed", "PIDs", "au", "1", pid, "0"); err != nil {
+	if _, err := asksForScope(ctx, scopes, rootSlice, "CPUWeight", "t", lowWeight, "IOWeight", "t", lowWeight); err != nil {
 		return err
 	}
 	for ; ctx.Err() == nil; wait(ctx, every) {
@@ -84,6 +81,15 @@ func GiveWay(ctx context.Context) error {
 		}
 	}
 	return fmt.Errorf("systemd did not move this process: %w", ctx.Err())
+}
+
+func asksForScope(ctx context.Context, begins, slice string, more ...string) (name string, err error) {
+	pid := strconv.Itoa(os.Getpid())
+	name = begins + pid + ofScope
+	args := []string{"--user", "call", "--", "org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+		"org.freedesktop.systemd1.Manager", "StartTransientUnit", "ssa(sv)a(sa(sv))", name, "fail", strconv.Itoa(3 + len(more)/3), "Slice", "s", slice}
+	_, err = ofSystem(ctx, "busctl", append(append(args, more...), "CollectMode", "s", "inactive-or-failed", "PIDs", "au", "1", pid, "0")...)
+	return name, err
 }
 
 func (d *doctor) weight(ctx context.Context) {

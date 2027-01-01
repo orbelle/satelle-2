@@ -72,13 +72,23 @@ push() {
 		say "$WORKER_IMAGE cannot be pulled without a sign-in ($(reason "$SCRATCH/err")). An admin of ${GH_REPO%/*} can make it public: https://github.com/orgs/${GH_REPO%/*}/packages/container/${WORKER_IMAGE##*/}/settings"
 }
 
+anew() {
+	mine=$(jq -r '.state // empty' "$DIR/$RECORD")
+	[ -n "$mine" ] || return 0
+	(try "reading $RECORD of the release before" gh release download --pattern "$RECORD" --output "$SCRATCH/before" --clobber) || return 0
+	before=$(jq -r '.state // empty' "$SCRATCH/before" 2>/dev/null) || return 0
+	[ "$mine" != "$before" ]
+}
+
 NOTES="Satelle 2 ${TAG#v}, commit $COMMIT.
 
 Install (Linux or macOS; verifies the download against SHA256SUMS; a Satelle 1.x \`satelle\` on PATH is left alone and this installs as \`satelle-2\` beside it):
 
 \`\`\`
 curl -fsSL https://github.com/$GH_REPO/releases/latest/download/install.sh | sh
-\`\`\`"
+\`\`\`
+
+The token that the server gives a machine for git can also approve a pull request that somebody else pushed. Where a person is meant to approve, the rule of the branch has to require a review from code owners, with a CODEOWNERS file on that branch that names people for every file, and to dismiss approvals when new commits are pushed."
 
 try "reading the tag $TAG" gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq ".[] | select(.ref == \"refs/tags/$TAG\") | .object.type + \" \" + .object.sha"
 tagged=$(cat "$SCRATCH/out")
@@ -110,6 +120,12 @@ done <"$SCRATCH/sums"
 try "checking the files of $TAG" complete
 if [ "$draft" = true ]; then
 	push
-	try "publishing $TAG" gh release edit "$TAG" --draft=false --latest
+	if anew; then
+		NOTES="$NOTES
+
+Once after the update each machine makes its state anew, from its whole ledger. This takes time and memory."
+		say "the notes of $TAG say that each machine makes its state anew"
+	fi
+	try "publishing $TAG" gh release edit "$TAG" --draft=false --latest --notes "$NOTES"
 fi
 say "published $TAG at $COMMIT: https://github.com/$GH_REPO/releases/tag/$TAG"

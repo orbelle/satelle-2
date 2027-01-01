@@ -23,6 +23,7 @@ const (
 	instant kind = "a time"
 	texts   kind = "a list of texts"
 	nested  kind = "a list or an object"
+	made    kind = "a text made for the answer"
 )
 
 type Facts struct {
@@ -39,6 +40,43 @@ type Facts struct {
 	Events  func(span ledger.Span, each func(ledger.Event) bool) error
 	Fresh   []ledger.Event
 	Ended   func(talks bool) error
+	Find    func(Asked) (Found, error)
+	Of      func(part string, named []any) ([]Values, error)
+	Stopped uint64
+}
+
+type Values map[string]any
+
+type Asked struct {
+	Part  string
+	Where []Condition
+	Give  []string
+	Order []Sorting
+	Span  ledger.Span
+	Skip  int
+	Most  int
+	At    time.Time
+}
+
+type Condition struct {
+	Field        string
+	Kind         string
+	One          []any
+	Min, Max     any
+	Older, Newer *time.Duration
+}
+
+type Sorting struct {
+	Field string
+	Down  bool
+}
+
+type Found struct {
+	Rows    []any
+	Total   int
+	Digest  string
+	Turn    time.Time
+	Stopped uint64
 }
 
 type part struct {
@@ -47,6 +85,7 @@ type part struct {
 	short  string
 	rest   bool
 	stream bool
+	needs  string
 	fields []column
 	each   func(f *Facts, look looking) error
 }
@@ -69,7 +108,12 @@ type row struct {
 	of   any
 }
 
-func (r row) value(field int) any { return r.part.fields[field].get(r.of) }
+func (r row) value(field int) any {
+	if values, read := r.of.(Values); read {
+		return values[r.part.fields[field].name]
+	}
+	return r.part.fields[field].get(r.of)
+}
 
 func field[T any](k kind, declared string, get func(T) any) column {
 	name, says, _ := strings.Cut(declared, ": ")
@@ -83,7 +127,9 @@ func (p *part) names() (names []string) {
 	return names
 }
 
-func Names() (names []string) {
+func Names() []string { return namesOf(parts) }
+
+func namesOf(parts []part) (names []string) {
 	for i := range parts {
 		names = append(names, parts[i].name)
 	}
@@ -251,6 +297,14 @@ var parts = []part{
 			return ids
 		}),
 	}},
+	{name: "work", says: "what an item asks for, and its current revision, for the items that where names by id", short: "id text revision", needs: "id", each: eachWork, fields: []column{
+		field(text, "id: the ID of the item", func(it *engine.Item) any { return it.ID }),
+		field(text, "text: its text", func(it *engine.Item) any { return it.Text }),
+		field(text, "revision: its revision", func(it *engine.Item) any { return it.Revision.ID }),
+		field(text, "base: the commit that the revision rests on", func(it *engine.Item) any { return it.Revision.Base }),
+		field(text, "change: the change that the revision is of", func(it *engine.Item) any { return it.Revision.Change }),
+		field(nested, "files: what the revision changes: path, from and to as Git names the content, and patch, the digest of the patch, whose text is in Git", func(it *engine.Item) any { return filesOf(it.Revision) }),
+	}},
 	{name: "runs", says: "the work that is under way", short: "id item step gate agent machine since", each: eachRun, fields: []column{
 		field(number, "id: the event it began with", func(r run) any { return int64(r.Event()) }),
 		field(text, "item: the item", func(r run) any { return r.it.ID }),
@@ -271,6 +325,7 @@ var parts = []part{
 		field(truth, "serves: whether its serve runs", func(m Machine) any { return m.Serves }),
 		field(truth, "gone: whether it has stopped answering", func(m Machine) any { return m.Gone }),
 		field(text, "does: what it is there for", func(m Machine) any { return m.Duty() }),
+		field(texts, "tags: the tags that it has now", func(m Machine) any { return m.Tagged }),
 		field(text, "principal: who it is signed in as", func(m Machine) any { return m.Principal }),
 		field(text, "program: the program it runs", func(m Machine) any {
 			if p := m.Runs(); p != nil {
@@ -298,6 +353,7 @@ var parts = []part{
 		field(text, "step: the step it was done at", func(e event) any { return e.Station }),
 		field(text, "machine: the machine that recorded it", func(e event) any { return cloud.Called(e.f.State.Named(e.Host), e.f.Hosts) }),
 		field(text, "reason: the reason or the words that were given", func(e event) any { return e.reason() }),
+		field(texts, "machine_tags: the tags that the machine of a run had when the run started, at the start and the end of the run", func(e event) any { return e.machineTags() }),
 		field(nested, "evidence: all that was recorded with it", func(e event) any {
 			if !json.Valid([]byte(e.Evidence)) {
 				return nil
@@ -305,6 +361,156 @@ var parts = []part{
 			return json.RawMessage(e.Evidence)
 		}),
 	}},
+}
+
+func valued(k kind, declared string) column {
+	return field(k, declared, func(Values) any { return nil })
+}
+
+const Versions = "workflows"
+
+var forMachines = []part{
+	{name: "item", says: "the whole state of a story, a task or a trial, open or ended, for the items that where names by id", needs: "id", each: eachValues, fields: []column{
+		valued(text, "id: its ID"),
+		valued(nested, "state: all that is known of it, as a machine works it out from the whole ledger"),
+	}},
+	{name: "applied", says: "what is in force", each: eachValues, fields: []column{
+		valued(text, "version: the version of the applied workflows"),
+		valued(nested, "commit: the applied commit: Source, Title and Date"),
+		valued(nested, "brought: how that commit came to be applied"),
+		valued(nested, "running: the running settings: taken, whether they were taken over from the files, and values"),
+		valued(nested, "members: the members with their roles"),
+		valued(nested, "out: who is a member no more"),
+		valued(text, "maker: who made the factory"),
+		valued(nested, "limits: the limits of the agents, each with agent, program and model"),
+	}},
+	{name: Versions, says: "the applied workflows and all that was applied with them, for the versions that where names by id", needs: "id", each: eachValues, fields: []column{
+		valued(text, "id: the version"),
+		valued(number, "event: the event that brought it"),
+		valued(nested, "commit: the commit that it is of: Source, Title and Date"),
+		valued(nested, "set: the workflows, the gates, the queues and the rules"),
+	}},
+	{name: "items", says: "every story, task and trial, as satelle story ls lists them", each: eachValues, fields: []column{
+		valued(text, "id: its ID"),
+		valued(text, "title: its title"),
+		valued(text, "workflow: the workflow it goes through"),
+		valued(text, "step: the step it is at"),
+		valued(truth, "ended: whether it has ended"),
+		valued(text, "category: its category"),
+		valued(texts, "tags: its tags"),
+		valued(text, "repository: the repository it changes"),
+		valued(nested, "branch: the branch it goes to, and why"),
+		valued(text, "queue: the queue it took its stories from, for a task"),
+		valued(texts, "carries: the stories in it, for a task"),
+		valued(text, "commit: the commit of its workflows"),
+		valued(nested, "trial: what it tries, for a trial"),
+		valued(text, "source: what it came from"),
+		valued(text, "source_name: who or what it came from there"),
+		valued(text, "source_link: the page it came from"),
+		valued(texts, "from: the requests it was made from"),
+		valued(nested, "stories: the stories that were made from it, each with its step"),
+		valued(number, "new_messages: how many messages from outside wait for an answer"),
+		valued(truth, "process: whether it changes the process of the factory"),
+		valued(made, "became: what became of it, when it changes the process"),
+	}},
+	{name: "status", says: "all that satelle status says of the factory, with the names it has there", each: eachValues, fields: []column{
+		valued(text, "applied: the applied commit"),
+		valued(nested, "commit: its title and date"),
+		valued(nested, "brought: how it came to be applied"),
+		valued(text, "applies: the workflow that applies a commit"),
+		valued(nested, "held: what is held, and by what"),
+		valued(nested, "runs: what runs, and where"),
+		valued(nested, "places: what waits for a place"),
+		valued(nested, "waits: what waits, and why"),
+		valued(nested, "actions: the open actions of the operator"),
+		valued(nested, "troubles: the troubles of the machines and the work"),
+		valued(nested, "person: what waits for a person"),
+		valued(nested, "orchestrator: what waits for the orchestrator"),
+		valued(nested, "on_hold: what is on hold"),
+		valued(nested, "queues: the queues that wait"),
+		valued(nested, "load: how many stories each group of steps has"),
+		valued(nested, "intake: how much new work is taken"),
+		valued(nested, "waiting: the stories that wait to begin"),
+		valued(nested, "next: what begins next"),
+		valued(nested, "views: the stories in the groups of the screen"),
+		valued(nested, "joined: the machines, with their roles, places, types and words"),
+		valued(nested, "others: what is on another commit than the applied one"),
+		valued(nested, "parallel: how many stories go on at once"),
+		valued(nested, "unpassed: the machines whose check has not passed"),
+		valued(nested, "settings: the settings that are not the usual ones"),
+		valued(nested, "unheard: the machines that are not heard, with their work"),
+		valued(nested, "messages: the stories with new messages from outside"),
+		valued(nested, "past: the last change past the process that nobody has seen"),
+		valued(nested, "wishes: the messages of people that wait for an answer"),
+		valued(nested, "asks: the questions to other factories, with the answers nobody has read"),
+		valued(nested, "kept_from: the steps that a machine gave back for what it lacks"),
+		valued(nested, "attached: the attachments of the open stories"),
+		valued(nested, "schedules: the schedules, with their next runs"),
+		valued(nested, "session: when a session of the orchestrator was last heard"),
+		valued(nested, "exceptions: the exceptions that have not ended"),
+		valued(nested, "pool: the machines that the lead starts and stops by the work that waits"),
+	}},
+	{name: "record", says: "an event as it was recorded, for the numbers that where names by id", needs: "id", each: eachValues, fields: []column{
+		valued(number, "id: its number in the ledger"),
+		valued(text, "hash: its hash"),
+		valued(text, "prev: the hash of the event before it"),
+		valued(nested, "event: all of it"),
+	}},
+}
+
+var everyPart = slices.Concat(parts, forMachines)
+
+func eachValues(f *Facts, look looking) error {
+	rows, err := f.Of(look.ask.part.name, look.ask.namesOf(look.ask.part.needs))
+	for _, r := range rows {
+		look.see(r)
+	}
+	return err
+}
+
+type commitSaid struct {
+	Source string
+	engine.Commit
+}
+
+func CommitOf(set *engine.Set) any {
+	if set == nil {
+		return nil
+	}
+	return commitSaid{set.Source, set.Commit}
+}
+
+func broughtBy(b engine.Brought) any {
+	if b == (engine.Brought{}) {
+		return nil
+	}
+	return b
+}
+
+type runningSaid struct {
+	Taken  bool                  `json:"taken"`
+	Values []engine.RunningValue `json:"values"`
+}
+
+func InForce(applied engine.Applied, state engine.State) Values {
+	limits := slices.SortedFunc(maps.Values(state.Limits), func(a, b engine.Limit) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Program, b.Program), cmp.Compare(a.Model, b.Model))
+	})
+	return Values{"version": applied.Current, "commit": CommitOf(applied.Sets[applied.Current]), "brought": broughtBy(applied.Brought[applied.Current]), "running": runningSaid{applied.Running.Taken, applied.Running.All()},
+		"members": applied.Members, "out": applied.Out, "maker": applied.Maker, "limits": limits}
+}
+
+func (a ask) namesOf(field string) (named []any) {
+	for _, c := range a.where {
+		if a.part.fields[c.field].name == field {
+			for _, one := range c.one {
+				if !slices.Contains(named, one) {
+					named = append(named, one)
+				}
+			}
+		}
+	}
+	return named
 }
 
 type story struct {
@@ -401,6 +607,38 @@ func eachRun(f *Facts, look looking) error {
 		}
 		return true
 	})
+}
+
+func eachWork(f *Facts, look looking) error {
+	for _, id := range look.ask.namesOf(look.ask.part.needs) {
+		it, found, err := f.Item(id.(string))
+		if err != nil {
+			return err
+		}
+		if found && f.Reads(it.ID) == nil {
+			look.see(&it)
+		}
+	}
+	return nil
+}
+
+type fileSaid struct {
+	Path  string `json:"path,omitempty"`
+	From  string `json:"from,omitempty"`
+	To    string `json:"to,omitempty"`
+	Patch string `json:"patch"`
+}
+
+func filesOf(r engine.Revision) any {
+	all := []fileSaid{}
+	for i, f := range r.Files {
+		said := fileSaid{From: f.From, To: f.To, Patch: f.Patch}
+		if len(r.Paths) == len(r.Files) {
+			said.Path = r.Paths[i]
+		}
+		all = append(all, said)
+	}
+	return all
 }
 
 type action struct {
@@ -608,6 +846,7 @@ func (l looking) onlyWaiting() bool {
 
 func eachMachine(f *Facts, look looking) error {
 	for _, m := range Machines(f.Hosts) {
+		m.Tagged = f.Applied.Running.Tags(m.Host.Machine, m.Host.Tags())
 		look.see(m)
 	}
 	return nil
@@ -635,9 +874,9 @@ func agentsOf(agents []cloud.Agent) any {
 	return all
 }
 
-func actedOn(applied engine.Applied, state engine.State, due []engine.Action, now time.Time, gone []string) map[string]bool {
+func actedOn(views []engine.View, state engine.State) map[string]bool {
 	acted := map[string]bool{}
-	for _, v := range engine.Views(applied, state, due, now, gone) {
+	for _, v := range views {
 		if v.Kind != engine.InActions && v.Kind != engine.InStopped {
 			continue
 		}
@@ -671,6 +910,12 @@ func (e event) reason() string {
 	var said struct{ Reason, Note, Text string }
 	json.Unmarshal([]byte(e.Evidence), &said)
 	return cmp.Or(said.Reason, said.Note, said.Text)
+}
+
+func (e event) machineTags() []string {
+	var said struct{ MachineTags []string }
+	json.Unmarshal([]byte(e.Evidence), &said)
+	return said.MachineTags
 }
 
 func eachEvent(f *Facts, look looking) error {

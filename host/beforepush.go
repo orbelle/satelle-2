@@ -221,7 +221,7 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 	j := prejudging{f: f, action: a, was: was, names: f.gatesBeforePush(a)}
 	cannot := func(err error) engine.Report {
 		if ctx.Err() == nil {
-			return engine.Report{Verdict: engine.Cannot, Reason: "the commit of the step cannot be judged before the push: " + err.Error()}
+			return engine.Report{Verdict: engine.Cannot, Reason: "the commit of the step cannot be judged before the push: " + err.Error(), Tags: r.Tags}
 		}
 		if len(j.names) == 0 {
 			return r
@@ -279,6 +279,13 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 		return cannot(err)
 	}
 	passed, stop := j.gates(ctx, now)
+	for stop != nil && stop.verdict == engine.Cannot && ctx.Err() == nil && f.lacks(ctx) != nil {
+		if why := f.awaitsApplied(ctx, a, j.commit); why != "" {
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+		j.results = nil
+		passed, stop = j.gates(ctx, now)
+	}
 	if ctx.Err() != nil {
 		return cannot(ctx.Err())
 	}
@@ -360,7 +367,7 @@ func (j *prejudging) gates(ctx context.Context, now engine.Revision) (passed []s
 }
 
 func (j *prejudging) takesBack(ctx context.Context, r engine.Report, stop halt) engine.Report {
-	out := engine.Report{Verdict: stop.verdict, Reason: stop.reason, Session: r.Session, Family: r.Family, Model: r.Model, Effort: r.Effort, Ran: r.Ran, BeforePush: j.results, Lacks: stop.lacks}
+	out := engine.Report{Verdict: stop.verdict, Reason: stop.reason, Session: r.Session, Family: r.Family, Model: r.Model, Effort: r.Effort, Ran: r.Ran, BeforePush: j.results, Lacks: stop.lacks, Tags: r.Tags}
 	if err := j.resets(ctx, stop.ref); err != nil {
 		out.Reason += "; the worktree is not reset: " + err.Error()
 		return out

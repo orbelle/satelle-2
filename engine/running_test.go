@@ -187,6 +187,37 @@ func TestMaxStoriesAboveTheNumberOfTheFileIsRefused(t *testing.T) {
 	w.must(to("", "6"))
 }
 
+func TestTheNumberOfHeavyGatesComesFromTheSettingThenTheFileAndMayBeAboveIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		file     map[string]int
+		own, all string
+		most     int
+	}{
+		{nil, "", "", 0},
+		{map[string]int{"home": 2}, "", "", 0},
+		{map[string]int{"": 2}, "", "", 2},
+		{map[string]int{"": 2, "nut": 1}, "", "", 1},
+		{map[string]int{"": 2, "nut": 1}, "", "3", 3},
+		{map[string]int{"": 2, "nut": 1}, "4", "3", 4},
+		{nil, "", "3", 3},
+	} {
+		set := far()
+		set.HeavyGates = c.file
+		w := newWorld(t, set)
+		w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+		for machine, value := range map[string]string{"nut": c.own, "": c.all} {
+			if value != "" {
+				w.must(w.book.SetRunning([]RunningChange{{Key: RunningHeavy, Machine: machine, To: value}}, "why", fits, owner))
+			}
+		}
+		applied, _ := w.fold()
+		if most, _, _ := applied.Runs().HeavyGates("nut"); most != c.most {
+			t.Errorf("%+v gives %d", c, most)
+		}
+	}
+}
+
 func TestZeroStoriesAreForOneMachineAndNotForAll(t *testing.T) {
 	t.Parallel()
 	for machine, says := range map[string]string{"": "-1 or a whole number of at least 1", "nut": "-1, 0 for nothing new, or a whole number of at least 1"} {
@@ -209,13 +240,13 @@ func TestZeroStoriesAreForOneMachineAndNotForAll(t *testing.T) {
 	}
 }
 
-func TestAMachineTypeIsDedicatedOrBalancedAndNothingElse(t *testing.T) {
+func TestAMachineTypeIsServerOrBalancedAndNothingElse(t *testing.T) {
 	t.Parallel()
 	for _, machine := range []string{"", "nut"} {
-		for value, good := range map[string]bool{"dedicated": true, "balanced": true, "": true, "off": false, "Dedicated": false, "dedicate": false, "1": false} {
+		for value, good := range map[string]bool{"server": true, "dedicated": true, "balanced": true, "": true, "off": false, "Server": false, "Dedicated": false, "dedicate": false, "1": false} {
 			got, err := PlainRunning([]RunningChange{{Key: "machine_type", To: value}}, machine)
 			if !good {
-				if want := `machine_type cannot be "` + value + `": it is dedicated or balanced`; err == nil || err.Error() != want {
+				if want := `machine_type cannot be "` + value + `": it is server or balanced`; err == nil || err.Error() != want {
 					t.Errorf("%q on %q: %v", value, machine, err)
 				}
 			} else if err != nil || got[0] != (RunningChange{Key: "machine_type", Machine: machine, To: value}) {
@@ -235,14 +266,17 @@ func TestTheTypeOfAMachineComesFromTheSettingThenTheFileThenWhatItSaid(t *testin
 		want     string
 		from     string
 	}{
-		{"dedicated", "balanced", file{"nut": "balanced"}, "balanced", "dedicated", FromARunning},
+		{"dedicated", "balanced", file{"nut": "balanced"}, "balanced", "server", FromARunning},
+		{"server", "balanced", file{"nut": "balanced"}, "balanced", "server", FromARunning},
 		{"balanced", "dedicated", file{"nut": "dedicated"}, "dedicated", "balanced", FromARunning},
-		{"", "dedicated", file{"nut": "balanced"}, "balanced", "dedicated", FromARunning},
-		{"", "", file{"nut": "dedicated", "": "balanced"}, "balanced", "dedicated", MachinesFile},
+		{"", "dedicated", file{"nut": "balanced"}, "balanced", "server", FromARunning},
+		{"", "", file{"nut": "dedicated", "": "balanced"}, "balanced", "server", MachinesFile},
+		{"", "", file{"nut": "server", "": "balanced"}, "balanced", "server", MachinesFile},
 		{"", "", file{"nut": "balanced", "": "dedicated"}, "dedicated", "balanced", MachinesFile},
-		{"", "", file{"home": "balanced", "": "dedicated"}, "balanced", "dedicated", MachinesFile},
+		{"", "", file{"home": "balanced", "": "dedicated"}, "balanced", "server", MachinesFile},
 		{"", "", file{"": "balanced"}, "dedicated", "balanced", MachinesFile},
-		{"", "", file{"home": "balanced"}, "dedicated", "dedicated", FromAMachine},
+		{"", "", file{"home": "balanced"}, "dedicated", "server", FromAMachine},
+		{"", "", nil, "server", "server", FromAMachine},
 		{"", "", nil, "off", "balanced", FromAMachine},
 		{"", "", nil, "fast", "balanced", ""},
 		{"", "", nil, "", "balanced", ""},

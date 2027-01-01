@@ -90,7 +90,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	hub := s.StartHub().URL
 	server := s.StartServer(cloudtest.Ann, "").URL
 	b := s.SignIn(server, cloudtest.Ann)
-	first, second, bound := signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token
+	stranger, first, second, bound := signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET factory = 'elsewhere' WHERE id = (SELECT max(id) FROM cloud.credentials)")
 	conn := cloudtest.Connect(t, s.Owner)
 	defer conn.Close(t.Context())
@@ -102,14 +102,31 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	large := `{"version":"` + strings.Repeat("x", 1<<20) + `"}`
 	changing := regexp.MustCompile(`"(id|seen|milliseconds)":("[^"]*"|\d+)`)
 
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-cy', 'cy@example.com', 'cy')",
+		"UPDATE cloud.credentials SET account = (SELECT id FROM cloud.accounts WHERE principal = 'cy') WHERE id = (SELECT min(id) FROM cloud.credentials)")
+	asks := func(part string) string {
+		where := map[string]string{"item": `"where":{"id":"sto_1"}`, "workflows": `"where":{"id":"v"}`, "record": `"where":{"id":1}`}[part]
+		return `{"version":1,"parts":{"` + part + `":{` + where + `}}}`
+	}
+
 	type call struct {
 		method, path, token string
 		body                any
 		status              int
 	}
+	refusals := func(of string) (all []call) {
+		for _, part := range []string{"stories", "item", "applied", "workflows", "items", "status", "record"} {
+			all = append(all, call{http.MethodPost, cloud.QueryPath + of, "", asks(part), http.StatusUnauthorized},
+				call{http.MethodPost, cloud.QueryPath + "?factory=nowhere", first, asks(part), http.StatusNotFound},
+				call{http.MethodPost, cloud.QueryPath + of, stranger, asks(part), http.StatusNotFound},
+				call{http.MethodPost, cloud.QueryPath + of, bound, asks(part), http.StatusForbidden},
+				call{http.MethodPost, cloud.QueryPath + of, second, asks(part), http.StatusOK})
+		}
+		return all
+	}
 	answers := func(address, factory string) (got []string) {
 		of := "?factory=" + factory
-		for _, c := range []call{
+		for _, c := range slices.Concat([]call{
 			{http.MethodGet, cloud.HeadPath + of, "", nil, http.StatusUnauthorized},
 			{http.MethodPost, cloud.PrimePath + of, "wrong", cloud.Beat{}, http.StatusUnauthorized},
 			{http.MethodGet, cloud.HeadPath + of, first, nil, http.StatusNotFound},
@@ -137,6 +154,11 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodGet, cloud.EventsPath + of + "&after=x", second, nil, http.StatusBadRequest},
 			{http.MethodGet, cloud.HeadPath + of, second, nil, http.StatusOK},
 			{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
+		}, refusals(of), []call{
+			{http.MethodPost, cloud.QueryPath + of, second, asks("tales"), http.StatusBadRequest},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("actions"), http.StatusBadRequest},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("messages"), http.StatusBadRequest},
+			{http.MethodPost, cloud.QueryPath + of, second, asks("events"), http.StatusOK},
 			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{ID: "ord_1", What: "status"}, http.StatusOK},
 			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{}, http.StatusBadRequest},
 			{http.MethodPost, cloud.PrimePath + of, second, cloud.Beat{Version: "2", Leaves: true}, http.StatusOK},
@@ -153,7 +175,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			{http.MethodPost, cloud.HandBackPath + of, first, nil, http.StatusOK},
 			{http.MethodPost, cloud.HeadPath + of, first, nil, http.StatusNotFound},
 			{http.MethodGet, "/v1/nothing", first, nil, http.StatusNotFound},
-		} {
+		}) {
 			raw, isText := c.body.(string)
 			if !isText {
 				raw = encoded(t, c.body)
@@ -188,7 +210,7 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 			t.Errorf("the hub answers\n%s\nand the server\n%s", of[i], at[i])
 		}
 	}
-	for what, holds := range map[string]string{"no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
+	for what, holds := range map[string]string{"no event was found": `"did":"noted"`, "nothing says which part is not answered": "messages without where on item for a machine yet: ask satelle query without --server", "no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
 		if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, holds) }) {
 			t.Errorf("%s:\n%s", what, strings.Join(at, "\n"))
 		}
@@ -235,7 +257,7 @@ func TestARemovedMachineLeavesThePagesTheActionsAndTheAnswersForAnAIClient(t *te
 		view := fmt.Sprintf("/f/north/machines/machine-%d", id)
 		return c.ann.Submit(c.ann.Open(c.server+view+"?remove=1"), view+"/remove", nil)
 	}
-	if page := removes(prime); page.Status != http.StatusConflict || !strings.Contains(page.Body, "is the orchestrator and answers, so it cannot be removed") {
+	if page := removes(prime); page.Status != http.StatusConflict || !strings.Contains(page.Body, "is the lead and answers, so it cannot be removed") {
 		t.Errorf("the removal of the prime is answered %d:\n%s", page.Status, page.Body)
 	}
 	if page := removes(gone); page.Status != http.StatusSeeOther {

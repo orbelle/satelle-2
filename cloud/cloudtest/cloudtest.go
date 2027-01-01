@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/machine"
@@ -34,6 +35,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/web"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -84,6 +86,12 @@ func Exec(t testing.TB, address string, statements ...string) {
 
 func Empty(t testing.TB) Database {
 	t.Helper()
+	pgtest.Shared(t).Place(t)
+	return empty(t)
+}
+
+func empty(t testing.TB) Database {
+	t.Helper()
 	server := pgtest.Shared(t)
 	name, err := server.Name()
 	must(t, err)
@@ -131,7 +139,16 @@ func Hold(t testing.TB, address string, factory int64, events []ledger.Event) {
 
 func Migrated(t testing.TB) Database {
 	t.Helper()
-	d := Empty(t)
+	return migrated(t, Empty(t))
+}
+
+func Common(t testing.TB) Database {
+	t.Helper()
+	return migrated(t, empty(t))
+}
+
+func migrated(t testing.TB, d Database) Database {
+	t.Helper()
 	d.Open(t, Ann, log.New(io.Discard, "", 0)).Close()
 	return d
 }
@@ -141,11 +158,22 @@ func (d Database) Setup(owner Person) store.Setup {
 		Owner: store.Owner{Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal}}
 }
 
-func (d Database) Open(t testing.TB, owner Person, log *log.Logger) *store.Server {
+func (d Database) Open(t testing.TB, owner Person, log cloud.Log) *store.Server {
 	t.Helper()
-	held, err := store.OpenServer(t.Context(), d.Setup(owner), nil, log)
-	must(t, err)
-	return held
+	return opened(t, d.Setup(owner), nil, log)
+}
+
+func opened(t testing.TB, s store.Setup, tracer pgx.QueryTracer, log cloud.Log) *store.Server {
+	t.Helper()
+	for deadline := time.Now().Add(testutil.Patience); ; time.Sleep(100 * time.Millisecond) {
+		held, err := store.OpenServer(t.Context(), s, tracer, log)
+		if err != nil && strings.Contains(err.Error(), "SQLSTATE 53300") && time.Now().Before(deadline) {
+			t.Logf("opening the server again: %v", err)
+			continue
+		}
+		must(t, err)
+		return held
+	}
 }
 
 type Log struct {
@@ -176,7 +204,7 @@ type Stage struct {
 
 	Version string
 
-	Form   string
+	Fills  time.Duration
 	Still  bool
 	Settle func()
 	Stop   func()
@@ -187,6 +215,9 @@ type Stage struct {
 	Slack    *slacktest.Slack
 	Carriers []*slack.Carrier
 	GitHub   *githubtest.GitHub
+
+	Checks       []Check
+	CheckFactory string
 
 	t testing.TB
 }
@@ -209,7 +240,12 @@ func (s *Stage) StartHub() *httptest.Server {
 	s.t.Helper()
 	held, err := store.OpenHub(s.t.Context(), s.Hub, nil)
 	must(s.t, err)
-	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, nil))
+	held.As(s.Version)
+	var contents *blob.Store
+	if s.Store != nil {
+		contents = s.Store.Open(s.t)
+	}
+	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, contents))
 	s.t.Cleanup(func() {
 		hub.Close()
 		held.Close()
@@ -221,12 +257,18 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	s.t.Helper()
 	at := s.service(cloud.ServerName)
 	s.Report = at.Report
-	held, err := store.OpenServer(s.t.Context(), s.Setup(owner), at.Report, log.New(io.Discard, "", 0))
+	setup := s.Setup(owner)
+	setup.CheckFactory = s.CheckFactory
+	for _, c := range s.Checks {
+		setup.Checks = append(setup.Checks, c.public())
+	}
+	held := opened(s.t, setup, at.Report, log.New(io.Discard, "", 0))
+	hosts, err := store.OpenHub(at.Report.Under(s.t.Context(), service.KindMachine, "notices"), s.Server, at.Report)
 	must(s.t, err)
-	hosts, err := store.OpenHub(s.t.Context(), s.Server, at.Report)
-	must(s.t, err)
+	held.As(s.Version)
+	hosts.As(s.Version)
 	server := httptest.NewUnstartedServer(nil)
-	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Form: s.Form, Still: s.Still}
+	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Fills: s.Fills, Still: s.Still}
 	running, stop := context.WithCancel(context.Background())
 	var works sync.WaitGroup
 	s.Stop = func() {
@@ -252,11 +294,18 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	works.Go(func() { site.Run(running) })
 	s.Settle = func() {
 		s.t.Helper()
-		for {
-			more, err := site.Round(s.t.Context())
+		look := Connect(s.t, s.Database.Server)
+		defer look.Close(context.Background())
+		for left, until := true, time.Now().Add(testutil.Patience); ; time.Sleep(10 * time.Millisecond) {
+			_, err := look.Exec(s.t.Context(), "UPDATE cloud.live l SET filling = clock_timestamp() WHERE filled IS NOT NULL AND stopped IS DISTINCT FROM sequence + 1 AND sequence < (SELECT sequence FROM cloud.events e WHERE e.factory = l.factory ORDER BY sequence DESC LIMIT 1)")
 			must(s.t, err)
-			if !more {
+			must(s.t, site.Round(s.t.Context()))
+			must(s.t, look.QueryRow(s.t.Context(), "SELECT EXISTS (SELECT FROM cloud.factories f LEFT JOIN cloud.live l ON l.factory = f.id WHERE l.filled IS NULL AND EXISTS (SELECT FROM cloud.events WHERE factory = f.id))").Scan(&left))
+			if !left {
 				return
+			}
+			if time.Now().After(until) {
+				s.t.Fatal("the live rows were not filled")
 			}
 		}
 	}

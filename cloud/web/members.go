@@ -40,6 +40,8 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 		return o.base + invitationPath + secret, nil
 	case pages.DoService:
 		return o.store.AddService(ctx, account, factory, c.Name, c.Role)
+	case pages.DoReader:
+		return o.store.AddReader(ctx, account, factory, c.Name)
 	case pages.DoRegister:
 		return "", o.store.Register(ctx, account, factory, c.Address, c.Name, c.Role)
 	case pages.DoRekey:
@@ -58,7 +60,7 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 
 func (w *web) visit(ctx context.Context, kind string, s *session, factory string) {
 	a := s.In(factory)
-	if len(a.Rights) == 0 {
+	if s.check || len(a.Rights) == 0 {
 		return
 	}
 	if err := w.Report.Task(ctx, kind, "visit", func(ctx context.Context) error { return w.store.Visit(ctx, s.ID, a) }); err != nil {

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ const (
 	measuring  = 15 * time.Second
 	longest    = 8
 	remembered = time.Hour
+	easing     = time.Minute
 	loadFile   = "load.json"
 
 	cpuUse     = "cpu use"
@@ -31,9 +34,9 @@ const (
 var procDir = "/proc"
 
 func limitsOf(machineType string) Limits {
-	l := Limits{CPU: 85, Memory: 10, Pressure: Pressure{CPU: 30, IO: 10}, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
-	if machineType == engine.Dedicated {
-		l.CPU, l.Pressure.CPU = 0, 60
+	l := Limits{CPU: 85, Memory: 30, Pressure: Pressure{CPU: 30, Memory: 10, IO: 10}, Swap: 50, Disk: 80, Load: 2, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
+	if machineType == engine.Server {
+		l.CPU, l.Memory, l.Pressure.CPU, l.Pressure.Memory, l.Swap, l.Load = 0, 10, 60, 20, 80, 4
 	}
 	return l
 }
@@ -61,7 +64,7 @@ func pressed(name string) (float64, error) {
 }
 
 func (l Limits) all() map[string]float64 {
-	all := map[string]float64{cpuUse: l.CPU, freeMemory: l.Memory}
+	all := map[string]float64{cpuUse: l.CPU, freeMemory: l.Memory, cloud.MeasureSwap: l.Swap, cloud.MeasureDisk: l.Disk, cloud.MeasureLoad: l.Load}
 	for _, r := range l.Pressure.limits() {
 		all[pressureOf(r.name)] = r.limit
 	}
@@ -91,12 +94,41 @@ func (l Limits) past(m cloud.Measure) string {
 	case limit == 0 || m.Fault != "":
 		return ""
 	case m.Name == freeMemory && m.Value < limit:
-		return fmt.Sprintf("%s is %v%% and the least is %v%%", m.Name, m.Value, limit)
+		return fmt.Sprintf("%s is %s and the least is %v%%", m.Called(), m.Amount(), limit)
+	case m.Name == cloud.MeasureLoad && m.Value > limit:
+		return fmt.Sprintf("%s is %s and the most is %v", m.Called(), m.Amount(), limit)
 	case m.Name != freeMemory && m.Value > limit:
-		return fmt.Sprintf("%s is %v%% and the most is %v%%", m.Name, m.Value, limit)
+		return fmt.Sprintf("%s is %s and the most is %v%%", m.Called(), m.Amount(), limit)
 	}
 	return ""
 }
+
+func (l Limits) idle(measures []cloud.Measure) bool {
+	all, some := l.all(), false
+	for _, m := range measures {
+		limit := all[m.Name]
+		switch {
+		case l.past(m) != "":
+			return false
+		case limit == 0 || m.Fault != "" || m.Name == freeMemory || restrains(m):
+		case m.Value > limit/2:
+			return false
+		default:
+			some = true
+		}
+	}
+	return some
+}
+
+func isMemory(m cloud.Measure) bool {
+	return m.Name == freeMemory || m.Name == pressureOf("memory")
+}
+
+func isRoom(m cloud.Measure) bool {
+	return m.Name == cloud.MeasureSwap || m.Name == cloud.MeasureDisk
+}
+
+func restrains(m cloud.Measure) bool { return isRoom(m) || m.Name == cloud.MeasureLoad }
 
 type bounds struct {
 	most    int
@@ -104,14 +136,19 @@ type bounds struct {
 	holds   int
 	crowded bool
 	shared  int
+	idle    bool
+	settled bool
+	begun   int
+	short   *cloud.Shortage
+	back    []cloud.Shortage
 }
 
 func (b bounds) within(number int) int { return min(number, b.highest(number)) }
 
 func (b bounds) highest(number int) int { return cmp.Or(b.most, number) }
 
-func (b bounds) taken(number int) bool {
-	return (b.holds >= number || b.crowded) && (b.shared == 0 || number < b.shared)
+func (b bounds) taken(holds, number int) bool {
+	return (holds >= number || b.crowded) && (b.shared == 0 || number < b.shared)
 }
 
 type governor struct {
@@ -144,7 +181,7 @@ func (g *governor) turn(b bounds, had int) {
 }
 
 func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud.Measure) cloud.Load {
-	l := cloud.Load{At: now, Measures: measures, Number: b.most, Most: b.most, Dynamic: b.dynamic}
+	l := cloud.Load{At: now, Measures: measures, Number: b.most, Most: b.most, Dynamic: b.dynamic, Short: b.short, Held: b.back}
 	if b.dynamic && !g.dynamic {
 		g.turn(b, 0)
 	}
@@ -157,7 +194,7 @@ func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud
 	worst, by, since := "", "", now
 	for _, m := range measures {
 		why := limits.past(m)
-		if why == "" {
+		if why == "" || isMemory(m) || isRoom(m) {
 			delete(g.past, m.Name)
 			continue
 		}
@@ -168,9 +205,16 @@ func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud
 			worst, by, since = why, m.Name, g.past[m.Name]
 		}
 	}
-	if worst != "" {
+	switch {
+	case worst != "":
 		l.Why = g.pressed(worst, by, now.Sub(since), time.Duration(limits.Down))
-	} else {
+	case b.short != nil:
+		g.calm, g.full = time.Time{}, time.Time{}
+		l.Why = b.short.String()
+	case len(b.back) != 0:
+		g.calm, g.full = time.Time{}, time.Time{}
+		l.Why = l.HeldBy()
+	default:
 		l.Why = g.calmed(now, time.Duration(limits.Up), b)
 	}
 	if g.number == b.highest(g.number) {
@@ -214,7 +258,7 @@ func (g *governor) calmed(now time.Time, up time.Duration, b bounds) string {
 	switch {
 	case g.number == b.most:
 		return why
-	case b.dynamic && !b.taken(g.number):
+	case b.dynamic && !b.taken(b.holds, g.number):
 		g.full = time.Time{}
 		return why + ", and one item more is taken only while all places are taken"
 	case b.dynamic && g.full.IsZero():
@@ -223,7 +267,13 @@ func (g *governor) calmed(now time.Time, up time.Duration, b bounds) string {
 	if b.dynamic {
 		long = min(long, now.Sub(g.full))
 	}
+	full := b.idle && b.taken(b.begun, g.number)
 	switch {
+	case full && !b.settled:
+		return fmt.Sprintf("this machine is idle, and one item more is taken at the next measurement before which no item began for %s", measuring)
+	case full:
+		g.change(1)
+		return "this machine is idle and all its places are taken, so one item more is taken"
 	case long < wait:
 		return fmt.Sprintf("%s for %s of the %s before one item more is taken", why, long.Round(time.Second), wait)
 	}
@@ -235,9 +285,94 @@ type gauge struct {
 	mu        sync.Mutex
 	at        time.Time
 	busy, all float64
+	throttled map[string]float64
+	quota     float64
 	governor  governor
+	strained  time.Time
 	last      *cloud.Load
 	start     *beginning
+	held      map[occupied]bool
+	before    map[occupied]bool
+	short     *cloud.Shortage
+	eased     time.Time
+	back      []cloud.Shortage
+	relaxed   time.Time
+}
+
+func (g *gauge) shortage(now time.Time, measures []cloud.Measure, limits ...Limits) *cloud.Shortage {
+	for _, m := range measures {
+		for _, l := range limits {
+			why := l.past(m)
+			if why == "" || !isMemory(m) {
+				continue
+			}
+			if g.eased = (time.Time{}); g.short == nil {
+				g.short = &cloud.Shortage{Measure: m.Name, Why: why, Since: now}
+			}
+			return g.short
+		}
+	}
+	switch {
+	case g.short == nil:
+	case g.eased.IsZero():
+		g.eased = now
+	case now.Sub(g.eased) >= easing:
+		g.short = nil
+	}
+	return g.short
+}
+
+func (g *gauge) keepsBack(now time.Time, measures []cloud.Measure, l Limits) []cloud.Shortage {
+	was := g.back
+	g.back = nil
+	for _, m := range measures {
+		why := l.past(m)
+		if why == "" || !restrains(m) {
+			continue
+		}
+		s := cloud.Shortage{Measure: m.Called(), Why: why, Since: now}
+		if i := slices.IndexFunc(was, func(o cloud.Shortage) bool { return o.Measure == s.Measure }); i >= 0 {
+			s.Since = was[i].Since
+			if s.OfRoom() {
+				s.Why = was[i].Why
+			}
+		}
+		g.back = append(g.back, s)
+	}
+	left := cloud.Load{Held: was}.OutOfRoom()
+	switch {
+	case len(left) == 0 || len(cloud.Load{Held: g.back}.OutOfRoom()) != 0:
+		g.relaxed = time.Time{}
+		return g.back
+	case g.relaxed.IsZero():
+		g.relaxed = now
+	}
+	if now.Sub(g.relaxed) < easing {
+		g.back = append(left, g.back...)
+	}
+	return g.back
+}
+
+func (g *gauge) strainedSince(began time.Time) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.at.Before(began) {
+		began = g.at
+	}
+	return !g.strained.IsZero() && !g.strained.Before(began)
+}
+
+type occupied struct{ root, place string }
+
+func (g *gauge) notes(held map[occupied]bool) { g.held, g.before = held, g.held }
+
+func (g *gauge) settled(held map[occupied]bool) bool {
+	for h := range held {
+		if !g.before[h] {
+			return false
+		}
+	}
+	return g.before != nil
 }
 
 type beginning struct {
@@ -262,7 +397,68 @@ func (g *gauge) read() []cloud.Measure {
 		now, err := pressed(r.name)
 		found = append(found, measured(pressureOf(r.name), now, err))
 	}
+	for _, look := range []func() (cloud.Measure, bool){swapped, memoryDisk, loadOfEach} {
+		if m, has := look(); has {
+			found = append(found, m)
+		}
+	}
+	g.quota = g.throttling()
 	return found
+}
+
+func (g *gauge) throttling() (least float64) {
+	before := g.throttled
+	g.throttled = map[string]float64{}
+	data, _ := os.ReadFile(filepath.Join(procDir, "self", "cgroup"))
+	for line := range strings.Lines(string(data)) {
+		group, ok := strings.CutPrefix(strings.TrimSpace(line), "0::")
+		if !ok {
+			continue
+		}
+		for group = path.Join("/", group); ; group = path.Dir(group) {
+			dir := filepath.Join(cgroupDir, group)
+			if count, ok := throttledIn(dir); ok {
+				g.throttled[group] = count
+				had, known := before[group]
+				if quota := quotaOf(dir); known && count > had && quota > 0 && (least == 0 || quota < least) {
+					least = quota
+				}
+			}
+			if group == "/" {
+				break
+			}
+		}
+	}
+	return least
+}
+
+func throttledIn(dir string) (float64, bool) {
+	data, _ := os.ReadFile(filepath.Join(dir, "cpu.stat"))
+	for line := range strings.Lines(string(data)) {
+		if value, ok := strings.CutPrefix(line, "nr_throttled "); ok {
+			count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+			return float64(count), err == nil
+		}
+	}
+	return 0, false
+}
+
+func quotaOf(dir string) float64 {
+	data, _ := os.ReadFile(filepath.Join(dir, "cpu.max"))
+	var quota, period uint64
+	if _, err := fmt.Sscan(string(data), &quota, &period); err != nil || period == 0 {
+		return 0
+	}
+	return float64(quota) / float64(period)
+}
+
+func (l Limits) explained(load cloud.Load, quota float64) cloud.Load {
+	for _, m := range load.Measures {
+		if quota > 0 && m.Name == pressureOf("cpu") && l.past(m) != "" {
+			load.Why += fmt.Sprintf("; the processor quota of its service holds it back (processors: %v)", math.Round(quota*100)/100)
+		}
+	}
+	return load
 }
 
 func (g *gauge) use() (float64, error) {
@@ -300,10 +496,10 @@ func ticks() (busy, all float64, err error) {
 	return busy, all, nil
 }
 
-func unused() (float64, error) {
+func meminfo() (map[string]float64, error) {
 	data, err := os.ReadFile(filepath.Join(procDir, "meminfo"))
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	found := map[string]float64{}
 	for line := range strings.Lines(string(data)) {
@@ -314,11 +510,68 @@ func unused() (float64, error) {
 			}
 		}
 	}
+	return found, nil
+}
+
+func unused() (float64, error) {
+	found, err := meminfo()
+	if err != nil {
+		return 0, err
+	}
 	available, ok := found["MemAvailable"]
 	if !ok || found["MemTotal"] == 0 {
 		return 0, errors.New("the memory of this machine cannot be understood")
 	}
 	return 100 * available / found["MemTotal"], nil
+}
+
+func swapped() (m cloud.Measure, has bool) {
+	found, err := meminfo()
+	if err != nil {
+		return measured(cloud.MeasureSwap, 0, err), true
+	}
+	all := found["SwapTotal"]
+	if all == 0 {
+		return m, false
+	}
+	free, ok := found["SwapFree"]
+	if !ok {
+		err = errors.New("the swap of this machine cannot be understood")
+	}
+	return measured(cloud.MeasureSwap, 100*(all-free)/all, err), true
+}
+
+func loadOfEach() (cloud.Measure, bool) {
+	mean, processors, err := waiting()
+	if err == nil && processors == 0 {
+		err = errors.New("the processors of this machine cannot be counted")
+	}
+	m := measured(cloud.MeasureLoad, mean/float64(max(1, processors)), err)
+	if err == nil {
+		m.Of = strconv.Itoa(processors)
+	}
+	return m, true
+}
+
+func waiting() (mean float64, processors int, err error) {
+	data, err := os.ReadFile(filepath.Join(procDir, "loadavg"))
+	if err != nil {
+		return 0, 0, err
+	}
+	first, _, _ := strings.Cut(string(data), " ")
+	if mean, err = strconv.ParseFloat(first, 64); err != nil {
+		return 0, 0, err
+	}
+	if data, err = os.ReadFile(filepath.Join(procDir, "stat")); err != nil {
+		return 0, 0, err
+	}
+	for line := range strings.Lines(string(data)) {
+		name, _, _ := strings.Cut(line, " ")
+		if number, is := strings.CutPrefix(name, "cpu"); is && number != "" {
+			processors++
+		}
+	}
+	return mean, processors, nil
 }
 
 func (f *Factory) recall(now time.Time) {
@@ -330,6 +583,10 @@ func (f *Factory) recall(now time.Time) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
+	g.held, g.before, g.strained = nil, nil, time.Time{}
+	g.throttled, g.quota = nil, 0
+	g.short, g.eased = nil, time.Time{}
+	g.back, g.relaxed = nil, time.Time{}
 }
 
 func (f *Factory) settle(c Config) error {
@@ -351,7 +608,10 @@ func (f *Factory) settle(c Config) error {
 	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: had}
 	now := resumed(s.left, s.at, b)
 	g.governor = now
-	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: b.highest(now.number), Why: now.began, By: now.by, Dynamic: b.dynamic})
+	if s.at.Sub(s.left.At) < remembered {
+		g.short, g.back = s.left.Short, s.left.OutOfRoom()
+	}
+	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: b.highest(now.number), Why: now.began, By: now.by, Dynamic: b.dynamic, Short: g.short, Held: g.back})
 }
 
 func resumed(left cloud.Load, at time.Time, b bounds) governor {
@@ -470,18 +730,26 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	if err := errors.Join(f.settle(c), f.becomesDynamic(c)); err != nil {
 		return err
 	}
-	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic}
-	if b.dynamic {
-		b.holds = len(placesIn(f.has(c)[f.me()]))
-		if p := f.pool(); p != nil {
-			b.crowded, b.shared = p.crowded(now)
-		}
+	if !c.Machine.Dynamic {
+		c.Machine.Limits.Load = 0
 	}
-	g := &f.gauge
+	held := map[occupied]bool{}
+	for place := range placesIn(f.has(c)[f.me()]) {
+		held[occupied{f.Root, place}] = true
+	}
+	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: len(held), begun: len(held)}
+	g, p, own := &f.gauge, f.pool(), &c.Machine.Limits
 	read := g.read
-	if p := f.pool(); p != nil {
-		shared := p.read(now)
-		read = func() []cloud.Measure { return shared }
+	if p != nil {
+		shared, quota := p.read(now)
+		read = func() []cloud.Measure {
+			g.quota = quota
+			return shared
+		}
+		b.crowded, b.shared = p.crowded(now)
+		var load *Limits
+		b.begun, b.settled, load = p.stands(f.Root)
+		own = cmp.Or(load, own)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -491,10 +759,25 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	first := g.at.IsZero()
 	g.at = now
 	measures := read()
-	if first {
+	if slices.ContainsFunc(measures, func(m cloud.Measure) bool { return !restrains(m) && c.Machine.Limits.past(m) != "" }) {
+		g.strained = now
+	}
+	g.notes(held)
+	was := g.short
+	if b.short = g.shortage(now, measures, c.Machine.Limits, *own); (was == nil) != (b.short == nil) {
+		f.share.hurry.Store(true)
+	}
+	kept := g.back
+	if b.back = g.keepsBack(now, measures, c.Machine.Limits); !slices.EqualFunc(kept, b.back, func(a, b cloud.Shortage) bool { return a.Measure == b.Measure }) {
+		f.share.hurry.Store(true)
+	}
+	if first && b.short == nil && len(b.back) == 0 {
 		return nil
 	}
-	return f.keepLoad(g.governor.next(now, c.Machine.Limits, b, measures))
+	if b.idle = own.idle(measures); p == nil {
+		b.settled = g.settled(held)
+	}
+	return f.keepLoad(c.Machine.Limits.explained(g.governor.next(now, c.Machine.Limits, b, measures), g.quota))
 }
 
 func (f *Factory) loaded() *cloud.Load {

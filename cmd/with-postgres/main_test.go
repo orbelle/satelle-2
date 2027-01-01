@@ -5,9 +5,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,6 +27,8 @@ func TestMain(m *testing.M) {
 			os.Exit(run(os.Args[2:], os.Getenv, exec.LookPath, os.Stderr))
 		case "suite":
 			os.Exit(suite())
+		case "fills":
+			os.Exit(fills(os.Args[2]))
 		}
 	}
 	os.Exit(pgtest.Main(m))
@@ -45,6 +49,64 @@ func suite() int {
 	}
 	fmt.Println(conn.Config().Port)
 	return 0
+}
+
+func fills(how string) int {
+	ctx := context.Background()
+	u := os.Getenv(pgtest.Env)
+	conn, err := pgx.Connect(ctx, u)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer conn.Close(ctx)
+	switch how {
+	case "statement", "passes":
+		if err := pgtest.Fill(ctx, u, false); err == nil || !strings.Contains(err.Error(), "No space left on device") {
+			fmt.Fprintln(os.Stderr, "the database was not filled:", err)
+			return 1
+		}
+		if how == "passes" {
+			return 0
+		}
+	case "ends":
+		if err := pgtest.Fill(ctx, u, true); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		if conn.Ping(ctx) == nil {
+			fmt.Fprintln(os.Stderr, "the connection was not lost")
+			return 1
+		}
+	}
+	return 3
+}
+
+func TestACommandThatFailsForLackOfRoomSaysSoInOneLine(t *testing.T) {
+	pgtest.NeedsContainer(t)
+	start = func(ctx context.Context) (string, func(int, io.Writer), error) {
+		return pgtest.StartWithin(ctx, 128<<10)
+	}
+	t.Cleanup(func() { start = pgtest.Start })
+	const line = "no room for the database of the tests: its container has a limit of 128 MB, and Postgres reached it\n"
+	for how, want := range map[string]struct {
+		code int
+		said string
+	}{
+		"statement": {3, line},
+		"ends":      {3, line},
+		"room":      {3, ""},
+		"passes":    {0, ""},
+	} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			var stderr bytes.Buffer
+			code := run([]string{os.Args[0], "fills", how}, func(string) string { return "" }, exec.LookPath, &stderr)
+			if code != want.code || stderr.String() != want.said {
+				t.Errorf("it ended with %d and %q, not with %d and %q", code, stderr.String(), want.code, want.said)
+			}
+		})
+	}
 }
 
 func TestAC2TwoRunsAtOnceEachGetTheirOwnPort(t *testing.T) {
@@ -131,10 +193,11 @@ esac
 const noPostgres = "with-postgres: no Postgres for the tests: "
 
 func TestWithPostgres(t *testing.T) {
-	started, stopped := 0, 0
-	start = func(context.Context) (string, func(), error) {
+	started := 0
+	var ended []int
+	start = func(context.Context) (string, func(int, io.Writer), error) {
 		started++
-		return "postgres://from-container", func() { stopped++ }, nil
+		return "postgres://from-container", func(code int, _ io.Writer) { ended = append(ended, code) }, nil
 	}
 	t.Cleanup(func() { start = pgtest.Start })
 	out := t.TempDir() + "/env"
@@ -152,11 +215,13 @@ func TestWithPostgres(t *testing.T) {
 	}
 
 	t.Setenv(pgtest.Env, "")
-	if code := run(cmd, os.Getenv, docker, &stderr); code != 3 || read() != "postgres://from-container 1" || started != 1 || stopped != 1 {
-		t.Fatalf("AC5: with docker: exit %d, given %q, %d started, %d stopped", code, read(), started, stopped)
+	if code := run(cmd, os.Getenv, docker, &stderr); code != 3 || read() != "postgres://from-container 1" || started != 1 || !slices.Equal(ended, []int{3}) {
+		t.Fatalf("AC5: with docker: exit %d, given %q, %d started, ended with %v", code, read(), started, ended)
 	}
 
-	start = func(context.Context) (string, func(), error) { return "", nil, errors.New("docker run failed") }
+	start = func(context.Context) (string, func(int, io.Writer), error) {
+		return "", nil, errors.New("docker run failed")
+	}
 	os.Remove(out)
 	stderr.Reset()
 	if code := run(cmd, os.Getenv, docker, &stderr); code != unavailable || read() != "" || !strings.HasPrefix(stderr.String(), noPostgres) || !strings.Contains(stderr.String(), "docker run failed") {

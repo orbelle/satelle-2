@@ -166,14 +166,17 @@ func (b *booted) count() int {
 	return b.starts
 }
 
-func (b *booted) end() {
+func (b *booted) end() { b.endsBy(syscall.SIGTERM) }
+
+func (b *booted) endsBy(sent os.Signal) *os.ProcessState {
 	b.mu.Lock()
 	b.over = true
 	if b.cmd.Process != nil {
-		b.cmd.Process.Signal(syscall.SIGTERM)
+		b.cmd.Process.Signal(sent)
 	}
 	b.mu.Unlock()
 	<-b.ended
+	return b.cmd.ProcessState
 }
 
 func (w *world) changing() (calls []string) {
@@ -480,6 +483,68 @@ func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
 	}
 	for _, id := range many {
 		crowded.end(id)
+	}
+}
+
+func TestAFactoryWithoutAPlaceBeginsWhenTheFirstRunOfABusyOneEnds(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const script = "echo \"$SATELLE_ITEM\" >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open-$SATELLE_ITEM\"; do sleep 0.1; done\n"
+	limited := strings.Replace(oneCommand, "command = \"small\"\n", "command = \"small\"\nlimit = \"2h\"\n", 1)
+	busy := w.small("crowded", limited, "machines.toml", "max_stories = 4\n")
+	single := w.small("single", oneCommand)
+	for _, f := range []*world{busy, single} {
+		f.script(f.path("scripts/small"), script)
+		f.commit(f.factory, "Work long")
+		f.ok("apply")
+	}
+	w.places(4)
+	busy.install()
+	single.ok("service", "add")
+	w.boot()
+	order := func() []string { return strings.Fields(w.read("order")) }
+	opens := func(id string) { w.write(filepath.Join(w.stage, "open-"+id), "") }
+	for i := range 4 {
+		busy.story(fmt.Sprintf("Many %d", i), "a text", "")
+	}
+	busy.until("the busy factory has every place", func() bool { return len(order()) == 4 })
+	w.places(1)
+	one := single.story("Single", "a text", "")
+	said := regexp.MustCompile(`it has 1, this factory holds 0 and others hold 4; another factory holds the place, and the next one passes on by (\S+) at the latest; 0 other factories get theirs before`)
+	single.until("status says by when the next place passes on", func() bool { return said.MatchString(single.ok("status")) })
+	out := single.ok("status")
+	if strings.Contains(out, busy.factory) || strings.Contains(out, filepath.Base(busy.factory)) {
+		t.Errorf("status names the other factory:\n%s", out)
+	}
+	by, err := time.Parse(time.RFC3339, said.FindStringSubmatch(out)[1])
+	if left := time.Until(by); err != nil || left < 110*time.Minute || left > 2*time.Hour+time.Second {
+		t.Errorf("the next place passes on in %s: %v", left, err)
+	}
+	before := order()
+	opens(before[2])
+	single.until("the single story begins", func() bool { return len(order()) == 5 })
+	if got := order()[4]; got != one {
+		t.Errorf("%s began, and not %s", got, one)
+	}
+	items := busy.items()
+	for _, id := range []string{before[0], before[1], before[3]} {
+		if items[id].Ended {
+			t.Errorf("%s was stopped", id)
+		}
+	}
+	if status := single.ok("status"); !strings.Contains(status, "this factory holds 1 and others hold 3") {
+		t.Errorf("status says\n%s", status)
+	}
+	opens(one)
+	single.end(one)
+	for _, id := range before {
+		opens(id)
+	}
+	for _, id := range before {
+		busy.end(id)
+	}
+	if n := len(busy.entries("", "lapsed")); n != 0 {
+		t.Errorf("%d runs were lost", n)
 	}
 }
 

@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -18,11 +19,19 @@ type tenure struct {
 	until time.Time
 }
 
-func (t *tenure) begins(j *joined, b cloud.Beat, term uint64) {
+func (t *tenure) says(b cloud.Beat) {
 	b.Term, b.Holds, b.Gives, b.Ends, b.Answers, b.Grace = 0, nil, nil, nil, nil, nil
+	t.calls.Lock()
+	defer t.calls.Unlock()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	t.in, t.beat, t.term, t.until = j, b, term, time.Now().Add(bringing)
+	t.beat = b
+}
+
+func (t *tenure) begins(j *joined, term uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.in, t.term, t.until = j, term, time.Now().Add(bringing)
 }
 
 func (t *tenure) ends() {
@@ -65,6 +74,9 @@ func (f *Factory) keepsLead(whole context.Context) error {
 	ctx, cancel := context.WithDeadline(whole, end)
 	defer cancel()
 	n, err := s.Beat(ctx, j.Name, b)
+	if !errors.Is(whole.Err(), context.Canceled) {
+		f.still.calls(asked, !unanswered(answered(whole, err)))
+	}
 	if err != nil || !n.Prime || n.Yield || n.Term != term {
 		return err
 	}

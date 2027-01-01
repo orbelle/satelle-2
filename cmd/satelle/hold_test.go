@@ -1,12 +1,16 @@
 package main
 
 import (
+	"encoding/json"
+	"fmt"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -31,6 +35,43 @@ func TestStatusShowsThreeLists(t *testing.T) {
 	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
 		t.Fatal(out)
 	}
+}
+
+func TestAnOpenActionStandsUnderActionsWhileItsStoryIsOnHold(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "[machine]\n", orchestrated)
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	passed, unmarked := w.story("One", "a text"), w.story("Two", "a text")
+	action := w.ok("ask", passed, file)
+	w.ok("ask", unmarked, file)
+	w.ok("action", "pass", action, "the account at the printer")
+	until := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second).Format(time.RFC3339)
+	w.ok("hold", passed, "--until", until, "the shop is closed")
+	w.ok("hold", unmarked, "no money")
+	const more = `(?:    .*\n)*`
+	says := func(want string) {
+		t.Helper()
+		if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("status does not say %q:\n%s", want, out)
+		}
+	}
+	says(`\nActions 2\n  ` + passed + ` +backlog +operator +One .*\n` + more + `    on hold until ` + until + `: the shop is closed\n` + more +
+		`  ` + unmarked + ` +backlog +orchestrator +Two .*\n` + more + `    on hold until it is taken off: no money\n`)
+	if out := w.ok("status"); strings.Contains(out, "\nOn hold ") {
+		t.Errorf("a story with an open action is under On hold:\n%s", out)
+	}
+	w.serve()
+	lack := w.lackIsListed()
+	w.ok("reply", action, "done", "7")
+	other := w.story("Part other", part("other", "2", "2"))
+	w.at("done", other)
+	says(fmt.Sprintf(`\nActions %d\n(?:  .*\n)*?  %s `, 1+lack, unmarked))
+	says(`\nOn hold 1\n  ` + passed + ` +backlog .*One .*\n    on hold until ` + until + `: the shop is closed\n`)
+	if n := len(w.entries(passed, "started")); n != 0 {
+		t.Errorf("%d works were started for a story on hold", n)
+	}
+	w.stop()
 }
 
 func TestHoldAndUnholdFromTheCommandLine(t *testing.T) {
@@ -63,6 +104,36 @@ func TestHoldAndUnholdFromTheCommandLine(t *testing.T) {
 			t.Errorf("the ledger does not say %s: %+v", did, list)
 		}
 	}
+}
+
+func TestAStoryOnHoldIsCancelledAtTheTerminalOnceItsGateAgrees(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("One", "a text")
+	w.ok("hold", id, "no", "money")
+	w.write(w.stage+"/verdicts-cancel-review", "failed the cargo is aboard\n")
+	cancel := func() {
+		t.Helper()
+		if out := w.ok("move", id, "cancelled", "not", "needed"); !strings.Contains(out, id+" asks to go to cancelled") {
+			t.Error(out)
+		}
+	}
+	cancel()
+	w.serve()
+	w.until("the move is declined", func() bool { return len(w.entries(id, "declined")) == 1 })
+	if s := w.status(); !only(s.OnHold, id) || !regexp.MustCompile(`on hold until it is taken off: no money; its last move was declined: .*the cargo is aboard`).MatchString(s.OnHold[0].What) {
+		t.Errorf("%+v", s.OnHold)
+	}
+	cancel()
+	w.at("cancelled", id)
+	for _, e := range w.entries(id, "started") {
+		var a engine.Action
+		w.must(json.Unmarshal(e.Evidence, &a))
+		if a.Gate != "cancel-review" {
+			t.Errorf("work of the story started: %s", e.Evidence)
+		}
+	}
+	w.stop()
 }
 
 func TestStatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {

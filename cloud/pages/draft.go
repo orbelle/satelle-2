@@ -69,15 +69,15 @@ func (k *kept) settings() (o offers) {
 
 func (k *kept) offers() offers {
 	o := k.settings()
-	categories, repositories, tags, err := k.stock.Values(offered, offered)
+	values, err := k.live.Values(offered, offered)
 	k.fails(err)
-	for _, value := range categories {
+	for _, value := range values.Categories {
 		o.add(value, "")
 	}
-	for _, value := range repositories {
+	for _, value := range values.Repositories {
 		o.add("", value)
 	}
-	o.add("", "", tags...)
+	o.add("", "", values.Tags...)
 	return o
 }
 

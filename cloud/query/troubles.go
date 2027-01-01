@@ -12,7 +12,9 @@ import (
 )
 
 const (
-	TroubleRoom = "room"
+	TroubleRoom       = "room"
+	TroubleStandstill = "standstill"
+	TroublePool       = "pool"
 
 	ofLack    = "lacks-"
 	ofAway    = "away-"
@@ -23,6 +25,7 @@ const (
 	ofQueue   = "queue-"
 	ofParked  = "parked-"
 	ofFull    = "full-"
+	ofMemory  = "memory-"
 )
 
 type Nowhere struct {
@@ -112,6 +115,12 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 				add(t, i.Level == Stops, i)
 			}
 		}
+		if l := m.Load(); l != nil {
+			if i, is := outOfSpace(*l); is {
+				i.Name, i.On = m.Short, []Machine{m}
+				add(engine.Trouble{Key: fmt.Sprintf("%s%d", ofMemory, m.ID)}, false, i)
+			}
+		}
 	}
 	f.lacking(all, works, open, nowhere, add)
 	crew := Agents(f.Hosts, f.At)
@@ -155,6 +164,29 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 		}
 	}
 	return found
+}
+
+func outOfSpace(l cloud.Load) (i Issue, is bool) {
+	var troubles, whys, follows []string
+	says := func(s cloud.Shortage, trouble string) {
+		troubles, whys = append(troubles, trouble), append(whys, s.Why)
+		if i.Since.IsZero() || s.Since.Before(i.Since) {
+			i.Since = s.Since
+		}
+	}
+	if l.Short != nil {
+		says(*l.Short, "short of memory")
+		follows = append(follows, "It starts no new step and no new gate until its memory has been within its limits for 1 minute")
+	}
+	room := l.OutOfRoom()
+	for _, s := range room {
+		says(s, "held back by "+s.Measure)
+	}
+	if len(room) != 0 {
+		follows = append(follows, "It takes no further item until its swap and its memory disks have been within their limits for 1 minute, and items with a place there go on")
+	}
+	i.For, i.Trouble, i.Reason, i.Follows = engine.ForOrchestrator, strings.Join(troubles, " and "), strings.Join(whys, "; "), strings.Join(follows, ". ")
+	return i, len(troubles) != 0
 }
 
 func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map[string]Nowhere, add func(engine.Trouble, bool, Issue)) {
@@ -276,7 +308,14 @@ func Listed(applied engine.Applied, state engine.State, due []engine.Action, now
 	if len(state.Troubles) == 0 {
 		return nil
 	}
-	acted := actedOn(applied, state, due, now, gone)
+	return ListedIn(engine.Views(applied, state, due, now, gone), state)
+}
+
+func ListedIn(views []engine.View, state engine.State) []engine.Trouble {
+	if len(state.Troubles) == 0 {
+		return nil
+	}
+	acted := actedOn(views, state)
 	return slices.DeleteFunc(slices.Clone(state.Troubles), func(t engine.Trouble) bool {
 		if len(t.Raised) != 0 || t.Call != nil || t.Answered != nil || t.Done != nil {
 			return false
@@ -362,7 +401,7 @@ func Says(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	switch {
 	case t.Whose() == engine.ForNobody:
 		mends = itself + ", and nothing is to be done."
-	case t.Key == TroubleRoom, strings.HasPrefix(t.Key, ofLimit):
+	case t.Key == TroubleRoom, t.Key == TroubleStandstill, strings.HasPrefix(t.Key, ofLimit), strings.HasPrefix(t.Key, ofMemory):
 		mends = itself + ", and the orchestrator sees whether more is needed."
 	}
 	return wrong, mends
@@ -395,6 +434,9 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	}
 	switch kind {
 	case ofLack:
+		if word, is := strings.CutSuffix(name, cloud.OnPrime); is {
+			return "The prime does not offer " + word + ".", "It is mended once the prime offers it."
+		}
 		switch len(machines) {
 		case 0:
 			return "No machine has " + name + ".", "It is mended once a machine has it."
@@ -414,8 +456,14 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return about + " cannot be reached" + on + ".", "It is mended once " + cause + " and the agent answers there again."
 	case ofLimit:
 		return about + " is at its limit" + on + ".", ""
+	case ofMemory:
+		return about + " is " + strings.TrimPrefix(t.Title, about+": ") + ".", ""
 	case TroubleRoom:
 		return "Items that are ready wait, for no machine has a free place.", ""
+	case TroubleStandstill:
+		return "Nothing is started, though work is ready and places are free.", ""
+	case TroublePool:
+		return "The machine that takes the place of another in the pool has not joined.", "It is mended once it has joined and passed its machine check."
 	case ofStep:
 		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
 	case ofFull:

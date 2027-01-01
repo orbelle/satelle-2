@@ -268,8 +268,8 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	w.beside("fac_3", "Bindery")
 	w.must(w.source.settled(t.Context()))
 	w.source.listed = 0
-	if n := w.reads(home); n != 0 || w.source.listed != 1 {
-		t.Errorf("a page reads %d events and the factories %d times", n, w.source.listed)
+	if w.page(home); w.source.listed != 1 {
+		t.Errorf("a page reads the factories %d times", w.source.listed)
 	}
 	d := w.desk(listed)
 	d.is("before it opens", numbered+" === 0")
@@ -284,18 +284,10 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	d.Run("window.row = document.activeElement", nil)
 	d.change(func() {
 		w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron))
-		w.source.mu.Lock()
-		w.source.read = 0
-		w.source.mu.Unlock()
 	})
 	if got := d.tick(10 * time.Second); got != "changes page" {
 		t.Errorf("a refresh with the list open asks for %q", got)
 	}
-	w.source.mu.Lock()
-	if n := w.source.read; n != 1 {
-		t.Errorf("a refresh reads %d events", n)
-	}
-	w.source.mu.Unlock()
 	d.is("after the refresh", listOpen+" && document.activeElement === row && row.isConnected && document.querySelector('#main').textContent.includes('A haiku with a new name') && "+numbered+" === 3")
 
 	d.Press("Escape")
@@ -509,6 +501,7 @@ func TestALongNameOrManyFactoriesScrollTheListAndMoveNothingElse(t *testing.T) {
 		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
 		w.source.events[id] = w.source.events["fac_1"]
 	}
+	w.must(w.source.settled(t.Context()))
 	c, _ := w.chromium(home)
 	base := ""
 	c.Run("location.origin", &base)

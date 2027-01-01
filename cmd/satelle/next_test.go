@@ -87,10 +87,24 @@ func TestStatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 		n := w.status().Next
 		return n.Full != nil && slices.Equal(n.Full.Waits, []string{other, outside})
 	})
+	shows := func(id string, lines ...string) {
+		t.Helper()
+		out := w.ok("status")
+		for _, line := range lines {
+			if !regexp.MustCompile(`\n  ` + id + ` [^\n]*\n(    [^\n]*\n)*    [^\n]*` + line).MatchString(out) {
+				t.Errorf("under %s there is no %q:\n%s", id, line, out)
+			}
+		}
+	}
+	shows(other, "place 1 in the order: it goes first\n", "room at field")
+	shows(outside, "place 2 in the order\n", "room at field")
 	w.ok("move", bug, "dropped", "no")
 	w.ok("move", leaf, "dropped", "no")
 	w.at("field", other)
 	w.at("door", outside)
+	shows(other, "place 1 in the order: it goes first\n", "nobody")
+	w.ok("move", other, "dropped", "no")
+	shows(outside, "place 1 in the order: it goes first\n")
 	w.stop()
 }
 

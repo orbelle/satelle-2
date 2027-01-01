@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,33 +31,53 @@ type adapter struct {
 	trust    *trust
 	records  func(dir string) error
 	automode *automode
-	hooks    *hooks
+	atWork   *atWork
+	stores   stores
+	toolless *toolless
+}
+
+type toolless struct {
+	sets []string
+	most int
+}
+
+type atWork struct {
+	most  int
+	ends  func(io.Reader) (bool, error)
+	gives func(words string) any
 }
 
 type session struct {
-	id       string
-	item     string
-	model    string
-	effort   string
-	dir      string
-	facts    string
-	attached string
-	git      string
-	prompt   string
-	file     string
-	writes   []string
-	commands []string
-	reads    []string
-	notes    []string
-	config   Config
-	trusted  []string
-	answers  []string
-	branches bool
-	actions  bool
-	raises   *engine.Raises
-	proposes bool
-	criteria []string
-	lacks    bool
+	id           string
+	item         string
+	model        string
+	effort       string
+	dir          string
+	facts        string
+	attached     string
+	repositories string
+	git          string
+	prompt       string
+	file         string
+	writes       []string
+	commands     []string
+	applied      string
+	reads        []string
+	notes        []string
+	asks         string
+	gives        string
+	config       Config
+	trusted      []string
+	answers      []string
+	branches     bool
+	actions      bool
+	raises       *engine.Raises
+	proposes     bool
+	criteria     []string
+	lacks        bool
+	misses       bool
+	tags         []string
+	noTools      bool
 }
 
 type answer struct {
@@ -67,6 +88,8 @@ type answer struct {
 	fault   string
 	calls   map[string]string
 	limited bool
+	began   bool
+	unbegun bool
 	until   time.Time
 	word    string
 	because []string
@@ -78,11 +101,20 @@ type answer struct {
 	rulings json.RawMessage
 	did     string
 	lacks   string
+	tags    json.RawMessage
+
+	missed   *string
+	commands []string
+	dir      string
 }
 
 var adapters = map[string]adapter{"claude": claude, "grok": grok, "agy": agy}
 
-const verdictSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["passed","failed","cannot"]},"reason":{"type":"string"}},"required":["verdict","reason"],"additionalProperties":false}`
+const reasonOf = "all of the reply that the next step gets; with the verdict failed it holds each finding in full, with the file and the line where it has one, and does not point to text elsewhere in the reply"
+
+const reasonSchema = `"reason":{"type":"string","description":"` + reasonOf + `"}`
+
+const verdictSchema = `{"type":"object","properties":{"verdict":{"type":"string","enum":["passed","failed","cannot"]},` + reasonSchema + `},"required":["verdict","reason"],"additionalProperties":false}`
 
 func (a *answer) judged(raw json.RawMessage) {
 	var v struct {
@@ -97,16 +129,18 @@ func (a *answer) judged(raw json.RawMessage) {
 		Joins   json.RawMessage
 		Rulings json.RawMessage `json:"criteria"`
 		Lacks   string
+		Missed  *string
+		Tags    json.RawMessage
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
 	}
 	if string(v.Action) != "null" {
-		a.action, a.reason = v.Action, v.Reason
+		a.action, a.reason, a.tags = v.Action, v.Reason, v.Tags
 	}
 	if v.Verdict == "" && v.Answer != "" || slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
-		a.reason, a.lacks = v.Reason, v.Lacks
+		a.reason, a.lacks, a.missed, a.tags = v.Reason, v.Lacks, v.Missed, v.Tags
 		a.word, a.because = v.Answer, v.Because
 		a.stories, a.joins, a.rulings = v.Stories, v.Joins, v.Rulings
 		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
@@ -117,6 +151,10 @@ const wordOf = "nothing when there was nothing to do, and the task then ends at 
 
 const lacksOf = "with the verdict cannot: what this machine lacks for the work, or left out; the work then goes to another machine"
 
+const missedOf = "with the verdict cannot, when the cause is that a command of the step was called by a wrong path or name, and was refused or not found: that call as it was written; otherwise empty. It is not something that the machine lacks"
+
+const tagsOf = "tags that the story then has, each with the reason for it, or left out; a step or gate that goes by such a tag comes when the story gets there"
+
 const becauseOf = "the ID of each story that made it so"
 
 const (
@@ -124,7 +162,7 @@ const (
 	branchReasonOf = "why it is not the default, or empty"
 )
 
-const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
+const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}; \"reason\" is " + reasonOf + "\n"
 
 const actionSchema = `{"type":"object","description":"takes the place of the verdict: what the operator is asked to do, to decide or to allow, before the step runs again with the answer",` +
 	`"properties":{"kind":{"type":"string","enum":["do","decide","allow"]},"title":{"type":"string"},"reason":{"type":"string","description":"why no agent can do it; for allow: why you may not do it by yourself"},` +
@@ -171,34 +209,60 @@ func (s session) criteriaSchema() string {
 	return `{"type":"object","description":"` + about + `","properties":{` + strings.Join(each, ",") + `},"required":` + string(names) + `,"additionalProperties":false}`
 }
 
+func (s session) tagsSchema() string {
+	tags, _ := json.Marshal(s.tags)
+	return `{"type":"array","description":"` + tagsOf + `","items":{"type":"object","properties":{"tag":{"type":"string","enum":` + string(tags) +
+		`},"reason":{"type":"string"}},"required":["tag","reason"],"additionalProperties":false}}`
+}
+
+func (a *answer) tagged() (tags []engine.Tagging, err error) {
+	if len(a.tags) == 0 {
+		return nil, nil
+	}
+	if err := json.Unmarshal(a.tags, &tags); err != nil {
+		return nil, fmt.Errorf("the tags of the answer cannot be read, and none is added: %w", err)
+	}
+	return tags, nil
+}
+
 func (s session) schema() string {
 	schema := s.answerSchema()
 	if s.lacks {
 		schema = strings.Replace(schema, `"properties":{`, `"properties":{"lacks":{"type":"string","description":"`+lacksOf+`"},`, 1)
 	}
+	if len(s.tags) != 0 {
+		schema = strings.Replace(schema, `"properties":{`, `"properties":{"tags":`+s.tagsSchema()+`,`, 1)
+	}
+	if s.misses {
+		schema = requiring(schema, "missed", `{"type":"string","description":"`+missedOf+`"}`)
+	}
 	if len(s.criteria) == 0 {
 		return schema
 	}
+	return requiring(schema, "criteria", s.criteriaSchema())
+}
+
+func requiring(schema, name, of string) string {
 	const required = `"required":[`
 	at := strings.LastIndex(schema, required) + len(required)
-	schema = schema[:at] + `"criteria",` + schema[at:]
-	return strings.Replace(schema, `"properties":{`, `"properties":{"criteria":`+s.criteriaSchema()+`,`, 1)
+	schema = schema[:at] + `"` + name + `",` + schema[at:]
+	return strings.Replace(schema, `"properties":{`, `"properties":{"`+name+`":`+of+`,`, 1)
 }
 
 func (s session) answerSchema() string {
 	schema := s.verdictSchema()
 	if s.raises != nil {
-		schema = strings.Replace(schema, `"reason":{"type":"string"}`, `"reason":{"type":"string"},"stories":`+storiesSchema+`,"joins":`+joinsSchema, 1)
+		schema = strings.Replace(schema, reasonSchema, reasonSchema+`,"stories":`+storiesSchema+`,"joins":`+joinsSchema, 1)
 	}
 	if !s.actions {
 		return schema
 	}
-	return strings.NewReplacer(`"reason":{"type":"string"}`, `"reason":{"type":"string"},"action":`+s.actionSchema(), `"required":["verdict",`, `"required":[`).Replace(schema)
+	return strings.NewReplacer(reasonSchema, reasonSchema+`,"action":`+s.actionSchema(), `"required":["verdict",`, `"required":[`).Replace(schema)
 }
 
 func (s session) verdictSchema() string {
 	if s.branches {
-		return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"branch":{"type":"string","description":"`+branchOf+
+		return strings.NewReplacer(reasonSchema+`}`, reasonSchema+`,"branch":{"type":"string","description":"`+branchOf+
 			`"},"branch_reason":{"type":"string","description":"`+branchReasonOf+`"}}`,
 			`"required":["verdict","reason"]`, `"required":["verdict","reason","branch","branch_reason"]`).Replace(verdictSchema)
 	}
@@ -207,10 +271,10 @@ func (s session) verdictSchema() string {
 	}
 	words, _ := json.Marshal(s.answers)
 	if s.actions {
-		return strings.Replace(verdictSchema, `"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
+		return strings.Replace(verdictSchema, reasonSchema+`}`, reasonSchema+`,"answer":{"type":"string","enum":`+string(words)+
 			`,"description":"`+wordOf+`"}}`, 1)
 	}
-	return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
+	return strings.NewReplacer(reasonSchema+`}`, reasonSchema+`,"answer":{"type":"string","enum":`+string(words)+
 		`},"because":{"type":"array","items":{"type":"string"},"description":"`+becauseOf+`"}}`,
 		`"required":["verdict","reason"]`, `"required":["verdict","reason","answer","because"]`).Replace(verdictSchema)
 }
@@ -219,6 +283,12 @@ func (s session) inWords() string {
 	words := s.answerWords()
 	if s.lacks {
 		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "lacks", a string, ` + lacksOf + "\n"
+	}
+	if len(s.tags) != 0 {
+		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "tags", which fits this JSON schema: ` + s.tagsSchema() + "\n"
+	}
+	if s.misses {
+		words = strings.TrimSuffix(words, "\n") + `; the object also holds "missed", a string, ` + missedOf + "\n"
 	}
 	if len(s.criteria) == 0 {
 		return words
@@ -279,20 +349,8 @@ func (s session) verdictWords() string {
 }
 
 func (a *answer) judgedInWords(text string) {
-	for at := range text {
-		if text[at] != '{' {
-			continue
-		}
-		var object json.RawMessage
-		read := json.NewDecoder(strings.NewReader(text[at:]))
-		if read.Decode(&object) != nil {
-			continue
-		}
-		after := strings.TrimSpace(text[at:][read.InputOffset():])
-		if after == "" || after == "```" {
-			a.judged(object)
-			return
-		}
+	if object := lastAnswer(text); object != nil {
+		a.judged(object)
 	}
 }
 
@@ -331,10 +389,12 @@ func (s session) rules(edits []string, before, command string) (rules []string) 
 		}
 	}
 	for _, c := range s.commands {
-		rules = append(rules, command+"("+c+")", command+"("+c+" *)")
+		rules = append(rules, command+"("+calledAs(c)+")", command+"("+calledAs(c)+" *)")
 	}
 	return rules
 }
+
+func calledAs(script string) string { return "step-" + filepath.Base(script) }
 
 var recording sync.Mutex
 

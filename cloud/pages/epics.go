@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -145,7 +146,7 @@ func (k *kept) counted(ended bool) (all []epic) {
 		}
 	}
 	if ended {
-		done, err := k.stock.Epics(of.Tag)
+		done, err := k.live.Epics(of.Tag)
 		k.fails(err)
 		for _, d := range done {
 			count(d.Tags, partEnded, d.Count)
@@ -202,8 +203,10 @@ func (k *kept) epicOf(key string) *epic {
 	return nil
 }
 
-func (p page) Aims() (n int) {
-	for _, e := range p.kept.epics {
+func (p page) Aims() int { return p.kept.aims() }
+
+func (k *kept) aims() (n int) {
+	for _, e := range k.epics {
 		if e.value != "" && len(e.open) != 0 {
 			n++
 		}
@@ -214,16 +217,21 @@ func (p page) Aims() (n int) {
 func (p page) Legend() []string { return parts[:] }
 
 func (p page) Epics() table {
-	t := p.table("epics", "No story is counted yet.", "Epic", "Progress", "Share", "Stories")
-	t.Class, t.query = "epics", url.Values{}
+	t := p.table("epics", "No story is counted yet.")
+	t.Measure, t.Bare, t.Wide, t.query = "Progress", true, true, url.Values{}
 	for _, e := range p.kept.allEpics() {
-		r := p.row(e.key(), viewAt(atEpics, e.key()), e.title)
-		title := &r.Cells[0]
+		r := p.row(cell{}, e.key(), viewAt(atEpics, e.key()), e.title)
 		if deep := min(strings.Count(e.value, "/"), deepest); deep != 0 {
-			title.Class += fmt.Sprintf(" deep-%d", deep)
+			r.Title.Class = fmt.Sprintf("deep-%d", deep)
 		}
-		r.Cells = append(r.Cells, cell{Class: "progress", Bar: e.bar()}, cell{Class: "share", Text: fmt.Sprintf("%d%%", e.share())},
-			cell{Class: "numbers", Text: e.numbers()})
+		r.Measure = []cell{{Class: "progress", Bar: e.bar()}, {Class: "share", Text: fmt.Sprintf("%d%%", e.share())}, {Class: "numbers", Text: e.numbers()}}
+		var last time.Time
+		for _, of := range e.open {
+			if at := p.kept.lastOf(of); at.After(last) {
+				last = at
+			}
+		}
+		r.Updated = p.age(last)
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -237,7 +245,7 @@ func (p page) showEpic(v *item, e epic) {
 	if v.Title = e.title; e.value != "" {
 		v.Fields = []field{{Label: "Tag", Text: p.kept.aim().Tag + ":" + e.value}}
 	}
-	v.Fields = append(v.Fields, field{Label: "Stories", Text: e.numbers()})
+	v.Fields = append(v.Fields, field{Label: "Stories", Text: e.numbers()}, field{Label: "Progress", Text: fmt.Sprintf("%d%%", e.share()), Bar: e.bar()})
 	t := p.table("page", "No story is open.")
 	if i := pointed(p.query, e.open, placed.key); i >= 0 {
 		t.query.Set("page", fmt.Sprint(i/some+1))

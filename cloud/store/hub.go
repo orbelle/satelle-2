@@ -29,6 +29,7 @@ type Hub struct {
 	running context.Context
 	stop    context.CancelFunc
 	turns   turns
+	by      liveBy
 
 	mu        sync.Mutex
 	listening map[*Notices]bool
@@ -50,6 +51,11 @@ func OpenHub(ctx context.Context, address string, tracer pgx.QueryTracer) (*Hub,
 	return h, nil
 }
 
+func (h *Hub) As(program string) *Hub {
+	h.by.program = program
+	return h
+}
+
 func (h *Hub) Close() {
 	h.stop()
 	h.notices.Close()
@@ -61,7 +67,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, c.key, k.id, k.unconfirmed, k.used, a.id, a.principal, h.does FROM cloud.credentials c, cloud.keys k, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails, cloud.live, cloud.live_items, cloud.live_revisions, cloud.live_schedules, cloud.live_sets, cloud.live_events, cloud.live_troubles, cloud.live_strays, cloud.live_sections, (SELECT hash, factory, expires FROM cloud.check_sessions) s LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -111,6 +117,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, chosen = h.chosen AND NOT h.handed AND h.removed IS NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
+		f.moves()
 		if len(fresh) != 0 {
 			f.name(false)
 			if err := f.send(ctx); err != nil {
@@ -140,11 +147,14 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			if err != nil {
 				return err
 			}
-			f := &factory{tx: tx, id: in.id, who: who}
+			f := &factory{tx: tx, id: in.id, who: who, by: &h.by}
 			if err := f.begin(ctx, nil); err != nil {
 				return err
 			}
-			return joins(f)
+			if err := joins(f); err != nil {
+				return err
+			}
+			return raises(ctx, f.tx, f.id, f.event, f.raised...)
 		})
 	}
 	var other Mismatch
@@ -163,6 +173,16 @@ func (h *Hub) Head(ctx context.Context, who Machine, name string) (cloud.Head, e
 		return cloud.Head{}, err
 	}
 	return headOf(ctx, h.pool, in.id)
+}
+
+func (h *Hub) Check(ctx context.Context, secret string) (factory string, head cloud.Head, err error) {
+	var id int64
+	err = h.pool.QueryRow(ctx, "SELECT f.id, f.name FROM cloud.check_sessions s JOIN cloud.factories f ON f.id = s.factory WHERE s.hash = $1 AND s.expires > now()", hash(secret)).Scan(&id, &factory)
+	if err != nil {
+		return "", head, missing(err)
+	}
+	head, err = headOf(ctx, h.pool, id)
+	return factory, head, err
 }
 
 func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64) ([]ledger.Event, error) {
@@ -185,7 +205,7 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 			return ErrNotPrime
 		}
 		if term == 0 {
-			n, err := f.beat(ctx, cloud.Beat{})
+			n, err := f.beat(ctx, cloud.Beat{}, false)
 			if err != nil {
 				return err
 			}
@@ -269,6 +289,9 @@ func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) er
 		return fenced(err)
 	}
 	f.head.Sequence, f.head.Hash = ledger.Head(fresh)
+	if err := f.live(ctx, fresh); err != nil {
+		return err
+	}
 	if err := f.described(ctx, fresh); err != nil {
 		return err
 	}

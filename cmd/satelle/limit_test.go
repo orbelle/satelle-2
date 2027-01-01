@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -49,7 +50,7 @@ const spare = `[agents.spare]
 program = "agy"
 model = "spare-model"
 family = "%s"
-limit = "50s"
+` + mayBeHeld + `
 
 [agents.coder]`
 
@@ -68,8 +69,8 @@ func TestTheWorkOfAnAgentAtItsLimitIsDoneByItsFallback(t *testing.T) {
 	if len(coder) != 1 || len(stood) != 2 {
 		t.Fatalf("the agent was asked %d times and its fallback %d times", len(coder), len(stood))
 	}
-	same := strings.Replace(coder[0], "- attempt: 2\n", "- attempt: 3\n", 1)
-	if !slices.Contains(stood, same) {
+	same := strings.TrimSpace(strings.Replace(coder[0], "- attempt: 2\n", "- attempt: 3\n", 1))
+	if !slices.ContainsFunc(stood, func(prompt string) bool { return strings.HasPrefix(prompt, same+"\n") }) {
 		t.Errorf("the fallback was not given the same work:\n%s\nbut\n%s", coder[0], strings.Join(stood, "\n"))
 	}
 	if n := len(w.entries("", "limited")); n != 1 {
@@ -94,6 +95,63 @@ func TestTheWorkOfAnAgentAtItsLimitIsDoneByItsFallback(t *testing.T) {
 		if !found {
 			t.Errorf("the ledger does not say who stood in for whom and why in %s", id)
 		}
+	}
+	w.stop()
+}
+
+func TestAnAgentThatAnswersBeforeItsNamedEndGetsItsWorkBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"\nagain = \"3s\"")
+	w.limit("coder-model", fmt.Sprint(time.Now().Add(time.Hour).Unix()))
+	every := filepath.Join(w.stage, "pause-code")
+	w.write(every, "")
+	one := w.story("Part one", part("one", "2", "2"))
+	held := filepath.Join(w.stage, "pause-"+one)
+	w.serve()
+	w.until("the fallback works on the first story", func() bool {
+		return strings.Contains(w.read("notes"), "begin "+one+" agy") && len(w.asked("spare-model")) == 1
+	})
+	w.write(held, "")
+	w.must(os.Remove(every))
+	if out := w.ok("status"); !strings.Contains(out, cloud.AtLimit) {
+		t.Errorf("status does not say that the agent is at its limit:\n%s", out)
+	}
+	w.unlimit("coder-model")
+	w.until("status shows no limit", func() bool { return !strings.Contains(w.ok("status"), cloud.AtLimit) })
+	if out := w.ok("log"); !strings.Contains(out, "limit.asked coder on ") || !strings.Contains(out, "limit.ended coder on ") {
+		t.Errorf("the log does not say who asked and what ended the limit:\n%s", out)
+	}
+	if found, text := w.doctor(); !found["agent coder in child"].Works || strings.Contains(text, cloud.AtLimit) {
+		t.Errorf("doctor says that it is at its limit:\n%s", text)
+	}
+	two := w.story("Part two", part("two", "2", "2"))
+	w.at("done", two)
+	did := func(id string) (agents []string, results int) {
+		for _, e := range w.entries(id, "") {
+			var said struct{ Agent, Gate string }
+			if e.Step != "code" || e.Did != "started" && e.Did != "finished" {
+				continue
+			}
+			w.must(json.Unmarshal(e.Evidence, &said))
+			if e.Did == "started" && said.Agent != "" {
+				agents = append(agents, said.Agent)
+			}
+			if e.Did == "finished" && said.Gate == "" {
+				results++
+			}
+		}
+		return agents, results
+	}
+	if agents, _ := did(two); !slices.Equal(agents, []string{"coder"}) {
+		t.Errorf("the second story was given to %v", agents)
+	}
+	if agents, results := did(one); results != 0 || agents[len(agents)-1] != "spare" {
+		t.Fatalf("the fallback does not work on the first story any more: %v, %d results", agents, results)
+	}
+	w.must(os.Remove(held))
+	w.at("done", one)
+	if agents, results := did(one); results != 1 || agents[len(agents)-1] != "spare" {
+		t.Errorf("the first story was given to %v and has %d results", agents, results)
 	}
 	w.stop()
 }

@@ -1,0 +1,74 @@
+name: swap
+run-name: swap ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published release, as vX.Y.Z
+        required: true
+        type: string
+      way_back:
+        description: The same tag again, to go back to an older release
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swap
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: satelle-2-server
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+        with:
+          version: 0.5.39
+      - name: Swap the image of the server
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+          FLY_ORG: ${{ vars.FLY_ORG }}
+          PUBLIC_ADDRESS: ${{ vars.PUBLIC_ADDRESS }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ATTEMPTS: 12
+          RELEASE_WAIT: 5
+          TAG: ${{ inputs.tag }}
+          WAY_BACK: ${{ inputs.way_back }}
+        run: sh scripts/release/swap.sh server "$TAG" "$WAY_BACK"
+
+  hub:
+    needs: server
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: satelle-2-hub
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1
+        with:
+          version: 0.5.39
+      - name: Swap the image of the hub
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+          FLY_ORG: ${{ vars.FLY_ORG }}
+          PUBLIC_ADDRESS: ${{ vars.PUBLIC_ADDRESS }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_ATTEMPTS: 12
+          RELEASE_WAIT: 5
+          TAG: ${{ inputs.tag }}
+          WAY_BACK: ${{ inputs.way_back }}
+        run: sh scripts/release/swap.sh hub "$TAG" "$WAY_BACK"

@@ -47,6 +47,14 @@ func TestStatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
 	if s := of(); s.Answer != "keep" || s.Verdict != engine.Passed {
 		t.Fatalf("%+v", s)
 	}
-	want := `(?m)^  ` + id + `  backlog  backlog  Part one  \d+[sm]\n(    .*\n)*    raised \d+[sm] ago, looked at \d+[sm] ago: keep$`
+	want := `(?m)^  ` + id + `  backlog +backlog +Part one +\d+[sm]\n(    .*\n)*    raised \d+[sm] ago, looked at \d+[sm] ago: keep$`
 	w.until("status shows when it was looked at", func() bool { return regexp.MustCompile(want).MatchString(w.ok("status")) })
+
+	w.ok("hold", id, "no", "money")
+	since := w.status().OnHold[0].Since
+	w.until("it is looked at on hold", func() bool { return of().Looked != nil && of().Looked.After(*since) })
+	want = `(?m)^On hold 1\n  ` + id + ` .*\n    on hold until it is taken off: no money\n(    .*\n)*    raised \d+[sm] ago, looked at \d+[sm] ago: keep$`
+	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
+		t.Fatalf("status is\n%s", out)
+	}
 }

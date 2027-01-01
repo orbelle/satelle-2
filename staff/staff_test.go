@@ -93,6 +93,25 @@ func TestAServiceOnlyAsksAndFollowsWhateverItsRole(t *testing.T) {
 	}
 }
 
+func TestAReaderOnlySeesWhateverTheSettingsSay(t *testing.T) {
+	t.Parallel()
+	roles := crew().Roles
+	for name, s := range map[string]staff.Staff{
+		"with roles":              {Roles: roles},
+		"without roles":           {},
+		"named under people":      {Roles: roles, People: map[string][]string{"looker": {"admin"}}},
+		"named and without roles": {People: map[string][]string{"looker": {"admin"}}},
+	} {
+		s.Members = []staff.Member{{Name: "looker", Service: true, Reader: true}}
+		if got := s.Rights("looker"); !slices.Equal(got, []string{staff.Follow, staff.See}) || s.Managed() {
+			t.Errorf("%s a reader has the rights %v, and managed is %t", name, got, s.Managed())
+		}
+		if got := s.Lacks("looker", staff.Change); !strings.Contains(got, "is a reader") {
+			t.Errorf("%s a reader is refused because it %s", name, got)
+		}
+	}
+}
+
 func TestAServiceAsksAndFollowsAndNothingElseWhereNoRoleIsDescribed(t *testing.T) {
 	t.Parallel()
 	posts := []string{staff.Ask, staff.Follow}

@@ -301,7 +301,10 @@ func (h *SlackHold) change(ctx context.Context, do func(tx pgx.Tx) error) error 
 		if err != nil {
 			return err
 		}
-		return do(tx)
+		if err := do(tx); err != nil {
+			return err
+		}
+		return raisesAll(ctx, tx, h.id)
 	})
 }
 

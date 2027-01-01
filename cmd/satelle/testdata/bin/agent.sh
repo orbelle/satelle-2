@@ -25,7 +25,7 @@ hooked() {
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
 	mv "$STAGE/kill/$1" "$STAGE/kill/took.$$" 2>/dev/null || return 0
-	echo $$ >> "$STAGE/stranded"
+	echo "$$ $(sed 's/.*) //' /proc/$$/stat 2>/dev/null | cut -d ' ' -f 20)" >> "$STAGE/stranded"
 	kill -9 "$(cat "$STAGE/serve.pid")"
 	sleep 300
 }
@@ -36,6 +36,13 @@ change=$(fact 'the change')
 writes=$(fact 'files that may be written')
 model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
 talk=$(fact talk)
+if test -e "$HOME/.leaves"; then
+	leaves
+	kind=${gate:+gate}
+	test -n "$item" || kind=question
+	test -z "$talk" || kind=talk
+	echo "$id ${kind:-step}" >> "$HOME/.leaves"
+fi
 if test -n "$talk"; then
 	step=talk
 	printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"
@@ -55,6 +62,13 @@ if test -z "$item"; then
 		exit 1
 	fi
 	test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
+	case $prompt in
+	*step-satelle-runs*)
+		(
+			test ! -e "$STAGE/unrun/$model" || PATH=/usr/bin:/bin
+			step-satelle-runs
+		) > /dev/null 2>&1 || true ;;
+	esac
 	say passed ok
 fi
 printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"
@@ -113,7 +127,9 @@ if test -n "$writes"; then
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;
-	hang) sleep 300 ;;
+	hang)
+		test "$program" = agy || printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$id"
+		sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
 	leave)
 		leave "$STAGE/left-$item"

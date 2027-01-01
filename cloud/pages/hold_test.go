@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +41,7 @@ func (w *world) toLimbo(id string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *testing.T) {
+func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAlsoOnHoldWithAnOpenAction(t *testing.T) {
 	t.Parallel()
 	const needs, hold = home + "needs", home + "hold"
 	w := threefold(t)
@@ -57,9 +59,9 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
 	w.toPatron("sto_1")
 
-	const heads = " ID State Who Title Age "
-	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator Ode: patron is asked to pass it", "sto_2 ! limbo orchestrator Elegy: the ink ran dry", "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
-	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku")
+	const heads = " ID Title Updated "
+	w.shows(needs, "Actions 3"+heads+"sto_1 Ode: patron is asked to pass it inking operator ", "sto_2 Elegy: the ink ran dry ! limbo orchestrator ", "Queue queue monday holds 1 and waits to be started by orchestrator waits orchestrator")
+	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku idea on hold ")
 	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 1")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
@@ -71,6 +73,115 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.book.View(func(_ engine.Applied, state engine.State) { entered = state.Items["sto_2"].EnteredBy })
 	w.ask(cloud.Act{ID: idOf(1), What: cloud.ActMove, About: "sto_2", To: "inking", For: entered, Reason: "there is ink"})
 	w.shows(needs+"?open=sto_2", "Claude for ann asked: move to inking waits")
+
+	w.create("sto_5", engine.Created{Title: "Sonnet"})
+	w.toLimbo("sto_5")
+	_, err := w.book.Ask("sto_5", choosing, keeper)
+	w.must(err)
+	w.source.person = "ann"
+	w.shows("/f/", "Actions 2")
+	places := []string{needs, home, listed + "/sto_5"}
+	before := map[string]offered{}
+	for _, path := range places {
+		before[path] = w.replyAt(path, "sto_5", "Choose")
+	}
+	w.must(w.book.Pause("sto_5", "", time.Time{}, "no light", keeper))
+	w.shows(hold, "On hold 1"+heads+"sto_3 Haiku")
+	w.shows("/f/", "Actions 2")
+	const until = "on hold until it is taken off: no light"
+	for _, path := range []string{needs, home} {
+		w.shows(path, "Actions 4")
+		w.has("the row of a story on hold with an open action on "+path, words(w.line(path, "s-sto_5")), "Which ink (Sonnet)", until, "decide operator")
+		w.has("the view of its action from "+path, w.openedAt(path, "s-sto_5"), "Which ink", "Both cost money.", "Why it waits "+until)
+	}
+	w.shows(listed+"/sto_5", "Which ink", "Now Why it waits "+until)
+	for _, path := range places {
+		if now := w.replyAt(path, "sto_5", "Choose"); !reflect.DeepEqual(now, before[path]) {
+			t.Errorf("on hold %s offers %+v, and before the hold %+v", path, now, before[path])
+		}
+	}
+}
+
+func asksOnHold(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.source.beat(working(4, "nut"))
+	w.asks("sto_1", choosing)
+	w.asks("sto_2", errand)
+	w.must(w.book.Pause("sto_1", "", time.Time{}, "no light", keeper))
+	return w
+}
+
+func (w *world) isHeld(when string) {
+	w.t.Helper()
+	w.lists(when, "sto_1", false)
+	w.counts(when, 1, 1)
+	w.has(when+" the filter On hold", w.openedAt(home+"hold", "s-sto_1"), "on hold until it is taken off: no light")
+	if whoIn(w.line(home+"hold", "s-sto_1")) != engine.StandsOnHold {
+		w.t.Errorf("%s it stands as %q", when, words(w.line(home+"hold", "s-sto_1")))
+	}
+	o := w.overview()
+	if len(o.Person.Items) != 1 || o.Person.Items[0].Story != "sto_2" || len(o.OnHold.Items) != 1 || o.OnHold.Items[0].Story != "sto_1" {
+		w.t.Errorf("%s the overview says %+v needs a person and %+v is on hold", when, o.Person.Items, o.OnHold.Items)
+	}
+}
+
+func TestAnAnswerToAnActionOfAStoryOnHoldIsRecordedAndTheStoryStaysOnHold(t *testing.T) {
+	t.Parallel()
+	w := asksOnHold(t)
+	w.lists("before the answer", "sto_1", true)
+	w.counts("before the answer", 2, 2)
+	reply := w.reader().answers("sto_1", "2")
+	w.isHeld("once it is sent")
+	w.has("the story once it is sent", w.openedAt(home+"hold", "s-sto_1"), "Answer answered by ann, waits for a machine: ")
+	w.carries(reply)
+	w.isHeld("once it is recorded")
+	w.shows(listed+"/sto_1", "answered action "+fmt.Sprint(reply.For)+", Which ink: 2: Blue", "Next is on hold until it is taken off: no light")
+}
+
+func TestAnAnswerTakenBackPutsTheActionOfAStoryOnHoldUnderActionsAtOnce(t *testing.T) {
+	t.Parallel()
+	for when, taken := range map[string]bool{"before a machine had the answer": false, "after a machine took the answer": true} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			w := asksOnHold(t)
+			r := w.reader()
+			reply := r.answers("sto_1", "2")
+			if taken {
+				w.carries(reply)
+			}
+			w.isHeld("once it is answered")
+			back := func(when string) {
+				t.Helper()
+				w.lists(when, "sto_1", true)
+				w.counts(when, 2, 2)
+				w.has(when+" the row", words(w.line(needs, "s-sto_1")), "Which ink", "on hold until it is taken off: no light", "operator")
+				o := w.overview()
+				if len(o.Person.Items) != 2 || !strings.Contains(o.Person.Items[0].What+o.Person.Items[1].What, "on hold until it is taken off: no light") || len(o.OnHold.Items) != 0 {
+					t.Errorf("%s the overview says %+v needs a person and %+v is on hold", when, o.Person.Items, o.OnHold.Items)
+				}
+			}
+			r.Follow(r.sends(opens(needs, reply.ID), "Take back", nil))
+			if back("once it was pressed"); taken {
+				w.carries(w.last())
+				back("once a machine took it back")
+			}
+			w.reply("sto_1", "Choose")
+		})
+	}
+}
+
+func TestAnAIClientReadsAStoryOnHoldWithAnOpenActionUnderWhatNeedsAPerson(t *testing.T) {
+	t.Parallel()
+	w := asksOnHold(t)
+	w.create("sto_3", engine.Created{Title: "Haiku"})
+	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
+	o := w.overview()
+	i := slices.IndexFunc(o.Person.Items, func(l pages.LineAnswer) bool { return l.Story == "sto_1" })
+	if o.Person.Total != 2 || i < 0 || o.OnHold.Total != 1 || o.OnHold.Items[0].Story != "sto_3" {
+		t.Fatalf("%+v needs a person and %+v is on hold", o.Person, o.OnHold)
+	}
+	w.has("what the action waits for", o.Person.Items[i].What, "on hold until it is taken off: no light", "Which ink")
 }
 
 func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
@@ -109,16 +220,16 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	for _, a := range reviews {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
-	w.shows(needs, "Actions 2", "orchestrator Ode: waits for the orchestrator, action", "Buy ink for sto_1", "orchestrator Elegy: waits for the orchestrator, action", "Buy ink for sto_2")
+	w.shows(needs, "Actions 2", "Ode: waits for the orchestrator, action", "Buy ink for sto_1", "Elegy: waits for the orchestrator, action", "Buy ink for sto_2", "tray orchestrator ")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
-	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "sto_2 tray orchestrator Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
+	w.shows(needs, "Actions 2", "Buy ink for sto_1 (Ode) do operator", "sto_2 Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
 	w.shows("/f/", "Actions 1")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)
-	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "do operator Buy ink for sto_2 (Elegy)")
+	w.shows(needs, "Actions 2", "Buy ink for sto_1 (Ode) do operator", "Buy ink for sto_2 (Elegy) do operator")
 	w.shows("/f/", "Actions 2")
 }
 
@@ -220,10 +331,10 @@ func TestTheQuestionOfAGateNamesTheOrchestratorUntilItIsPassedOn(t *testing.T) {
 			t.Errorf("%s Actions in the menu is in amber: %t\n%s", when, !want, entry)
 		}
 	}
-	w.equal("before it is passed on", []string{w.ageless("before it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d decide orchestrator Does Ode please?", question))
+	w.equal("before it is passed on", []string{w.ageless("before it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d Does Ode please? decide orchestrator", question))
 	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "who :orchestrator")
 	coloured("before it is passed on", false)
 	w.must(w.book.Release(question, "yes It scans well.", keeper))
-	w.equal("once it is passed on", []string{w.ageless("once it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d decide operator Does Ode please?", question))
+	w.equal("once it is passed on", []string{w.ageless("once it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d Does Ode please? decide operator", question))
 	coloured("once it is passed on", true)
 }

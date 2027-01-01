@@ -184,7 +184,7 @@ func (f *Factory) learnTrials(ctx context.Context, c Config, applied map[string]
 		if f.tree().commit(ctx, commit) == "" {
 			continue
 		}
-		tried, err := f.agentsAt(ctx, commit)
+		tried, err := f.agentsHere(ctx, commit)
 		if err != nil {
 			f.tell(fmt.Sprintf("the agents of %s cannot be read: %v", commitOf(commit), err))
 			continue

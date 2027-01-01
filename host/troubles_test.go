@@ -2,9 +2,11 @@ package host
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
@@ -61,6 +63,54 @@ func TestAMissingToolIsOneActionThatNamesTheStoriesItStopsUntilItIsThere(t *test
 		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil || said.ID != found.ID {
 			t.Errorf("%s is about %d, and not %d: %v", e.Operation, said.ID, found.ID, err)
 		}
+	}
+}
+
+func TestAMachineShortOfMemoryIsOneLimitForTheOrchestratorUntilItTakesWorkAgain(t *testing.T) {
+	proc(t)
+	stage := t.TempDir()
+	m := alone(t, map[string]string{"workflows/small.toml": twoSteps, "workflows/rules.toml": seen, "scripts/look": "#!/bin/sh\ntrue\n", "scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold})
+	now := time.Now()
+	reads := func(free, pressure float64) {
+		t.Helper()
+		now = now.Add(time.Hour)
+		m.memory(now, free, pressure)
+	}
+	write(t, filepath.Join(procDir, "meminfo"), "MemTotal: 100 kB\nMemAvailable: 50 kB\n")
+	m.serve()
+	m.raise("sto_1")
+	m.until("the first story runs", func() bool { return exists(filepath.Join(stage, "sto_1")) })
+	reads(7, 0)
+	of := func(operation string) (n int) {
+		for _, e := range m.events0() {
+			if e.Operation == operation {
+				n++
+			}
+		}
+		return n
+	}
+	m.until("the limit is there", func() bool { return len(m.openTroubles()) == 1 })
+	found := m.openTroubles()[0]
+	if found.Kind != engine.KindLimit || found.For != engine.ForOrchestrator || !strings.HasSuffix(found.Title, ": short of memory") || found.Reason != "free memory is 7% and the least is 30%" || len(found.Machines) != 1 {
+		t.Errorf("the limit is %+v", found)
+	}
+	m.raise("sto_2")
+	m.lists("sto_2", func(s Status) []Line { return s.Places }, "it is short of memory: "+found.Reason)
+	write(t, filepath.Join(stage, "open-sto_1"), "")
+	m.until("what ran has come to its end", func() bool { return m.itemNow("sto_1").Step == "second" })
+	m.lists("sto_1", func(s Status) []Line { return s.Places }, "it is short of memory: "+found.Reason)
+	reads(6, 40)
+	if ended, lapsed := of(engine.OpTroubleEnded), of(engine.OpLapsed); ended != 0 || lapsed != 0 || exists(filepath.Join(stage, "sto_2")) {
+		t.Errorf("while it is short the ledger has %d limits ended and %d steps lapsed, or the second story began", ended, lapsed)
+	}
+	write(t, filepath.Join(stage, "open-sto_2"), "")
+	reads(50, 0)
+	reads(50, 0)
+	m.until("the limit is over and the work goes on", func() bool {
+		return len(m.openTroubles()) == 0 && m.ended("sto_1") && m.ended("sto_2")
+	})
+	if raised, changed, ended := of(engine.OpTroubleRaised), of(engine.OpTroubleChanged), of(engine.OpTroubleEnded); raised != 1 || changed != 0 || ended != 1 {
+		t.Errorf("the ledger has %d raised, %d changed and %d ended", raised, changed, ended)
 	}
 }
 

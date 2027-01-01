@@ -305,8 +305,8 @@ func (f *Factory) Explain(event uint64, story, reason string, by engine.Actor) e
 
 func (f *Factory) Order(ids []string, by engine.Actor) error { return f.Book.Order(ids, by) }
 
-func (f *Factory) Tag(ids, add, remove []string, by engine.Actor) ([]string, error) {
-	return f.Book.Tag(ids, veiledTags(add), remove, by)
+func (f *Factory) Tag(ids, add, remove []string, reason string, by engine.Actor) ([]string, error) {
+	return f.Book.Tag(ids, veiledTags(add), remove, veil(reason), by)
 }
 
 func (f *Factory) Contributor(id, name string, out bool, by engine.Actor) ([]string, error) {
@@ -360,28 +360,27 @@ func (s start) config(machine string) string {
 	return fmt.Sprintf("name = %q\n%s\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, machine, name, s.branch, s.person)
 }
 
-func Init(ctx context.Context, root string) ([]string, error) {
+func Init(ctx context.Context, root string) (top string, wrote []string, err error) {
 	s, err := starting(ctx, root)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	files := []struct{ name, text string }{{configFile, s.config("")}, {".gitignore", ignored + "\n"}}
-	var wrote []string
 	for _, file := range files {
 		if exists(filepath.Join(s.top, folder, file.name)) {
-			return nil, fmt.Errorf("%s is already here", filepath.Join(folder, file.name))
+			return "", nil, fmt.Errorf("%s is already here", filepath.Join(folder, file.name))
 		}
 	}
 	if err := os.MkdirAll(filepath.Join(s.top, folder), 0o755); err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	for _, file := range files {
 		if err := os.WriteFile(filepath.Join(s.top, folder, file.name), []byte(file.text), 0o644); err != nil {
-			return wrote, err
+			return s.top, wrote, err
 		}
 		wrote = append(wrote, filepath.Join(folder, file.name))
 	}
-	return wrote, nil
+	return s.top, wrote, nil
 }
 
 var carrying = []string{"message receive", "message take", "message sent", "message delivered", "message failed"}
@@ -410,6 +409,8 @@ func MayAct(c Caller, act string) error {
 		return nil
 	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "request" && act != "story revise" && (c.OfTrial || !slices.Contains(carrying, act)):
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
+	case c.Kind == ledger.KindAgent && act == ExceptionBegin:
+		return fmt.Errorf("%s is refused: this is a session of %s, and only a person opens an exception", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "seen":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says that they saw it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "explain":

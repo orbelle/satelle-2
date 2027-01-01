@@ -8,18 +8,26 @@
 {{end}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
-{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
+{{range $place := .Places}}<li{{with .Title}} data-title="{{.}}"{{end}}><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}{{if .Awaits}} <span class="count bone" aria-hidden="true"></span>{{end}}</a></li>
 {{end}}</ul>{{end}}</nav>
-<div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{template "behind" .}}{{end}}
+<div class="entries">{{template "renews" .}}{{template "behind" .}}{{end}}
+
+{{define "renews"}}{{if .Ask}}{{if .Silent}}<div hidden>{{template "fresh" .}}</div>{{else}}{{template "fresh" .}}{{end}}{{end}}{{end}}
 
 {{define "behind"}}{{with .Behind}}<p class="tone-held" role="status">{{.}}</p>
 {{end}}{{end}}
 
-{{define "reading"}}{{template "top" .}}
-{{if .Ask}}{{template "fresh" .}}
-{{end}}<h1>{{.Name}}</h1>
-<p>This factory is being read. The page comes as soon as it has been read.</p>
-{{template "bottom" .}}{{end}}
+{{define "reading"}}{{$own := .Content.Own}}{{if $own}}{{template "top" .}}{{template "renews" .}}{{else}}{{template "open" .}}{{end}}
+{{if eq .Content.Page "now"}}{{template "heading" .}}
+{{else if .Content.Title}}<h1>{{.Content.Title}}</h1>
+{{else}}{{if $own}}<p><a href="{{.Base}}">Your requests</a></p>
+{{else}}<div class="to-items" aria-hidden="true"><span class="bone"></span></div>
+{{end}}<div class="unnamed bone" aria-hidden="true"></div>
+{{end}}<div data-reading><p>This factory is being read. The page comes as soon as it has been read. So far {{.Content.Read}} of the {{.Content.All}} events of its ledger have been read.</p>
+<div class="bones" aria-hidden="true"><div class="bone"></div><div class="bone"></div><div class="bone"></div><div class="bone"></div></div></div>
+{{if $own}}{{template "bottom" .}}{{else}}{{template "close" .}}{{end}}{{end}}
+
+{{define "heading"}}<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}</div>{{end}}
 
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" value="{{.Sought}}" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
@@ -41,19 +49,22 @@
 {{if .Bare}}{{else if .Fault}}<p class="tone-held">its ledger cannot be read now</p>{{else if .Reading}}<p class="quiet">This factory is being read.</p>{{else}}<p class="stand"><span><span class="dot {{if .Serving}}tone-running{{else}}tone-parked{{end}}" aria-hidden="true"></span> {{if .Serving}}active{{else}}no machine{{end}}</span>{{if not .Last.IsZero}} <span class="quiet">last event {{template "ago" .Last}}</span>{{end}}</p>
 <dl>{{range .Rows}}<div><dt>{{if .Href}}<a href="{{.Href}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</dt> <dd{{with .Tone}} class="{{.}}"{{end}}>{{if .Lacks}}<span role="img" aria-label="no inbox">{{.None}}</span>{{else}}{{.Size}}{{end}}</dd></div>
 {{end}}</dl>
-<p class="day"><span data-ends="{{.Ends}}">{{.Ended}}</span> {{.Word}}, {{.Machines}}</p>{{end}}</li>
+<p class="day"><span data-ends="{{.Ends}}">{{.Ended}}</span> {{.Word}}, {{.Machines}}</p>{{with .Behind}}
+<p class="quiet">Behind: the events from {{.}} on are still being read.</p>{{end}}{{end}}</li>
 {{end}}</ul>{{else}}<p>No factory has joined yet. In a factory, run <code>satelle join</code>.</p>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "part"}}{{if eq . "ended"}}done{{else if eq . "queued"}}waits for a release{{else if eq . "begun"}}in work{{else}}not started{{end}}{{end}}
 
-{{define "bar"}}<svg class="bar" role="group" aria-label="Progress">{{range .}}<g class="part-{{.Part}}" tabindex="0" role="img" aria-label="{{template "part" .Part}}: {{.Count}}"><title>{{template "part" .Part}}: {{.Count}}</title><rect x="{{.At}}" y="14" width="{{.Width}}" height="12"/><text y="38" aria-hidden="true">{{template "part" .Part}}: {{.Count}}</text></g>{{end}}</svg>{{end}}
+{{define "parts"}}{{range $i, $part := .}}{{if $i}}, {{end}}{{template "part" .Part}}: {{.Count}}{{end}}{{end}}
+
+{{define "bar"}}<svg class="bar" role="img" aria-label="Progress: {{template "parts" .}}">{{range .}}<rect class="part-{{.Part}}" x="{{.At}}" width="{{.Width}}" height="100%"/>{{end}}</svg>{{end}}
 
 {{define "id"}}<span data-id="{{.}}">{{.}}</span>{{end}}
 
-{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .ID}}{{template "id" .ID}}{{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range $i, $chip := .Chips}}{{if $i}} {{end}}{{template "chip" $chip}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}"{{with .Whole}} title="{{.}}"{{end}}>{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}"{{with .Whole}} title="{{.}}"{{end}}>{{.Text}}</a>{{else}}<span class="badge {{.Class}}"{{with .Whole}} title="{{.}}"{{end}}>{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
+{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .ID}}{{template "id" .ID}}{{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range $i, $chip := .Chips}}{{if $i}} {{end}}{{template "chip" $chip}}{{end}}{{if not .Ago.IsZero}}{{template "aged" .}}{{else if .Age}}<time>{{.Age}}</time>{{end}}{{.After}}{{end}}
 
-{{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}{{range $j, $part := $name}}{{if $j}}@{{end}}{{template "chip" $part}}{{end}}{{end}}{{end}}
+{{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}<span class="one">{{range $j, $part := $name}}{{if $j}}@{{end}}{{if .Works}}<span class="works" role="img" aria-label="works on it now" title="works on it now">●</span>{{end}}{{template "chip" $part}}{{end}}</span>{{end}}{{end}}
 
 {{define "aged"}}<time data-ago{{with .Seen}} data-seen="{{.}}"{{end}} datetime="{{.Ago.UTC.Format "2006-01-02T15:04:05Z"}}" title="{{.Ago.UTC.Format "2006-01-02 15:04"}} UTC">{{.Age}}</time>{{end}}
 
@@ -61,15 +72,29 @@
 
 {{define "fields"}}<dl class="fields">{{range .}}{{template "field" .}}{{end}}</dl>{{end}}
 
-{{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
+{{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Bar}}, {{template "parts" .}}{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
 
-{{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">{{if .Listed}}<colgroup>{{range .Heads}}<col>{{end}}</colgroup>{{end}}
-<thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
-{{range .Rows}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if or .Key $.Listed}} class="row"{{end}}{{with .Key}} id="{{.}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Title}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<span class="whole"><a class="title" href="{{.Href}}">{{.Title}}</a></span></div>{{else}}{{template "cell" .}}{{with .Cue}}<small class="cue">{{.}}</small>{{end}}{{with .Was}} {{template "was" .}}{{end}}{{end}}{{with .Found}}<small class="found">found in: {{.}}</small>{{end}}</td>
-{{end}}</tr>
+{{define "rows"}}{{$measure := .Measure}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $measure}} measured{{end}}{{if $bare}} bare{{end}}{{if .Wide}} wide{{end}}">
+<colgroup>{{if not $bare}}<col class="ids">{{end}}<col>{{if $measure}}<col class="measures">{{end}}<col class="ages"></colgroup><thead><tr>{{if not $bare}}<th scope="col">ID</th>{{end}}<th scope="col">Title</th>{{with $measure}}<th scope="col">{{.}}</th>{{end}}<th scope="col">Updated</th></tr></thead>
+{{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}">{{if not $bare}}<td class="id">{{template "cell" .ID}}</td>{{end}}<td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
+{{if $measure}}<td class="measure"><div>{{range .Measure}}{{template "under" .}} {{else}}—{{end}}</div></td>
+{{end}}<td class="updated">{{template "cell" .Updated}}</td></tr>
 </tbody>
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+
+{{define "under"}}<span{{with .Class}} class="{{.}}"{{end}}>{{template "cell" .}}</span>{{end}}
+
+{{define "titled"}}<div class="titled{{with .Class}} {{.}}{{end}}">{{if .Tone}}{{template "cell" .}} {{end}}<span class="whole"><a class="title" href="{{.Href}}">{{.Title}}</a></span></div>{{end}}
+
+{{define "figures"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows figures">
+<thead>{{template "explained" .}}</thead>
+{{range .Rows}}<tbody id="of-{{.Key}}"><tr class="row" id="{{.Key}}"><td class="says">{{template "titled" .Title}}</td>
+{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}</td>
+{{end}}</tr>
+</tbody>
+{{end}}</table></div>
+{{end}}{{end}}
 
 {{define "deeds"}}{{range .}}{{template "deed" .}}{{end}}{{end}}
 
@@ -88,11 +113,11 @@
 {{end}}{{end}}
 
 {{define "now"}}{{template "open" .}}
-<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}{{$page := .}}</div>
+{{template "heading" .}}
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{range .Content.Groups}}<section class="group"><h2>{{with .Href}}<a href="{{.}}">{{end}}{{.Label}} <span class="count">{{.Size}}</span>{{if .Href}}</a>{{end}}</h2>
-{{template "list" ($page.Entries .)}}{{template "cleared" .}}</section>
+{{template "list" .List}}{{template "cleared" .}}</section>
 {{end}}{{template "close" .}}{{end}}
 
 {{define "issue"}}{{template "open" .}}
@@ -144,20 +169,18 @@
 
 {{define "inbox"}}{{template "open" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}
-{{template "raise" .Raises}}{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
+{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
 <p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
 <p>The part <a href="{{repository}}/blob/main/{{.Described}}#the-inbox-of-a-factory">The inbox of a factory</a> of {{.Described}} describes how a factory gets one.</p>
-{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
+{{template "asks" $page}}{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
 {{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>
 {{template "rows" ($page.Requests .)}}</section>
-{{else}}<p class="empty">No request is open.</p>{{end}}</div>
+{{else}}<p class="empty">No request is open.</p>
+{{template "asks" $page}}{{end}}</div>
 {{template "cut" .}}{{end}}{{end}}
 {{template "close" .}}{{end}}
 
-{{define "raise"}}{{with .}}<section class="panel"><h2>Raise a request</h2>
-<form class="write" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="seed" value="{{.Seed}}">
-<label>What you want, in your own words <textarea name="text" rows="4" required></textarea></label>
-{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button></p></form></section>
+{{define "asks"}}{{if .MayAsk}}<p class="meta">A request is raised in plain words with an AI client, in a chat channel, by mail or with <code>satelle request</code>: <a href="{{repository}}/blob/main/docs/RUN.md#ask-for-something-in-plain-words">Ask for something in plain words</a>.</p>
 {{end}}{{end}}
 
 {{define "process"}}{{template "open" .}}
@@ -185,9 +208,9 @@
 <h1>Machines <span class="count">{{.Seen}}</span></h1>{{$page := .}}
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
-{{with .Status.Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
+{{with .Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
 {{range .}}<div class="load"><span>{{.Group}}</span> <svg class="gauge" aria-hidden="true"><rect class="whole" y="4" width="100%" height="4"/><rect class="now" y="4" width="{{.Filled}}" height="4"/>{{if .Most}}<line class="average" x1="{{.Mark}}" x2="{{.Mark}}" y1="0" y2="12"/>{{end}}</svg> <small><span>{{.Items}}</span> <span>{{.Average}}</span> <span>{{.Most}}</span></small></div>
-{{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
+{{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}{{with .Partly}}<p class="quiet">{{.}}</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
 {{template "close" .}}{{end}}
 
@@ -208,7 +231,7 @@
 <p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
-<p>Give this key to the service now. It is not shown again. A key that the service had before is not good any more.</p>
+<p>Give this key to whoever uses it now. It is not shown again. A key that {{.Of}} had before is not good any more.</p>
 <p><span id="key"><code class="invitation">{{.Key}}</code></span> <button type="button" data-copy="key" hidden>Copy</button></p></section>
 {{end}}{{end}}<section class="group">{{template "list" .People}}</section>
 {{with .Content}}{{if .Roles}}<section class="panel"><h2>Invite a person</h2>
@@ -218,13 +241,18 @@
 <fieldset><legend>Role</legend>{{$c := .}}{{range .Roles}}<label><input type="radio" name="role" value="{{.}}" required> <span><b>{{.}}</b> <span>{{$c.May .}}</span></span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="invite">Invite</button></p></form></section>
-{{else}}<p>The settings of this factory describe no role, so nobody can be invited until they do: describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force. A service needs no role.</p>
+{{else}}<p>The settings of this factory describe no role, so nobody can be invited until they do: describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force. A service and a reader need no role.</p>
 {{end}}<section class="panel"><h2>Add a service</h2>
 <p>A service, such as one that watches your machines, posts alerts with a key. {{if .Roles}}Whatever its role, it{{else}}It{{end}} can only raise requests and read what became of its own.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 {{if .Roles}}<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
 {{end}}<button type="submit" name="do" value="service">Add the service</button></form></section>
+<section class="panel"><h2>Add a reader</h2>
+<p>A reader, such as a check of the live pages, opens the pages of this factory in a browser with a key. It sees everything of the factory, and changes nothing.</p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<button type="submit" name="do" value="reader">Add the reader</button></form></section>
 {{if .Mail}}<section class="panel"><h2>Register a service</h2>
 <p>A service that writes by mail needs no key and no sign-in. It asks from the address that you give here, and may do no more than a service with a key.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
@@ -280,7 +308,7 @@
 <section class="panel"><h2>Repositories</h2>
 {{if .Stands}}{{if not .Confirmed}}<p>None belongs to the factory yet. Those that it names are ticked. Check them, and save.</p>
 {{end}}{{$rows := $page.Repositories}}{{if $rows}}<form class="write" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
-<fieldset class="ticks"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span>{{.Name}}{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
+<fieldset class="ticks lined"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span><span>{{.Name}}</span>{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="save">Save</button></p></form>
 {{else}}<p>The installation reaches no repository. Give it some at GitHub, and open the page again.</p>
@@ -351,7 +379,8 @@
 {{end}}{{if not .Faults}}<p class="tone-waiting">Change failure, time to restore and open faults need the key <code>workflows.faults</code>, which names the categories that are faults.</p>
 {{end}}{{if not .Help}}<p class="tone-waiting">Unaided needs the key <code>workflows.help</code>, which names the steps at which a story waits for help.</p>
 {{end}}{{if not .Checked}}<p class="tone-waiting">Criteria needs the key <code>criteria.check</code>, which names the gate or step whose verdicts are the independent check.</p>
-{{end}}{{end}}{{template "list" .Performance}}
+{{end}}{{end}}{{with .Partly}}<p class="quiet">{{.}}</p>
+{{end}}<div class="list">{{template "figures" .Performance}}</div>
 {{template "close" .}}{{end}}
 
 {{define "workflows"}}{{template "open" .}}
@@ -526,14 +555,11 @@
 
 {{define "own"}}{{template "top" .}}{{template "behind" .}}
 <h1>Your requests</h1>
-{{template "raise" .Raises}}{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
-{{end}}{{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
-{{template "own-times" .}}{{with .Became}}
-<p>About the process: {{.}}</p>{{end}}</section>
-{{else}}<p>You have raised no request here. An AI client that you connect can raise one for you.</p>
-{{end}}{{template "bottom" .}}{{end}}
+{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
+{{end}}{{template "list" .Own}}
+{{template "asks" .}}{{template "bottom" .}}{{end}}
 
-{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{.Step}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
+{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{template "chip" .StepWord}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
 
 {{define "own-story"}}{{template "top" .}}{{template "behind" .}}
 <p><a href="{{.Base}}">Your requests</a></p>
@@ -559,7 +585,8 @@
 <section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
 {{if .Item}}<p><a href="{{$.Story .Item}}">{{$.Title .Item}}</a></p>{{end}}
 {{template "back" .}}</section>
-{{end}}{{template "bottom" .}}{{end}}
+{{if .Takes}}<p><a href="">Look again</a></p>
+{{end}}{{end}}{{template "bottom" .}}{{end}}
 
 {{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 
@@ -581,7 +608,8 @@
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div></form>
-<div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
+{{with .Awaits}}<p class="meta">Of the open stories, {{.}} only {{if eq . 1}}waits for its{{else}}wait for their{{end}} stories. The menu does not count {{if eq . 1}}it{{else}}them{{end}}.</p>
+{{end}}<div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
 {{end}}{{if .Queues}}<section class="group">{{template "rows" ($page.Held .Queues)}}</section>
 {{end}}{{range .Groups}}<section class="group"><h2>{{if .Href}}<a href="{{.Href}}">{{.Label}} <span class="count">{{.Count}}</span></a>{{else}}{{.Label}} <span class="count">{{.Count}}</span>{{end}}</h2>
 {{template "rows" ($page.Found .)}}</section>
@@ -641,7 +669,7 @@
 <table class="grid-table stack way">
 <thead><tr><th scope="col">Step</th><th scope="col">When</th></tr></thead>
 <tbody>
-{{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{.Step}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
+{{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{template "chip" ($page.StepWord .Step)}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
 {{end}}</tbody></table></section>
 {{if .Criteria}}<section class="panel"><h2>Criteria</h2>
 <table class="grid-table stack">
@@ -660,7 +688,7 @@
 {{end}}<table class="grid-table stack">
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
+{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{with .Station}}{{template "chip" ($page.StepWord .)}}{{end}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
 {{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}

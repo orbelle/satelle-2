@@ -44,11 +44,13 @@ func (w Waits) Error() string { return string(w) }
 type Commands struct {
 	Scripts func(source string) string
 	Work    func(item string) string
+	Args    []string
 	Base    []string
 	Env     []string
 	Through []string
 	End     syscall.Signal
 	Hide    func(string) string
+	Whole   bool
 }
 
 func (c Commands) Run(ctx context.Context, a Action) Report {
@@ -85,7 +87,7 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 	for _, item := range a.Carries {
 		carries = append(carries, item.Item)
 	}
-	argv := append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command))
+	argv := append(append(slices.Clone(c.Through), filepath.Join(c.Scripts(a.Source), a.Command)), c.Args...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = c.Work(a.Item)
 	cmd.Stdout, cmd.Stderr = out, out
@@ -136,7 +138,10 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 	r := Report{Verdict: Failed, Reason: tail(lines)}
 	switch code {
 	case 0:
-		r.Verdict, r.Reason = Passed, last
+		r.Verdict = Passed
+		if !c.Whole {
+			r.Reason = last
+		}
 	case cannotExit:
 		r.Verdict = Cannot
 	}
@@ -247,6 +252,7 @@ type Loop struct {
 	Starts    func(a Action, worker string, begin func() (bool, error)) (bool, error)
 	Goes      func(Action) bool
 	Leave     func([]Action) bool
+	Passes    func(Action, Report) bool
 	Keeps     func(id string) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
@@ -257,7 +263,9 @@ type Loop struct {
 	Machines  func() (serving, kept []string, known bool)
 	Runs      func(schedule, machine string) bool
 	Names     func(worker string) string
+	Tags      func(worker string) []string
 	Overdue   func(a Action, worker string) bool
+	Overstays func(Action) string
 	Presence  func() Presence
 	Seeks     time.Duration
 	looked    map[string]time.Time
@@ -407,7 +415,7 @@ func (s *session) observe(ctx context.Context) error {
 	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
-		return !working && !it.Process
+		return !working && !it.Process && !it.waitsForSecond()
 	}) {
 		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)
@@ -415,7 +423,7 @@ func (s *session) observe(ctx context.Context) error {
 		if err != nil {
 			s.unread[id] = true
 			err = refuse("the revision of %s cannot be read: %v", id, err)
-		} else if !s.is(id, func(it *Item) bool { return it.Revision.equal(r) }) {
+		} else if !s.is(id, func(it *Item) bool { return it.Revision.equal(s.Book.f.applied.keptOf(it, r)) }) {
 			var comes bool
 			if comes, err = s.comes(id); err == nil && !comes {
 				err = s.Book.revise(id, r, s.By, unmoved)
@@ -513,6 +521,11 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		} else if there {
 			changed = true
 		}
+		if ended, err := s.overstays(r.action); err != nil {
+			return changed, err
+		} else if ended {
+			changed = true
+		}
 		if !s.current(r.action) {
 			r.cancel()
 		}
@@ -551,12 +564,20 @@ func (s *session) had(ctx context.Context, a Action) (took, waits bool, err erro
 		return false, waits, nil
 	}
 	if a.Works() {
-		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code, Machine: s.name(start.Worker)}
+		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code, Machine: s.name(start.Worker), MachineTags: start.MachineTags}
 		if err := s.Book.begins(a, s.By, start.Worker, author, true); err != nil {
 			return false, true, s.told(err)
 		}
 	}
-	return true, false, s.count(ctx, a, *r)
+	err = s.count(ctx, a, *r)
+	if err == nil && r.Left {
+		err = s.passed(a)
+	}
+	return true, false, err
+}
+
+func (s *session) passed(a Action) error {
+	return s.told(s.Book.Note(OpLeft, a.Item, Action{Cause: CauseTurn, Reason: "its place went to another factory that held none on that machine"}, s.By))
 }
 
 func (s *session) supersede(a Action) (bool, error) {
@@ -568,6 +589,18 @@ func (s *session) supersede(a Action) (bool, error) {
 		return false, nil
 	}
 	return true, s.told(s.Book.lose(a, "the result of "+start.Worker+" for it is there", s.By))
+}
+
+func (s *session) overstays(a Action) (bool, error) {
+	if s.Overstays == nil || !s.may() {
+		return false, nil
+	}
+	why := s.Overstays(a)
+	if why == "" {
+		return false, nil
+	}
+	err := s.Book.Finish(a.result(Report{Verdict: Cannot, Reason: why, Overran: true}), s.By)
+	return err == nil, s.told(err)
 }
 
 func (s *session) places(ctx context.Context, works []Action) (changed bool, err error) {
@@ -658,7 +691,14 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 }
 
 func (s *session) holds(id, worker string) bool {
-	return s.is(id, func(it *Item) bool { return it.held(worker) })
+	return s.is(id, func(it *Item) bool {
+		for _, open := range it.Open {
+			if worker != "" && open.Worker == worker && !open.NoPlace {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func (l *Loop) name(worker string) string {
@@ -675,6 +715,9 @@ func (s *session) begin(ctx context.Context, a Action, worker string, author Aut
 		author.Shows = s.Shows(ctx, a)
 	}
 	author.Machine = s.name(worker)
+	if a.Works() && s.Tags != nil {
+		author.MachineTags = s.Tags(worker)
+	}
 	author.Overdue = a.Works() && s.Overdue != nil && s.Overdue(a, worker)
 	if err := s.Book.begin(a, s.By, worker, author); err != nil {
 		return false, s.told(err)
@@ -735,22 +778,33 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if d.report.Limit != nil {
-		return s.limited(ctx, a, d.report)
+	left := d.report.Left
+	if s.Passes != nil {
+		left = s.Passes(a, d.report)
+	}
+	if err := s.records(ctx, a, d.report); err != nil || !left {
+		return err
+	}
+	return s.passed(a)
+}
+
+func (s *session) records(ctx context.Context, a Action, report Report) error {
+	if report.Limit != nil {
+		return s.limited(ctx, a, report)
 	}
 	if !s.current(a) {
 		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
 	}
-	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
+	if a.Kind == KindCheck && report.Verdict == Cannot && !report.Barred {
 		return nil
 	}
-	if d.report.Lost != "" {
+	if report.Lost != "" {
 		if a.Kind != KindCheck {
-			a.Lacks = d.report.Lacks
+			a.Lacks = report.Lacks
 		}
-		return s.told(s.Book.lose(a, d.report.Lost, s.By))
+		return s.told(s.Book.lose(a, report.Lost, s.By))
 	}
-	return s.count(ctx, a, d.report)
+	return s.count(ctx, a, report)
 }
 
 func (s *session) count(ctx context.Context, a Action, report Report) error {
@@ -760,7 +814,7 @@ func (s *session) count(ctx context.Context, a Action, report Report) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		report.Verdict, report.Call, report.Criteria, report.Unread = Cannot, nil, nil, false
+		report.Verdict, report.Call, report.Criteria, report.Unread, report.Overran, report.Unstarted = Cannot, nil, nil, false, false, false
 		report.Reason = "the revision cannot be read: " + err.Error()
 	}
 	r := a.result(report)
@@ -796,5 +850,5 @@ func (s *session) limited(ctx context.Context, a Action, report Report) error {
 
 func (a Action) Brief() Action {
 	return Action{Kind: a.Kind, Workflow: a.Workflow, Version: a.Version, Step: a.Step, Visit: a.Visit, Revision: a.Revision, Reason: a.Reason, Gate: a.Gate, Part: a.Part,
-		Attempt: a.Attempt, Agent: a.Agent, Model: a.Model, For: a.For, Worker: a.Worker, Session: a.Session, Family: a.Family, Carries: a.Carries, Code: a.Code, Backlog: a.Backlog}
+		Attempt: a.Attempt, Agent: a.Agent, Model: a.Model, For: a.For, Worker: a.Worker, MachineTags: a.MachineTags, Session: a.Session, Family: a.Family, Carries: a.Carries, Code: a.Code, Backlog: a.Backlog}
 }

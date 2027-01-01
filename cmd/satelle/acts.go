@@ -67,37 +67,82 @@ func (c call) init(here string) error {
 	if err != nil {
 		return err
 	}
+	within, args, err := option(args, "--folder")
+	if err != nil {
+		return err
+	}
 	revision, args, err := option(args, "--revision")
 	if err != nil {
 		return err
 	}
-	if len(args) != 0 || revision != "" && from == "" {
+	if len(args) != 0 || from == "" && (within != "" || revision != "") {
 		return errUsage
 	}
 	if from != "" {
-		return c.initFrom(here, from, revision)
+		return c.initFrom(here, from, within, revision)
 	}
-	wrote, err := host.Init(c.ctx, here)
+	top, wrote, err := host.Init(c.ctx, here)
 	for _, name := range wrote {
 		c.say("wrote %s", name)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	c.briefs(top)
+	return nil
 }
 
-func (c call) initFrom(here, from, revision string) error {
-	s, err := host.InitFrom(c.ctx, here, from, revision)
+func (c call) initFrom(here, from, within, revision string) error {
+	s, err := host.InitFrom(c.ctx, here, from, within, revision)
 	if err != nil {
 		return err
 	}
 	c.say("wrote .satelle from %s at %s", s.Source, s.Commit)
 	c.say("nothing of it was run. Its scripts will run on this machine once they are applied:")
 	c.say("read .satelle/scripts and .satelle/skills first, also for names and addresses of the source")
+	c.briefs(s.Top)
 	if len(s.Missing) != 0 {
 		c.say("this is still to be filled in or looked at, and satelle check names it too:")
 	}
 	for _, line := range s.Missing {
 		c.say("  %s", line)
 	}
+	return nil
+}
+
+func (c call) newer(here string) error {
+	revision, args, err := option(c.args, "--revision")
+	if err != nil {
+		return err
+	}
+	if len(args) > 1 {
+		return errUsage
+	}
+	if len(args) == 1 {
+		change, err := host.NewerIn(c.ctx, here, revision, args[0])
+		if err == nil {
+			_, err = fmt.Fprint(c.out, change)
+		}
+		return err
+	}
+	news, err := host.Newer(c.ctx, here, revision)
+	if err != nil {
+		return err
+	}
+	c.say("%s at %s, compared with %s:", news.Source, news.Commit, news.Since)
+	if len(news.Files) == 0 {
+		c.say("nothing is newer there that is not here already")
+		return nil
+	}
+	var rows [][]string
+	for _, file := range news.Files {
+		here := "not changed here"
+		if file.ChangedHere {
+			here = "changed here too"
+		}
+		rows = append(rows, []string{file.Change, file.Name, here})
+	}
+	c.table(rows)
 	return nil
 }
 
@@ -110,7 +155,7 @@ func (c call) check(dir string) error {
 		return errUsage
 	}
 	notes, err := host.Check(dir)
-	for _, note := range host.DeadHooks(dir, c.knows) {
+	for _, note := range append(host.DeadHooks(dir, c.knows), host.BriefLacks(dir)...) {
 		notes = append(notes, plain(note))
 	}
 	for _, note := range notes {
@@ -304,6 +349,14 @@ func (c call) storyRevise(f *host.Factory) error {
 	return f.UnknownKey(c.ctx, by, act, err)
 }
 
+func isID(f *host.Factory, word string) bool {
+	if strings.HasPrefix(word, "sto_") || strings.HasPrefix(word, "tsk_") {
+		return true
+	}
+	_, found, _ := f.Book.Item(word)
+	return found
+}
+
 func (c call) storyTag(f *host.Factory) error {
 	add, ids, err := repeated(c.args, "--add")
 	if err != nil {
@@ -316,11 +369,15 @@ func (c call) storyTag(f *host.Factory) error {
 	if len(ids) == 0 || len(add)+len(remove) == 0 {
 		return errUsage
 	}
+	reason, last := "", len(c.args)-1
+	if len(ids) > 1 && !slices.Contains([]string{"--add", "--remove"}, c.args[last-1]) && !isID(f, c.args[last]) {
+		ids, reason = ids[:len(ids)-1], c.args[last]
+	}
 	by, err := c.change(f, "story tag", ids...)
 	if err != nil {
 		return err
 	}
-	changed, err := f.Tag(ids, add, remove, by.Actor)
+	changed, err := f.Tag(ids, add, remove, reason, by.Actor)
 	if err != nil {
 		return err
 	}
@@ -645,7 +702,7 @@ func (c call) order(f *host.Factory) error {
 	if err := f.Order(c.args, by.Actor); err != nil {
 		return err
 	}
-	c.say("the order is %s: the first that lacks nothing but room goes on when there is some", strings.Join(c.args, ", "))
+	c.say("the order is %s: the next free place goes to the first of them that is ready", strings.Join(c.args, ", "))
 	return nil
 }
 
@@ -920,6 +977,9 @@ func (c call) setting(f *host.Factory) error {
 		return err
 	}
 	c.say("it holds on every machine within a minute, and what runs goes on")
+	if slices.ContainsFunc(changes, func(s engine.RunningChange) bool { return s.Key == engine.RunningType && s.To == engine.Dedicated }) {
+		c.say("%s: %s", engine.RunningType, engine.NowServer)
+	}
 	return nil
 }
 
@@ -1033,7 +1093,7 @@ func (c call) joinService(root string) {
 	if !c.give(root) {
 		return
 	}
-	service := host.LookAtService(c.ctx, root)
+	service := host.LookAtService(c.ctx, root, false)
 	for _, line := range ofService(service) {
 		c.say("%s", line)
 	}
@@ -1081,7 +1141,7 @@ func (c call) serve(f *host.Factory) error {
 	if err := host.GiveWay(c.ctx); err != nil {
 		logged("this serve does not give way to your other programs: " + host.Veiled(err).Error())
 	}
-	f.Version, f.Carry = Version, c.carries(f)
+	f.Version, f.Carry = Version, c.carries
 	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
 }
 

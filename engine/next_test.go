@@ -444,7 +444,7 @@ func TestAC6TheFirstApprovedOneGoesOnWhenThereIsRoom(t *testing.T) {
 			y.only("first")
 			y.at("one", "yard")
 			y.at("two", "door")
-			y.must(y.book.Order(of("four", "three"), orchestrator))
+			y.must(y.book.Order(of("one", "four", "three"), orchestrator))
 			y.only("one")
 			y.at("four", "yard")
 			y.only("four")
@@ -461,13 +461,111 @@ func TestAC6TheFirstApprovedOneGoesOnWhenThereIsRoom(t *testing.T) {
 
 func TestAC6WhoMayOrderAndWhat(t *testing.T) {
 	t.Parallel()
-	y := newYard(t, 1)
-	y.raise("in")
-	y.raise("a")
-	y.refused(y.book.Order(of("a"), bystander), "is neither")
-	y.refused(y.book.Order(of("in"), orchestrator), "only a story before yard")
-	y.refused(y.book.Order(of("a", "a"), orchestrator), "a is named twice")
-	y.refused(y.book.Order(of("none"), orchestrator), "there is no item none")
+	y := newYard(t, 1000)
+	_, err := y.book.Apply(allows(lineSet(t), "aaa", "yard"), owner)
+	y.must(err)
+	for _, id := range of("ended", "begun", "parked", "kept", "waits") {
+		y.letIn(id)
+	}
+	y.once("begun")
+	y.must(y.book.Move("ended", "gone", "", "no", owner))
+	y.must(y.book.Move("parked", "aside", "", "stop", owner))
+	y.must(y.book.Pause("kept", "", time.Time{}, "later", orchestrator))
+	y.try("tried", allows(lineSet(t), "bbb", "yard"), Created{})
+	y.settle()
+	y.most = 0
+	y.raise("before")
+	y.at("before", "door")
+	all := of("tried", "kept", "parked", "begun", "waits", "before")
+	y.must(y.book.Order(all, orchestrator))
+	y.same("the order", y.next().Order, all)
+
+	y.refused(y.book.Order(of("waits"), bystander), "is neither: ask one of them for it")
+	y.refused(y.book.Order(of("ended"), orchestrator), "ended ended at gone, and only an open story is put in order: leave it out")
+	y.refused(y.book.Order(of("waits", "waits"), orchestrator), "waits is named twice: name it once, at the place that it should have")
+	y.refused(y.book.Order(of("none"), orchestrator), "there is no item none: satelle story ls lists the stories")
+	y.same("the order after what was refused", y.next().Order, all)
+}
+
+func TestTheNextFreePlaceGoesToTheFirstStoryInTheOrder(t *testing.T) {
+	t.Parallel()
+	rule := of("[depends]", "[[workflows.rule]]\ntag = \"now\"\nworkflow = \"line\"\nurgent = true\n\n[depends]", "default =", "urgent = 1\ndefault =")
+	for name, c := range map[string]struct {
+		changes, first []string
+	}{
+		"with a trial":                         {rule, of("tried", "plain")},
+		"where stories wait at the first step": {append(of("start = \"door\"\nwaits = \"yard\"", "start = \"yard\"", ", \"room\"]", "]"), rule...), of("plain")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			y := newYard(t, 1000, c.changes...)
+			_, err := y.book.Apply(allows(lineSet(t, c.changes...), "aaa", "yard"), owner)
+			y.must(err)
+			y.letIn("runs")
+			y.must(y.book.Do(y.due(KindCommand, "runs")[0], satelle, "another"))
+			y.letIn("big")
+			y.letIn("waits", "after:big")
+			y.letIn("begun")
+			y.once("begun")
+			y.letIn("plain")
+			y.letIn("hot", "now")
+			trial := c.first[:len(c.first)-1]
+			for _, id := range trial {
+				y.try(id, allows(lineSet(t, c.changes...), "bbb", "yard"), Created{})
+				y.settle()
+				y.at(id, "yard")
+			}
+			y.same("without an order", y.order(), slices.Concat(of("hot", "begun", "big", "plain"), trial))
+
+			y.must(y.book.Order(c.first, orchestrator))
+			y.same("with an order", y.order(), slices.Concat(c.first, of("hot", "begun", "big")))
+			y.once("plain")
+			y.same("at its next step", y.order(), slices.Concat(c.first, of("hot", "begun", "big")))
+			if it := y.item("runs"); len(it.Open) != 1 || it.Step != "yard" {
+				t.Errorf("what ran was stopped: %+v", it.Open)
+			}
+
+			y.must(y.book.Order(of("big"), orchestrator))
+			y.same("with a new order", y.order(), slices.Concat(of("big", "hot", "begun", "plain"), trial))
+		})
+	}
+}
+
+func TestAStoryLeavesTheOrderWhenItEnds(t *testing.T) {
+	t.Parallel()
+	y := newYard(t, 1000, "[gates.shape]", "[[route]]\nfrom = [\"gone\"]\nto = \"yard\"\n\n[gates.shape]")
+	for _, id := range of("a", "b", "c") {
+		y.letIn(id)
+	}
+	y.must(y.book.Order(of("c", "b"), orchestrator))
+	y.same("in the order", y.next().Order, of("c", "b"))
+	y.must(y.book.Move("c", "gone", "", "no", owner))
+	y.same("in the order once one has ended", y.next().Order, of("b"))
+	y.pass(time.Minute)
+	y.must(y.book.Move("c", "yard", "", "wanted after all", owner))
+	y.settle()
+	y.at("c", "yard")
+	y.same("in the order once it is taken up again", y.next().Order, of("b"))
+	y.same("who is next", y.order(), of("b", "a", "c"))
+}
+
+func TestAPlaceThatTheFirstInTheOrderCannotUseGoesToOtherWork(t *testing.T) {
+	t.Parallel()
+	y := newYard(t, 1000)
+	for _, id := range of("free", "second", "first") {
+		y.letIn(id)
+	}
+	y.must(y.book.Order(of("first", "second"), orchestrator))
+	before := len(y.starts())
+	y.loop.Take = y.takes(func(a Action) (bool, bool) {
+		if a.Item == "first" {
+			return false, false
+		}
+		return y.onePlace(a)
+	})
+	y.settle()
+	y.same("who got the place", slices.Compact(y.starts()[before:]), of("second", "free"))
+	y.at("first", "yard")
 }
 
 func TestAC6AStoryThatAskedForNoMoveHoldsNobodyUp(t *testing.T) {

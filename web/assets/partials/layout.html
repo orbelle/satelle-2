@@ -61,7 +61,7 @@
 {{define "choice"}}<span class="factory-mark" aria-hidden="true">{{if .Here}}✓{{end}}</span><span class="factory-name">{{.Name}}</span>{{with .Stand}} <span class="factory-stand">{{if .Fault}}<span class="tone-held">its ledger cannot be read now</span>{{else if .Reading}}<span class="quiet">is being read</span>{{else}}<span><span class="dot {{if .Active}}tone-running{{else}}tone-parked{{end}}" aria-hidden="true"></span> {{if .Active}}active{{else}}no machine{{end}}</span> <span{{if .Waits}} class="tone-waiting"{{end}}>{{.Says}}</span>{{end}}</span>{{end}}{{end}}
 
 {{define "top"}}{{template "head" .Layout}}
-<body>
+<body{{with .Layout.Keep}} data-keep="{{.}}"{{end}}{{if .Layout.Refused}} data-refused{{end}}>
 <a class="skip" href="#main">Skip to content</a>
 {{template "header" .Layout}}
 <main id="main" class="dash" tabindex="-1">{{end}}

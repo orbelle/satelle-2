@@ -1,13 +1,13 @@
-# Hosting satelle-server
+# Hosting satelle-server and satelle-hub
 
-One service is hosted: `satelle-server`, for people and machines. This repository
-says in `images.toml` what its container image holds. A second image, `hub`, is still
-made for those who [run two services](#from-two-services-to-one). A third, `worker`,
-is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service.
+Two services are hosted: `satelle-server`, for people, and `satelle-hub`, for the work of
+the machines. Each has an image of its own, runs on machines of its own, and works on the same
+database: [The two services](#the-two-services). This repository says in `images.toml` what the
+images hold. A third image, `worker`, is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service.
 
 Each [release](https://github.com/orbelle/satelle-2/releases) has the three images as files. The
 worker's is also at `ghcr.io/orbelle/satelle-2-worker`. A release changes no server that runs. You
-choose where yours runs, keep its settings and secrets there, and put a new image in when you
+choose where yours run, keep their settings and secrets there, and put a new image in when you
 want it: [Run the image](#run-the-image).
 
 ## Run the image
@@ -18,6 +18,8 @@ The images are for Linux on amd64. Beside a machine with Docker you need:
 - a client at an OpenID Connect provider: [The sign-in service](#the-sign-in-service).
 - a proxy on the machine that ends HTTPS for the address that people open, passes requests on to
   `127.0.0.1:8080`, and sends exactly one header `X-Forwarded-Proto: https`: [The network](#the-network).
+
+These steps start `satelle-server`. [The hub](#run-the-hub) comes after it.
 
 1. Download the image of the newest release and check it. The last command must say `OK`:
 
@@ -79,13 +81,43 @@ The images are for Linux on amd64. Beside a machine with Docker you need:
 To update, do steps 1 and 2 again, take the old container away with `docker stop satelle-server` and
 `docker rm satelle-server`, and do steps 4 and 5. The server updates its tables when it starts.
 
+### Run the hub
+
+`satelle-hub` runs on another machine than the server, with a proxy of its own for the address that
+machines use. That proxy ends HTTPS and sends the same header.
+
+1. Do steps 1 and 2 above on that machine, with `FILE=satelle-2-hub-$COMMIT.oci.tar` and
+   `select(.kind == "hub")`. Docker then has it as `satelle-2-hub:COMMIT`.
+2. Write its settings into a file `hub.env` that only you can read:
+
+   ```
+   SATELLE_HUB_BASE_URL=https://hub.satelle.example
+   SATELLE_HUB_DATABASE_URL=postgres://HUB_LOGIN:HUB_PASSWORD@DATABASE:5432/satelle
+   ```
+
+   The login is the one that the [server makes for the hub](#the-two-services). The settings for
+   [files](#files-with-an-answer) go into the same file.
+3. Start it:
+
+   ```sh
+   docker run --detach --name satelle-hub --restart unless-stopped --stop-timeout 30 \
+     --env-file hub.env --publish 127.0.0.1:8080:8080 "satelle-2-hub:$COMMIT"
+   ```
+
+4. Ask it with `curl -fsS http://127.0.0.1:8080/healthz`. Until the server of the same release has
+   started, it answers `503` and says that the database is not ready.
+
+Then tell the machines of it: [Move machines to the hub](#move-machines-to-the-hub). Update the hub
+with each release, after the server.
+
 ## The server
 
 - `satelle-server` shows people the [public pages](#the-public-pages), signs them in
   through the OpenID Connect provider (its redirect address is
   `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the factories at `/f/`,
   each as a tile that says how it stands, and the pages of each below it.
-- It answers machines under `/v1/`: it signs them in, takes the ledgers of the
+- It signs machines in, and gives them their keys and git tokens. It also does the work of `satelle-hub` for
+  each machine that is not told of a hub, under `/v1/`: it takes the ledgers of the
   factories that have joined, and names one machine of each factory prime, by the
   clock of the database. Only the prime's events are taken. It keeps the lease of
   each piece of work that the prime gives to another machine, and its result until
@@ -117,22 +149,34 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   silent for 60 seconds or longer: the server writes at least every 20 seconds.
 - `SATELLE_SERVER_DATABASE_URL` may lead through a pooler in transaction mode, such as PgBouncer. That pooler must keep prepared statements
   (`max_prepared_statements` above 0), or the address needs the parameter `default_query_exec_mode=exec`. The pages read
-  their state over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
-- It keeps no data on its machine and can run as several copies. The state that the pages show is kept in the
-  database, in the table `cloud.states` and the tables `cloud.state_*`: how each item stands, the applied workflows and the
-  numbers of the menu and the list of factories. It is derived from the ledger, so it needs no backup.
-- `satelle-server` brings the state forward by itself, within about a second of a new event, also for a factory that nobody
-  opens, and before it shows a page of that factory. Each event is worked in once, by one copy for all. For a page a copy
-  reads what the page shows, and it holds nothing of the factory afterwards.
+  the live rows over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
+- It keeps no data on its machine and can run as several copies. Every page of a factory, every answer to an AI client and to a
+  service, and the page of a person who may only follow their own requests are read from [the live rows](#the-live-rows), with the
+  ledger, and the tables of machines, acts and members. The live rows are derived from the ledger, so they need no backup.
+- Nothing of a page is stored or kept in memory between two loads. What is next, what waits and the numbers are worked out at
+  each load, with the rules of the engine, from the rows of the open items. So a load shows the last event that is stored, and
+  what a machine, an act, a member or the time has changed. It takes as many statements and reads as many rows with 20,000
+  stories as with 2,000. A page reads the text, the revisions and the history only of the items that it shows.
+- No program works beside the pages to bring something up to date. Once a minute each copy asks with one statement whether a live
+  row lacks something, such as a column that a new release brought, and [fills it](#the-live-rows). That statement reads nothing
+  of the ledger. The metrics count this work as the route `fill`.
+- `satelle-server` keeps the memory of Go within three quarters of the memory of its machine, or of its container (cgroup v2)
+  when that has less. A value in `GOMEMLIMIT` goes first, and `off` means no limit, which the log gives as 9223372036854775807
+  bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
+  limit and where it comes from. When the memory of the machine cannot be read there is no limit, and the log says so.
+  `satelle-hub` sets none.
 - Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
   write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
-- A state that is missing, damaged or of the form of another release is made again from the ledger, by one copy and with
-  nothing to be done by hand. Until then the pages of that factory, the list and the AI clients say that it is being read.
-  The making goes on after a restart from where it was. With a long ledger and the share of a processor that Fly gives,
-  it can take many minutes. That is so after the first deploy of this release, and of each one that changes the form. During
-  a deploy the copies of two releases each keep the state in their own form. A form that no copy has used for a day is deleted.
-- An event that cannot be worked in is still taken from its machine. The pages of its factory then show the state before
-  it, and say that they are behind, since which event and why. A program of another version tries it again.
+- A factory whose live rows were never filled, because its server skipped the releases that did it, is filled from its ledger in the
+  background, by one copy and with nothing to be done by hand. Until then each page of that factory keeps its head, its search, its
+  menu without numbers, and its title. Where the data goes stands a skeleton, which says how many events of the ledger have been read,
+  and the AI clients say that the factory is being read. The page fills in by itself at the end. All other factories are shown as
+  always. When the program ends meanwhile, another copy begins again at the first event, a minute later at the latest. With a long ledger and the
+  share of a processor that Fly gives, it can take hours.
+- A release makes nothing again, also when it changes what the rows hold: see [how a column is added](#the-live-rows).
+- An event that cannot be worked in is still taken from its machine. It stops the one item that it is about. The pages show that item
+  as it was before, and say since which event they are behind and why. All other items go on. A program of another version tries it
+  again.
 - When somebody opens an item, the server reads from the database the at most 100
   events that the page shows, by their numbers, and those that they name, such as the
   question of an answer. No event of an item that has nothing to do with it is read.
@@ -141,7 +185,7 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
 - Pages cannot hold machines up. Machines have connections to the database of their
-  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the state of the factories.
+  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the live rows.
   However many calls wait for the lock of one factory, only one connection of a pool waits for it, and the others stay free for
   the health check, the pages and the other factories. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
@@ -150,21 +194,24 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
   48 downloads of [files that came with an answer](#files-with-an-answer). The machines that listen come on top.
-  Bringing a state forward does not take the processor from machines either: after each stretch of work it leaves it free for
-  twice as long, and a page works at most a second on it. So machines and the health check are answered while a long
-  ledger is read. The metrics count its statements as the route `state`, and the events as `satelle_state_events_total`.
+  Filling live rows does not take the processor from machines either: after each part the copy leaves it free for
+  twice as long. So machines and the health check are answered while a long ledger is read.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
   factory open, it looks once every 5 seconds at the number of the last event and
   at the machines, however many pages are open, and stops a minute after the last
-  one. An asking costs the database the check of the sign-in only. The metrics
+  one. An asking costs the database the check of the sign-in only. A person who may follow their own requests or
+  manage, but not see the factory, is answered too: while the factory is being read, with a mark that changes as more of the ledger
+  is read, and after that with one mark that stays the same. That answer names no machine and tells of no later event,
+  and of their pages only the skeleton asks. The metrics
   count these looks as the route `look`. A hidden tab asks nothing, and neither
   does a page that saw no mouse, key, click, scroll or touch for a minute. While the
   server does not answer the pauses grow to 5 minutes. The list of factories asks
   `GET /f/changes` in the same way: while somebody has it open, a copy looks every
-  5 seconds at the list and at the numbers of its factories, in one statement and without a ledger. These numbers can be a
-  second or more behind.
+  5 seconds at the number of the last event of each factory and at its machines, acts and members, and works no numbers out.
+  Only when one of these has changed, or a moment has come at which the numbers change by the time alone, the list is
+  fetched again.
 - The pages take what [holds a factory back](RUN.md#what-holds-the-factory-back) from its ledger, where the prime records
   it. The server records nothing of it in the ledger. Update the machines of a
   factory before the server, so that its ledger has the blockers and limits when the list Issues goes. The table
@@ -191,19 +238,205 @@ To update, do steps 1 and 2 again, take the old container away with `docker stop
   service works when its own version lies between that one and the version of the
   database. A version that takes something away raises the lowest one, in a
   release after the one that stopped using it.
+- `cloud.events` has an index on the item of each event, by which the list of stories and Active find the last event of each row. Version
+  43 of the schema makes it, and nothing can be stored in a ledger while it is made.
 - A start that cannot get a lock on the database within 10 seconds ends and names
   the login that holds it. A change of the schema that could not get its tables
   has then changed nothing, and the release before goes on serving.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
   When the setting names another address, the sessions, machine sign-ins, keys
   and AI clients of the earlier one end, unless a factory has them as a member.
+- The same account can have [the live rows of a factory written anew](#the-live-rows), at `/replay`.
 - Whoever a factory has invited, and each of its members, signs in too. Everybody else is
   refused. The provider of the sign-in must let invited people sign up, and must say that
   their address is confirmed. Only the owner makes factories.
-- While a second service, `satelle-hub`, still runs, update it before anybody is invited: an
-  older one does not judge the rights of members. Update it too before a factory allows
+- Update `satelle-hub` too before anybody is invited: an
+  older one does not judge the rights of members. Update it as well before a factory allows
   [keys for work without a confirmation](RUN.md#keys-for-work-without-a-confirmation): an older one does not note that
   it saw a machine of such a key, and does not refuse a key that has ended.
+
+## The live rows
+
+Every page of a factory, and every answer to a machine, an AI client or a service, is read from live rows: tables of columns and `jsonb`
+that Postgres filters, searches and counts, a page of at most 100 stories at a time. What is next, the menu of every page and the numbers
+in the list of factories are worked out at each load from the live rows of the open items. A text or a patch is read from the ledger, by
+the number of its event. [Live rows](LIVE.md) says why, and which page reads what.
+
+| Table | One row for | What it holds |
+|---|---|---|
+| `cloud.live` | a factory | the last event that is worked in, the version of the workflows, what the rules need of the factory as a whole, and since when the rows are filled. `turned` has the event at which an open limit or blocker last became the other, and `turned_to` the event up to which that holds |
+| `cloud.live_items` | a story or task | what the list shows, filters and searches, in columns, in `state` what the rules need besides, and in `tale` the way it went, its checks and what the check of the rules needs |
+| `cloud.live_events` | an event about a story, a task or a blocker | its number in the ledger, so the events of one story are found without the others |
+| `cloud.live_revisions` | a revision of a story | its base, its change and its paths. The patch is in the ledger. An item without a repository has none here, unless its workflow reads paths: its state holds the ID of its revision |
+| `cloud.live_schedules` | a schedule | how it stands |
+| `cloud.live_sets` | an applied version of the workflows | its source, the event that has it, and the steps that the list draws |
+| `cloud.live_troubles` | a trouble | how it stands, and when it ended |
+| `cloud.live_values` | a category, a repository or a tag | the newest story that has it, for what the form of a story offers |
+| `cloud.live_strays` | a commit that came past the workflows | when it was reached, whether it was seen, and its explanation |
+| `cloud.live_sections` | a part of a page, such as `active`, `stories` or `item:ID` for the page of one item | `version`, which rises with each change of what the part shows, `event`, the last event that changed it, and when. A program that reads the row by its key knows whether the part changed |
+
+**When they are written.** In the transaction that stores the event, by the program that stores it: `satelle-hub`, or
+`satelle-server` for a machine that was not told of a hub. Only the rows that the event touches are written. When the transaction
+does not commit, neither the event nor its rows are there. The login of the hub may read, add and change live rows, and not
+delete them, but for those of `cloud.live_values`, where a tag that no story has any more goes.
+
+**What a release adds.** The rows of a factory are not made again. `satelle-server` fills what a new release adds in the background, for a
+story or task from its row and the events about it, 20 of them in a transaction at most, and the open ones first. Until a row is filled, a page that
+shows it works out what is missing for that row alone. A new factory has its rows from its first event.
+`satelle-server` also empties the paths that a release before wrote for items without a repository, when it starts and then every hour,
+unless their workflow reads paths.
+
+**A factory that was never filled.** Its rows are made from its ledger, in the way of [writing them anew](#the-live-rows) below, but without
+anybody starting it. Only its own pages say meanwhile that it is being read, and how many events have been read.
+
+**While copies of the release before run.** They store events without what this release adds. The next event that a copy of this release stores,
+or the next load of a page of the factory or of the list of factories, or the next question of an AI client, works in what is missing first, up to 500
+events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
+The copies of the release before keep their own tables, `cloud.states`, `cloud.forms` and `cloud.state_*`, up to date for themselves. This release
+neither reads nor writes them, and a later one drops them.
+
+**Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
+the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
+counts the rows of the first two lines, and sends only those that the answer needs:
+
+| Part | Where its rows are read |
+|---|---|
+| `stories`, `releases` | `cloud.live_items` |
+| `events` | `cloud.events`, and for events about an item `cloud.live_events` first |
+| `work` | `cloud.live_items` and `cloud.live_revisions` for the items that are named, and from `cloud.events` the events with the text and the revision |
+| `messages` with `where` on `item` | the same, with the events that hold the words |
+| `runs` | `cloud.live_items`, of the stories with work under way, or of those that `where` on `item` names |
+| `machines` | what the machines last told the server |
+| `item` | the row of the factory in `cloud.live`, the row of the item in `cloud.live_items`, its rows in `cloud.live_revisions` and `cloud.live_events`, from `cloud.events` the events with its texts and patches, and the `cloud.live_sets` that it names with their events |
+| `applied` | the row in `cloud.live`, the applied one in `cloud.live_sets`, and the event of that one |
+| `workflows` | the row in `cloud.live`, and for each version that is named its row in `cloud.live_sets` and the event of that |
+| `items` | `cloud.live_items` and `cloud.live_sets` |
+| `status` | `cloud.live`, the open items in `cloud.live_items`, and the ended ones that they name or that ended lately or have an open message, with their `cloud.live_revisions`, `cloud.live_schedules`, `cloud.live_sets`, what the machines last told the server, single events by their number, and the notes about results that were set aside |
+| `record` | the row in `cloud.live`, and one of `cloud.events` for each number |
+| `actions`, and `messages` without `where` on `item` | `cloud.live_items` of the open items and of those with an open message, for an AI client only. A machine is refused with status 400, which names the part |
+
+- An answer to a machine has at most 500 rows of a part, 1 MiB of one text and about 4 MiB in all. A question has at most 1 MiB.
+- Without `where` on `item` at most 5000 events are looked through, and `stopped_at` says where that ended.
+- A machine asks with its sign-in, and gets only the factories that it may join. A key for one factory is refused for each other.
+- `named` in `cloud.live` is the event up to which `cloud.live_events` is complete. In a factory that was there before that table,
+  `satelle-server` names the events in the background, 500 in a transaction. Until that is done, a
+  machine is answered with status 409, and an AI client that the rows are still being filled. The same holds while a copy of the
+  release before has stored events that are not named yet.
+- For a story whose category or tags were changed after its text, the filling first puts the event of that change into `worded`.
+  While `satelle-server` names the events, it puts the event with the text there. No question reads `worded` before that.
+- `item`, `applied`, `workflows`, `items`, `status` and `record` are for machines only. An AI client is told that it does not know them.
+- The notes about results that were set aside have an index of their own on `cloud.events`. `satelle-server` makes it once, when the
+  release that brings it first starts. New events wait while Postgres reads that table once.
+- When one story is stopped by an event, a question about another one does not mention it. `behind` in an answer says what is.
+
+**An event that cannot be worked in** is stored all the same. It stops the one story that it is about: `stopped` has the number
+of the event, `fault` why, and `program` the version that tried. The list shows that story as it was before, and says since which event
+it is behind. All other stories go on. When the event is about no story, or its story has no row, the three columns of
+`cloud.live` say so. A `satelle-server` of another version tries again and empties them when it succeeds. To find what is stopped:
+
+```sql
+SELECT factory, id, stopped, program, fault FROM cloud.live_items WHERE stopped IS NOT NULL
+UNION ALL SELECT factory, '', stopped, program, fault FROM cloud.live WHERE stopped IS NOT NULL;
+```
+
+**Writing the live rows of a factory anew.** The owner of the server can have all live rows of one factory written anew from its
+ledger. Nothing else does that for a
+factory that is filled: no start of a program, no release and no page.
+
+- *When it is of use.* When rows are wrong by a fault that wrote them, and the running release no longer has that fault.
+  It is not for a story that is stopped at an event which the running program cannot work in: it stops there again. Nor is it for
+  a factory whose first filling has not ended, and the page offers none there. Let all copies of `satelle-server` and `satelle-hub`
+  be of one release first, because a program writes only the columns and keys that it knows.
+- *How it is started.* The account of `SATELLE_SERVER_OWNER_EMAIL` opens **Settings**, then **Write live rows anew**, which is `/replay` of
+  `satelle-server`, and presses **Write anew** at the factory. Everybody else is refused, also whoever has every right in that factory.
+- *How its end is seen.* The same page says at the factory which event of how many it has reached, and then when it ended, or when it
+  failed and why. Load the page again to see it go on. When the program ended meanwhile, it says that the writing was cut off:
+  at once, or after a minute when the program was killed. After a failure or a cut the rows are as they were before. Press the button again: it
+  begins at the first event.
+- *What goes on meanwhile.* Machines store events and the pages show the rows of before. The events that come are in the new rows too. Only while the
+  rows are exchanged, in one transaction at the end, does an event of that factory wait. No other factory is touched. After each part of
+  500 events the program rests twice as long as the part took.
+- *What it writes.* The new rows are made in tables of their own, `cloud.remade_NUMBER` and `cloud.remade_NUMBER_*`, with the number of the factory. They
+  are dropped at the end. Those of a program that was killed stay until the next start for that factory. `cloud.replays` has one row for
+  each factory for which it was ever started. The login of the hub has no right to any of these.
+
+**How a column is added.**
+
+1. A new version at the end of `Schema` in `cloud/store/schema.go` adds the column. It may be null and has no default, so Postgres
+   does not write the table anew, and the release before goes on writing rows without it.
+2. The function that writes the row writes the column as well. Each row has in `written_by` the version of the schema that its writer
+   knew. A row with a lower number may lack the column, also when it was filled before and a copy of the release before has written it since.
+3. `satelle-server` fills the rows with a lower number in the background, in small batches under the lock of the factory, from the row
+   itself or from the events of that one story, and never by a replay of the ledger. The release that adds the first such column
+   brings this filler.
+4. Until a row is filled, the list works the value out for that row, or shows it as it did before.
+5. A column goes in a release after the one that stopped using it.
+
+What only the rules need has no column: it is a key in `state`, by the name of the field in Go. A program changes only the keys that it
+knows and leaves all others, so a new key needs no version of the schema. The name of a key is never changed, and never gets
+another meaning. A new key is added instead.
+
+## How the services do
+
+The account of `SATELLE_SERVER_OWNER_EMAIL`, and nobody else, reads at `/logz` of `satelle-server` how each
+running copy of `satelle-server` does, and of `satelle-hub` where it runs. **Settings** leads there for that account.
+Whoever is not signed in is led to the sign-in, and everybody else is refused. For each copy the page shows:
+
+- whether it answers, and when it was last heard.
+- what its `/healthz` says: name, version, commit, machine, and whether the database answers it.
+- its newest 500 log lines, each with its time, its program and its copy.
+- the figures that its `GET /metrics` gives. Port 9091 stays private: the page needs no way to it.
+
+What stands behind it:
+
+- Each copy stores this in the database at least every 15 seconds, and a new log line within about a second. No
+  machine keeps it. The metrics count this as the route `tell`.
+- A copy that was not heard for a minute is shown as not answering, with what it last said. It leaves
+  the page 7 days after it was last heard. Until then a copy that was stopped or replaced on purpose is shown too.
+- A log line on the page holds no text that could be a secret or the words of a customer: of an error it
+  shows only its kind, such as the `SQLSTATE` of the database, and other texts are `(left out)`. The full text is in the
+  logs of the provider, which are the standard error of the program.
+- When `satelle-server` or the database does not answer, neither does the page, and the logs of the provider are the
+  way. They also have the last words of a program that did not start or that crashed.
+
+### Ask by a call
+
+A program or an agent asks `satelle-server` the same without a page and without a token of the provider:
+
+```sh
+curl -sS -H "Authorization: Bearer $TOKEN" "https://satelle.example/v1/services?factory=NAME"
+```
+
+```json
+{"factory": "NAME",
+ "copies": [{"name": "satelle-hub", "version": "2.4.1", "commit": "4be1...", "machine": "148e...", "heard": "2026-12-30T09:17:21Z",
+   "silent": false, "database": true, "started": "2026-12-30T08:02:11Z", "database_ms": 1.8,
+   "errors": [{"route": "GET /v1/head", "shows": "SQLSTATE 57014", "count": 2}]}],
+ "hub": {"answers": true, "ms": 3.1},
+ "live_rows": {"events_behind": 3, "since": "2026-12-30T09:17:02Z"}}
+```
+
+| Field | What it says |
+|---|---|
+| `copies` | each copy of `satelle-server` and `satelle-hub` that was heard in the last 7 days |
+| `name`, `version`, `commit`, `machine` | what `/healthz` of the copy says. `machine` is there only at Fly |
+| `started`, `heard`, `silent` | since when it runs, when it was last heard, and whether that is a minute ago or more |
+| `database`, `database_ms` | whether its database answers, and how many milliseconds the last answer took |
+| `errors` | its errors since its start by kind, each with its number. A kind is the route or the task, and what the log at `/logz` shows of the error. A request that failed with nothing in the log is `status 503` or the like |
+| `hub` | whether `satelle-hub` answers `/healthz` at `SATELLE_SERVER_HUB_URL` now, and in how many milliseconds. One that takes longer than 3 seconds is given as `"answers": false`, and so is another program at that address. Where the server does the work of the hub, this is `"server_does_its_work": true` |
+| `live_rows` | by how many events the lists of the factory are behind its ledger, and the time in the first event that is missing |
+
+- **Who may ask:** a machine that is signed in, with its token; [a reader](RUN.md#let-a-check-read-the-pages) and
+  [a check](RUN.md#let-a-check-sign-in-with-a-key-pair), with the value of their cookie as `TOKEN` or with the cookie
+  itself; a person in the browser; and [an AI client](RUN.md#connect-an-ai-client) with the part `services` of `read`.
+  Each needs the right `see` in the factory. Without a sign-in the answer is `401`, and for a factory that the asker
+  may not see it is `404`.
+- The answer holds no secret, no address, no log line and no text of a story. The log lines stay on `/logz`.
+- A copy of a release that does not tell them has no `started`, `database_ms` and `errors`.
+- When `satelle-server` or its database does not answer, neither does this call. `/healthz` and the logs of the
+  provider remain.
+- On a machine that has joined, [`satelle services`](RUN.md#ask-how-the-services-do) makes this call with the sign-in of
+  the machine.
 
 ## The public pages
 
@@ -261,7 +494,7 @@ database. Mail to other domains of the account is not fetched, stored or named i
    `email.suppressed` to `SATELLE_SERVER_BASE_URL` + `/hooks/resend`,
    and copy its signing secret.
 3. Give the server the settings and deploy it.
-4. Update every machine of a factory, and `satelle-hub` where it still runs, before somebody
+4. Update every machine of a factory, and `satelle-hub`, before somebody
    switches on the address of that factory. An older prime is not given the mail, which waits on
    the server until the machine is updated. An older hub does not hand the answers of a factory to
    the server, and with an older prime they wait.
@@ -287,11 +520,11 @@ database. Mail to other domains of the account is not fetched, stored or named i
 
 ## Files with an answer
 
-People can add pictures and files to an answer, to a message to the orchestrator or to a request
+People can add pictures and files to an answer or to a message to the orchestrator
 ([how](RUN.md#what-comes-with-an-answer-a-message-or-a-request)).
 Their content is kept in a private bucket at a store that speaks the protocol of S3, such as Tigris, and never in the
 database, in the ledger or on the machine of the server. The server offers this only with all four of these settings.
-Without any, the forms have no way to add a file, and answers, messages and requests of words work as before. With some
+Without any, the forms have no way to add a file, and answers and messages of words work as before. With some
 of them it is the same, and the log of the server names those that are missing.
 
 | Setting | What it is |
@@ -301,10 +534,22 @@ of them it is the same, and the log of the server names those that are missing.
 | `SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key that may read, write and delete in this bucket, and nothing else. |
 | `SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
 
-- Keep the bucket private, and give it no public address. Only the server asks the store. People and machines get a file
-  from the server, which checks each time that they may see the story, that the file came with a request of their own, or
-  that the machine belongs to the factory.
-- One answer, message or request takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole form has
+`satelle-hub` gives the files to the machines that use it, and needs all four of these for that:
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_HUB_ATTACHMENTS_BUCKET` | The name of the same bucket. |
+| `SATELLE_HUB_ATTACHMENTS_ENDPOINT` | The address of the same store. |
+| `SATELLE_HUB_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key for this bucket. One that may only read is enough. |
+| `SATELLE_HUB_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
+
+Without them the hub does all else, and the forms of a factory offer no files while the machine that leads it uses
+this hub. With some of them it is the same, and the log of the hub names those that are missing.
+
+- Keep the bucket private, and give it no public address. Only the two services ask the store. People get a file
+  from the server, which checks each time that they may see the story, or that the file came with a request of their own.
+  Machines get it from the service that they use, which checks each time that the machine belongs to the factory.
+- One answer or message takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole form has
   arrived, and is never held in memory as a whole. At most 4 forms with files arrive at once in a copy of the server, so
   `/tmp` needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
 - At most 16 people get a file at once, and 32 more wait up to 10 seconds. The pages keep their own turns.
@@ -314,27 +559,82 @@ of them it is the same, and the log of the server names those that are missing.
   stays, the page says so and the server tries again.
 - Let the bucket keep no older versions of an object: a deletion would leave them there.
 - The files of an answer that was not stored after they were stay in the bucket.
-- A machine that still uses `satelle-hub` cannot read the content. While such a machine leads a factory, its forms offer
-  no files.
 
-## From two services to one
+## The keys of checks
 
-Before, a second service, `satelle-hub`, answered the machines, at an address of its
-own. It works on the same database, and both may answer machines at the same time:
-the database decides which machine is prime, whichever address each one uses.
+A check, such as a test after a deployment, can sign in with a private key and nobody present
+([how, and how a key is replaced](RUN.md#let-a-check-sign-in-with-a-key-pair)). It takes both of these settings.
+Without any, this way in is closed. With one alone, or with a value that is no public key, the server does not start and
+names the setting that is wrong.
 
-With two services, the server has these settings beside its others:
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_CHECK_KEYS` | The public halves of the pairs, with a space or a comma between them. Never a private half. |
+| `SATELLE_SERVER_CHECK_FACTORY` | The name of the one factory that they open. |
+
+## The two services
+
+Both services work on the same database. `satelle-server` asks the hub for `/healthz` when somebody asks it
+[how the services do](#ask-by-a-call), and for nothing else, and the hub never calls the server. Each has connections to
+the database and [metrics](#the-network) of its own, so one goes on while the other is slow, restarts
+or is debugged. Run each on machines of its own.
+
+| | `satelle-server` | `satelle-hub` |
+|---|---|---|
+| What it does | Shows people the pages, answers AI clients, carries mail, Slack and GitHub, and signs people and machines in, with the keys and git tokens of machines. Makes and updates the tables. | Does the work of the machines: takes the ledgers, names the prime, keeps the leases, passes on acts, orders and commands, tells machines what there is for them, and gives them files. |
+| Its address | `SATELLE_SERVER_BASE_URL` | `SATELLE_HUB_BASE_URL` |
+| The database | `SATELLE_SERVER_DATABASE_URL` | `SATELLE_HUB_DATABASE_URL` |
+| Files, all four or none | `SATELLE_SERVER_ATTACHMENTS_*` | `SATELLE_HUB_ATTACHMENTS_*`, see [Files with an answer](#files-with-an-answer) |
+| Only there | the sign-in, the owner, mail, Slack, GitHub, and the three settings below | |
+
+The server has these settings for the hub:
 
 - `SATELLE_SERVER_HUB_URL` is the address of the hub, which the server tells the
-  machines. Without it the server tells them its own address. Set it only once the hub
-  answers, because the machines go there.
+  machines. Without it the server tells them its own address, and does the work of
+  the hub for them. Set it only once the hub answers, because the machines go there.
 - `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD`, both or neither: the
   server makes that login for the hub at its start and gives it only what the hub
   needs. The hub can also use the login of the server. A hub that starts first says
   in `/healthz` that its database is not ready, and works once the server is done.
 
-Machines take the address that the server names, from the server to a hub and from a hub
-to the server, with the same sign-in and without a restart:
+### While one of them is away
+
+While `satelle-server` is away:
+
+- There are no pages, and AI clients, mail, Slack and GitHub get no answer.
+- No machine signs in anew, and none gets a new key or git token. A git token that a machine has is good
+  until it ends. The finished work of a step that cannot be pushed without one
+  [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
+- Machines that use the hub go on: the prime stays, leases are renewed, events are
+  taken and files are given. The pages show what came meanwhile soon after the server is back.
+
+While `satelle-hub` is away:
+
+- The pages, the sign-in and `/healthz` of the server are answered as before. They show what
+  came last, and that no machine is heard.
+- What people send waits for the prime. Once the time of the prime has ended, the forms offer no files.
+- The machines do what [When the server does not answer](RUN.md#when-the-server-does-not-answer) says.
+
+### Move machines to the hub
+
+Both services may answer machines at the same time: the database decides which machine
+is prime, whichever address each one uses. Move in this order. No machine signs in
+again, and no factory stops.
+
+1. Deploy the release to the server, with `SATELLE_SERVER_HUB_LOGIN` and
+   `SATELLE_SERVER_HUB_PASSWORD`.
+2. [Start the hub](#run-the-hub) with its settings, those for files too, and wait until its
+   `/healthz` answers `200`.
+3. Update the machines.
+4. Set `SATELLE_SERVER_HUB_URL` and deploy the server. The machines move as said below.
+5. Look at `satelle_requests_total` in the metrics of the server, for the route
+   `POST /v1/prime`. When it no longer grows, all machines have moved. Other routes of the
+   kind `machine`, such as those of the sign-in, go on there.
+
+To move them back, take `SATELLE_SERVER_HUB_URL` away and deploy the server. Keep the hub until
+that route no longer grows in the metrics of the hub.
+
+Machines take the address that the server names with the same sign-in and without a restart:
 
 - A machine whose `satelle serve` runs for a joined factory asks once a minute, and
   works at the new address within 2 minutes.
@@ -349,23 +649,6 @@ to the server, with the same sign-in and without a restart:
 A machine with an older satelle that works at the address of the server stays there
 until it is updated or signs in again.
 
-Move from two services to one in this order. No machine signs in again, and no factory
-stops.
-
-1. Deploy this release to both services, the server first.
-2. Update the machines. An older satelle that is signed in goes on at the old address.
-   If it signs in again after step 3 it works at the new one, but its `satelle doctor`
-   looks for satelle-hub there and reports it missing.
-3. Take `SATELLE_SERVER_HUB_URL` away and deploy the server. The machines move to it as
-   said above. From here on, do not go back to a release of the server before this one:
-   the machines that have moved no longer know the old address.
-4. Keep the hub until `satelle_requests_total` of its metrics counts no more requests
-   of the kind `machine`. A machine with an older satelle asks there until it is
-   updated.
-5. Retire the hub, and then take away `SATELLE_SERVER_HUB_LOGIN` and
-   `SATELLE_SERVER_HUB_PASSWORD`. A machine with this release that was off all the
-   time asks the server for the address when the old one no longer answers.
-
 ## The images
 
 | Image | Program built by | Setting for its own address |
@@ -377,7 +660,6 @@ stops.
 - `images.toml` names all that the images hold and how each starts: the packages, files,
   folders, account, program, user, environment, ports and labels. `cmd/images` makes the
   archives from it, without docker and without the rights of root. It runs nothing of an image.
-- The image of the hub is only for those who still run two services.
 - The server and the hub are each a static binary in an image that is empty otherwise, run as
   `10001:10001`. Both also hold the CA roots of Debian's package `ca-certificates`, and the
   server an empty `/tmp`. None declares a volume.
@@ -414,7 +696,7 @@ stops.
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, and an address that does not exist |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that
@@ -509,11 +791,12 @@ In the settings of the App at GitHub:
    several, so leave those of version 1 in place.
 2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
    names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
-   **Contents**, read and write. Without it the page works, and no machine gets a token. For the
-   issues it needs **Issues**, read-only, without which GitHub does not send their events. When a
-   permission is added later, each organisation that installed the App must accept it at GitHub.
-   It needs no permission of an organisation or an account. Leave those that the App has already as
-   they are.
+   **Contents**, **Pull requests** and **Commit statuses**, each read and write. Without Contents the
+   page works, and no machine gets a token. Without one of the other two the tokens lack that right,
+   and git works with them all the same. For the issues it needs **Issues**, read-only, without which
+   GitHub does not send their events. When a permission is added later, each organisation that
+   installed the App must accept it at GitHub. It needs no permission of an organisation or an
+   account. Leave those that the App has already as they are.
 3. For the issues set the webhook, and switch it on:
    - The **Webhook URL** is `SATELLE_SERVER_BASE_URL` + `/hooks/github`, with the content type
      `application/json`.

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 const epics = home + "epics"
@@ -53,17 +54,15 @@ type aim struct{ key, title, share, numbers, bar string }
 
 var aimRow = regexp.MustCompile(`(?s)<tr class="row" id="(epic-[^"]*|no-epic)">(.*?)</tr>`)
 
-var barPart = regexp.MustCompile(`<g class="part-[a-z]+" tabindex="0" role="img" aria-label="([^"]*)">`)
-
 func (w *world) aims() (all []aim) {
 	w.t.Helper()
 	for _, m := range aimRow.FindAllStringSubmatch(w.page(epics), -1) {
-		var parts []string
-		for _, p := range barPart.FindAllStringSubmatch(m[2], -1) {
-			parts = append(parts, p[1])
+		measure := between(m[2], `<td class="measure">`, "</td>")
+		if bar, share, numbers := strings.Index(measure, `class="progress"`), strings.Index(measure, `class="share"`), strings.Index(measure, `class="numbers"`); bar < 0 || bar > share || share > numbers {
+			w.t.Errorf("%s does not show its bar, its share and its numbers in this order: %s", m[1], m[2])
 		}
-		cellOf := func(class string) string { return words(between(m[2], `<td class="`+class+`">`, "</td>")) }
-		all = append(all, aim{m[1], words("<a" + between(m[2], `<a class="title"`, "</a>")), cellOf("share"), cellOf("numbers"), strings.Join(parts, ", ")})
+		cellOf := func(class string) string { return words(between(measure, `<span class="`+class+`">`, "</span>")) }
+		all = append(all, aim{m[1], words("<a" + between(m[2], `<a class="title"`, "</a>")), cellOf("share"), cellOf("numbers"), between(measure, `aria-label="Progress: `, `"`)})
 	}
 	return all
 }
@@ -121,7 +120,7 @@ func TestAnEpicShowsHowMuchOfItIsDone(t *testing.T) {
 		aim{"epic-web", "Web pages", "66%", "2 done, 1 open", "done: 2, not started: 1"},
 		aim{"epic-plain", "plain", "0%", "0 done, 1 open", "not started: 1"},
 		aim{"epic-all", "A first aim", "100%", "1 done, 0 open", "done: 1"})
-	w.has("the opened epic", w.openedAt(epics, "epic-web"), "Tag aim:web")
+	w.has("the opened epic", w.openedAt(epics, "epic-web"), "Tag aim:web", "Progress 66% , done: 2, not started: 1")
 }
 
 func TestTheBarTellsWhereEachStoryOfAnEpicStands(t *testing.T) {
@@ -164,8 +163,8 @@ func TestTheBarTellsWhereEachStoryOfAnEpicStands(t *testing.T) {
 	w.raise("sto_small", "aim:wide")
 	w.begun("sto_small")
 	row := between(w.page(epics), `id="epic-wide">`, "</tr>")
-	if !strings.Contains(row, `<rect x="0.00%" y="14" width="3.60%"`) || !strings.Contains(row, `<rect x="4.00%" y="14" width="95.60%"`) {
-		t.Errorf("the part of 1 of 41 cannot be pointed at: %s", row)
+	if !strings.Contains(row, `x="0.00%" width="3.60%"`) || !strings.Contains(row, `x="4.00%" width="95.60%"`) {
+		t.Errorf("the part of 1 of 41 cannot be seen: %s", row)
 	}
 }
 
@@ -182,7 +181,7 @@ func TestAnEpicCountsWhatIsBelowItAndLeavesOutWhatIsNoStoryOfIt(t *testing.T) {
 		{"epic-web", "web", "0%", "0 done, 1 open", "not started: 1"},
 	}
 	w.tells("the epics", want...)
-	if body := w.page(epics); !strings.Contains(between(body, `id="epic-platform/vault">`, "</td>"), `class="says deep-1"`) || strings.Count(body, "deep-") != 1 {
+	if body := w.page(epics); !strings.Contains(between(body, `id="epic-platform/vault">`, "</tr>"), `class="titled deep-1"`) || strings.Count(body, "deep-") != 1 {
 		t.Error("the epic below another is not the one that is indented")
 	}
 	w.raise("sto_5", "aim:platform/vault")
@@ -235,7 +234,7 @@ func TestAnEpicOpensWithItsOpenStories(t *testing.T) {
 	c.Look(1440, 900, "light", "reduce")
 	c.Open(base + epics)
 	shows := func(n int) string {
-		return fmt.Sprintf("document.readyState === 'complete' && document.querySelector('.item-title')?.textContent === 'The vault' && document.querySelectorAll('.placed .row').length === %d", n)
+		return fmt.Sprintf("document.readyState === 'complete' && document.querySelector('.item-title')?.textContent === 'The vault' && document.querySelectorAll('tr.row').length === %d", n)
 	}
 	const vault = `[id="epic-platform/vault"]`
 	c.Wait("document.querySelector('" + vault + "') && !document.querySelector('.item-title')")
@@ -244,7 +243,7 @@ func TestAnEpicOpensWithItsOpenStories(t *testing.T) {
 	address := ""
 	c.Run("location.pathname + location.search", &address)
 	w.equal("the open stories", inner(w.page(address)), ids[1:26]...)
-	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 idea backlog Title of sto_01")
+	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 Title of sto_01 idea backlog aim :platform/vault ")
 	c.Click(".entries .cut a")
 	c.Wait(shows(5))
 	c.Click("#s-sto_27 .title")
@@ -273,41 +272,19 @@ func TestTheTagOfAnEpicOpensItsStories(t *testing.T) {
 	}
 }
 
-func TestAPartOfABarSaysItsNameAndNumberToPointerAndKeyboard(t *testing.T) {
+func TestTheBarOfAnEpicIsReadOutAndItsViewSaysTheSameInWords(t *testing.T) {
 	t.Parallel()
 	w := pressed(t)
 	c, _ := w.chromium(epics)
 	base := originOf(c)
-	const said = `[...document.querySelectorAll('.bar text')].filter(e => getComputedStyle(e).visibility === 'visible').map(e => {
-		const r = e.getBoundingClientRect(), bar = e.closest('td').getBoundingClientRect();
-		return r.width > 0 && r.left >= bar.left && r.right <= bar.right && r.bottom <= bar.bottom ? e.textContent : e.textContent + ' is cut'; })`
-	parts := []string{"done: 1", "waits for a release: 1", "in work: 1", "not started: 1"}
+	const parts = "done: 1, waits for a release: 1, in work: 1, not started: 1"
 	for _, width := range []int{1440, 400} {
 		w.chosen(c, base, epics, "light", width)
-		var sideways bool
-		if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
-			t.Errorf("at %d pixels the page scrolls sideways", width)
-		}
-		c.Run("document.querySelector('#epic-web .title').focus()", nil)
-		for _, want := range parts {
-			c.Press("Tab")
-			var got []string
-			if c.Run(said, &got); !slices.Equal(got, []string{want}) {
-				t.Errorf("at %d pixels the keyboard is told %q, and not %q", width, got, want)
-			}
-			role := ""
-			if c.Run("(e => e.getAttribute('role') + ' ' + e.getAttribute('aria-label'))(document.activeElement)", &role); role != "img "+want {
-				t.Errorf("at %d pixels a screen reader is told %q", width, role)
-			}
-		}
-		for i, want := range parts {
-			c.Hover(fmt.Sprintf("#epic-web .bar g:nth-of-type(%d) rect", i+1))
-			var got []string
-			if c.Run(said, &got); !slices.Equal(got, []string{want}) {
-				t.Errorf("at %d pixels the pointer is told %q, and not %q", width, got, want)
-			}
+		if !slices.ContainsFunc(c.Heard(), func(n browsertest.Heard) bool { return n.Name == "Progress: "+parts }) {
+			t.Errorf("at %d pixels a screen reader does not hear %q", width, parts)
 		}
 	}
+	w.showsField("the view of the epic", w.viewed(epics, "epic-web"), "Progress", "25% , "+parts)
 }
 
 func pressed(t *testing.T) *world {
