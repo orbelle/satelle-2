@@ -3,6 +3,7 @@ package query
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"slices"
@@ -86,6 +87,7 @@ type part struct {
 	rest   bool
 	stream bool
 	needs  string
+	opens  string
 	fields []column
 	each   func(f *Facts, look looking) error
 }
@@ -154,7 +156,17 @@ type FieldSaid struct {
 	Says string `json:"says"`
 }
 
-func Parts() ([]byte, error) { return encoded(PartsOf(Names()...)) }
+func Parts() ([]byte, error) {
+	list := PartsOf(Names()...)
+	for i, p := range parts {
+		for j, f := range p.fields {
+			if f.name == p.opens {
+				list.Parts[i].Fields[j].Says += fmt.Sprintf("; give takes single fields of it too, each named with a point, such as %[1]s.Gate, and one within another, such as %[1]s.Revision.ID; not with --server", f.name)
+			}
+		}
+	}
+	return encoded(list)
+}
 
 func PartsOf(names ...string) PartList {
 	list := PartList{Version: Version}
@@ -343,7 +355,7 @@ var parts = []part{
 		}),
 		field(nested, "agents: its agents: name, program, model, state, reason and until", func(m Machine) any { return agentsOf(m.Agents) }),
 	}},
-	{name: "events", says: "what was recorded, one after the other", short: "id at actor did item reason", stream: true, each: eachEvent, fields: []column{
+	{name: "events", says: "what was recorded, one after the other", short: "id at actor did item reason", stream: true, opens: "evidence", each: eachEvent, fields: []column{
 		field(number, "id: its number in the ledger", func(e event) any { return int64(e.Sequence) }),
 		field(instant, "at: when it was recorded", func(e event) any { return momentOf(e.Event) }),
 		field(text, "actor: who did it", func(e event) any { return e.Actor }),
