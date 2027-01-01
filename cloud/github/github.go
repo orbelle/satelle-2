@@ -286,7 +286,7 @@ func (a *App) Token(ctx context.Context, installation int64, repositories []int6
 		return given, err
 	}
 	rights := map[string]string{"contents": "write"}
-	for _, right := range []string{"pull_requests", "statuses"} {
+	for _, right := range []string{"actions", "pull_requests", "statuses"} {
 		if accepted[right] == "write" {
 			rights[right] = "write"
 		}
