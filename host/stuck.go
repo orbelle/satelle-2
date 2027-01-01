@@ -81,7 +81,7 @@ func (f *Factory) tryAgain(ctx context.Context) error {
 			f.notes(ctx, need, s, nil)
 			continue
 		}
-		asked, cancel := context.WithTimeout(ctx, trying)
+		asked, cancel := context.WithTimeout(ctx, gitLimit())
 		err := s.try(asked)
 		cancel()
 		f.notes(ctx, need, s, err)

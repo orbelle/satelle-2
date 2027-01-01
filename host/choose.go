@@ -25,7 +25,7 @@ func (s setting) choice(a engine.Action) []fact {
 }
 
 func (r Repository) fetchNew(ctx context.Context, remote, to string) (there bool, err error) {
-	asked, cancel := context.WithTimeout(ctx, trying)
+	asked, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	ref := "refs/heads/" + r.Branch
 	list, err := r.tree().git(asked, "ls-remote", remote, ref)

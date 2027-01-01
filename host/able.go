@@ -400,7 +400,7 @@ func (a *able) keepOnly(known map[string]bool, parts []string, began time.Time) 
 }
 
 func (r Repository) gives(ctx context.Context, remote string) error {
-	ctx, cancel := context.WithTimeout(ctx, trying)
+	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "ls-remote", "--exit-code", remote, "refs/heads/"+r.Branch); err != nil {
 		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
@@ -412,7 +412,7 @@ func (r Repository) lets(ctx context.Context, remote string) error {
 	if err := r.gives(ctx, remote); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, trying)
+	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
 		return fmt.Errorf("the remote %s%s%w", remote, takesNoPush, err)
