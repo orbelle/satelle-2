@@ -25,7 +25,7 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 	m.login()
 	var factories []string
 	for _, name := range []string{"trial", "second"} {
-		m.makeFactory(name, map[string]string{"machines.toml": "max_stories = 2\n"})
+		m.makeFactory(name, map[string]string{"machines.toml": "max_stories = 2\nmachine_type = \"server\"\n"})
 		if out := m.ok("join", "--as", "lead"); !strings.Contains(out, m.factory+" is given to the service") {
 			t.Errorf("join says\n%s", out)
 		}

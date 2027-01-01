@@ -278,13 +278,25 @@ func TestAMachineShortOfMemoryAndFullStillStartsItsOwnScheduledTask(t *testing.T
 			w.goes(what+" of a task while no memory is short", workOf(id, "tidy")[what], "", "the factory works on 2 of 2 items")
 		}
 	}
+	held := func(measure string) func() *cloud.Load {
+		return func() *cloud.Load {
+			l := calm()
+			l.Held = []cloud.Shortage{{Measure: measure, Why: "it is so"}, {Measure: "load", Why: "it is so"}}
+			return l
+		}
+	}
 	joins(short(), short())
 	must(t, w.Book.Revise(own[1], engine.Revision{ID: "made"}, satelle))
 	w.pushes(own[1], "made")
 	w.allSent()
-	for i, who := range []string{"host 1", "host 2"} {
-		for what, a := range workOf(own[i], "tidy") {
-			w.goes(what+" of the task of "+who, a, who, "")
+	states := []func() *cloud.Load{held("swap"), held("memory disk /tmp"), short}
+	for _, state := range states {
+		joins(state(), state())
+		w.allSent()
+		for i, who := range []string{"host 1", "host 2"} {
+			for what, a := range workOf(own[i], "tidy") {
+				w.goes(what+" of the task of "+who, a, who, "")
+			}
 		}
 	}
 	for what, a := range workOf(common, "tidy") {
@@ -301,7 +313,7 @@ func TestAMachineShortOfMemoryAndFullStillStartsItsOwnScheduledTask(t *testing.T
 	must(t, err)
 	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
 	must(t, err)
-	begun := map[string]string{}
+	var begun map[string]string
 	given := sh.loop.Starts
 	sh.loop.Goes = nil
 	sh.loop.Starts = func(a engine.Action, who string, _ func() (bool, error)) (bool, error) {
@@ -311,12 +323,17 @@ func TestAMachineShortOfMemoryAndFullStillStartsItsOwnScheduledTask(t *testing.T
 		})
 		return false, err
 	}
-	must(t, sh.loop.Settle(t.Context()))
-	if want := map[string]string{own[0]: "host 1", own[1]: "host 2"}; !maps.Equal(begun, want) {
-		t.Errorf("behind a story that waits, with the shared places taken, %v begin, and not %v", begun, want)
-	}
-	if why, got := w.getsPlace(t.Context(), workOf(own[0], "tidy")["a step"]); !got {
-		t.Errorf("handed over by another prime the task does not begin: %s", why)
+	for _, state := range states {
+		begun = map[string]string{}
+		joins(state(), state())
+		w.allSent()
+		must(t, sh.loop.Settle(t.Context()))
+		if want := map[string]string{own[0]: "host 1", own[1]: "host 2"}; !maps.Equal(begun, want) {
+			t.Errorf("behind a story that waits, with the shared places taken, %v begin, and not %v: %+v", begun, want, state())
+		}
+		if why, got := w.getsPlace(t.Context(), workOf(own[0], "tidy")["a step"]); !got {
+			t.Errorf("handed over by another prime the task does not begin: %s", why)
+		}
 	}
 }
 

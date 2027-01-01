@@ -486,7 +486,7 @@ func (f *Factory) openFor(ctx context.Context, c Config, a engine.Action, own of
 		o, ok := f.offerOf(h)
 		does := a
 		var why string
-		if does.Agent, why, _ = f.suits(ctx, h, o, ok, a, target); why != "" || cmp.Or(f.turnAt(r, h, a), f.shortFor(h, a)) != "" {
+		if does.Agent, why, _ = f.suits(ctx, h, o, ok, a, target); why != "" || cmp.Or(f.turnAt(r, h, a), f.keptBack(h, a)) != "" {
 			continue
 		}
 		if why, _ := f.freeAt(ctx, h, o, does, held); why == "" {

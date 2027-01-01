@@ -788,6 +788,8 @@ A machine is held back while it is [short of memory](SUBSTRATE.md#when-a-machine
 itself, so the lead goes to another machine where one can take it. Another machine that can lead is here one that
 serves with its state in place, does `lead`, was not started with roles without `lead`, did not hand the role back and is
 not held back itself. One that has just lost the lead by silence and serves again is one too.
+Swap, a memory disk or the load, which [keep only further items away](SUBSTRATE.md#when-a-machine-is-held-back), do not
+count here: such a machine leads like any other.
 
 - A machine that is held back is not named prime while another machine that can lead is there, whatever the sign-in of
   the two is.
@@ -1241,23 +1243,43 @@ said, takes one story less after 1 minute above 85% use of the processors, above
 of 30 or above an io pressure of 10. One of type `server` only processes stories: the use of its processors is no
 limit, and its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
 
-Memory holds a machine back at once and altogether. Below 10% free memory, or above a memory pressure of 10, and 20 for
-`server`, it is short of memory and begins no step and no gate, also when it works on nothing. What runs there goes on to
-its end, other machines take the work that waits, and the machine still does what only the prime may do and the tasks that
-a schedule with `on = "machine"` makes for it, also when it is full. It leads only while no other machine can, see
-[A machine that is held back](#a-machine-that-is-held-back). It takes work again by itself once its memory has been
-within the limits for 1 minute. The orchestrator gets the limit [`short of memory`](#what-holds-the-factory-back) in the
-list Actions, and `satelle status` gives the shortage at the machine and at each item that waits for it. See
-[When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
-When you change to the first release that does this, update the prime first: an earlier prime does not read that a machine
-is short of memory, and may go on handing it work, which the machine gives back.
+Memory holds a machine back at once and altogether. Below 30% free memory, and 10% for `server`, or above a memory
+pressure of 10, and 20 for `server`, it is short of memory and begins no step and no gate, also when it works on
+nothing. What runs there goes on to its end, other machines take the work that waits, and the machine still does what
+only the prime may do and the tasks that a schedule with `on = "machine"` makes for it, also when it is full. It leads
+only while no other machine can, see [A machine that is held back](#a-machine-that-is-held-back). It takes work again by
+itself once its memory has been within the limits for 1 minute. The orchestrator gets the limit [`short of
+memory`](#what-holds-the-factory-back) in the list Actions, and `satelle status` gives the shortage at the machine and
+at each item that waits for it. See [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+When you change to the first release that does this, update the prime first: an earlier prime does not read that a
+machine is short of memory, and may go on handing it work, which the machine gives back.
 
-A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free memory
-is within its limit. When all its places are taken, it then takes one more at its next measurement before which no item
-began for 15 seconds, and does not wait that minute.
-`machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
-see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
-`server` was called `dedicated` before, and `dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
+Swap, a memory disk and the load hold a machine back at once too, but less. Above 50% of the swap in use, and 80% for
+`server`, or with a file system in memory for `/tmp`, `/dev/shm` or its temporary folder that is more than 80% full, it
+takes no further item. So does a machine with `-1` in force above a load of 2 for each processor, and 4 for `server`,
+and it also takes one item less after each minute above it. A machine that is held back still does this:
+
+- It goes on with what runs, and with each next step and gate of an item that has a place there.
+- It begins one item when no item of any factory has a place there.
+- It starts commands with `no_place`, and agents with `no_place` when swap and memory disks are within their limits or
+  no other work runs there.
+- With swap or a memory disk past its limit it does the tasks that a schedule with `on = "machine"` makes for it, also
+  when it is full.
+
+It takes further items again by itself: once swap and memory disks have been within their limits for 1 minute, and the
+load at the next measurement within its limit. `satelle status` names the measure, its value and its limit at the
+machine and at each item that waits for it. The orchestrator is told of swap and memory disks, and not of the load, by
+the limit [`held back by`](#what-holds-the-factory-back) in the list Actions. See [When a machine is held
+back](SUBSTRATE.md#when-a-machine-is-held-back). When you change to the first release that does this, update the prime
+first here too: an earlier prime does not read that a machine is held back, and that machine then gives back the work
+that it may not begin.
+
+A machine is idle when the use of its processors and each pressure are at most half of their limits, and its free
+memory, swap, memory disks and load are within their limits. When all its places are taken, it then takes one more at
+its next measurement before which no item began for 15 seconds, and does not wait that minute. `machines.toml` can say
+the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`, see [A worker in a
+container](#a-worker-in-a-container). The running setting goes before both. `server` was called `dedicated` before, and
+`dedicated` is still read as `server`, see "From `dedicated` to `server`" below.
 
 `heavy_gates` says how many of the gates that the factory marked with `heavy = true` a machine runs at once, whichever
 stories they belong to. The rest of its work goes on beside them.
@@ -1978,12 +2000,13 @@ story in it began to wait. Its view begins with the question, and has the catego
 See "Actions for the operator".
 
 The view of a machine and `satelle status` say with which account it signed in and what it does, how many items it takes
-at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, or for a key for work
-the factory, as in `the factory trial (key for work)`, and Places
-has the numbers, as in `takes 8 of 12`. Load has the rest in one line: the measures, and then which limit holds the
-machine back, as in `cpu use 40%, io pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`.
-For a machine whose load decides it says `dynamic: ` and the reason, which names the limit that it is past, or that all is
-within the limits. Takes less names what else keeps it from work, such as a secret that cannot be read.
+at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, or for a
+key for work the factory, as in `the factory trial (key for work)`, and Places has the numbers, as in `takes 8 of 12`.
+Load has the rest in one line: the measures, and then which limit holds the machine back, as in `cpu use 40%, io
+pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`. For a machine whose load decides
+it says `dynamic: ` and the reason, which names the limit that it is past, or that all is within the limits. For one
+that swap, a memory disk or its load holds back it says `held back: ` and the measure, as in `held back: memory disk
+/tmp is 85% and the most is 80%`. Takes less names what else keeps it from work, such as a secret that cannot be read.
 
 Check in the view has the same word as the tag `check:` of the table. For `passed` and `failed` it has the time of that check, once the machine
 has reported one, and a list of every part, the agents too: its name, `passed` or `failed`, and the reason that the machine
@@ -2835,6 +2858,12 @@ Some are for the whole factory or for a place in it:
   `machine.room_after` nor work that waits. It ends by itself when the machine takes work again. When it stays or comes
   again and again, see what runs there, and lower `max_stories` of that machine. See
   [When a machine is short of memory](SUBSTRATE.md#when-a-machine-is-short-of-memory).
+- `held back by swap`, `held back by memory disk PATH`: the machine that it names takes no further item, and those that
+  have a place there go on. The reason has the measure, its value and its limit, as they were when it began. It is for
+  the orchestrator, comes within a minute, and needs neither `machine.room_after` nor work that waits. It ends by itself
+  once swap and memory disks have been within their limits for 1 minute. When it stays, see what fills them there. A
+  machine that is also short of memory has one limit that names both. See [When a machine is held
+  back](SUBSTRATE.md#when-a-machine-is-held-back).
 - `full`: stories wait to get in at a step that is full.
 - `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.

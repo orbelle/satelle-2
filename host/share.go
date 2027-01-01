@@ -901,6 +901,8 @@ type offer struct {
 	Pool *poolOffer `json:"pool,omitempty"`
 
 	Still *stillSaid `json:"still,omitempty"`
+
+	Others *besides `json:"others,omitempty"`
 }
 
 type obstacle struct {
@@ -1039,7 +1041,7 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.turnAt(f.inForce(c), cloud.Host{This: true}, a); why != "" {
 			return "", why, nil, nil, true
 		}
-		if why := f.shortHere(a); why != "" {
+		if why := f.keptBack(cloud.Host{This: true}, a); why != "" {
 			return "", why, []string{f.me()}, nil, false
 		}
 		if !check {
@@ -1142,8 +1144,8 @@ func (f *Factory) turnAt(r engine.Running, h cloud.Host, a engine.Action) string
 		items = append(items, item)
 	}
 	turn := fmt.Sprintf("it waits for its turn: %d of %d heavy gates run there, of %s", len(run), most, strings.Join(slices.Compact(items), ", "))
-	if short := f.shortFor(h, a); short != "" {
-		turn += ", and " + short
+	if back := f.keptBack(h, a); back != "" {
+		turn += ", and " + back
 	}
 	return turn
 }
@@ -1293,7 +1295,7 @@ func (f *Factory) keepsSecond(ctx context.Context, hosts []cloud.Host, running e
 		return ""
 	}
 	h := hosts[i]
-	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != "" || f.shortFor(h, a) != ""
+	barred := f.rests(running, h, a) != "" || f.lacksRole(a, h, h.This) != "" || f.keptBack(h, a) != ""
 	if !barred {
 		o, said := f.offerOf(h)
 		_, _, is := f.suits(ctx, h, o, said, a, target)
@@ -1425,7 +1427,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 }
 
 func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, held map[string][]engine.Action) (why string, is refusing) {
-	if why := f.shortFor(h, a); why != "" {
+	if why := f.keptBack(h, a); why != "" {
 		return why, crowded
 	}
 	if a.Kind == engine.KindCheck {

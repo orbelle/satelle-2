@@ -960,7 +960,7 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 		hosts, err := m.askHosts(t.Context(), m.server, "trial")
 		must(t, err)
 		l := hosts[0].Load()
-		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 8 && l.Measures[0].Name == cpuUse
 	})
 	for _, e := range m.events0() {
 		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "within the limits") {

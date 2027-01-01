@@ -440,6 +440,16 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 			t.Errorf("status of machines short of memory does not say %q, or says how many they take:\n%s", want, text)
 		}
 	}
+
+	const swap, load = "swap is 60% and the most is 50%", "load is 13 for each of 4 processors and the most is 2"
+	s.Machine.Short, s.Machine.Held = nil, []cloud.Shortage{{Measure: "swap", Why: swap}, {Measure: "load", Why: load}}
+	s.Joined.Hosts[1].Offer = json.RawMessage(`{"load":{"number":1,"most":4,"by":"cpu use","measures":[{"name":"swap","value":60}],"held":[{"measure":"swap","why":"` + swap + `"}]}}`)
+	text = printed(s)
+	for _, want := range []string{"\nload: takes no further item, held back: " + swap + "; " + load + "\n", "  takes no further item, held back: " + swap + "; swap 60%"} {
+		if !strings.Contains(text, want) || strings.Contains(text, "held back by cpu use") {
+			t.Errorf("status of machines that are held back does not say %q:\n%s", want, text)
+		}
+	}
 }
 
 func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {

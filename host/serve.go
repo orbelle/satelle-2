@@ -405,6 +405,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			place := placeFor(a, f.held()[f.me()][a.Item])
 			if _, away := f.away(who); away || a.NoPlace || f.mayClear(a) {
 				p.passes(f.Root, place)
+				if !away && f.startsAlone(a) {
+					return p.alone(f.Root, time.Now(), begin)
+				}
 				return begin()
 			}
 			delete(asks, place)
