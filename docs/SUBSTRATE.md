@@ -1303,29 +1303,60 @@ Of the reply of an agent, at a step or a gate, the next step gets the reason. Te
 answer is not given on. The reason of a failed one therefore holds each finding in full, with the file and the line
 where it has one. Satelle says this to each agent where it asks for the verdict.
 
-### What a reader is given of the repositories
+### What work is given of the other repositories
 
-Beside the checkout of what is judged, every cold reader is given the files of each repository of `satelle.toml`, except
-one without tools: see "A reader without tools". That holds for the reader of a gate, of a look, of
-the room of a backlog and of the review of an action. The files are at the newest commit of the branch that
-`satelle.toml` names, which is fetched from the git remote for this run. Without a git remote it is the commit of the
-local branch. What landed while `satelle serve` runs is found by the next reader.
+The agent and the script of a step, the script of a gate and every cold reader are given the files of the other
+repositories of `satelle.toml`: all but the one that the item is of. An item with no repository gets them all. A cold
+reader, be it of a gate, of a look, of the room of a backlog or of the review of an action, also gets the one that the
+item is of, beside the checkout of what is judged. A reader without tools is given none of them: see "A reader without
+tools".
 
-The facts of the reader name each repository, the folder of its files and their commit:
+The files are at the newest commit of the branch that `satelle.toml` names, which is fetched from the git remote as the
+work starts. Without a git remote it is the commit of the local branch. What landed while `satelle serve` runs is found
+by the next step, script and reader.
+
+The facts of an agent and of a reader name each repository, the folder of its files and their commit:
 
     - repository NAME: FOLDER at COMMIT
 
-The reader may read these folders and not write to them, and they are removed when it has ended. The checkouts of the
-repositories and of the factory stay as they are, with their local branches and their remote-tracking branches.
+A script finds the same in the file that `SATELLE_REPOSITORIES` names, as JSON. `Fault` is empty when all went well:
 
-When a repository cannot be fetched, the gate runs all the same, and the fact says why and what the reader finds:
+```json
+[
+  {
+    "Name": "shop",
+    "Folder": "/tmp/satelle-1a2b3c4d/repositories/shop",
+    "Commit": "5f0c1d6f0f3b0c9a4f0b7f7f0d7a1c2e3b4a5968",
+    "Fault": ""
+  }
+]
+```
+
+```sh
+shop=$(jq -r '.[] | select(.Name == "shop") | .Folder' "$SATELLE_REPOSITORIES")
+```
+
+Each run has folders of its own, which are removed when it has ended. A cold reader may read them and not write to them.
+What is written there reaches no repository. The checkouts of the repositories and of the factory stay as they are, with
+their local branches and their remote-tracking branches.
+
+Work that starts within the same second on one machine shares one fetch of each repository. For that the fetch begins 1
+second after it was first asked for, and work that starts later has the next one. A repository without a git remote is
+read at once.
+
+When a repository cannot be fetched, the work starts all the same. The fact then says why, and what is found instead:
 
     - repository NAME: FOLDER at COMMIT, the last one that this machine holds: it could not be fetched: WHY
     - repository NAME: no files, because this machine holds no commit of branch BRANCH: it could not be fetched: WHY
 
 The last one held is that of the remote-tracking branch, or else of the local branch. When the files of a commit cannot
-be written, the fact says that there are none, and why. All repositories are fetched at the same time, and a remote
-that does not answer holds the reader up for at most 2 minutes.
+be written, the fact says that there are none, and why. A script is told the same: `Fault` says why, `Commit` is the
+one that was found or empty, and `Folder` is empty when there are no files.
+
+All repositories are handled at the same time, and the start of the work waits at most 30 seconds in all for them. 15 of
+these are for the answers of the git remotes. After that WHY is `there was no answer within 15s`. Such a fetch goes on for
+up to 2 minutes, and for up to 4 on a machine that gets its git token from `satelle-server`, so that what it brings need
+not be fetched again.
 
 ### What a reader can open
 
@@ -3131,6 +3162,7 @@ These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_BASE` | The name of the branch that the story started from: the one of the repository, or the one that was chosen for the story. Land on it, publish it, and open a pull request against it. The local branch of that name may be behind the remote. |
 | `SATELLE_BASE_COMMIT` | The commit to compare with, as in `git diff "$SATELLE_BASE_COMMIT...HEAD"`. For a gate it is the base of the story. For the work of a step it is the newest commit of the branch, which is also the one to take in. Without a remote it is a commit of the local branch. |
 | `SATELLE_BRANCH` | The branch of the story. |
+| `SATELLE_REPOSITORIES` | A file that names each other repository of `satelle.toml`, with its newest commit and the folder of its files, as JSON. Empty when there is no other. See "What work is given of the other repositories". |
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
@@ -3535,7 +3567,7 @@ refusals = 2
 - The reviewer is a cold reader, with a clean checkout of the revision that the item is at. It is given the skill, the
   text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
   operator has dealt with, each with its title, options, answer and note, and for an `allow` with its act, target and command. What was sent back is among them. No other
-  agent is given what it said. "What a reader is given of the repositories" says what it finds of the others. A reviewer
+  agent is given what it said. "What work is given of the other repositories" says what it finds of them. A reviewer
   whose agent has `no_tools` gets no checkout and none of these files.
 - The settings of the review, the agent and the skill are those of the commit that the item is on.
 - `passed` hands the action to the operator, when there is room under `actions.at_once`. Until then `satelle status`

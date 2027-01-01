@@ -677,6 +677,10 @@ func TestAnAgentOnAgyMayReadTheGitDataOfTheRepositoryAndAReaderOnlyTheFoldersOfI
 				return ok && strings.HasPrefix(path+"/", strings.TrimSuffix(at, ")")+"/")
 			})
 		}
+		opened := filepath.Join(w.sessionDir(s.id), "repositories")
+		if given := slices.Contains(args, opened) || kind == engine.KindCold && may(opened); !given || !exists(filepath.Join(opened, "factory")) {
+			t.Errorf("%s is not given the folder of the other repositories: %q", kind, args)
+		}
 		pointed := git(t, p.dir, "rev-parse", "--absolute-git-dir")
 		readable := []string{s.dir + "/.git", s.dir + "/.hidden"}
 		private := []string{w.child + "/.env", w.child + "/x.local.toml", w.Root + "/.env"}
