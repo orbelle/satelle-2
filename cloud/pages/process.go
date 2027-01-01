@@ -35,7 +35,7 @@ func (p page) Wanted() table {
 	t.Name = "Requests about the process"
 	for _, it := range p.Content.(wanted).Open {
 		cue, _ := p.wantedNow(it.ID)
-		t.Rows = append(t.Rows, p.requestRow(it, p.stopped(it, p.label(it, ofStep, it.Step)), cue))
+		t.Rows = append(t.Rows, p.requestRow(it, p.stopped(it, p.label(it, ofStep, p.kept.row(it).Step)), cue))
 	}
 	return t
 }

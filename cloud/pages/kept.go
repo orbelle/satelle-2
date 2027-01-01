@@ -466,7 +466,7 @@ func (k *kept) summary(due []engine.Action) status {
 			l.What, l.Since, l.Aside = k.onHold(it, reopened(call)), call.At, true
 			s.Person = append(s.Person, l)
 		}
-		if says, all := k.replying(it); all && !held[id] && !busy(it) {
+		if says, all := k.replying(it); all && !held[id] && !k.busy(it) {
 			if l.What = k.onHold(it, says); it.Paused != nil {
 				l.Since, l.Aside = it.Paused.At, true
 				s.OnHold = append(s.OnHold, l)

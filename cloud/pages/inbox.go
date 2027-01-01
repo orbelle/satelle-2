@@ -185,14 +185,15 @@ func (p page) Wished(it *engine.Item) (fields []field) {
 	} else if !p.applied.Inbox().Holds(it) {
 		return nil
 	}
-	fields = append(fields, field{Label: "Source", Text: it.Source(cloud.Means).Source})
+	s := p.kept.row(it)
+	fields = append(fields, field{Label: "Source", Text: s.Source(cloud.Means).Source})
 	if len(it.Stories) != 0 {
 		fields = append(fields, field{Label: "Progress", Text: p.kept.done(it)})
 	}
 	if class := p.kept.class(it); class != "" {
 		fields = append(fields, field{Label: "Class", Text: class})
 	}
-	fields = append(fields, field{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At}, field{Label: "From", Text: from(it)})
+	fields = append(fields, field{Label: "Asked by", Text: s.Raised.By + " " + p.through(it) + ", ", At: s.Raised.At}, field{Label: "From", Text: from(it)})
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
 		of := p.kept.small(l.ID)

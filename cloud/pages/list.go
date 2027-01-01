@@ -44,12 +44,12 @@ type facet struct {
 }
 
 var (
-	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, stepped}
-	ofCategory   = facet{"Category", func(_ *kept, it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
-	ofWorkflow   = facet{"Workflow", func(_ *kept, it *engine.Item) []string { return []string{it.Workflow} }, hue}
+	ofStep       = facet{"Step", func(k *kept, it *engine.Item) []string { return []string{k.row(it).Step} }, stepped}
+	ofCategory   = facet{"Category", func(k *kept, it *engine.Item) []string { return []string{k.row(it).Category} }, func(c *chip) { c.Class = "kv-category" }}
+	ofWorkflow   = facet{"Workflow", func(k *kept, it *engine.Item) []string { return []string{k.row(it).Workflow} }, hue}
 	ofAssignee   = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
-	ofRepository = facet{"Repository", func(_ *kept, it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}}
-	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
+	ofRepository = facet{"Repository", func(k *kept, it *engine.Item) []string { return []string{k.row(it).Repository} }, func(*chip) {}}
+	ofTag        = facet{"Tag", func(k *kept, it *engine.Item) []string { return k.row(it).Tags }, split}
 	ofMachine    = facet{"Machine", workers, func(*chip) {}}
 	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, stepped}
 	ofQueue      = facet{label: "Queue"}
@@ -159,9 +159,10 @@ func (p page) Labelled(it *engine.Item, tags []string) (all []chip) {
 			}
 		}
 	}
-	add(ofCategory, it.Category)
-	add(ofRepository, it.Repository)
-	add(ofWorkflow, it.Workflow)
+	s := p.kept.row(it)
+	add(ofCategory, s.Category)
+	add(ofRepository, s.Repository)
+	add(ofWorkflow, s.Workflow)
 	add(ofTag, tags...)
 	return all
 }
@@ -205,7 +206,7 @@ type stand struct {
 }
 
 func (p page) Stand(it *engine.Item) *stand {
-	s, w := &stand{Step: p.stopped(it, p.label(it, ofStep, it.Step))}, p.kept.where(it)
+	s, w := &stand{Step: p.stopped(it, p.label(it, ofStep, p.kept.row(it).Step))}, p.kept.where(it)
 	if w.of != 0 {
 		s.Place = fmt.Sprintf("%d of %d", w.at, w.of)
 	}
@@ -652,8 +653,8 @@ func (l *list) shortened(draw func() ([]byte, error)) (body []byte, err error) {
 	return draw()
 }
 
-func (p page) shortly(it *engine.Item) cell {
-	return plain(p.stopped(it, ofStep.chip(it.Step)))
+func (p page) shortly(s query.Story) cell {
+	return plain(p.stopped(s.Item, ofStep.chip(s.Step)))
 }
 
 func worded(who [][]chip) (all [][]chip) {
@@ -684,16 +685,12 @@ func (k *kept) queues() []line {
 	return out
 }
 
-func busy(it *engine.Item) bool {
-	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a engine.Attempt) bool { return a.Worker != "" })
-}
+func (k *kept) busy(it *engine.Item) bool { return len(k.facts(nil).Runs(it)) != 0 }
 
 func workers(k *kept, it *engine.Item) []string {
 	var out []string
-	for _, a := range it.Open {
-		if a.Worker != "" {
-			out = append(out, k.called(a.Where()))
-		}
+	for _, r := range k.facts(nil).Runs(it) {
+		out = append(out, k.called(r.Where()))
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

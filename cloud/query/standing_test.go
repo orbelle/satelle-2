@@ -42,6 +42,7 @@ func TestAnOpenItemStandsInOneGroup(t *testing.T) {
 		"an action of a story about the process":               {step: "open", with: []func(*engine.Item){call(engine.OpenCall{For: engine.ForPerson}), process}, due: wait, stands: []string{person}, rests: person},
 		"it is on hold":                                        {step: "open", with: []func(*engine.Item){paused}, due: wait, rests: hold},
 		"it is on hold and asks":                               {step: "open", with: []func(*engine.Item){call(engine.OpenCall{For: engine.ForPerson}), paused}, due: wait, stands: []string{person}, rests: person},
+		"a story about the process is on hold and asks":        {step: "open", with: []func(*engine.Item){call(engine.OpenCall{For: engine.ForPerson}), process, paused}, due: wait, stands: []string{person}, rests: person},
 		"it is on hold and what it asks waits for room":        {step: "open", with: []func(*engine.Item){call(engine.OpenCall{For: engine.ForPerson, Waits: 31}), paused}, due: wait, stands: []string{hold}, rests: hold},
 		"it is on hold and is a trial that asks":               {step: "open", with: []func(*engine.Item){call(engine.OpenCall{For: engine.ForPerson}), tried, paused}, due: wait, stands: []string{hold}, rests: hold},
 		"it is parked":                                         {step: "shut", due: wait, rests: person},
@@ -66,6 +67,21 @@ func TestAnOpenItemStandsInOneGroup(t *testing.T) {
 		}
 		if !slices.Equal(stands, c.stands) || got.Due[0].Group != c.rests {
 			t.Errorf("%s: it stands in %q and what is due in %q, and not in %q and %q", name, stands, got.Due[0].Group, c.stands, c.rests)
+		}
+	}
+}
+
+func TestStatusListsAStoryOnHoldThatAsksAlsoOnHoldUnlessItIsAboutTheProcess(t *testing.T) {
+	t.Parallel()
+	for process, onHold := range map[bool]int{false: 1, true: 0} {
+		it := story("sto_a", "open", time.Hour)
+		it.Process, it.Paused, it.Call = process, &engine.Pause{At: noon}, &engine.OpenCall{ID: 30, At: noon, For: engine.ForPerson}
+		f := facts(it)
+		o := query.StatusOf{At: f.At, Crew: query.Crew{Applied: f.Applied, State: f.State}, Due: []engine.Action{{Kind: engine.KindWait, Item: it.ID, Step: it.Step}}}
+		s := o.Begin()
+		s.Turns(o, make([]query.Turn, 1), query.Asides{})
+		if len(s.Actions) != 1 || len(s.OnHold) != onHold || len(s.Waits)+len(s.Person) != 0 {
+			t.Errorf("about the process %v: its actions are %+v, and it is listed on hold %+v, as waiting %+v and for a person %+v", process, s.Actions, s.OnHold, s.Waits, s.Person)
 		}
 	}
 }

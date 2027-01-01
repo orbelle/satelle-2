@@ -434,7 +434,7 @@ func (o StatusOf) Begin() *Status {
 	facts := Facts{Applied: applied, State: state, At: o.At, Hosts: o.Hosts}
 	s.stands = facts.Standing(o.Due)
 	for i, a := range o.Due {
-		if s.stands.Due[i].OnHold {
+		if s.stands.Due[i].Aside.OnHold {
 			s.rests[a.Item] = true
 		}
 	}

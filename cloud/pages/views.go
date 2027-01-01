@@ -919,7 +919,7 @@ func (p page) name(e placed) string {
 	if e.it == nil {
 		return e.queue
 	}
-	return nameOf(e.it)
+	return nameOf(p.kept.row(e.it))
 }
 
 func (p page) Standing(it *engine.Item) (fields []field) {

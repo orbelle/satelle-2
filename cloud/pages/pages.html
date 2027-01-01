@@ -618,9 +618,9 @@
 {{template "close" .}}{{end}}
 
 {{define "story"}}{{template "open" .}}
-{{$page := .}}{{$content := .Content}}{{with .Content}}{{template "way" $page}}{{template "title" (or .Item.Title .Item.ID)}}
+{{$page := .}}{{$content := .Content}}{{with .Content}}{{template "way" $page}}{{template "title" (or .Row.Title .Row.ID)}}
 {{template "stand" ($page.Stand .Item)}}
-{{if .Item.Ended}}<p class="over" role="status">{{.Kind}} ended at {{.Item.Step}}, {{template "time" .Item.Entered}}.</p>
+{{if .Row.Ended}}<p class="over" role="status">{{.Kind}} ended at {{.Row.Step}}, {{template "time" .Row.Entered}}.</p>
 {{end}}{{$called := $page.Called .Item}}{{with $called}}<section class="panel"><h2>Action</h2>
 {{template "action" .}}</section>
 {{end}}{{range .Person}}{{if not (and .Aside $called)}}<section class="panel"><h2>Needs a person</h2>{{with $page.Question .}}{{template "action" .}}{{else}}{{template "ask" .}}{{end}}</section>
@@ -636,18 +636,18 @@
 {{end}}{{with $page.Messages .Item}}<section class="panel" id="messages"><h2>Messages to the orchestrator</h2>
 {{template "messages" .}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">
-<dt>ID</dt><dd>{{template "id" .Item.ID}}</dd>
-<dt>Tags</dt><dd>{{range $page.Labelled .Item .Item.Tags}}{{template "chip" .}} {{end}}</dd>
+<dt>ID</dt><dd>{{template "id" .Row.ID}}</dd>
+<dt>Tags</dt><dd>{{range $page.Labelled .Item .Row.Tags}}{{template "chip" .}} {{end}}</dd>
 {{if .Asked}}<dt>Request</dt><dd>{{range $i, $from := .Asked}}{{if $i}}<br>{{end}}<a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a>{{end}}</dd>
 {{end}}{{with $page.Became .Item}}<dt>About the process</dt><dd>{{.}}</dd>
 {{end}}{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
 {{end}}{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
 {{end}}{{template "contributors" ($page.Contributors .Item.ID)}}{{if .Judged}}<dt>Compliance</dt><dd>{{range $i, $lack := .Lacks}}{{if $i}}<br>{{end}}{{$lack}}{{else}}complied: it passed every step and check of its workflow{{end}}</dd>
-{{end}}{{with .Item.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>
+{{end}}{{with .Row.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>
 {{end}}{{with .Item.Revision.ID}}<dt>Revision</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Run}}<dt>Schedule</dt><dd>{{.Schedule}}{{with .Machine}} on {{$page.On .}}{{end}}: {{.Result}}{{with .Reason}}: {{$page.Short .}}{{end}}</dd>
-{{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
-{{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
+{{end}}{{with .Row.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
+{{end}}{{with .Row.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
 {{end}}{{range $page.Alerted .Item}}<dt>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{.Text}}{{if not .At.IsZero}}{{template "time" .At}}{{end}}{{range .List}}<a href="{{.Href}}">{{.Text}}</a>{{end}}</dd>
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{.Carried.Count}}<br>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>

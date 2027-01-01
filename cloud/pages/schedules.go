@@ -1,6 +1,7 @@
 package pages
 
 import (
+	"cmp"
 	"fmt"
 	"net/url"
 	"slices"
@@ -167,7 +168,7 @@ func (p page) ranBefore(name string, turned url.Values) table {
 	t.part = part
 	t.part.at = "#" + url.PathEscape(scheduleKey(name))
 	for _, it := range p.kept.items(ids...) {
-		r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), nameOf(it))
+		r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), cmp.Or(it.Title, it.Workflow, it.ID))
 		r.Key, r.Stands, r.Updated = "s-"+it.ID, []cell{{Chips: []chip{keyed("result", it.Run.Result())}}}, p.age(it.Run.Ended)
 		r.tag("began", utc(it.Run.Began))
 		r.tag("reason", p.Short(it.Run.Reason))

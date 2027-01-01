@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -86,6 +87,7 @@ func (t told) about() []string {
 
 type told struct {
 	Item     *engine.Item
+	Row      query.Story
 	Mark     string
 	Way      []engine.Visited
 	Last     string
@@ -126,11 +128,12 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		return "", nil, false
 	}
 	k.follows(it, r.URL.Query())
-	t := told{Item: it, Mark: k.mark(it), Way: k.side(it.ID).Ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: k.exchangeOf(it)}
+	row := k.row(it)
+	t := told{Item: it, Row: row, Mark: k.mark(it), Way: k.side(it.ID).Ways, Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: k.exchangeOf(it)}
 	if t.Judged = aStory(it) && k.finished(it) && !k.unread; t.Judged {
 		t.Lacks = missing(k.breaches(it))
 	}
-	for _, id := range it.From {
+	for _, id := range row.From {
 		if from := k.item(id); from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)
 		}
@@ -186,7 +189,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	for _, e := range events {
 		t.Ledger = append(t.Ledger, k.entryOf(e, e.Sequence == open))
 	}
-	return cmp.Or(it.Title, it.ID), t, true
+	return cmp.Or(row.Title, row.ID), t, true
 }
 
 func (k *kept) entryOf(e ledger.Event, open bool) entry {

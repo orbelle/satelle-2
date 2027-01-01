@@ -644,13 +644,13 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 		if err != nil {
 			return Answer{}, err
 		}
-		a := StoryAnswer{RowAnswer: k.rowOf(t.Item), Revision: t.Item.Revision.ID, Task: t.Item.Task, Code: k.handed(t.Item).answer()}
+		a := StoryAnswer{RowAnswer: k.rowOf(t.Item), Revision: t.Item.Revision.ID, Task: t.Row.Task, Code: k.handed(t.Item).answer()}
 		a.Text = a.More.cut(t.Item.Text, sizeText, "text")
 		if t.Item.TextFromOutside() {
 			a.Outside = append(a.Outside, "text")
 		}
 		a.Last = a.More.cut(t.Last, sizeReason, "last")
-		a.Process = t.Item.Process
+		a.Process = t.Row.Process
 		a.Became = a.More.cut(engine.Became(k.state, t.Item), sizeReason, "became")
 		a.Gates = pick(t.Gates, perDetail, gates, func(g gate) GateAnswer {
 			of := "gate " + g.Name

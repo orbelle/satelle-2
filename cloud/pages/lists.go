@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -41,15 +42,15 @@ func (p page) since(before string, at time.Time, after string) cell {
 	return c
 }
 
-func (p page) tagging(it *engine.Item) (all []chip) {
-	for _, tag := range it.Tags {
+func (p page) tagging(s query.Story) (all []chip) {
+	for _, tag := range s.Tags {
 		if tag == "" {
 			continue
 		}
 		c := ofTag.chip(tag)
 		if _, ok := p.Content.(*list); ok {
 			c.Form = finds
-		} else if c.Href = p.search(ofTag, tag); it.Ended {
+		} else if c.Href = p.search(ofTag, tag); s.Ended {
 			c.Href += "&ended=1"
 		}
 		all = append(all, c)
@@ -74,7 +75,7 @@ func (p page) itemRow(e placed) row {
 	case call != nil:
 		r.ID, r.Stands = cell{ID: fmt.Sprint(call.ID)}, stands(plain(chip{Text: call.Kind}), p.awaited(e))
 	default:
-		r.ID, r.Stands = cell{ID: it.ID}, stands(plain(p.stopped(it, p.label(it, ofStep, it.Step))), p.awaited(e))
+		r.ID, r.Stands = cell{ID: it.ID}, stands(plain(p.stopped(it, p.label(it, ofStep, p.kept.row(it).Step))), p.awaited(e))
 	}
 	if r.cues(p.cue(e)); it == nil || call != nil {
 		if r.finding(p.foundIn(e)); it != nil {
@@ -84,7 +85,7 @@ func (p page) itemRow(e placed) row {
 		return r
 	}
 	r.finding(p.foundIn(e))
-	r.Tags = p.tagging(it)
+	r.Tags = p.tagging(p.kept.row(it))
 	r.Updated = p.age(p.kept.lastOf(e))
 	return r
 }
@@ -116,11 +117,11 @@ func (k *kept) lastOf(e placed) time.Time {
 	return at
 }
 
-func nameOf(it *engine.Item) string {
-	if it.IsTask() {
-		return cmp.Or(it.Title, it.Workflow, it.ID)
+func nameOf(s query.Story) string {
+	if s.IsTask() {
+		return cmp.Or(s.Title, s.Workflow, s.ID)
 	}
-	return cmp.Or(it.Title, it.ID)
+	return cmp.Or(s.Title, s.ID)
 }
 
 func (p page) requestRow(it *engine.Item, state chip, cue string) row {
@@ -128,29 +129,30 @@ func (p page) requestRow(it *engine.Item, state chip, cue string) row {
 	if !known {
 		e = placed{it: it}
 	}
-	r := p.row(cell{ID: it.ID}, it.ID, cloud.StoryAt(it.ID), nameOf(it))
-	r.Key, r.Stands = "s-"+it.ID, stands(plain(state), p.awaited(e))
+	s := p.kept.row(it)
+	r := p.row(cell{ID: s.ID}, s.ID, cloud.StoryAt(s.ID), nameOf(s))
+	r.Key, r.Stands = "s-"+s.ID, stands(plain(state), p.awaited(e))
 	r.cues(cue)
-	r.Under, r.Tags = append(r.Under, p.since("raised ", it.Raised.At, " ago")), p.tagging(it)
+	r.Under, r.Tags = append(r.Under, p.since("raised ", s.Raised.At, " ago")), p.tagging(s)
 	r.Updated = p.age(p.kept.lastOf(e))
 	return r
 }
 
 func (p page) shortRow(l *list, e placed) row {
-	it, name := e.it, p.name(e)
+	s, name := p.kept.row(e.it), p.name(e)
 	title, _ := shorten(name, l.clip)
-	if unanswered(it) {
+	if unanswered(e.it) {
 		if says, after := strings.CutPrefix(p.headline(e), name); after {
 			title += says
 		} else {
 			title, _ = shorten(says, l.clip)
 		}
 	}
-	r := p.row(cell{ID: it.ID}, e.key(), p.kept.viewAt(e), title)
-	r.Key, r.Stands = rowKey(e), stands(p.shortly(it), worded(p.awaited(e)))
+	r := p.row(cell{ID: s.ID}, e.key(), p.kept.viewAt(e), title)
+	r.Key, r.Stands = rowKey(e), stands(p.shortly(s), worded(p.awaited(e)))
 	r.cues(p.cue(e))
 	r.finding(p.foundIn(e))
-	if tags := tagsIn(it.Tags, l.room); tags != "" {
+	if tags := tagsIn(s.Tags, l.room); tags != "" {
 		r.Under = append(r.Under, cell{Class: "tags", Text: tags})
 	}
 	r.Updated = p.age(p.kept.lastOf(e))

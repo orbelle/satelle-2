@@ -102,7 +102,7 @@ func (f Stories) liveEnded(a *asks) (covers, fits string) {
 }
 
 func (f Stories) whole() bool {
-	return !f.Only && f.Words == "" && f.Mine == "" && f.Kind == "" && len(f.Homes)+len(f.Stands)+len(f.Categories)+len(f.Flows)+len(f.Tags) == 0
+	return !f.Only && !f.Releases && f.Words == "" && f.Mine == "" && f.Kind == "" && len(f.Homes)+len(f.Stands)+len(f.Categories)+len(f.Flows)+len(f.Tags) == 0
 }
 
 func (l *Live) Settled(acts []string) (map[string]ledger.Event, error) {
