@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -40,7 +41,8 @@ func briefUsage() (text string) {
 }
 
 func (c call) brief(here string) error {
-	if len(c.args) != 0 {
+	program, rest, err := option(c.args, "--hook")
+	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
 	root, err := host.Find(here)
@@ -80,7 +82,17 @@ func (c call) brief(here string) error {
 	if err := host.Ended(c.ctx); err != nil {
 		return err
 	}
-	_, err = fmt.Fprint(c.out, briefOf(s, root, words))
+	brief := briefOf(s, root, words)
+	if program != "" {
+		input, err := io.ReadAll(c.in)
+		if err != nil {
+			return err
+		}
+		if brief, err = host.BriefFor(program, input, brief); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprint(c.out, brief)
 	return err
 }
 
@@ -217,7 +229,11 @@ func (c call) installBrief(here string) error {
 		return nil
 	}
 	c.tookAway(b)
-	c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
+	comes := "gets the brief once, when it starts"
+	if b.Again {
+		comes = "gets the brief when it starts, and again once its context was compacted"
+	}
+	c.say("wrote %s: a session of %s here %s", b.Path, program, comes)
 	c.say("commit that file, so that every checkout of the repository has it")
 	return nil
 }

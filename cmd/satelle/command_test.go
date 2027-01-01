@@ -59,7 +59,8 @@ const withoutFor = "note: delivery.toml: workflow delivery, step blocked is park
 const withoutSkill = "note: satelle.toml: session.skill is not set, so the brief has no words of the factory\n"
 
 func withoutBrief(dir string) string {
-	return "note: " + filepath.Join(dir, ".claude/settings.json") + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it\n" + withoutSkill
+	return "note: " + filepath.Join(dir, ".agents/hooks.json") + ": no hook gives a session of agy the brief: satelle agy install brief, run in that checkout, adds it\n" +
+		"note: " + filepath.Join(dir, ".claude/settings.json") + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it\n" + withoutSkill
 }
 
 func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {

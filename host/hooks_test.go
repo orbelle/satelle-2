@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	agyFile = ".agents/hooks.json"
 	oldLine = `d=\"$CLAUDE_PROJECT_DIR/.satelle/runtime\"; bin=; [ -r \"$d/hook-binary\" ] && read -r bin < \"$d/hook-binary\"; [ -z \"$bin\" ] && bin=\"$SATELLE_BIN\"; bin=\"${bin:-satelle}\"; ` +
 		`p=$(command -v \"$bin\" 2>/dev/null) || exit 0; if command -v timeout >/dev/null 2>&1; then timeout -k 1 8 \"$p\" HOOK claude EVENT >\"$t\" 2>/dev/null; else \"$p\" HOOK claude EVENT >\"$t\" 2>/dev/null; fi; exit 0`
 	opening = `{
@@ -33,6 +34,15 @@ func checkout(t *testing.T, settings string) (dir, file string) {
 	dir = t.TempDir()
 	write(t, filepath.Join(dir, folder, configFile), "")
 	file = filepath.Join(dir, claudeFile)
+	write(t, file, settings)
+	return dir, file
+}
+
+func checkoutOfAgy(t *testing.T, settings string) (dir, file string) {
+	t.Helper()
+	dir = t.TempDir()
+	write(t, filepath.Join(dir, folder, configFile), "")
+	file = filepath.Join(dir, agyFile)
 	write(t, file, settings)
 	return dir, file
 }
@@ -91,35 +101,94 @@ func TestOnlyHooksOfSatelleThatCallAMissingCommandAreReplaced(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatSatelleWroteInTheHooksOfAgyIsReplaced(t *testing.T) {
+	t.Parallel()
+	const before = `{
+	"lint" : {"SessionStart":[ {"command":"satelle brief --hook agy"} ],   "enabled": false},
+	"satelle": `
+	const after = `,
+	"reminder": { "PreInvocation":[{"command":"./<remind>.sh","timeout":7.50}] }  }
+`
+	const status = `{"command":"satelle status"}`
+	const own = `{"type":"command","command":"./greet.sh && satelle brief","timeout":7.50}`
+	const stop = `"Stop":[{"command":"satelle hook gate"}]`
+	dir, file := checkoutOfAgy(t, before+`{`+stop+`, "SessionStart": [`+status+`, {"command":"satelle hook gate"}, {"type":"command","command":"satelle brief"}, `+own+`]}`+after)
+	if notes := DeadHooks(dir, hasStatus); len(notes) != 1 || !strings.Contains(notes[0], agyFile+": the hook of SessionStart calls satelle hook gate") || !strings.Contains(notes[0], "satelle agy install brief") {
+		t.Errorf("before it is installed the check names %q", notes)
+	}
+	b, err := InstallBrief(dir, "agy", hasStatus)
+	must(t, err)
+	if want := []Hook{{"SessionStart", "satelle hook gate"}, {"SessionStart", "satelle brief"}}; !b.Changed || !slices.Equal(b.Taken, want) {
+		t.Errorf("it took away %q", b.Taken)
+	}
+	made := read(t, dir, agyFile)
+	inside, starts := strings.CutPrefix(made, before)
+	inside, ends := strings.CutSuffix(inside, after)
+	if !starts || !ends {
+		t.Fatalf("what is outside of the hook satelle changed:\n%s", made)
+	}
+	want := `{` + stop + `,"SessionStart":[` + status + `,` + own + `,{"type":"command","command":"satelle brief --hook agy","timeout":30}]}`
+	if !sameJSON([]byte(inside), []byte(want)) || !strings.Contains(inside, "7.50") {
+		t.Errorf("the hook satelle is now\n%s", inside)
+	}
+	info, err := os.Stat(file)
+	must(t, err)
+	b, err = InstallBrief(dir, "agy", hasStatus)
+	must(t, err)
+	again, err := os.Stat(file)
+	must(t, err)
+	if b.Changed || !os.SameFile(info, again) || read(t, dir, agyFile) != made {
+		t.Errorf("run again it changes the file:\n%s", read(t, dir, agyFile))
+	}
+	if notes := DeadHooks(dir, hasStatus); len(notes) != 0 {
+		t.Errorf("it still names %q", notes)
+	}
+}
+
 func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	t.Parallel()
-	refused := func(dir, file, settings string) {
+	refused := func(program, dir, file, settings string) {
 		t.Helper()
-		_, err := InstallBrief(dir, "claude", hasStatus)
+		_, err := InstallBrief(dir, program, hasStatus)
 		holds(t, err, file)
 		holds(t, err, "left as it is")
 		if notes := DeadHooks(dir, hasStatus); len(notes) != 1 || !strings.Contains(notes[0], file) {
 			t.Errorf("of %q the check says %q", settings, notes)
 		}
-		if now := read(t, dir, claudeFile); now != settings {
+		if now := read(t, filepath.Dir(file), filepath.Base(file)); now != settings {
 			t.Errorf("%q became %q", settings, now)
 		}
 	}
 	for _, settings := range []string{`{"hooks": {`, `[]`, ``, `{"hooks": []}`, `{"hooks": {"Stop": {}}}`, `{"hooks": {"Stop": [{"matcher": "x"}]}}`, `{"hooks": {"Stop": [{"hooks": ["satelle hook"]}]}}`} {
 		dir, file := checkout(t, settings)
-		refused(dir, file, settings)
+		refused("claude", dir, file, settings)
 	}
-	dir, file := checkout(t, "")
-	elsewhere := filepath.Join(t.TempDir(), "settings.json")
-	write(t, elsewhere, "{}")
-	must(t, os.Remove(file))
-	must(t, os.Symlink(elsewhere, file))
-	refused(dir, file, "{}")
+	for _, settings := range []string{`{"satelle": {`, `[]`, `{"satelle": []}`, `{"satelle": {"SessionStart": {}}}`, `{"satelle": {"SessionStart": ["satelle brief"]}}`} {
+		dir, file := checkoutOfAgy(t, settings)
+		refused("agy", dir, file, settings)
+	}
+	for program, made := range map[string]func(*testing.T, string) (string, string){"claude": checkout, "agy": checkoutOfAgy} {
+		dir, file := made(t, "")
+		elsewhere := filepath.Join(t.TempDir(), "settings.json")
+		write(t, elsewhere, "{}")
+		must(t, os.Remove(file))
+		must(t, os.Symlink(elsewhere, file))
+		refused(program, dir, file, "{}")
+	}
+
+	const off = `{"satelle": {"enabled": false, "SessionStart": [{"command": "satelle hook gate"}]}}`
+	dir, file := checkoutOfAgy(t, off)
+	_, err := InstallBrief(dir, "agy", hasStatus)
+	holds(t, err, file+" is left as it is")
+	holds(t, err, "switched off")
+	if notes := DeadHooks(dir, hasStatus); len(notes) != 0 || read(t, dir, agyFile) != off {
+		t.Errorf("of a hook that is switched off the check says %q, and the file is\n%s", notes, read(t, dir, agyFile))
+	}
 
 	outside := t.TempDir()
 	dir, _ = checkout(t, "{}")
 	must(t, os.Symlink(outside, filepath.Join(dir, ".grok")))
-	_, err := InstallOwns(dir, "grok")
+	_, err = InstallOwns(dir, "grok")
 	holds(t, err, "left as it is")
 	if exists(filepath.Join(outside, "hooks")) {
 		t.Error("it wrote through a link to a place outside of the checkout")

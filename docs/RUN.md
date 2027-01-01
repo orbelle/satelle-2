@@ -3777,8 +3777,8 @@ satelle install hooks
 
 - It brings the hook that [tells a session what waits](#tell-a-session-what-waits) and the one that
   [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
-  that Satelle has such a hook for. Today `claude` has both, and `grok`, `agy` and `pi` have the second. The files are in
-  the table there.
+  that Satelle has such a hook for. Today `claude` and `agy` have both, and `grok` and `pi` have the second. The files are
+  in the table there.
 - Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
   on which you ran it.
 - Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
@@ -3814,9 +3814,10 @@ them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
-`satelle init` installs this hook in a new factory, so that each session of Claude Code gets the brief. In a factory that
-was made before, or where `init` left the file as it was, [`satelle install hooks`](#install-the-hooks-of-satelle) brings
-this hook with all others. For this one alone, run this once in the checkout:
+`satelle init` installs this hook in a new factory, so that each session of Claude Code and of agy gets the brief. In a
+factory that was made before, or where `init` left the file as it was,
+[`satelle install hooks`](#install-the-hooks-of-satelle) brings this hook with all others. For that of Claude Code alone,
+run this once in the checkout:
 
 ```sh
 satelle claude install brief
@@ -3839,6 +3840,24 @@ satelle claude install brief
 - `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
   factory. A factory with only these notes passes, and neither asks the server anything.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
+
+For that of agy alone, run this once, also where the brief is installed for Claude Code:
+
+```sh
+satelle agy install brief
+```
+
+- It writes a hook with the name `satelle` for `SessionStart` into `.agents/hooks.json` of that checkout. Commit the file.
+- agy runs it once, when a session starts in a folder that you trust. It does not run again for a prompt or a call of a
+  tool, and a subagent gets no brief.
+- The brief does not come again after the context was compacted. agy goes on with what its summary keeps of it, and
+  `satelle brief` shows it anew.
+- In the hook `satelle` it replaces only a call of `satelle brief`, and a call of a command that this program does not
+  have. Every other hook in the file stays. When you switched the hook `satelle` off with `"enabled": false`, this
+  command and `satelle install hooks` leave the file as it is and say so.
+- The hook calls `satelle brief --hook agy`, because agy takes only JSON from a hook.
+- Take away a line in `AGENTS.md`, or a hook of your own, that has agy run `satelle brief`. Otherwise a session gets the
+  brief twice.
 
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it

@@ -330,7 +330,7 @@ func init() {
 		file:   ".claude/settings.json",
 		dir:    "CLAUDE_PROJECT_DIR",
 		key:    "hooks",
-		each:   []hook{{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}}, asksOwner(runsCommands)},
+		each:   []hook{{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}, again: true}, asksOwner(runsCommands)},
 		change: claudeHooks,
 	}
 }

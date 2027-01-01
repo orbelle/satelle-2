@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -21,14 +22,20 @@ type hooks struct {
 	key       string
 	each      []hook
 	whole     string
-	change    func(value []byte, wanted hook, known func(words []string) bool) (made []byte, taken []Hook, err error)
+	change    rewriting
 }
+
+type rewriting func(value []byte, wanted hook, known func(words []string) bool) (made []byte, taken []Hook, err error)
 
 var hooked = map[string]*hooks{}
 
 type hook struct {
 	name, event, matcher, handler string
 	calls                         []string
+	again                         bool
+	key                           string
+	change                        rewriting
+	form                          func(input []byte, brief string) string
 }
 
 type Hook struct {
@@ -40,6 +47,7 @@ type Briefing struct {
 	Path    string
 	Taken   []Hook
 	Changed bool
+	Again   bool
 }
 
 type Installed struct {
@@ -91,6 +99,15 @@ func having(name string) []string {
 	})
 }
 
+func BriefFor(program string, input []byte, brief string) (string, error) {
+	if h := hooked[program]; h != nil {
+		if one, _ := h.named(briefName); one.form != nil {
+			return one.form(input, brief), nil
+		}
+	}
+	return "", fmt.Errorf("%s has no hook that takes the brief in a form of its own", program)
+}
+
 func (h *hooks) read(root string) (path string, data []byte, err error) {
 	path = filepath.Join(root, h.file)
 	at := root
@@ -115,7 +132,11 @@ func (h *hooks) read(root string) (path string, data []byte, err error) {
 }
 
 func (h *hooks) rewritten(path string, data []byte, wanted hook, known func([]string) bool) (made string, taken []Hook, err error) {
-	start, end, err := keyAt(path, data, h.key)
+	key, change := cmp.Or(wanted.key, h.key), h.change
+	if wanted.change != nil {
+		change = wanted.change
+	}
+	start, end, err := keyAt(path, data, key)
 	if err != nil {
 		return "", nil, err
 	}
@@ -123,14 +144,14 @@ func (h *hooks) rewritten(path string, data []byte, wanted hook, known func([]st
 	if start != 0 {
 		value = data[start:end]
 	}
-	changed, taken, err := h.change(value, wanted, known)
+	changed, taken, err := change(value, wanted, known)
 	switch {
 	case err != nil:
-		return "", nil, fmt.Errorf("%s of %s cannot be read, and it is left as it is: %w", h.key, path, err)
+		return "", nil, fmt.Errorf("%s is left as it is, for its %s: %w", path, key, err)
 	case bytes.Equal(changed, value):
 		return string(data), nil, nil
 	case start == 0:
-		return withMember(data, h.key, string(changed)), taken, nil
+		return withMember(data, key, string(changed)), taken, nil
 	}
 	return string(data[:start]) + string(changed) + string(data[end:]), taken, nil
 }
@@ -155,7 +176,9 @@ func installHook(dir, program, name string, known func(words []string) bool) (b 
 	if err != nil {
 		return b, err
 	}
-	return h.install(root, []hook{wanted}, known)
+	b, err = h.install(root, []hook{wanted}, known)
+	b.Again = wanted.again
+	return b, err
 }
 
 func InstallHooks(ctx context.Context, dir string, known func(words []string) bool) (all []Installed, err error) {
@@ -249,10 +272,11 @@ func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
 func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
 	for _, program := range Briefed() {
 		h := hooked[program]
+		brief, _ := h.named(briefName)
 		path, data, err := h.read(dir)
 		var dead []Hook
 		if err == nil {
-			_, dead, err = h.rewritten(path, data, hook{}, known)
+			_, dead, err = h.rewritten(path, data, hook{key: brief.key, change: brief.change}, known)
 		}
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("it was not checked whether a hook calls a command that this program does not have, or gives a session the brief: %v", err))

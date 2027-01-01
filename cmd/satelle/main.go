@@ -252,9 +252,11 @@ var usage = `satelle COMMAND
                                     the story, or of the factory, from its git remote into the checkout, as origin/main;
                                     it pushes nothing, and takes no address; on a machine started with worker --start
                                     satelle serve fetches, and the command gets no sign-in
-  brief                             for an agent session that opens here: which factory this is, what waits for the
+  brief [--hook PROGRAM]            for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
-                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts
+                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts;
+                                    --hook is for a hook of PROGRAM, whose input it reads on standard input, and prints
+                                    the brief in the form that PROGRAM takes from it
   query [QUESTION] [--follow | --wait TIME]
                                     answer a question in JSON, given as one argument or on standard input, with one
                                     line of JSON; --follow goes on with a line for each change, until it is ended;
