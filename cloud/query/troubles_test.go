@@ -82,6 +82,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		nowhere map[string]query.Nowhere
 		due     []engine.Action
 		want    string
+		follows string
 	}{
 		"nothing is wrong":                                             {hosts: []cloud.Host{desk}, want: ""},
 		"a machine does not answer":                                    {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
@@ -109,10 +110,14 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
 			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
 		}, want: "limit orchestrator open: full [sto_b]"},
-		"an item that nothing moves":       {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopNothing, ID: "sto_a", Items: []engine.Still{still("sto_a", true)}}), want: "limit orchestrator sto_a: nothing moves it [sto_a]"},
-		"items that wait for the same":     {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopItem, ID: "sto_x", Items: []engine.Still{still("sto_b", false), still("sto_a", true)}}), want: "limit orchestrator sto_x: others wait for it, and it does not go on [sto_a sto_b]"},
-		"items that wait for each other":   {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopCircle, ID: "sto_a", Circle: []string{"sto_a", "sto_b"}, Items: []engine.Still{still("sto_a", false), still("sto_b", false)}}), want: "limit orchestrator sto_a, sto_b: each waits for the other [sto_a sto_b]"},
-		"an item that comes no nearer":     {hosts: []cloud.Host{desk}, change: stops(still("sto_c", true)), want: "limit orchestrator sto_c: no nearer to its end [sto_c]"},
+		"an item that nothing moves": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopNothing, ID: "sto_a", Items: []engine.Still{still("sto_a", true)}}), want: "limit orchestrator sto_a: nothing moves it [sto_a]",
+			follows: "sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 2026-12-24 10:00 UTC"},
+		"items that wait for the same": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopItem, ID: "sto_x", Items: []engine.Still{still("sto_b", false), still("sto_a", true)}}), want: "limit orchestrator sto_x: others wait for it, and it does not go on [sto_a sto_b]",
+			follows: "sto_b is at open: it waits for sto_x; sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 2026-12-24 10:00 UTC"},
+		"items that wait for each other": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopCircle, ID: "sto_a", Circle: []string{"sto_a", "sto_b"}, Items: []engine.Still{still("sto_a", false), still("sto_b", false)}}), want: "limit orchestrator sto_a, sto_b: each waits for the other [sto_a sto_b]",
+			follows: "sto_a is at open: it waits for sto_x; sto_b is at open: it waits for sto_x"},
+		"an item that comes no nearer": {hosts: []cloud.Host{desk}, change: stops(still("sto_c", true)), want: "limit orchestrator sto_c: no nearer to its end [sto_c]",
+			follows: "sto_c is at open: it waits for sto_x, and it has come no nearer to its end since 2026-12-24 10:00 UTC"},
 		"an item that is in time":          {hosts: []cloud.Host{desk}, change: stops(still("sto_c", false)), want: ""},
 		"a message that goes by itself":    {hosts: []cloud.Host{desk}, change: written("5 mails went out"), want: "limit nobody Title of sto_a: not sent [sto_a]"},
 		"a message that somebody must let": {hosts: []cloud.Host{desk}, change: written(staff.WaitsSwitchedOff), want: "limit orchestrator Title of sto_a: not sent [sto_a]"},
@@ -124,8 +129,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		var said []string
 		for _, found := range f.Troubles(nil, c.nowhere, c.due) {
 			said = append(said, fmt.Sprintf("%s %s %s %v", found.Kind, found.For, found.Title, found.Items))
-			if found.Follows == "" || found.Key == "" {
-				t.Errorf("%s: it does not say what follows: %+v", name, found)
+			if found.Follows == "" || found.Key == "" || c.follows != "" && found.Follows != c.follows {
+				t.Errorf("%s: it does not say what follows, %q: %+v", name, c.follows, found)
 			}
 		}
 		if got := strings.Join(said, "; "); got != c.want {
