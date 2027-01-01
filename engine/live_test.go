@@ -401,7 +401,7 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 		return actions
 	}
 	same("due", pathless(seen["due"]), pathless(want["due"]))
-	for _, what := range []string{"live", "unheard", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "roll", "schedules", "failures"} {
+	for _, what := range []string{"live", "unheard", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "roll", "schedules", "failures", "ended settings"} {
 		same(what, seen[what], want[what])
 	}
 	same("the strays that nobody ruled on", append([]Stray{}, unsaid(b.f.state)...), append([]Stray{}, unsaid(all.f.state)...))

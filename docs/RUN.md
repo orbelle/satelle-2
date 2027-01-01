@@ -406,7 +406,8 @@ satelle explain 412 --meant "the site was down"
 - `seen` says only that a person saw it. `explain` also says to which story it belongs or that it was meant, and why. It
   can be said again, and the last word counts. After `seen` alone the commit still lowers Compliance.
   Everything that was said stays in `satelle log`.
-- Only a person of the factory does either, not an agent or a script, on
+- For such a commit only a person of the factory does either, not an agent or a script. The orchestrator says `seen` only
+  for [a running setting that a commit ended](#change-how-much-runs). Both commands work on
   [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
 - What landed is what belongs to a story or task that passed to its end: all its commits when the branch holds them, a
   merge of it, or the one commit that holds its change, as when a git server squashes it. The same change pushed once more
@@ -1327,6 +1328,28 @@ its `can_run`, an alias or the number for all. This holds also when the commit t
 apply ends `parallel.limit`. `satelle log` shows the values that ended as `running.set`, right after the apply, and shows
 none when none ended. The program of the machine that applies decides: with an earlier release any change of the file may
 still end all values of the three keys, so update the machines that apply first.
+
+`satelle status` names each running setting that a commit ended, until somebody has seen it: the key, the machine or that
+it was for the factory, the value that it had, and the commit. `satelle status --json` has the same as `EndedSettings`.
+With the number that stands there, say that you saw it:
+
+```sh
+satelle seen 412
+```
+
+- It stays there until then, also after further applies and when the value was set again meanwhile. Each apply that ended
+  settings has a number of its own.
+- Whoever may change a running setting says it: a person with the right `answer`, or the orchestrator. The agent of a
+  step that does not act as the orchestrator, a script and an AI client do not.
+- `satelle log` has it as `running.seen`, with who saw it and when.
+- A value that was taken back with `satelle setting` is not named there, nor is one that an apply ended with an earlier
+  release.
+- Releases up to 2.3.499 do not know this record. The first one that does is the first whose `satelle help` names running
+  settings at `seen N`. An earlier one reads a ledger that holds the record and passes over it, but shows no such end.
+  While it is prime, its apply records an end that no release names, and it refuses `seen` for the orchestrator. So update
+  every machine and the server before the next apply that changes `machines.toml`. An end that an earlier server took in
+  is missing in the answers of the server until [its live rows](HOSTING.md#the-live-rows) are written anew. The machines
+  name it all the same.
 
 `machine_tags` gives a machine tags, with which you tell kinds of machine apart. A tag is one word without white space or
 a comma, and may hold a colon. Satelle attaches no meaning to a tag, and which work a machine is given does not depend on

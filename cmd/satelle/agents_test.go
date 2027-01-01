@@ -583,11 +583,11 @@ func TestAnAgentOrchestratesAMachineThatHasNoPersonAtIt(t *testing.T) {
 	}
 }
 
-func TestOnlyAPersonSaysThatItWasSeen(t *testing.T) {
+func TestAnAgentOfAStepAndAScriptDoNotSayThatSomethingWasSeen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.refused("event 1 is nothing that waits to be seen", "seen", "1")
-	for mark, want := range map[string]string{"CLAUDECODE=1": "only a person says that they saw it", "SATELLE_SESSION=s": "reports only through its own verdict",
+	for mark, want := range map[string]string{"CLAUDECODE=1": "event 1 is nothing that waits to be seen", "SATELLE_SESSION=s": "reports only through its own verdict",
 		"SATELLE_GATE=g": "which only judges", "SATELLE_ITEM=sto_1": "only a person does it"} {
 		was := w.env
 		w.env = append(slices.Clone(was), mark)

@@ -79,6 +79,8 @@ type Status struct {
 	Messages     []Line          `json:",omitempty"`
 	Past         *Strayed        `json:",omitempty"`
 
+	EndedSettings []engine.EndedSettings `json:",omitempty"`
+
 	Wishes []engine.Unanswered `json:",omitempty"`
 
 	Asks []engine.Asked `json:",omitempty"`
@@ -310,6 +312,7 @@ func (s *Status) takes(of *query.Status) {
 	s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Load = of.Person, of.Orchestrator, of.OnHold, of.Queues, of.Load
 	s.Intake, s.Waiting, s.Next, s.Views, s.Others = of.Intake, of.Waiting, of.Next, of.Views, of.Others
 	s.Parallel, s.Unpassed, s.Settings, s.Unheard, s.Messages = of.Parallel, of.Unpassed, of.Settings, of.Unheard, of.Messages
+	s.EndedSettings = of.EndedSettings
 	s.Past, s.Wishes, s.Asks, s.KeptFrom, s.Schedules = of.Past, of.Wishes, of.Asks, of.KeptFrom, of.Schedules
 }
 

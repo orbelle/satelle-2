@@ -614,5 +614,8 @@ func (f *Factory) Saw(event uint64, by engine.Actor) error {
 	if !slices.ContainsFunc(list, func(m missed) bool { return m.at == event }) {
 		return f.Book.SawPast(event, by)
 	}
+	if by.Kind != ledger.KindPerson {
+		return fmt.Errorf("only a person says that they saw it, and %s is none", by.Name)
+	}
 	return f.Book.Act(engine.RightChange, OpSeen, "", query.SawIt{Event: event}, by)
 }

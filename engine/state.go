@@ -229,6 +229,7 @@ type State struct {
 	Roll Roll
 
 	strays   []Stray
+	unseen   []EndedSettings
 	landings map[string]*landings
 }
 
@@ -965,7 +966,7 @@ func (f *folder) worksIn(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
-	if e.Operation == OpRunningTaken || e.Operation == OpRunningSet {
+	if e.Operation == OpRunningTaken || e.Operation == OpRunningSet || e.Operation == OpRunningSeen {
 		if err := f.running(e); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}

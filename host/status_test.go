@@ -1175,6 +1175,10 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			must(t, w.takeSettings(t.Context()))
 			must(t, w.notePace(t.Context()))
 			w.sets(hostname(), "machine_type=dedicated", "machine_tags=b")
+			w.sets("", "heavy_gates=2")
+			write(t, filepath.Join(at, machinesFile), "max_stories = 2\nheavy_gates = 1\n")
+			git(t, w.Root, "commit", "--quiet", "--all", "-m", "Heavy gates")
+			w.apply()
 
 			a, b := s.member(w, false), s.member(w.clone(), false)
 			a.begun.Tags = []string{"machine:container"}
@@ -1184,7 +1188,7 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			must(t, a.send(t.Context()))
 			_, err = b.Join(t.Context(), b.server, "")
 			must(t, err)
-			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings"}
+			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings", "ended_settings"}
 			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
 
 			a.serve()

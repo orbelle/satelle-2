@@ -139,7 +139,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
-		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
+		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running, "ended settings": append([]EndedSettings{}, state.Ended()...),
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
 		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool, "roll": state.Roll}
 	if set := applied.Sets[applied.Current]; set != nil {
@@ -377,6 +377,10 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	}
 	w.must(w.book.Strayed([]Past{past("one"), past("two")}, satelle))
 	w.must(w.book.SawPast(w.book.f.state.strays[0].Event, ann))
+	for _, commit := range []string{"five", "six"} {
+		w.must(w.book.Note(OpRunningSet, "", runningEvent{Changes: []RunningChange{{Key: RunningMax, Machine: "nut", From: "0"}}, Reason: "the file changes", Ends: commit}, ann))
+	}
+	w.must(w.book.SawPast(w.book.f.state.unseen[0].Event, ann))
 	_, err = w.book.Tag([]string{"let_2"}, []string{"blue"}, nil, "", ann)
 	w.must(err)
 	w.must(w.book.Detach("let_1", seen, "a.png", cy))

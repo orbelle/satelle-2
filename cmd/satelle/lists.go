@@ -424,7 +424,7 @@ func (c call) print(s host.Status) {
 		c.say("%s", line)
 	}
 	c.say("%s", brought(s))
-	for _, line := range strayed(s.Past) {
+	for _, line := range append(strayed(s.Past), endedSettings(s.EndedSettings)...) {
 		c.say("%s", line)
 	}
 	c.views(s)
@@ -843,6 +843,21 @@ func strayed(p *host.Strayed) []string {
 		line += fmt.Sprintf(" (and %d older)", p.Older)
 	}
 	return []string{line, fmt.Sprintf("  satelle seen %d, or satelle explain %d --story ID REASON, or satelle explain %d --meant REASON", p.Event, p.Event, p.Event)}
+}
+
+func endedSettings(all []engine.EndedSettings) (lines []string) {
+	for _, e := range all {
+		lines = append(lines, fmt.Sprintf("commit %.12s ended these running settings at %s:", e.Commit, clock(e.At)))
+		for _, s := range e.Settings {
+			of := "for the factory"
+			if s.Machine != "" {
+				of = "on " + plain(s.Machine)
+			}
+			lines = append(lines, fmt.Sprintf("  %s %s, which was %s", s.Key, of, plain(s.Value)))
+		}
+		lines = append(lines, fmt.Sprintf("  satelle seen %d", e.Event))
+	}
+	return lines
 }
 
 func brought(s host.Status) string {

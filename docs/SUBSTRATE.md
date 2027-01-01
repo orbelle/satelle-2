@@ -87,7 +87,8 @@ container" in RUN.md.
 - `satelle log` holds each change as `running.set`: who made it and when, from which value to which, and why. One of the
   orchestrator is named as such, as in `claude as orchestrator`. The values that an apply ends are there as `running.set`
   too, right after the apply and with its commit as the reason. It names only those that ended, and is not there when none
-  did.
+  did. `satelle status` names them until somebody has seen it, see
+  [Change how much runs](RUN.md#change-how-much-runs).
 - `satelle status` lists each value that is not the usual one, with who set it and when.
 - A machine that does not reach the server goes on with the last ones that it had.
 - **Taken over from the files.** They were once keys of `satelle.toml` and `machines.toml`. The first
