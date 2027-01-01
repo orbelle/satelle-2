@@ -20,6 +20,7 @@ type trouble struct {
 	engine.Trouble
 	since uint64
 	turns []turned
+	whole bool
 	ended time.Time
 }
 
@@ -29,19 +30,27 @@ type turned struct {
 	turns bool
 }
 
-func (k *kept) troubled(e ledger.Event) {
-	id, err := strconv.ParseUint(e.Subject, 10, 64)
-	if err != nil || !strings.HasPrefix(e.Operation, "trouble.") {
-		return
+func (k *kept) troubleOf(id uint64) *trouble {
+	if t := k.troubles[id]; t != nil && t.whole {
+		return t
 	}
-	t, i := k.troubleOf(id), slices.IndexFunc(k.state.Troubles, func(o engine.Trouble) bool { return o.ID == id })
-	k.wrote.troubles[id] = t != nil || i >= 0
-	if t == nil {
-		if i >= 0 {
-			k.troubles[id] = &trouble{Trouble: k.state.Troubles[i], since: e.Sequence}
+	events, err := k.live.TroubleEvents(id)
+	k.fails(err)
+	var t *trouble
+	k.fails(engine.OrdealBy(events, func(e ledger.Event, now engine.Ordeal) {
+		if t == nil {
+			t = &trouble{Trouble: now.Trouble, since: e.Sequence, whole: true}
+			return
 		}
-		return
+		t.follow(e, now)
+	}))
+	if t != nil {
+		k.troubles[id] = t
 	}
+	return t
+}
+
+func (t *trouble) follow(e ledger.Event, now engine.Ordeal) {
 	by := e.Actor
 	if e.ActorKind == ledger.KindAgent {
 		by = "the orchestrator, " + by
@@ -61,12 +70,12 @@ func (k *kept) troubled(e ledger.Event) {
 	case engine.OpTroubleAnswered:
 		did(by + " answered " + act.Replied().Says() + ": " + act.Note)
 	}
-	if i < 0 {
-		t.ended, t.Call = moment(e), nil
+	if t.ended = now.Over; !t.ended.IsZero() {
+		t.Call = nil
 		return
 	}
 	was := t.Kind
-	if t.Trouble = k.state.Troubles[i]; t.Kind != was {
+	if t.Trouble = now.Trouble; t.Kind != was {
 		t.since = e.Sequence
 		t.turns = append(t.turns, turned{"became a " + t.Kind, moment(e), true})
 	}
@@ -77,10 +86,10 @@ func (k *kept) clears(t *trouble) bool {
 }
 
 func (k *kept) turnedInto(issue string, began time.Time) string {
-	bodies, err := k.stock.TroublesSince(began)
+	all, err := k.live.TroublesSince(began)
 	k.fails(err)
-	for _, body := range bodies {
-		if t := k.keepsTrouble(body); (t.ended.IsZero() || t.ended.After(began)) && query.Was(issue, t.Trouble) {
+	for _, t := range all {
+		if query.Was(issue, t.Trouble) {
 			return demandAt(t.ID)
 		}
 	}

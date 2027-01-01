@@ -144,9 +144,10 @@ func TestAFetchWithoutATokenFailsWithTheReasonOfTheServer(t *testing.T) {
 	}
 	fails("satelle serve fetches for this, and it does not run")
 	stop := w.answersThem()
-	g.why = "the factory trial is not connected to GitHub"
-	fails(g.why)
-	g.why = ""
+	why := "the factory trial is not connected to GitHub"
+	g.why.Store(&why)
+	fails(why)
+	g.why.Store(nil)
 	if said, err := w.fetchesAs(ofAgent, "sto_1"); err != nil {
 		t.Errorf("it does not fetch once the server gives a token: %v\n%s", err, said)
 	}

@@ -75,6 +75,7 @@ type Status struct {
 	Unpassed     []Unpassed      `json:",omitempty"`
 	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
+	Unbrought    []Unbrought     `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
 	Past         *Strayed        `json:",omitempty"`
 
@@ -162,8 +163,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	var said query.Told
+	var unbrought []Unbrought
 	prime := true
 	if joined != nil {
+		unbrought = f.unbrought(joined.Hosts)
 		for i, h := range joined.Hosts {
 			switch {
 			case !h.This:
@@ -181,7 +184,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			said = query.ToldBy(at)
 		}
 	}
-	s := Status{Name: c.Name, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+	s := Status{Name: c.Name, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most, Agents: agents, Machine: load, Joined: joined, Unread: unread, Unbrought: unbrought}
 	running := f.inForce(c)
 	if f.takesNothing(running, cloud.Host{This: true}) {
 		s.Items = 0
@@ -344,7 +347,7 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 		this := cloud.Host{This: true}
 		t.Why, t.Full = f.obstacle(ctx, a)
 		if a.Kind == engine.KindCheck {
-			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.secretOrToolHolds(ctx, at.config, a), f.leavesTo(a, this), f.shortHere(a))
+			t.Looks = cmp.Or(f.rests(at.running, this, a), f.lacksRole(a, this, true), f.checkHolds(), f.needHolds(ctx, at.config, a), f.leavesTo(a, this), f.shortHere(a))
 		}
 		if t.Why == "" && at.serving && a.Works() && a.Gate == "" {
 			if t.Why, err = f.lapsed(a.Item); err != nil {
@@ -404,7 +407,7 @@ func (f *Factory) waitsForServer(titles map[string]string) (lines []Line, err er
 		if k.Act != cloud.ActChange {
 			titles[k.ID] = k.Story.Title
 		}
-		lines = append(lines, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is the orchestrator again", Since: &k.At})
+		lines = append(lines, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine leads again", Since: &k.At})
 	}
 	return lines, err
 }
@@ -434,13 +437,13 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.keptAway(a, f.here()); why != "" {
 		return nobody + why, false
 	}
-	held := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.secretOrToolHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
+	held := cmp.Or(f.lacksRole(a, cloud.Host{This: true}, true), f.needHolds(ctx, c, a), f.leavesTo(a, cloud.Host{This: true}))
 	if held == "" {
 		if why := f.turnAt(f.inForce(c), cloud.Host{This: true}, a); why != "" {
 			return why, false
 		}
 	}
-	if why := cmp.Or(f.shortHere(a), f.paced(c, a)); why != "" {
+	if why := cmp.Or(f.keptBack(cloud.Host{This: true}, a), f.paced(c, a)); why != "" {
 		return why, true
 	}
 	if held != "" {
@@ -454,7 +457,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	return f.room(ctx, a)
 }
 
-func (f *Factory) secretOrToolHolds(ctx context.Context, c Config, a engine.Action) string {
+func (f *Factory) needHolds(ctx context.Context, c Config, a engine.Action) string {
 	if !f.Serving() {
 		return ""
 	}
@@ -462,7 +465,7 @@ func (f *Factory) secretOrToolHolds(ctx context.Context, c Config, a engine.Acti
 	for _, l := range f.lacking() {
 		o.Lacks[l.What] = l.Why
 	}
-	why, _ := f.withoutSecretOrTool(ctx, c, a, o)
+	why, _ := f.withoutNeed(ctx, c, a, o)
 	return why
 }
 

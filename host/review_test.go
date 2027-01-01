@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -45,7 +46,7 @@ func (w *trial) reported(id string, r engine.Report) engine.Action {
 
 func (w *trial) given(a engine.Action) string {
 	w.t.Helper()
-	a.Session = newUUID()
+	a.Session = cmp.Or(a.Session, newUUID())
 	if r := w.runner(w.cold).Run(w.t.Context(), a); r.Verdict != engine.Passed {
 		w.t.Fatalf("%+v", r)
 	}
@@ -94,7 +95,9 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 			want += "- action that the operator dealt with: title: Which for sto_4" + options + "back\n  note: what does it cost?\n" +
 				"- action that the orchestrator dealt with: title: Which for sto_3" + options + "2: blue\n  note: it is cheap\n"
 		}
-		if got := w.given(review); got != want+toldToAnswer {
+		review.Session = newUUID()
+		want += w.toldOthers(review.Session) + toldToAnswer
+		if got := w.given(review); got != want {
 			t.Errorf("the reviewer was told\n%s\nand not\n%s", got, want)
 		}
 
@@ -271,8 +274,9 @@ func TestTheKeyAddsItsFactsToAReviewAndNoSignInAnywhere(t *testing.T) {
 				}
 				return err
 			}))
+			same := strings.NewReplacer(review.Session, "ID", git(t, w.Root, "rev-parse", "HEAD"), "COMMIT")
 			for file, text := range left {
-				left[file] = strings.ReplaceAll(text, review.Session, "ID")
+				left[file] = same.Replace(text)
 			}
 			return left
 		}

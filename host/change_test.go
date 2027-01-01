@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,11 +214,7 @@ func (m *member) replace() { must(m.t, os.Rename(m.next, strings.TrimSuffix(m.ne
 
 func (m *member) serveNext(next string) {
 	m.t.Helper()
-	m.stop()
-	must(m.t, m.Close())
-	var err error
-	m.Factory, err = Open(m.Root)
-	must(m.t, err)
+	m.reopens()
 	program := filepath.Join(m.t.TempDir(), "satelle")
 	write(m.t, program, "the program that runs")
 	m.next = program + ".next"
@@ -230,7 +227,7 @@ func (m *member) serveNext(next string) {
 	go func() {
 		defer close(ended)
 		over <- whenFree(func() error {
-			return m.serveAs(ctx, program, "satelle 2.9.1", func(s string) {
+			return m.serveAs(ctx, program, cmp.Or(m.form, "satelle 2.9.1"), func(s string) {
 				m.said.Write([]byte(s + "\n"))
 				if m.hears != nil {
 					m.hears(s)
@@ -456,7 +453,7 @@ func TestAPrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
 	}
 	a.handsOver()
 	a.hears = nil
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	a.cut.Store(false)
 	a.serveNext(takes)
@@ -564,7 +561,13 @@ func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	if len(r.Work) != 1 || r.Work[0].Item != two || r.Work[0].Kind != engine.KindCold || r.Work[0].Session == "" {
 		t.Fatalf("%+v was handed over", r.Work)
 	}
+	over, reads := b.runtime("sessions", "over", "repositories"), filepath.Join(b.sessionDir(r.Work[0].Session), "repositories")
+	must(t, os.MkdirAll(over, 0o700))
 	b.serveNext(takes)
+	b.until("the files of a reader that is over are removed", func() bool { return !exists(over) })
+	if !exists(filepath.Join(reads, "child")) {
+		t.Error("the reader that goes on has lost the files of the repositories")
+	}
 	for _, let := range goOn {
 		let()
 	}
@@ -578,6 +581,9 @@ func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	}
 	if exists(filepath.Join(b.sessionDir(r.Work[0].Session), "checkout")) {
 		t.Error("the files that were reviewed are still there")
+	}
+	if exists(reads) {
+		t.Error("the files of the repositories are still there")
 	}
 }
 

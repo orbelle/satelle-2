@@ -150,7 +150,7 @@ func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {
 	if len(ids) == 0 {
 		return cloud.Refuse(http.StatusConflict, "the factory %s is connected to GitHub, but to no repository that the App reaches: see its page GitHub", asked.Factory)
 	}
-	given, err := w.GitHub.Token(r.Context(), l.Installation, ids)
+	given, err := w.GitHub.Token(r.Context(), l.Installation, ids, now.Permissions)
 	if err != nil {
 		w.Log.Printf("a machine got no token for git: %v", err)
 		service.Fail(r.Context(), err)
@@ -158,6 +158,169 @@ func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {
 	}
 	service.Write(out, http.StatusOK, given)
 	return nil
+}
+
+func (w *web) gitHub(out http.ResponseWriter, r *http.Request) error {
+	var asked cloud.AskGitHub
+	who, err := w.ofMachine(out, r, &asked)
+	if err != nil {
+		return err
+	}
+	told, err := w.changesGitHub(r.Context(), who, asked)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusNotFound, "no such factory has joined")
+	}
+	if err != nil {
+		return err
+	}
+	service.Write(out, http.StatusOK, told)
+	return nil
+}
+
+func (w *web) changesGitHub(ctx context.Context, who store.Holder, asked cloud.AskGitHub) (told cloud.GitHubTold, err error) {
+	switch asked.Do {
+	case "", cloud.GitHubConnect, cloud.GitHubDisconnect:
+	case cloud.GitHubRemove:
+		if len(asked.Repositories) != 1 {
+			return told, cloud.Refuse(http.StatusBadRequest, "%s takes out one repository, and %d are named", asked.Do, len(asked.Repositories))
+		}
+	default:
+		return told, cloud.Refuse(http.StatusBadRequest, "do is none of %s, %s and %s", cloud.GitHubConnect, cloud.GitHubRemove, cloud.GitHubDisconnect)
+	}
+	held := w.store.GitHub()
+	l, err := held.Held(ctx, who, asked.Factory, asked.Do != "")
+	if err != nil {
+		return told, err
+	}
+	if w.GitHub == nil {
+		return told, cloud.Refuse(http.StatusConflict, "the factory %s is not connected to GitHub, for this server has no GitHub App", asked.Factory)
+	}
+	if asked.Do == cloud.GitHubDisconnect {
+		return tells(cloud.GitHubLink{}, asked.Repositories), held.Disconnect(ctx, who.ID, asked.Factory)
+	}
+	var now github.Standing
+	connected := l.Installation != 0
+	switch {
+	case connected:
+		now, err = w.looks(ctx, l.Installation)
+	case asked.Do == cloud.GitHubConnect:
+		l.Installation, now, err = w.reaches(ctx, who, asked.Organisation)
+	case asked.Do == cloud.GitHubRemove:
+		return told, cloud.Refuse(http.StatusConflict, "the factory %s is not connected to GitHub, and nothing was changed", asked.Factory)
+	default:
+		return tells(l, asked.Repositories), nil
+	}
+	if err != nil {
+		return told, err
+	}
+	if err := compared(ctx, held, who.ID, asked.Factory, &l, now); err != nil {
+		return told, err
+	}
+	switch asked.Do {
+	case "":
+		return tells(l, asked.Repositories), nil
+	case cloud.GitHubConnect:
+		if connected && asked.Organisation != "" && !strings.EqualFold(asked.Organisation, l.Account) {
+			return told, cloud.Refuse(http.StatusConflict, "the factory %s is connected to %s already, and nothing was changed. Disconnect it first", asked.Factory, l.Account)
+		}
+		chosen := slices.DeleteFunc(slices.Clone(l.Repositories), func(r cloud.GitHubRepository) bool {
+			return r.Connected || r.Elsewhere || !slices.ContainsFunc(asked.Repositories, func(name string) bool { return strings.EqualFold(name, r.Name) })
+		})
+		if connected && len(chosen) == 0 {
+			return tells(l, asked.Repositories), nil
+		}
+		err = held.Add(ctx, who, asked.Factory, cloud.GitHubInstallation{ID: l.Installation, Account: l.Account}, chosen)
+	case cloud.GitHubRemove:
+		i := slices.IndexFunc(l.Repositories, func(r cloud.GitHubRepository) bool {
+			return r.Connected && strings.EqualFold(r.Name, asked.Repositories[0])
+		})
+		if i < 0 {
+			return told, cloud.Refuse(http.StatusConflict, "%s does not belong to this factory, and nothing was changed", asked.Repositories[0])
+		}
+		err = held.Remove(ctx, who.ID, asked.Factory, l.Repositories[i].ID)
+	}
+	if err != nil {
+		return told, err
+	}
+	if l, err = held.Held(ctx, who, asked.Factory, false); err != nil {
+		return told, err
+	}
+	if l.Installation != 0 {
+		err = compared(ctx, held, who.ID, asked.Factory, &l, now)
+	}
+	return tells(l, asked.Repositories), err
+}
+
+func (w *web) looks(ctx context.Context, installation int64) (github.Standing, error) {
+	now, err := w.GitHub.Look(ctx, installation)
+	if err != nil {
+		w.Log.Printf("an installation was not read: %v", err)
+		service.Fail(ctx, err)
+		return now, cloud.Refuse(http.StatusBadGateway, "GitHub does not answer now, and nothing was changed")
+	}
+	return now, nil
+}
+
+func (w *web) reaches(ctx context.Context, who store.Holder, organisation string) (installation int64, now github.Standing, err error) {
+	if organisation == "" {
+		return 0, now, cloud.Refuse(http.StatusBadRequest, "the factory is not connected to GitHub, so the request has to name the organisation")
+	}
+	all, err := w.store.GitHub().Installations(ctx, who)
+	if err != nil {
+		return 0, now, err
+	}
+	named := func(i cloud.GitHubInstallation) int {
+		if strings.EqualFold(i.Account, organisation) {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(all, func(a, b cloud.GitHubInstallation) int { return cmp.Compare(named(a), named(b)) })
+	var failed error
+	for _, i := range all {
+		now, err := w.looks(ctx, i.ID)
+		if err != nil {
+			failed = err
+			continue
+		}
+		if !now.Gone && strings.EqualFold(now.Account, organisation) {
+			return i.ID, now, nil
+		}
+	}
+	if failed != nil {
+		return 0, now, failed
+	}
+	return 0, now, cloud.Refuse(http.StatusConflict, "no factory that %s manages, and that this sign-in reaches, is connected to an installation of %s, and nothing was changed. A person connects one at GitHub first, on the page GitHub of a factory", who.Principal, organisation)
+}
+
+func tells(l cloud.GitHubLink, names []string) cloud.GitHubTold {
+	told := cloud.GitHubTold{Connected: l.Installation != 0, Organisation: l.Account, Uninstalled: l.Gone, Suspended: l.Suspended, Repositories: []cloud.GitHubHeld{}}
+	for _, r := range l.Repositories {
+		if r.Connected {
+			told.Repositories = append(told.Repositories, cloud.GitHubHeld{Name: r.Name, Lost: r.Lost})
+		}
+	}
+	for _, name := range names {
+		is := cloud.GitHubUnreached
+		for _, r := range l.Repositories {
+			if !strings.EqualFold(r.Name, name) {
+				continue
+			}
+			switch {
+			case r.Connected:
+				is = cloud.GitHubBelongs
+			case r.Elsewhere:
+				is = cloud.GitHubElsewhere
+			default:
+				is = cloud.GitHubFree
+			}
+			if !r.Lost {
+				break
+			}
+		}
+		told.Named = append(told.Named, cloud.GitHubNamed{Name: name, Is: is})
+	}
+	return told
 }
 
 func (o source) GitHub(ctx context.Context, factory string) (l cloud.GitHubLink, err error) {
@@ -180,36 +343,42 @@ func (o source) GitHub(ctx context.Context, factory string) (l cloud.GitHubLink,
 		l.Fault = true
 		return l, nil
 	}
+	err = compared(ctx, o.store.GitHub(), s.ID, factory, &l, now)
+	return l, err
+}
+
+func compared(ctx context.Context, held store.GitHub, account int64, factory string, l *cloud.GitHubLink, now github.Standing) error {
 	l.Gone, l.Suspended, l.Account = now.Gone, now.Suspended, cmp.Or(now.Account, l.Account)
 	if l.Gone || l.Suspended {
-		return l, nil
+		return nil
 	}
-	ids := make([]int64, 0, len(now.Repositories))
-	for _, r := range now.Repositories {
+	all := slices.Clone(now.Repositories)
+	ids := make([]int64, 0, len(all))
+	for _, r := range all {
 		ids = append(ids, r.ID)
 	}
-	elsewhere, err := o.store.GitHub().Elsewhere(ctx, s.ID, factory, ids)
+	elsewhere, err := held.Elsewhere(ctx, account, factory, ids)
 	if err != nil {
-		return l, err
+		return err
 	}
 	kept := map[int64]cloud.GitHubRepository{}
 	for _, r := range l.Repositories {
 		kept[r.ID] = r
 	}
-	for i := range now.Repositories {
-		r := &now.Repositories[i]
+	for i := range all {
+		r := &all[i]
 		r.Connected, r.Elsewhere = kept[r.ID].Connected, slices.Contains(elsewhere, r.ID)
 		delete(kept, r.ID)
 	}
 	for _, r := range kept {
 		r.Lost = true
-		now.Repositories = append(now.Repositories, r)
+		all = append(all, r)
 	}
-	slices.SortFunc(now.Repositories, func(a, b cloud.GitHubRepository) int {
+	slices.SortFunc(all, func(a, b cloud.GitHubRepository) int {
 		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
 	})
-	l.Repositories = now.Repositories
-	return l, nil
+	l.Repositories = all
+	return nil
 }
 
 func (o source) ChangeGitHub(ctx context.Context, factory string, c cloud.GitHubChange) error {

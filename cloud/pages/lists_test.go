@@ -241,6 +241,49 @@ func TestLoadProgressAndTheLastRunAreSeenWholeInOneColumn(t *testing.T) {
 	}
 }
 
+func TestTheBarsOfAllEpicsAreWideAndAlikeWhateverTheirTitleAndNumbers(t *testing.T) {
+	t.Parallel()
+	w := stocked(t)
+	w.create("sto_long", engine.Created{Title: "Long", Tags: []string{"aim:" + strings.Repeat("a-title-that-goes-on-", 20)}})
+	for i := range 120 {
+		w.create(fmt.Sprintf("sto_wide%03d", i), engine.Created{Title: "Wide", Tags: []string{"aim:wide"}})
+	}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	const measured = `(() => {
+		const bad = [], box = e => e.getBoundingClientRect(), near = (a, b) => Math.abs(a - b) <= 0.6, rows = [...document.querySelectorAll('tr.row')];
+		const list = box(document.querySelector('.table-scroll')).width, first = box(rows[0].querySelector('.bar'));
+		for (const row of rows) {
+			const bar = box(row.querySelector('.bar')), title = row.querySelector('.title'), at = box(title), says = what => bad.push(row.id + ' ' + what);
+			if (!near(bar.left, first.left) || !near(bar.width, first.width)) says('has a bar at ' + bar.left + ' of ' + bar.width + ', and the first one is at ' + first.left + ' of ' + first.width);
+			if (at.right > bar.left && at.bottom > bar.top) says('has its title over its bar');
+			if (title.scrollHeight > title.clientHeight + 1 && getComputedStyle(title).webkitLineClamp !== '2') says('has its title cut without a sign');
+			for (const e of row.querySelectorAll('.share, .numbers')) if (e.scrollWidth > e.clientWidth && getComputedStyle(e).display !== 'inline' || box(e).right > box(row).right || box(e).top < bar.bottom - 1 && box(e).left < bar.right) says('shows ' + e.textContent + ' cut or over its bar');
+		}
+		if (document.documentElement.scrollWidth > innerWidth) bad.push('the page is wider than the screen');
+		return {Rows: rows.length, Share: first.width / list, Cut: rows.filter(e => { const title = e.querySelector('.title'); return title.scrollHeight > title.clientHeight + 1; }).length, Bad: bad};
+	})()`
+	for width, least := range map[int]float64{1440: 1.0 / 2, 820: 1.0 / 3, 360: 1.0 / 3} {
+		w.chosen(c, base, epics, "light", width)
+		var seen struct {
+			Rows, Cut int
+			Share     float64
+			Bad       []string
+		}
+		if c.Run(measured, &seen); seen.Rows != 4 || seen.Cut != 1 || seen.Share < least || len(seen.Bad) != 0 {
+			t.Errorf("at %d pixels %d of %d titles are cut and the bar takes %.2f of the list, and at least %.2f is expected: %s", width, seen.Cut, seen.Rows, seen.Share, least, strings.Join(seen.Bad, "; "))
+		}
+	}
+	for _, path := range []string{plants, tasks} {
+		w.chosen(c, base, path, "light", 1440)
+		var column float64
+		if c.Run(`(e => e.clientWidth - parseFloat(getComputedStyle(e).paddingLeft) - parseFloat(getComputedStyle(e).paddingRight))(document.querySelector('.measure'))`, &column); column < 191 || column > 193 {
+			t.Errorf("the column of %s is %.1f pixels wide, and not 192", path, column)
+		}
+	}
+}
+
 const placesOfARow = `(?s)(?:<td class="id">(.*?)</td>)?<td class="says">(.*?</span></div>)(.*?)</td>\s*(?:<td class="measure">(.*?)</td>\s*)?<td class="updated">(.*?)</td>`
 
 var (
@@ -297,11 +340,11 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 		home + "inbox": {"s-sto_90": "sto_90 | One gate less | unheard operator raised AGE ago | AGE"},
 		wanted:         {"s-sto_90": "sto_90 | One gate less | heard operator raised AGE ago | AGE"},
 		plants: {
-			"machine-4": "m4 | home | version :2.3.32 orchestrator :active check :unchecked type :balanced max :dynamic role :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
-			"machine-5": "m5 | nut | version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"machine-4": "m4 | home | version :2.3.32 lead :active check :unchecked type :balanced max :dynamic role :lead workflow :all | ░░░░░░░░░░░░ 0 / 12 | AGE",
+			"machine-5": "m5 | nut | version :2.3.32 check :unchecked type :balanced max :dynamic role :worker workflow :all | — | AGE",
 		},
 		standing: {
-			"machine-5":    "m5 | nut | state :not serving version :2.3.32 check :unchecked type :balanced max :dynamic role :all | — | AGE",
+			"machine-5":    "m5 | nut | state :not serving version :2.3.32 check :unchecked type :balanced max :dynamic role :worker workflow :all | — | AGE",
 			"agent-scribe": "scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE",
 		},
 		home + "agents": {"agent-scribe": "scribe | state :at its limit until :DATE machine :m4 program :quill model :goose | AGE", "agent-spare": "spare | state :works machine :m4 program :quill model :goose | AGE"},

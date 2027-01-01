@@ -133,7 +133,8 @@ func TestTheNotesSayThatEachMachineMakesItsStateAnewUnlessTheReleaseBeforeKeepsT
 		if r.Draft || !r.Latest {
 			t.Errorf("the release is not published: %+v", r)
 		}
-		for _, want := range []string{"Satelle 2 2.3.4, commit " + s.world.Commit, "releases/latest/download/install.sh | sh"} {
+		for _, want := range []string{"Satelle 2 2.3.4, commit " + s.world.Commit, "releases/latest/download/install.sh | sh",
+			"can also approve a pull request that somebody else pushed", "review from code owners", "dismiss approvals"} {
 			if !strings.Contains(r.Notes, want) {
 				t.Errorf("the notes lack %q:\n%s", want, r.Notes)
 			}

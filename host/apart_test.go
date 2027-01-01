@@ -28,7 +28,7 @@ func apartFlow(gates string) map[string]string {
 func (w *trial) withRevision(id string) {
 	w.t.Helper()
 	must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
-	w.pushed.Store(id, "r1")
+	w.pushes(id, "r1")
 }
 
 func (m *member) results(id string) int {

@@ -74,7 +74,7 @@
 
 {{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Bar}}, {{template "parts" .}}{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
 
-{{define "rows"}}{{$measure := .Measure}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $measure}} measured{{end}}{{if $bare}} bare{{end}}">
+{{define "rows"}}{{$measure := .Measure}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $measure}} measured{{end}}{{if $bare}} bare{{end}}{{if .Wide}} wide{{end}}">
 <colgroup>{{if not $bare}}<col class="ids">{{end}}<col>{{if $measure}}<col class="measures">{{end}}<col class="ages"></colgroup><thead><tr>{{if not $bare}}<th scope="col">ID</th>{{end}}<th scope="col">Title</th>{{with $measure}}<th scope="col">{{.}}</th>{{end}}<th scope="col">Updated</th></tr></thead>
 {{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}">{{if not $bare}}<td class="id">{{template "cell" .ID}}</td>{{end}}<td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
 {{if $measure}}<td class="measure"><div>{{range .Measure}}{{template "under" .}} {{else}}—{{end}}</div></td>
@@ -169,20 +169,18 @@
 
 {{define "inbox"}}{{template "open" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}
-{{template "raise" .Raises}}{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
+{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
 <p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
 <p>The part <a href="{{repository}}/blob/main/{{.Described}}#the-inbox-of-a-factory">The inbox of a factory</a> of {{.Described}} describes how a factory gets one.</p>
-{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
+{{template "asks" $page}}{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
 {{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>
 {{template "rows" ($page.Requests .)}}</section>
-{{else}}<p class="empty">No request is open.</p>{{end}}</div>
+{{else}}<p class="empty">No request is open.</p>
+{{template "asks" $page}}{{end}}</div>
 {{template "cut" .}}{{end}}{{end}}
 {{template "close" .}}{{end}}
 
-{{define "raise"}}{{with .}}<section class="panel"><h2>Raise a request</h2>
-<form class="write" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="seed" value="{{.Seed}}">
-<label>What you want, in your own words <textarea name="text" rows="4" required></textarea></label>
-{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button></p></form></section>
+{{define "asks"}}{{if .MayAsk}}<p class="meta">A request is raised in plain words with an AI client, in a chat channel, by mail or with <code>satelle request</code>: <a href="{{repository}}/blob/main/docs/RUN.md#ask-for-something-in-plain-words">Ask for something in plain words</a>.</p>
 {{end}}{{end}}
 
 {{define "process"}}{{template "open" .}}
@@ -210,7 +208,7 @@
 <h1>Machines <span class="count">{{.Seen}}</span></h1>{{$page := .}}
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
-{{with .Status.Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
+{{with .Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
 {{range .}}<div class="load"><span>{{.Group}}</span> <svg class="gauge" aria-hidden="true"><rect class="whole" y="4" width="100%" height="4"/><rect class="now" y="4" width="{{.Filled}}" height="4"/>{{if .Most}}<line class="average" x1="{{.Mark}}" x2="{{.Mark}}" y1="0" y2="12"/>{{end}}</svg> <small><span>{{.Items}}</span> <span>{{.Average}}</span> <span>{{.Most}}</span></small></div>
 {{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
@@ -556,9 +554,9 @@
 
 {{define "own"}}{{template "top" .}}{{template "behind" .}}
 <h1>Your requests</h1>
-{{template "raise" .Raises}}{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
+{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
 {{end}}{{template "list" .Own}}
-{{template "bottom" .}}{{end}}
+{{template "asks" .}}{{template "bottom" .}}{{end}}
 
 {{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{template "chip" .StepWord}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
 
@@ -609,7 +607,8 @@
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div></form>
-<div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
+{{with .Awaits}}<p class="meta">Of the open stories, {{.}} only {{if eq . 1}}waits for its{{else}}wait for their{{end}} stories. The menu does not count {{if eq . 1}}it{{else}}them{{end}}.</p>
+{{end}}<div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
 {{end}}{{if .Queues}}<section class="group">{{template "rows" ($page.Held .Queues)}}</section>
 {{end}}{{range .Groups}}<section class="group"><h2>{{if .Href}}<a href="{{.Href}}">{{.Label}} <span class="count">{{.Count}}</span></a>{{else}}{{.Label}} <span class="count">{{.Count}}</span>{{end}}</h2>
 {{template "rows" ($page.Found .)}}</section>

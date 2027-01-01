@@ -24,6 +24,7 @@ type pooled struct {
 	busy map[string][]string
 	own  map[string]int
 	low  map[string]bool
+	back map[string]string
 	said []string
 	ends map[string]map[string]time.Time
 	full map[string]int
@@ -55,7 +56,7 @@ func (p *pooled) joined(roots ...string) *pooled {
 func (p *pooled) speak(root string) {
 	p.t.Helper()
 	must(p.t, p.says(root, func() atHand {
-		return atHand{busy: p.busy[root], own: p.own[root], most: p.own[root], ends: p.ends[root], short: p.low[root], less: p.full[root] != 0, full: p.full[root]}
+		return atHand{busy: p.busy[root], own: p.own[root], most: p.own[root], ends: p.ends[root], short: p.low[root], hold: p.back[root], less: p.full[root] != 0, full: p.full[root]}
 	}, p.now))
 }
 

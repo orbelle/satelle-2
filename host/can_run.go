@@ -9,6 +9,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const CanRunAtStart = query.CanRunAtStart
@@ -18,7 +19,7 @@ type CanRun = query.CanRun
 const heldBack = "no work is given out while the applied files have keys that are not read any more"
 
 func handsBack(c query.CanRun) bool {
-	return len(c.Roles) != 0 && !slices.Contains(c.Roles, engine.Orchestrator)
+	return len(c.Roles) != 0 && !slices.Contains(c.Roles, staff.Lead)
 }
 
 func (f *Factory) replaced(ctx context.Context, c Config) string {

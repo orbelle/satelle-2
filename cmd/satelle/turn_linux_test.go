@@ -245,7 +245,9 @@ func TestServeStartsWhileACommandMakesTheState(t *testing.T) {
 	other.ok("login", c.URL)
 	w.readsForever(whileEarly)
 	first := w.reading("doctor")
+	other.losesItsState()
 	other.serve()
+	other.until("serve keeps the state that it made", other.keepsState)
 	other.end(other.story("One", "a text", ""))
 	other.stop()
 	other.install()
@@ -263,6 +265,96 @@ func TestServeStartsWhileACommandMakesTheState(t *testing.T) {
 	other.wait(status)
 	w.kill()
 	other.succeed(status)
+}
+
+func (w *world) keepsState() (keeps bool) {
+	db, err := sql.Open("sqlite", "file:"+w.path("runtime/state.db")+"?mode=ro")
+	if err != nil {
+		return false
+	}
+	defer db.Close()
+	form := ""
+	return db.QueryRow("SELECT form FROM head").Scan(&form) == nil && form != ""
+}
+
+func (w *world) holdsTheWriting() (letGo func()) {
+	w.t.Helper()
+	lock, err := os.OpenFile(w.path("runtime/state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	w.must(err)
+	w.t.Cleanup(func() { lock.Close() })
+	w.must(syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+	return func() { lock.Close() }
+}
+
+func (w *world) threeCommands() []*testutil.Program {
+	w.t.Helper()
+	return []*testutil.Program{w.starts("story", "ls"), w.starts("status"), w.starts("query", question(`"stories":{}`))}
+}
+
+func TestCommandsThatStartWhileServeMakesTheStateGoOnFromIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("status")
+	w.losesItsState()
+	w.must(os.RemoveAll(w.path("runtime/remade")))
+	letGo := w.holdsTheWriting()
+	w.serve()
+	w.until("serve runs", func() bool { return exists(w.path("runtime/serve.json")) })
+	all := w.threeCommands()
+	w.wait(all...)
+	if w.keepsState() {
+		t.Error("the state is kept already, so this shows nothing")
+	}
+	letGo()
+	w.succeed(all...)
+	if !w.keepsState() {
+		t.Error("serve kept no state")
+	}
+	w.stop()
+	if log := w.read("serve.log"); strings.Contains(log, "the state was made again") || exists(w.path("runtime/remade")) {
+		t.Errorf("a command made the state again:\n%s", log)
+	}
+}
+
+func TestWhenServeEndsBeforeItsStateIsKeptACommandMakesIt(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]func(w *world) (all []*testutil.Program){
+		"killed while it reads": func(w *world) []*testutil.Program {
+			w.readsForever(whileEarly)
+			w.serve()
+			w.until("serve reads its ledger", func() bool { return w.usedBy(w.serving.Process.Pid) > time.Second })
+			all := w.threeCommands()
+			w.wait(all...)
+			w.readsAsBefore()
+			w.kill()
+			return all
+		},
+		"told to end while it writes": func(w *world) []*testutil.Program {
+			letGo := w.holdsTheWriting()
+			w.serve()
+			w.until("serve runs", func() bool { return exists(w.path("runtime/serve.json")) })
+			all := w.threeCommands()
+			w.wait(all...)
+			w.stop()
+			if w.keepsState() {
+				w.t.Error("serve kept its state, so this shows nothing")
+			}
+			letGo()
+			return all
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newLong(t)
+			w.losesItsState()
+			w.must(os.RemoveAll(w.path("runtime/remade")))
+			w.succeed(ends(w)...)
+			w.madeOnce()
+			if !w.keepsState() {
+				t.Error("no state is kept")
+			}
+		})
+	}
 }
 
 func TestAMachineBecomesAWorkerWhileACommandMakesTheState(t *testing.T) {

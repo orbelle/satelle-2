@@ -43,13 +43,19 @@ func (p *pinned) group() string {
 	return path
 }
 
+func (p *pinned) clock() (time.Duration, error) {
+	var at unix.Timespec
+	err := unix.ClockGettime(int32(^p.pid<<3|2), &at)
+	return time.Duration(at.Nano()), err
+}
+
 func (p *pinned) used() time.Duration {
 	p.t.Helper()
-	var at unix.Timespec
-	if err := unix.ClockGettime(int32(^p.pid<<3|2), &at); err != nil {
+	used, err := p.clock()
+	if err != nil {
 		p.t.Fatal(err)
 	}
-	return time.Duration(at.Nano())
+	return used
 }
 
 func (p *pinned) pauses(quota string) {
@@ -64,11 +70,23 @@ func (p *pinned) pauses(quota string) {
 	var holds sync.WaitGroup
 	holds.Go(func() {
 		defer syscall.Kill(p.pid, syscall.SIGCONT)
-		next, may := time.NewTicker(period), p.used()+each
+		next, used := time.NewTicker(period), time.Duration(0)
 		defer next.Stop()
+		reads := func() bool {
+			var err error
+			used, err = p.clock()
+			return err == nil
+		}
+		if !reads() {
+			return
+		}
+		may := used + each
 		for ctx.Err() == nil {
 			for stopped := false; ; {
-				if used := p.used(); !stopped && used >= may {
+				if !reads() {
+					return
+				}
+				if !stopped && used >= may {
 					syscall.Kill(p.pid, syscall.SIGSTOP)
 					stopped = true
 				}
@@ -82,7 +100,9 @@ func (p *pinned) pauses(quota string) {
 				}
 				break
 			}
-			used := p.used()
+			if !reads() {
+				return
+			}
 			if may = min(may, used) + each; may > used {
 				syscall.Kill(p.pid, syscall.SIGCONT)
 			}
@@ -564,7 +584,7 @@ func (l *large) reached(sequence uint64) (reached bool) {
 		l.t.Fatal(err)
 	}
 	defer conn.Close(l.t.Context())
-	if err := conn.QueryRow(l.t.Context(), "SELECT EXISTS (SELECT FROM cloud.states WHERE factory = $1 AND sequence >= $2)", l.id, int64(sequence)).Scan(&reached); err != nil {
+	if err := conn.QueryRow(l.t.Context(), "SELECT EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL AND sequence >= $2)", l.id, int64(sequence)).Scan(&reached); err != nil {
 		l.t.Fatal(err)
 	}
 	return reached

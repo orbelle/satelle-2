@@ -284,6 +284,13 @@ func (f *Factory) judge(ctx context.Context, a engine.Action, was engine.Revisio
 		return cannot(err)
 	}
 	passed, stop := j.gates(ctx, now)
+	for stop != nil && stop.verdict == engine.Cannot && ctx.Err() == nil && f.lacks(ctx) != nil {
+		if why := f.awaitsApplied(ctx, a, j.commit); why != "" {
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+		j.results = nil
+		passed, stop = j.gates(ctx, now)
+	}
 	if ctx.Err() != nil {
 		return cannot(ctx.Err())
 	}

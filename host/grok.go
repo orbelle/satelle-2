@@ -203,7 +203,7 @@ func init() {
 	hooked["grok"] = &hooks{
 		file:   ".grok/hooks/satelle.json",
 		key:    "hooks",
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		each:   []hook{asksOwner(runsCommands)},
 		change: claudeHooks,
 	}
 }
@@ -241,7 +241,7 @@ var grok = adapter{
 		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
 			args = append(args, "--allow", rule)
 		}
-		for _, folder := range []string{s.facts, s.attached} {
+		for _, folder := range []string{s.facts, s.repositories, s.attached} {
 			if folder != "" {
 				args = append(args, "--allow", "Read("+folder+"/**)")
 			}

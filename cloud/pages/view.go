@@ -631,7 +631,7 @@ func (k *kept) judgedBy(it *engine.Item, e ledger.Event) *action {
 	if of.Question != nil {
 		a.Call = *of.Question
 	}
-	if later := k.event(it.ID, k.side(it.ID).facts.judged[e.Sequence]); later.Sequence != 0 {
+	if later := k.event(it.ID, k.tale(it.ID).Judged[e.Sequence]); later.Sequence != 0 {
 		s, answer := read(later), engine.ReplyNo
 		if s.Verdict == string(engine.Passed) {
 			answer = engine.ReplyYes

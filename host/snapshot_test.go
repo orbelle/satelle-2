@@ -442,3 +442,50 @@ func TestAFactoryOpenedToReadRecordsNothing(t *testing.T) {
 		t.Errorf("the ledger had %d events and has %d", len(before), len(after))
 	}
 }
+
+func TestServeKeepsTheStateThatItMadeAtItsStart(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	ledgerSays := func(text string, args ...any) {
+		t.Helper()
+		s, err := openStore(w.runtime("ledger.db"), "rw")
+		must(t, err)
+		defer s.Close()
+		_, err = s.db.Exec(text, args...)
+		must(t, err)
+	}
+	shown := 0
+	for _, c := range w.damages() {
+		if !slices.Contains([]string{"nothing is kept", "another program kept it", "it is no database", "its events were replaced", "it is ahead of the ledger"}, c.when) {
+			continue
+		}
+		shown++
+		c.does()
+		f, err := ToServe(w.Root, &Opener{Form: "mine"})
+		must(t, err)
+		if !f.makesState() {
+			t.Fatalf("when %s, its state counts as in place", c.when)
+		}
+		must(t, f.Book.Note(OpAside, "", setAside{File: "file " + c.when, Host: "host 2"}, satelle))
+		var first string
+		must(t, w.store.db.QueryRow("SELECT event FROM events WHERE sequence = 1").Scan(&first))
+		ledgerSays("DROP TRIGGER IF EXISTS events_fixed; UPDATE events SET event = '{}' WHERE sequence = 1")
+		must(t, f.keepsStart(t.Context()))
+		ledgerSays("DROP TRIGGER IF EXISTS events_fixed; UPDATE events SET event = ? WHERE sequence = 1", first)
+		last, err := w.store.last()
+		must(t, err)
+		if head, err := w.keptAt(); err != nil || head.form != "mine" || head.sequence != last || f.makesState() {
+			t.Errorf("when %s, serve keeps %+v, %v, and the ledger has %d events", c.when, head, err, last)
+		}
+		must(t, f.Close())
+		if f := w.readsLikeTheLedger("mine"); f.Book.Anew() {
+			t.Errorf("when %s, a command does not go on from what serve kept", c.when)
+		}
+		if lines := w.remade(); len(lines) != 0 {
+			t.Errorf("when %s, a command made the state again: %q", c.when, lines)
+		}
+	}
+	if shown != 5 {
+		t.Errorf("%d of 5 cases are shown", shown)
+	}
+}

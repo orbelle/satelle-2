@@ -280,15 +280,23 @@ func (f *Factory) prepareTalk(ctx context.Context, it engine.Item, name string, 
 }
 
 func (r Repository) exportNewest(ctx context.Context, id, to string) error {
+	commit, err := r.newestCommit(ctx, "refs/satelle/talk/"+id)
+	if err != nil {
+		return err
+	}
+	return r.tree().export(ctx, commit, to)
+}
+
+func (r Repository) newestCommit(ctx context.Context, ref string) (string, error) {
 	at := "refs/heads/" + r.Branch
 	if remote, alone := r.remote(ctx); alone == nil {
-		at = "refs/satelle/talk/" + id
+		at = ref
 		defer r.tree().git(context.WithoutCancel(ctx), "update-ref", "-d", at)
 		if err := r.latest(ctx, remote, at); err != nil {
-			return err
+			return "", err
 		}
 	}
-	return r.tree().export(ctx, at, to)
+	return r.tree().line(ctx, "rev-parse", "--verify", at+"^{commit}")
 }
 
 func storyText(it *engine.Item, all bool) string {

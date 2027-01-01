@@ -115,6 +115,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		return err
 	}
 	defer held.Close()
+	defer f.start.letGo(false)
 	before, mine, unread := f.handedOver()
 	f.recall(time.Now())
 	f.able.recalls(f.lacking())
@@ -131,6 +132,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	if j, _ := f.joined(); j != nil {
 		f.role.set(true, j.others(), 0, time.Time{})
 		f.role.know(j.Hosts)
+		f.still.hears(j.Hosts)
 		f.role.expects(j.Others)
 	}
 	f.clearing(tell)(ctx)
@@ -154,7 +156,8 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	f.dropCopies(attached)
 	f.dropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
-	for _, dir := range checkouts {
+	repositories, _ := filepath.Glob(f.runtime("sessions", "*", "repositories"))
+	for _, dir := range append(checkouts, repositories...) {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
 			os.RemoveAll(dir)
 		}
@@ -218,6 +221,16 @@ func (f *Factory) keepingPlaces(tell func(string)) func(context.Context) {
 
 func (f *Factory) rounds(program string, tell func(string), beside func(func())) []round {
 	return []round{
+		{again, func(ctx context.Context) {
+			if err := f.keepsStart(ctx); err != nil && ctx.Err() == nil {
+				tell("the state is not kept, so each command makes it, and that is tried again: " + err.Error())
+			}
+		}},
+		{looking, func(ctx context.Context) {
+			if err := f.movesLater(ctx, tell); err != nil && ctx.Err() == nil {
+				tell("the lead is not moved yet: " + err.Error())
+			}
+		}},
 		{tidied, func(ctx context.Context) {
 			f.dropClosed()
 			if f.lacks(ctx) == nil {
@@ -263,6 +276,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			}
 		}},
 		{looking, func(ctx context.Context) { f.noteRoom(ctx, time.Now()) }},
+		{looking, func(ctx context.Context) {
+			if err := f.noteStandstill(ctx, time.Now(), beside); err != nil && ctx.Err() == nil {
+				tell("whether nothing starts is not looked at to the end, and that is tried again: " + err.Error())
+			}
+		}},
 		{looking, func(ctx context.Context) {
 			if err := f.hires(ctx, time.Now(), beside); err != nil && ctx.Err() == nil {
 				tell("no machine of the pool is started or stopped: " + err.Error())
@@ -387,6 +405,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			place := placeFor(a, f.held()[f.me()][a.Item])
 			if _, away := f.away(who); away || a.NoPlace || f.mayClear(a) {
 				p.passes(f.Root, place)
+				if !away && f.startsAlone(a) {
+					return p.alone(f.Root, time.Now(), begin)
+				}
 				return begin()
 			}
 			delete(asks, place)

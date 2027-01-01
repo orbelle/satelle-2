@@ -1,7 +1,7 @@
 package host
 
 func init() {
-	hooked["pi"] = &hooks{file: ".pi/extensions/satelle-owns.ts", whole: piExtension}
+	hooked["pi"] = &hooks{file: ".pi/extensions/satelle-owns.ts", each: []hook{{name: ownsName}}, whole: piExtension}
 }
 
 const piExtension = `import { spawn } from "node:child_process";

@@ -89,6 +89,9 @@ func TestTheAdminReadsHowEachServiceDoesAndSeesWhichOneIsGone(t *testing.T) {
 		if !strings.Contains(part, "It answers") {
 			t.Errorf("%s runs, and the page says:\n%s", s.name, part)
 		}
+		if limited := strings.Contains(part, "the memory limit of Go is "); limited != (s == server) {
+			t.Errorf("the log of %s names a memory limit: %t\n%s", s.name, limited, part)
+		}
 	}
 
 	m := w.machine("laptop", w.newer)

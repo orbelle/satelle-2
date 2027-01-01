@@ -304,8 +304,8 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 	must(t, err)
 	startsNone(t, started, func() { must(t, turn.loop.Settle(t.Context())) })
 	for i := range items {
-		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || len(it.Revision.Paths) != 1 {
-			t.Fatalf("it is not open with its file: %+v %v", it, err)
+		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
+			t.Fatalf("it is not open with its revision: %+v %v", it, err)
 		}
 	}
 }

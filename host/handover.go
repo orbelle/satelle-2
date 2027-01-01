@@ -50,6 +50,7 @@ type hand struct {
 	child  *child
 	parcel *parcel
 	since  time.Time
+	long   bool
 	free   func()
 	done   func()
 	within *hand
@@ -98,6 +99,37 @@ func (h *hand) sends(p *parcel, since time.Time) {
 	if !h.f.share.handed {
 		h.parcel, h.since, h.phase = p, since, pushing
 	}
+}
+
+func (h *hand) began() time.Time {
+	if h == nil {
+		return time.Now()
+	}
+	h.f.share.mu.Lock()
+	defer h.f.share.mu.Unlock()
+	if h.since.IsZero() {
+		h.since = time.Now()
+	}
+	return h.since
+}
+
+func (h *hand) waitsLong() (since time.Time) {
+	since = h.began()
+	if h != nil {
+		h.f.share.mu.Lock()
+		defer h.f.share.mu.Unlock()
+		h.long = true
+	}
+	return since
+}
+
+func (h *hand) isLong() bool {
+	if h == nil {
+		return false
+	}
+	h.f.share.mu.Lock()
+	defer h.f.share.mu.Unlock()
+	return h.long
 }
 
 func (h *hand) at() *child {
@@ -463,6 +495,7 @@ type entry struct {
 	Parcel  *parcel      `json:",omitempty"`
 	Since   time.Time    `json:",omitzero"`
 	Most    int          `json:",omitempty"`
+	Long    bool         `json:",omitempty"`
 }
 
 func (e entry) work() engine.Action {
@@ -508,7 +541,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	for _, h := range s.hands {
 		a := h.action
 		e := entry{Item: a.Item, Visit: a.Visit, Step: a.Step, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Kind: a.Kind, Session: a.Session,
-			Phase: h.phase, Parcel: h.parcel, Since: h.since, Most: f.crests().most(h)}
+			Phase: h.phase, Parcel: h.parcel, Since: h.since, Long: h.long, Most: f.crests().most(h)}
 		if h.lease.ID != 0 {
 			e.Lease = &h.lease
 		}
@@ -708,7 +741,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		return "another serve started it"
 	}
 	i := slices.IndexFunc(open, func(a engine.Action) bool { return sameWork(a, e.work()) })
-	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, had: e.Most}
+	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, long: e.Long, had: e.Most}
 	if p != nil {
 		var err error
 		if h.child, err = p.child(f); err != nil {

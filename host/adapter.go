@@ -33,6 +33,12 @@ type adapter struct {
 	automode *automode
 	atWork   *atWork
 	stores   stores
+	toolless *toolless
+}
+
+type toolless struct {
+	sets []string
+	most int
 }
 
 type atWork struct {
@@ -42,34 +48,36 @@ type atWork struct {
 }
 
 type session struct {
-	id       string
-	item     string
-	model    string
-	effort   string
-	dir      string
-	facts    string
-	attached string
-	git      string
-	prompt   string
-	file     string
-	writes   []string
-	commands []string
-	applied  string
-	reads    []string
-	notes    []string
-	asks     string
-	gives    string
-	config   Config
-	trusted  []string
-	answers  []string
-	branches bool
-	actions  bool
-	raises   *engine.Raises
-	proposes bool
-	criteria []string
-	lacks    bool
-	misses   bool
-	tags     []string
+	id           string
+	item         string
+	model        string
+	effort       string
+	dir          string
+	facts        string
+	attached     string
+	repositories string
+	git          string
+	prompt       string
+	file         string
+	writes       []string
+	commands     []string
+	applied      string
+	reads        []string
+	notes        []string
+	asks         string
+	gives        string
+	config       Config
+	trusted      []string
+	answers      []string
+	branches     bool
+	actions      bool
+	raises       *engine.Raises
+	proposes     bool
+	criteria     []string
+	lacks        bool
+	misses       bool
+	tags         []string
+	noTools      bool
 }
 
 type answer struct {
@@ -341,20 +349,8 @@ func (s session) verdictWords() string {
 }
 
 func (a *answer) judgedInWords(text string) {
-	for at := range text {
-		if text[at] != '{' {
-			continue
-		}
-		var object json.RawMessage
-		read := json.NewDecoder(strings.NewReader(text[at:]))
-		if read.Decode(&object) != nil {
-			continue
-		}
-		after := strings.TrimSpace(text[at:][read.InputOffset():])
-		if after == "" || after == "```" {
-			a.judged(object)
-			return
-		}
+	if object := lastAnswer(text); object != nil {
+		a.judged(object)
 	}
 }
 

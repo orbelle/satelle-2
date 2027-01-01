@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -59,7 +60,7 @@ func (c call) startWorker() error {
 		return c.startSeveral(s)
 	}
 	if _, set := os.LookupEnv("SATELLE_DOES"); set {
-		return fmt.Errorf("a worker cannot start: SATELLE_DOES is not read any more, and %s takes its place: name %s among its roles for a machine that leads", host.CanRunAtStart, engine.Orchestrator)
+		return fmt.Errorf("a worker cannot start: SATELLE_DOES is not read any more, and %s takes its place: name %s among its roles for a machine that leads", host.CanRunAtStart, staff.Lead)
 	}
 	machineType := os.Getenv(typeOfMachine)
 	if _, known := engine.MachineType(machineType); !known {
@@ -79,6 +80,9 @@ func (c call) startWorker() error {
 	}
 	if port := os.Getenv(healthPort); port != "" {
 		return c.answersWhile(port)
+	}
+	if slices.Contains(canRun, staff.Orchestrator) {
+		logged(host.CanRunAtStart + ": " + staff.LeadNow)
 	}
 	if machineType == engine.Dedicated {
 		logged(typeOfMachine + ": " + engine.NowServer)

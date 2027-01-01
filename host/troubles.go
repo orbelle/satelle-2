@@ -53,7 +53,7 @@ func (f *Factory) noteTroubles(ctx context.Context, hosts []cloud.Host) error {
 		}
 	}
 	return f.Book.Troubled(found, func(of engine.Trouble) bool {
-		return find.Stays(of) || of.Key == query.TroubleRoom && c.Machine.RoomAfter != nil && now.Sub(t.led) < time.Duration(*c.Machine.RoomAfter)
+		return find.Stays(of) || of.Key == query.TroubleStandstill || of.Key == query.TroubleRoom && c.Machine.RoomAfter != nil && now.Sub(t.led) < time.Duration(*c.Machine.RoomAfter)
 	}, satelle)
 }
 

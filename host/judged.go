@@ -33,12 +33,12 @@ func (f *Factory) judged(ctx context.Context, id string) (change Judged, err err
 	if err != nil {
 		return change, err
 	}
-	if len(it.Revision.Paths) == 0 {
-		return Judged{Cannot: fmt.Sprintf("revision %s changes no file", it.Revision.ID)}, nil
-	}
 	p, err := f.place(ctx, id)
 	if err != nil {
 		return change, err
+	}
+	if p.hasCommits() && len(it.Revision.Paths) == 0 {
+		return Judged{Cannot: fmt.Sprintf("revision %s changes no file", it.Revision.ID)}, nil
 	}
 	if err := f.hasWork(ctx, p, it.Revision.ID); err != nil {
 		return change, err
@@ -47,7 +47,21 @@ func (f *Factory) judged(ctx context.Context, id string) (change Judged, err err
 	if p.hasCommits() {
 		at = p.repository.tree()
 	}
+	if it.Revision.Paths, err = p.changed(ctx, it.Revision); err != nil {
+		return change, err
+	}
+	if len(it.Revision.Paths) == 0 {
+		return Judged{Cannot: fmt.Sprintf("revision %s changes no file", it.Revision.ID)}, nil
+	}
 	return at.byFile(ctx, it.Revision)
+}
+
+func (p place) changed(ctx context.Context, r engine.Revision) ([]string, error) {
+	if p.hasCommits() || r.ID == "" || len(r.Paths) != 0 {
+		return r.Paths, nil
+	}
+	list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", r.ID)
+	return names(list), err
 }
 
 func (t tree) byFile(ctx context.Context, r engine.Revision) (change Judged, err error) {

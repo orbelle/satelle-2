@@ -414,6 +414,14 @@ func (v view) paused() []Action {
 	return append(next, v.wait("%s", v.onHold())...)
 }
 
+func OnHold(applied Applied, state State, id string) string {
+	it := state.Items[id]
+	if it == nil || it.Paused == nil {
+		return ""
+	}
+	return deciding(applied, state, time.Time{}).view(it).onHold()
+}
+
 func (v view) onHold() string {
 	p, until := v.it.Paused, "it is taken off"
 	if other := v.state.Items[p.After]; other != nil {

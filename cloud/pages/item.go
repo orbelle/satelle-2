@@ -7,7 +7,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, err error)) ([]cloud.ItemIn, error) {
@@ -21,12 +20,13 @@ func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, 
 		if !access.May(engine.RightFollow) {
 			continue
 		}
-		_, err := h.of(ctx, f, func(f Factory, k *kept) (Answer, error) {
+		_, err := h.of(ctx, f, true, func(f Factory, k *kept) (Answer, error) {
 			it := k.item(id)
 			sees := access.May(engine.RightSee)
 			if it == nil || !sees && !it.RaisedBy(h.who(ctx, f.ID)) {
 				return Answer{}, nil
 			}
+			k.side(id)
 			in := cloud.ItemIn{Factory: f.ID, Title: it.Title, Text: it.Text, Step: it.Step}
 			if !sees {
 				in.LeftOut = fmt.Sprintf("the results and the log: they need the right %s in this factory", engine.RightSee)
@@ -40,13 +40,7 @@ func (h *Pages) Item(ctx context.Context, id string, fails func(factory string, 
 			for _, g := range t.Gates {
 				in.Results = append(in.Results, cloud.ItemResult{Gate: g.Name, JudgedBy: g.Who, Verdict: g.Verdict, Reason: g.Reason, At: g.At.UTC()})
 			}
-			err = k.each(id, ledger.Span{To: k.head}, func(e ledger.Event) bool {
-				in.Log = append(in.Log, e)
-				return true
-			})
-			if err != nil {
-				return Answer{}, err
-			}
+			in.Log = k.events(id, k.log(id)...)
 			found = append(found, in)
 			return Answer{}, nil
 		})

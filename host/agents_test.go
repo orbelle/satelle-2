@@ -25,11 +25,12 @@ import (
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/commit/scripts/ci/build"}, applied: "/commit"}
-	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
+	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", repositories: "/repositories", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	judges := reads
 	judges.reads = []string{"/opt/satelle story show ", "/opt/satelle log "}
 	judges.notes = []string{"/opt/satelle finding new found ", "/opt/satelle finding new unchecked "}
+	closed := session{id: "ID", dir: "/empty", prompt: "PROMPT", file: "/session/prompt.md", noTools: true}
 	asks := works
 	asks.asks = "/opt/satelle may-change press release print"
 	gives, both := works, asks
@@ -63,10 +64,13 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(step-build)", "Bash(step-build *)"}},
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
+		{"claude", closed, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
+			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
+			"--json-schema", verdictSchema, "--tools", "", "--disallowedTools", "mcp__*"}},
 		{"claude", judges, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/came/with",
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep,Bash", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with",
 			"--settings", `{"hooks":{"PreToolUse":[{"hooks":[{"command":"/opt/satelle may-run /opt/satelle || exit 2","onFailure":"block","type":"command"}],"matcher":"Bash"}]}}`,
 			"--allowedTools", "Bash(/opt/satelle story show *)", "Bash(/opt/satelle log *)", "Bash(/opt/satelle finding new found *)", "Bash(/opt/satelle finding new unchecked *)"}},
 		{"claude", asks, []string{"--print", "--session-id", "ID", "--model", "MODEL", "--effort", "LEVEL", "--output-format", "stream-json", "--verbose",
@@ -90,19 +94,19 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(step-build)", "--allow", "Bash(step-build *)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/repositories/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", judges, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir,run_terminal_cmd", "--deny", "MCPTool", "--allow", "Read(/facts/**)", "--allow", "Read(/repositories/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","read_file(/commit)","write_file(/work/src)","write_file(/work/docs)","command(step-build)","command(step-build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log"}},
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
 		{"agy", judges, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/came/with"}},
+			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/checkout)","read_file(/owner/.git)","read_file(/came/with)"],"deny":["read_url(*)","execute_url(*)","mcp(*)","write_file(*)"]},"toolPermission":"request-review"}`, "--disable-slash-commands", "--no-server", "--log-file", "/session/agy.log", "--add-dir", "/facts", "--add-dir", "/repositories", "--add-dir", "/came/with"}},
 	} {
 		got := adapters[c.program].args(c.session)
 		if len(c.session.reads) != 0 {
@@ -670,7 +674,11 @@ func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *te
 			})
 		}
 		pointed := git(t, p.dir, "rev-parse", "--absolute-git-dir")
-		for _, path := range []string{s.dir + "/.git", s.dir + "/.hidden", pointed + "/HEAD", w.child + "/.git/refs/heads/main"} {
+		readable := []string{s.dir + "/.git", s.dir + "/.hidden", pointed + "/HEAD", w.child + "/.git/refs/heads/main"}
+		if kind == engine.KindCold {
+			readable = append(readable, filepath.Join(w.sessionDir(s.id), "repositories", "child", "file"))
+		}
+		for _, path := range readable {
 			if !may(path) {
 				t.Errorf("%s may not read %s: %q", kind, path, settings.Permissions.Allow)
 			}
@@ -705,9 +713,15 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"no such file"}]}}`); len(a.refused) != 0 {
 		t.Errorf("a plain error counts as a refusal: %+v", a)
 	}
-	said := `{"type":"result","is_error":false,"result":"Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f() {} is right.\\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
+	said := `{"type":"result","is_error":false,"result":"func f() {} is right.\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
 	if a := read("grok", said); a.verdict != engine.Passed || a.reason != "it has {braces}" {
 		t.Errorf("%+v", a)
+	}
+	if a := read("grok", strings.Replace(said, "func f()", `Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f()`, 1)); a.verdict != "" {
+		t.Errorf("one of two verdicts that differ was taken: %+v", a)
+	}
+	if a := read("grok", `{"type":"result","is_error":false,"result":"I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure."}`); a.verdict != engine.Passed || a.reason != "old" {
+		t.Errorf("a verdict with text around it was not read: %+v", a)
 	}
 	if a := read("grok", `{"type":"result","is_error":true,"errors":["cancelled"],"result":"{\"verdict\":\"passed\",\"reason\":\"x\"}"}`); a.verdict != "" {
 		t.Errorf("a session that ended in error has a verdict: %+v", a)
@@ -716,7 +730,6 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 		t.Error("the refusal that Grok really prints was not read")
 	}
 	for _, reply := range []string{
-		`I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure.`,
 		`{\"verdict\":\"passed\",\"reason\":\"old\"} {`,
 		`{\"answer\":{\"verdict\":\"passed\",\"reason\":\"old\"}}`,
 	} {

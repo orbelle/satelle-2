@@ -96,7 +96,7 @@ func TestEveryMachineChecksTheSameParts(t *testing.T) {
 			m.able.forget(remoteOf("child"))
 			must(t, m.learn(t.Context()))
 			c = m.checkNow()
-			if p := partOf(t, c, remoteOf("child")); c.State != cloud.CheckFailed || p.Passed || !strings.Contains(p.Why, "the remote origin takes no push") {
+			if p := partOf(t, c, remoteOf("child")); c.State != cloud.CheckPassed || p.Passed || !p.Narrow || !strings.Contains(p.Why, "the remote origin takes no push") {
 				t.Errorf("where git takes no push its check is %+v", c)
 			}
 		})
@@ -544,6 +544,123 @@ func TestAToolOfARepositoryOrAWorkflowKeepsAwayOnlyTheirWork(t *testing.T) {
 	}
 }
 
+func aloneAndJoined() map[string][]cloud.Host {
+	return map[string][]cloud.Host{
+		"a machine that is alone": nil,
+		"a prime that has joined": {{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Machine: "attic"}},
+	}
+}
+
+func (w *trial) raisesInEach() {
+	w.t.Helper()
+	for id, repository := range map[string]string{"sto_child": "child", "sto_factory": "factory", "sto_none": ""} {
+		must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: repository}, ann))
+	}
+}
+
+func (w *trial) goesNowhere(when, id, because string) {
+	w.t.Helper()
+	for what, a := range workOf(id, "small") {
+		w.goes(when+": "+what+" of "+id, a, "", because)
+		if _, why, _ := w.assign(w.t.Context(), a); !strings.HasPrefix(why, nobody) {
+			w.t.Errorf("%s: %s of %s waits because %q", when, what, id, why)
+		}
+	}
+}
+
+func (w *trial) goesHere(when string, ids ...string) {
+	w.t.Helper()
+	for _, id := range ids {
+		for what, a := range workOf(id, "small") {
+			w.goes(when+": "+what+" of "+id, a, w.me(), "")
+		}
+	}
+}
+
+func TestARepositoryThatAMachineCannotUseKeepsAwayOnlyItsOwnWork(t *testing.T) {
+	t.Parallel()
+	address := func(w *trial, to string) { git(w.t, w.child, "remote", "set-url", "origin", to) }
+	for state, c := range map[string]struct {
+		breaks, mends func(w *trial, bare string)
+		part, why     string
+	}{
+		"it is not there": {func(w *trial, _ string) { must(w.t, os.Rename(w.child, w.child+".away")) },
+			func(w *trial, _ string) { must(w.t, os.Rename(w.child+".away", w.child)) }, repositoryOf("child"), "child"},
+		"its remote cannot be read": {func(w *trial, bare string) { address(w, bare+".gone") }, address, remoteOf("child"), "branch main of the remote origin cannot be read"},
+		"its remote takes no push":  {(*trial).onlyReads, address, remoteOf("child"), "the remote origin takes no push"},
+	} {
+		for name, known := range aloneAndJoined() {
+			t.Run(state+", "+name, func(t *testing.T) {
+				t.Parallel()
+				w := newSmall(t)
+				w.apply()
+				w.role.know(known)
+				w.raisesInEach()
+				bare := w.remote("")
+				c.breaks(w, bare)
+				must(t, w.learn(t.Context()))
+				now := w.checkNow()
+				if p := partOf(t, now, c.part); now.State != cloud.CheckPassed || p.Passed || !strings.Contains(p.Why, c.why) {
+					t.Errorf("its check is %+v", now)
+				}
+				w.goesNowhere("while it fails", "sto_child", "it has not got "+c.part+": ")
+				w.goesHere("while it fails", "sto_factory", "sto_none")
+				c.mends(w, bare)
+				w.able.ages(repositoryOf("child"))
+				w.able.ages(remoteOf("child"))
+				must(t, w.learn(t.Context()))
+				w.goesHere("once it works", "sto_child", "sto_factory", "sto_none")
+			})
+		}
+	}
+}
+
+func TestTheRepositoryOfTheFactoryIsNeededForAllWork(t *testing.T) {
+	t.Parallel()
+	for name, known := range aloneAndJoined() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.apply()
+			w.role.know(known)
+			w.raisesInEach()
+			w.factoryOnlyReads()
+			must(t, os.Rename(w.child, w.child+".away"))
+			must(t, w.learn(t.Context()))
+			now := w.checkNow()
+			if lacks := now.Lacks(); now.State != cloud.CheckFailed || len(lacks) != 1 || lacks[0].Name != remoteOf("factory") {
+				t.Errorf("its check is %+v", now)
+			}
+			for _, id := range []string{"sto_child", "sto_factory", "sto_none"} {
+				w.goesNowhere("while it fails", id, "its machine check has not passed: "+remoteOf("factory")+": the remote origin takes no push")
+			}
+		})
+	}
+}
+
+func TestARepositoryThatIsAddedGetsNoWorkBeforeItWasLookedAt(t *testing.T) {
+	t.Parallel()
+	for name, known := range aloneAndJoined() {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.apply()
+			w.role.know(known)
+			must(t, w.learn(t.Context()))
+			w.edit(configFile, "[machine]\n", "[repositories.moon]\npath = \"../moon\"\nbranch = \"main\"\n[machine]\n")
+			w.put(nil)
+			must(t, w.Book.Create("sto_moon", engine.Created{Title: "moon", Repository: "moon"}, ann))
+			must(t, w.Book.Create("sto_child", engine.Created{Title: "child", Repository: "child"}, ann))
+			for what, a := range workOf("sto_moon", "small") {
+				w.goes("before the look "+what, a, "", "its machine check waits for what is checked again")
+			}
+			must(t, w.learn(t.Context()))
+			w.goesNowhere("after the look", "sto_moon", "it has not got repository moon: ")
+			w.goesHere("after the look", "sto_child")
+		})
+	}
+}
+
 const someAgent = "[can_run.roles]\norchestrator = []\ntester = [\"small\"]\nchecker = [{ gate = \"seen\" }]\nwriter = [\"written\"]\n[gates.seen]\ncommand = \"small\"\n" + onlyRule
 
 func someAgentWork(model string) map[string]string {
@@ -627,7 +744,7 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 		part, why string
 	}{
 		"a tool":     {func(_ *testing.T, w *trial) { w.put(map[string]string{toolsFile: listOf("quill", "1.2")}) }, "tool quill 1.2", "quill is not on the PATH"},
-		"a push":     {func(_ *testing.T, w *trial) { w.onlyReads(w.remote("")) }, remoteOf("child"), "the remote origin takes no push"},
+		"a push":     {func(_ *testing.T, w *trial) { w.factoryOnlyReads() }, remoteOf("factory"), "the remote origin takes no push"},
 		"the script": {func(_ *testing.T, w *trial) { w.checksWith(noDatabase+"exit 1\n", "") }, "script fit", "no database here"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -822,6 +939,21 @@ func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
 		var p parcel
 		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
 		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got agent coder: ") || !strings.Contains(p.Lost, "API Error: 500") {
+			t.Errorf("it gives back %+v", p)
+		}
+	})
+	t.Run("a machine that was given work of a repository that fails there now", func(t *testing.T) {
+		t.Parallel()
+		w := newSmall(t)
+		w.apply()
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		must(t, os.Rename(w.child, w.child+".away"))
+		must(t, w.learn(t.Context()))
+		w.Factory.carry(t.Context(), cloud.Lease{ID: 7}, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
+		w.share.all.Wait()
+		var p parcel
+		must(t, json.Unmarshal([]byte(w.share.tasks[7].result), &p))
+		if !p.Unfit || !strings.HasPrefix(p.Lost, "it has not got repository child: ") {
 			t.Errorf("it gives back %+v", p)
 		}
 	})

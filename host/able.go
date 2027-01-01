@@ -77,6 +77,7 @@ type able struct {
 	parts  []string
 	agents map[string]Agent
 	tools  map[string]Tool
+	others []string
 	passed bool
 	many   bool
 	asking map[string]time.Time
@@ -182,6 +183,13 @@ func (a *able) misses(need string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.found[need].fault != ""
+}
+
+func (a *able) cannotReach(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	found := a.found[remoteOf(name)]
+	return found.fault != "" && !found.none
 }
 
 func (a *able) reads(names []string) bool {
@@ -506,6 +514,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o := f.ownOffer()
 	o.Overrun = counted
 	o.Runs, o.Room = f.running(), f.crowd.now()
+	still := f.still.says()
 	refused, notes, drains, missing := f.refusals(), f.givens(), f.drains(), f.missingNow()
 	stops, kept, exceptions := f.stops.Load(), f.share.kept(), f.offeredExceptions()
 	does, short := f.doing(time.Now()), ""
@@ -518,14 +527,16 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		short = f.given(ctx)
 	}
 	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.Tags, f.begun.MaxStories, f.begun.CanRun, missing, does
+	o.Unbrought, o.Still = f.share.allUnbrought(), still
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
 	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.hiring.offer()
-	o.Scripts, o.Heavy, o.Turns = f.scripts.list(), f.share.heavy(), f.turnsOffered()
+	o.Scripts, o.Heavy, o.Turns, o.Making = f.scripts.list(), f.share.heavy(), f.turnsOffered(), f.makesState()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {
 		o.Heard = append(o.Heard, heard[name])
 	}
 	if prime, _ := cloud.PrimeOf(f.role.known()); prime.This {
+		o.Turn = f.program.given()
 		if due, err := f.Book.Due(); err == nil {
 			o.Files = f.filesMissing(ctx, f.overdueWork(due))
 		}

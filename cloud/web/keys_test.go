@@ -437,7 +437,7 @@ func TestAC1AKeyForWorkSaysWhatItCanDoAndCountsOnceConfirmed(t *testing.T) {
 		t.Fatalf("AC1: %+v %v", made, err)
 	}
 	for _, want := range []string{"<h1>Make the key remotes?</h1>", "signs machines in for the factory trial, with nobody present", "Several machines may use it at once.",
-		"They may join the factory trial, take its work, record what they did and leave.", "While one of them is prime, it leads the factory as its orchestrator.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
+		"They may join the factory trial, take its work, record what they did and leave.", "While one of them is prime, it leads the factory.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC1: the page lacks %s:\n%s", want, page.Body)
 		}

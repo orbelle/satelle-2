@@ -29,8 +29,9 @@ type tokens struct {
 	t     *testing.T
 	dir   string
 	host  string
-	why   string
+	why   atomic.Pointer[string]
 	asked atomic.Int32
+	ends  func()
 }
 
 func givesTokens(t *testing.T) *tokens {
@@ -42,14 +43,15 @@ func givesTokens(t *testing.T) *tokens {
 			t.Errorf("the server is asked %s for %+v: %v", r.URL.Path, asked, err)
 		}
 		g.asked.Add(1)
-		if g.why != "" {
-			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(cloud.Fault{Text: g.why})
+		if why := g.why.Load(); why != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			json.NewEncoder(w).Encode(cloud.Fault{Text: *why})
 			return
 		}
 		json.NewEncoder(w).Encode(cloud.GitToken{Token: servedToken, Host: g.host})
 	}))
 	t.Cleanup(server.Close)
+	g.ends = server.Close
 	config := t.TempDir()
 	signed, err := json.Marshal(client.SignIn{Server: server.URL, Hub: server.URL, Token: "the-sign-in", Work: true, Factory: "trial"})
 	must(t, err)

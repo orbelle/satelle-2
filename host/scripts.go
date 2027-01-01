@@ -91,8 +91,35 @@ func (f *Factory) scriptsOf(who string) []scriptAt {
 	return o.Scripts
 }
 
+func (s *scripts) putsOff(event uint64, now time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.seen == nil {
+		s.seen = map[uint64]engine.Script{}
+	}
+	s.seen[event] = engine.Script{Began: cmp.Or(s.seen[event].Began, now), Ended: now}
+}
+
+func (f *Factory) stillBrings(a engine.Action, now time.Time) bool {
+	all := f.share.allUnbrought()
+	if id, away := f.away(a.Worker); away {
+		all = nil
+		for _, h := range f.role.known() {
+			if h.ID == id {
+				o, _ := offered(h)
+				all = o.Unbrought
+			}
+		}
+	}
+	return slices.ContainsFunc(all, func(u Unbrought) bool { return u.Event == a.Event() && u.Until.After(now) })
+}
+
 func (f *Factory) overstays(a engine.Action) string {
 	if !a.NoPlace || a.Kind != engine.KindCommand {
+		return ""
+	}
+	if now := time.Now(); f.stillBrings(a, now) {
+		f.scripts.putsOff(a.Event(), now)
 		return ""
 	}
 	return f.Book.Overstays(a, f.scripts.sees(a.Event(), f.scriptsOf(a.Worker), time.Now()), cmp.Or(f.aroundWork, engine.Around))

@@ -33,7 +33,6 @@ type skeleton struct {
 	Page  string
 	Title string
 	at    string
-	known bool
 }
 
 func (s skeleton) here() string { return s.at }
@@ -41,8 +40,8 @@ func (s skeleton) here() string { return s.at }
 func (s skeleton) Own() bool { return strings.HasPrefix(s.Page, "own") }
 
 func (p page) unmade() bool {
-	s, unmade := p.Content.(skeleton)
-	return unmade && !s.known
+	_, unmade := p.Content.(skeleton)
+	return unmade
 }
 
 func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, factories []Factory, template string, far underway, mark string) ([]byte, string, error) {
@@ -50,21 +49,7 @@ func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, facto
 	p := page{Layout: h.layout(r, f.Name), kept: k, Name: f.Name, Base: Address(f.ID), Mark: mark, access: h.source.Access(ctx, f.ID), query: r.URL.Query()}
 	h.heads(r, &p.Layout, f, factories)
 	p.Layout.Keep, p.Layout.Again, p.Ask, p.Silent = keptAs(w, r, template), again, p.Base+"changes?late=1", !p.Sees() || template == "github"
-	l, ready := h.begin(ctx, f), false
-	defer l.closes()
 	if p.Sees() {
-		var err error
-		if ready, err = h.lives(ctx, l, false); err != nil {
-			return nil, "", err
-		}
-	}
-	if ready {
-		k.applied, k.rows = l.applied, l
-		p.menu, p.tags = l.bar().of(p.access.Cleared), l.tagged()[""]
-		if l.broke != nil {
-			return nil, "", l.broke
-		}
-	} else if p.Sees() {
 		applied, found, err := h.source.Settings(ctx, f.ID)
 		if err != nil {
 			return nil, "", err
@@ -81,7 +66,7 @@ func (h *Pages) reading(w http.ResponseWriter, r *http.Request, f Factory, facto
 		p.menu = k.outline(hosts)
 		p.menu.Lanes = []lane{{Label: headings["view"].title, At: headings["view"].at}}
 	}
-	s := skeleton{underway: far, Page: template, known: ready}
+	s := skeleton{underway: far, Page: template}
 	if of, known := headings[template]; known {
 		s.Title, s.at = of.title, k.to(of.at)
 	}

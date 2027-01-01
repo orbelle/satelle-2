@@ -83,7 +83,7 @@ func TestAC1AC3ALeaseIsGivenByThePrimeRenewedByItsHostAndEndsWithoutIt(t *testin
 		t.Errorf("AC3: the leases are %+v", now)
 	}
 
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	next := s.beat(t, one, false)
 	if !next.Prime {
 		t.Fatal("no other host is prime")

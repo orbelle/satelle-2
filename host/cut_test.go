@@ -212,7 +212,7 @@ git commit --quiet -m made
 		must(t, err)
 		a.Factory = f
 		s.silent(2*time.Minute, 2)
-		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 		a.serve()
 		ends(a, "host 1", "host 1")
 	})

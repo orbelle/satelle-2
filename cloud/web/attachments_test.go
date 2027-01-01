@@ -360,19 +360,20 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
 	c := newClub(t, s)
+	withoutOldState(t, c.Owner)
 	cy, bo := c.member("cy", "user"), c.member("bo", "user")
 	c.carriesOut()
 	c.north.keepsFiles(s, c.hub)
-	page := cy.Open(c.server + "/f/north/")
-	m := regexp.MustCompile(`(?s)<h2>Raise a request</h2>\s*<form class="write" method="post"[^>]* action="([^"]+)"`).FindStringSubmatch(page.Body)
-	if m == nil || !strings.Contains(page.Body, fileField) {
-		t.Fatalf("cy has no form that takes files:\n%s", page.Body)
-	}
 	lamp := drawing(t)
-	sent := cy.Upload(page, m[1], pages.FilesField, url.Values{"text": {"The lamp flickers"}}, file("lamp.png", "image/png", lamp))
-	own := sent.Header.Get("Location")
-	if sent.Status != http.StatusSeeOther || !cloud.ActID(path.Base(own)) {
-		t.Fatalf("the request is met with %d and leads to %q:\n%s", sent.Status, own, sent.Body)
+	form, settings := "/f/north/acts/act_"+strings.Repeat("1", 32), cy.Open(c.server+"/settings")
+	settings.Body = `<form method="post" action="` + form + `"><input type="hidden" name="form" value="` + settings.Field("form") + `"></form>`
+	posted := url.Values{"what": {cloud.ActRequest}, "seed": {"one"}, "text": {"The lamp flickers"}}
+	if sent := cy.Upload(settings, form, pages.FilesField, posted, file("lamp.png", "image/png", lamp)); sent.Status != http.StatusForbidden || len(c.Store.Held()) != 0 {
+		t.Errorf("a request that is posted with a file is answered %d, and the store holds %d:\n%s", sent.Status, len(c.Store.Held()), sent.Body)
+	}
+	page, tell := messageOf(t, c.ann, c.server)
+	if sent := c.ann.Upload(page, tell, pages.FilesField, url.Values{"reason": {"The lamp flickers"}}, file("lamp.png", "image/png", lamp)); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the message is met with %d:\n%s", sent.Status, sent.Body)
 	}
 	held := slices.Collect(maps.Keys(c.Store.Held()))
 	if len(held) != 1 {
@@ -380,7 +381,7 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	}
 	with := []ledger.Attachment{{Name: "lamp.png", Type: "image/png", Size: int64(len(lamp)), SHA256: path.Base(held[0])}}
 	if got, err := c.at.Attachment(t.Context(), "north", with[0]); err != nil || string(got) != lamp {
-		t.Errorf("a machine at the hub reads %d bytes of the file of a request: %v", len(got), err)
+		t.Errorf("a machine at the hub reads %d bytes of the file: %v", len(got), err)
 	}
 	act := func(n int) string { return fmt.Sprintf("act_%032x", n) }
 	by := func(name, id string) engine.Actor {
@@ -391,7 +392,8 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 		_, _, err := c.north.book.Request(id, engine.Created{Title: "A lamp", Text: "The lamp flickers", Attachments: with}, by(name, act))
 		c.north.must(err)
 	}
-	requests("sto_cy", "cy", path.Base(own))
+	cloudtest.Exec(t, c.Owner, fmt.Sprintf(`INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT id, '%s', account, 'cy', 'sto_cy', '{"what":"request","story":{"text":"The lamp flickers"}}' FROM cloud.factories`, act(4)))
+	requests("sto_cy", "cy", act(4))
 	requests("sto_ann", "ann", act(1))
 	_, err := c.north.book.TellWith("sto_cy", "See here", with, by("ann", act(2)))
 	c.north.must(err)
@@ -399,6 +401,8 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	c.north.must(err)
 	c.north.must(c.north.book.ReplyWith(action, engine.ReplyDone, "", with, by("ann", act(3))))
 	c.north.send()
+	cloudtest.Exec(t, c.Owner, `INSERT INTO cloud.acts (factory, id, account, principal, subject, act, event) SELECT f.id, e.event::json->>'Session', f.account, 'ann', e.event::json->>'Subject', '{"what":"tell"}', e.sequence
+		FROM cloud.events e JOIN cloud.factories f ON f.id = e.factory WHERE f.name = 'north' AND e.event::json->>'Session' LIKE 'act_%' ON CONFLICT (factory, id) DO UPDATE SET event = excluded.event`)
 
 	gets := func(who string, b *browsertest.Browser, at string, want bool) {
 		t.Helper()
@@ -408,9 +412,12 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 		}
 	}
 	at := func(act string) string { return "/f/north/acts/" + act + "/" + pages.AtFiles + "/1" }
-	first := at(path.Base(own))
+	first := at(act(4))
 	if story := cy.Open(c.server + "/f/north/stories/sto_cy"); !strings.Contains(story.Body, `<img src="`+first+`"`) {
 		t.Errorf("the request of cy does not show the picture:\n%s", story.Body)
+	}
+	if sent := cy.Open(c.server + "/f/north/acts/" + act(4)); sent.Status != http.StatusOK || !strings.Contains(sent.Body, "The lamp flickers") {
+		t.Errorf("cy reads what they sent with %d:\n%s", sent.Status, sent.Body)
 	}
 	gets("cy", cy, first, true)
 	gets("bo, who did not ask,", bo, first, false)

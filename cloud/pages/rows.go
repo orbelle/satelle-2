@@ -35,6 +35,7 @@ type table struct {
 	Name    string
 	Measure string
 	Bare    bool
+	Wide    bool
 	Over    []over
 	Tells   []column
 	Rows    []row
@@ -158,7 +159,6 @@ func stateTag(c chip) cell {
 }
 
 func (p page) Held(lines []line) table {
-	p = p.lives()
 	var all []placed
 	for _, l := range lines {
 		e, _ := p.entry(queueKey(l.Queue))
@@ -315,7 +315,7 @@ func (p page) tagsOf(m machine) (all []chip) {
 		all = append(all, chip{Key: "version", Text: strings.TrimPrefix(runs.Version, "v")})
 	}
 	if m.Prime {
-		all = append(all, chip{Key: "orchestrator", Text: "active"})
+		all = append(all, chip{Key: "lead", Text: "active"})
 	}
 	check, _ := checked(m.Host)
 	all = append(all, chip{Key: "check", Text: check})
@@ -331,12 +331,21 @@ func (p page) tagsOf(m machine) (all []chip) {
 	if !m.Prime && !m.TakesAny() {
 		all = append(all, chip{Key: "does", Text: m.Duty()})
 	}
-	roles, _, _ := p.canRun(m)
-	if len(roles) == 0 {
-		roles = []string{"all"}
+	roles, unknown, _ := m.canRun(p.applied)
+	all = append(all, chip{Key: "role", Text: m.Kind(roles)})
+	takes := p.applied.Takes(roles, unknown)
+	workflows := takes.Workflows
+	switch {
+	case takes.All:
+		workflows = []string{"all"}
+	case len(workflows) == 0:
+		workflows = []string{"none"}
 	}
-	for _, role := range roles {
-		all = append(all, chip{Key: "role", Text: role})
+	for _, name := range workflows {
+		all = append(all, chip{Key: engine.OfWorkflow, Text: name})
+	}
+	for _, name := range takes.Gates {
+		all = append(all, chip{Key: engine.OfGate, Text: name})
 	}
 	for i, tag := range all {
 		if tag.Key == ofTag.name() {
@@ -350,18 +359,17 @@ func (p page) tagsOf(m machine) (all []chip) {
 	return all
 }
 
-func (p page) canRun(m machine) (roles, unknown []string, from string) {
-	if roles, unknown = p.applied.CanRun(m.Host.Machine, nil); len(roles) != 0 {
+func (m machine) canRun(applied engine.Applied) (roles, unknown []string, from string) {
+	if roles, unknown = applied.CanRun(m.Host.Machine, nil); len(roles) != 0 {
 		return roles, unknown, engine.MachinesFile
 	}
-	if roles, unknown = p.applied.CanRun(m.Host.Machine, m.Host.CanRun()); len(roles) != 0 {
+	if roles, unknown = applied.CanRun(m.Host.Machine, m.Host.CanRun()); len(roles) != 0 {
 		return roles, unknown, "its start"
 	}
 	return nil, nil, ""
 }
 
-func (p page) runs(m machine) string {
-	roles, unknown, from := p.canRun(m)
+func canRunSaid(roles, unknown []string, from string) string {
 	if len(roles) == 0 {
 		return "all: neither " + engine.MachinesFile + " nor its start names a role"
 	}
@@ -384,7 +392,7 @@ func (p page) machine(h machine) []field {
 	}
 	version := []point{{Text: runs.Program}}
 	if runs.Differs {
-		version = append(version, point{Text: "differs from the orchestrator"})
+		version = append(version, point{Text: "differs from the lead"})
 	}
 	if runs.Stays != "" {
 		version = append(version, point{Text: runs.Stays})
@@ -403,7 +411,9 @@ func (p page) machine(h machine) []field {
 	if h.HandedBack {
 		primacy += "; it handed the role back"
 	}
-	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Orchestrator", Text: primacy}, {Label: "Role", Text: p.runs(h)}, {Label: "Version", List: version}}...)
+	roles, unknown, from := h.canRun(p.applied)
+	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Lead", Text: primacy}, {Label: "Role", Text: h.Kind(roles)}, {Label: "Can run", Text: canRunSaid(roles, unknown, from)},
+		{Label: "Takes", Text: p.applied.Takes(roles, unknown).String()}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
@@ -418,13 +428,13 @@ func (m machine) primacy() string {
 	const only = ": only a machine that does lead can"
 	switch {
 	case m.Prime && m.Leads():
-		return "it is the orchestrator now"
+		return "it leads now"
 	case m.Prime:
-		return "it is the orchestrator now, and cannot become it again" + only
+		return "it leads now, and cannot lead again" + only
 	case m.Leads():
-		return "it can become the orchestrator"
+		return "it can lead"
 	}
-	return "it cannot become the orchestrator" + only
+	return "it cannot lead" + only
 }
 
 func (m machine) measured() string {

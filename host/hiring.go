@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -48,6 +49,8 @@ type poolList struct {
 
 type span struct{ Fewest, Most *int }
 
+func (l poolList) has(role string) bool { _, there := l.Roles[role]; return there }
+
 func readList(text string, known []string) (l poolList, err error) {
 	text = strings.TrimSpace(text)
 	if err := json.Unmarshal([]byte(text[strings.LastIndex(text, "\n")+1:]), &l); err != nil {
@@ -56,10 +59,14 @@ func readList(text string, known []string) (l poolList, err error) {
 	if l.Roles == nil || l.Machines == nil || l.Used == nil {
 		return l, errors.New("the list lacks roles, machines or used")
 	}
+	if l.has(staff.Lead) && l.has(staff.Orchestrator) {
+		return l, errors.New("the list names role lead twice, as lead and as orchestrator")
+	}
+	known = staff.MachineRoles(known)
 	for _, role := range slices.Sorted(maps.Keys(l.Roles)) {
 		s := l.Roles[role]
 		switch {
-		case !slices.Contains(known, role):
+		case !slices.Contains(known, staff.MachineRole(role)):
 			return l, fmt.Errorf("the list names role %q, which can_run.roles does not have", role)
 		case s.Fewest == nil || s.Most == nil:
 			return l, fmt.Errorf("the list does not say the fewest and the most of role %s", role)
@@ -172,11 +179,12 @@ func reckon(l poolList, all []hired, needs []need, idle time.Duration, now time.
 		row.Wanted = min(max(row.There+more[role]-len(spare), row.Fewest), row.Most)
 		rows = append(rows, *row)
 		if due == nil && row.Wanted > row.There {
-			due = &engine.PoolCall{Act: engine.PoolStart, Role: role, Reason: fmt.Sprintf("%d of at least %d machines that can run %s are there", row.There, row.Fewest, role)}
+			can := staff.MachineRole(role)
+			due = &engine.PoolCall{Act: engine.PoolStart, Role: role, Reason: fmt.Sprintf("%d of at least %d machines that can run %s are there", row.There, row.Fewest, can)}
 			if n := more[role]; n == 1 {
-				due.Reason = "1 item waits for a machine that can run " + role
+				due.Reason = "1 item waits for a machine that can run " + can
 			} else if n != 0 {
-				due.Reason = fmt.Sprintf("%d items wait for a machine that can run %s", n, role)
+				due.Reason = fmt.Sprintf("%d items wait for a machine that can run %s", n, can)
 			}
 		}
 		if stop == nil && len(spare) != 0 {
@@ -372,8 +380,7 @@ func (f *Factory) machinelessNow(l poolList, all []hired) (needs []need, why str
 		if !w.waits || seen[a.Item] {
 			continue
 		}
-		n := need{roles: slices.DeleteFunc(slices.Clone(w.roles), func(role string) bool { _, there := l.Roles[role]; return !there })}
-		slices.Sort(n.roles)
+		n := need{roles: slices.DeleteFunc(slices.Sorted(maps.Keys(l.Roles)), func(role string) bool { return !slices.Contains(w.roles, staff.MachineRole(role)) })}
 		if len(n.roles) == 0 {
 			continue
 		}
@@ -562,7 +569,7 @@ func (f *Factory) neverBegan(a poolAsk) bool {
 func (f *Factory) stillRuns() string {
 	for _, h := range f.role.known() {
 		if o, heeds := f.heeds(h); !heeds && o != nil && serves(h) {
-			return h.Name() + " has not said yet that it follows this orchestrator, and may still run the command"
+			return h.Name() + " has not said yet that it follows this lead, and may still run the command"
 		}
 	}
 	return ""
@@ -678,7 +685,7 @@ func (f *Factory) poolCannot() string {
 	case !j.Away.IsZero():
 		return "the server does not answer"
 	case f.ends.Load():
-		return "the orchestrator starts nothing new until it has changed its program"
+		return "the lead starts nothing new until it has changed its program"
 	}
 	return ""
 }

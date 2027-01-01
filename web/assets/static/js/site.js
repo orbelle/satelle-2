@@ -9,8 +9,8 @@
 // factory, reads the numbers of the list of factories, refreshes their pages,
 // says what became of a click while the server does not answer, shows the page
 // that was clicked with what was kept of it or with a skeleton until it comes,
-// and adds pictures and files that are pasted, dropped or chosen to an answer,
-// a message or a request.
+// and adds pictures and files that are pasted, dropped or chosen to an answer
+// or a message.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -1879,7 +1879,12 @@
     document.addEventListener('submit', signOut);
     addEventListener('storage', signedOut);
     addEventListener('popstate', step);
-    addEventListener('pagehide', leave);
+    // The browser may keep this page as it is left, so nothing of the click may
+    // change it after that.
+    addEventListener('pagehide', function () {
+      leave();
+      settle();
+    });
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');
     if (bar) {
