@@ -5,8 +5,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	versions "github.com/orbelle/satelle/v2/internal/release"
 )
 
 const (
@@ -18,7 +21,7 @@ git archive -o "$2/source.tar" "$1"
 mkdir "$2/source"
 tar -xf "$2/source.tar" -C "$2/source"
 cd "$2/source"
-go build -o "$2/" ./cmd/satelle-hub ./cmd/satelle-server
+go build -ldflags "$3" -o "$2/" ./cmd/satelle ./cmd/satelle-hub ./cmd/satelle-server
 `
 )
 
@@ -28,7 +31,7 @@ func releaseBefore(t *testing.T, commit string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := toolchainCommand("sh", "-euc", buildTheReleaseBefore, "sh", commit, before)
+	build := toolchainCommand("sh", "-euc", buildTheReleaseBefore, "sh", commit, before, versions.LDFlags("2.3.490", commit))
 	build.Dir = ".."
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
@@ -46,15 +49,17 @@ func TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether(t *te
 	servers := map[string]string{"the release before": w.server}
 	goOn := w.pauses("first")
 	defer goOn()
-	m := w.machine("laptop", w.newer)
+	m := w.machine("laptop", release{program: filepath.Join(shelf, w.from, "satelle")})
 	m.makeFactory("trial", nil)
 	m.works()
 	raised := 0
+	var ids []string
 	stores := func(release string) {
 		t.Helper()
 		title := "A story for " + release
 		id := m.raise(title, "Do it\nmake away made | changed")
 		raised++
+		ids = append(ids, id)
 		w.await("the event is stored by "+release, func() bool { return m.status().Joined.Unsent == 0 })
 		for of, server := range servers {
 			for _, path := range []string{"", "needs", "inbox", "machines", "agents", "performance", "workflows", "tasks", "status", "members", "stories?ended=1&q=" + id, "stories/" + id} {
@@ -80,10 +85,53 @@ func TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether(t *te
 	w.browser.SetCookie(beside.URL, w.browser.Cookie(w.server, "satelle-session"))
 	servers["the new release"] = beside.URL
 	stores("the hub before, beside the new server")
+	m.takesAfterItsReleaseBefore(w.newer, ids)
 	for _, next := range []struct{ release, program string }{{"the new hub", newer}, {"the hub before, once more", older}} {
 		hub.kill()
 		hub.name = next.program
 		hub.start()
 		stores(next.release)
 	}
+}
+
+func (m *machine) takesAfterItsReleaseBefore(r release, ids []string) {
+	t := m.w.t
+	t.Helper()
+	m.w.stop(m.serving)
+	says := func() (all []string) {
+		t.Helper()
+		asks := [][]string{{"story", "ls", "--json"}, {"log", "--json"}}
+		for _, id := range ids {
+			asks = append(asks, []string{"story", "show", id, "--json"})
+		}
+		for _, args := range asks {
+			all = append(all, m.ok(args...))
+		}
+		return all
+	}
+	says()
+	remade := filepath.Join(m.factory, ".satelle", "runtime", "remade")
+	if err := os.RemoveAll(remade); err != nil {
+		t.Fatal(err)
+	}
+	before, had := says(), m.ok("version", "--state")
+	if again, _ := os.ReadDir(remade); len(again) != 0 {
+		t.Fatalf("the release before does not go on from the state.db that it wrote: %v", again)
+	}
+	program := filepath.Join(m.bin, "satelle")
+	if err := os.Remove(program); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(r.program, program); err != nil {
+		t.Fatal(err)
+	}
+	if after := says(); !slices.Equal(after, before) {
+		t.Errorf("from the state.db of the release before the new one says\n%s\nand the release before said\n%s", after, before)
+	}
+	again, _ := filepath.Glob(filepath.Join(remade, "*.line"))
+	want := fmt.Sprintf("it has %q, and this program has %q", had, m.ok("version", "--state"))
+	if len(again) != 1 || !strings.Contains(readIf(t, again[0]), want) {
+		t.Errorf("the new release made the state again %d times, and not once because %s", len(again), want)
+	}
+	m.serve()
 }
