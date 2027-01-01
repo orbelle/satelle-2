@@ -2,8 +2,17 @@ package offers_test
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/importer"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"hash/crc32"
+	"io"
+	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -261,6 +270,150 @@ func TestAnOfferIsOnlyWrittenAndReadByItsModule(t *testing.T) {
 					t.Errorf("%s gives the text of an offer to others", of.Method(i).Name)
 				}
 			}
+		}
+	}
+}
+
+const module = "github.com/orbelle/satelle/v2/"
+
+func holdsAnOffer(of types.Type, within ...types.Type) bool {
+	if slices.Contains(within, of) {
+		return false
+	}
+	within = append(slices.Clip(within), of)
+	switch of := types.Unalias(of).(type) {
+	case *types.Pointer:
+		return holdsAnOffer(of.Elem(), within...)
+	case *types.Slice:
+		return holdsAnOffer(of.Elem(), within...)
+	case *types.Array:
+		return holdsAnOffer(of.Elem(), within...)
+	case *types.Map:
+		return holdsAnOffer(of.Elem(), within...)
+	case *types.Named:
+		if in := of.Obj().Pkg(); in != nil {
+			switch in.Path() + "." + of.Obj().Name() {
+			case module + "cloud/offers.Offer", module + "cloud/offers.Received":
+				return true
+			case module + "cloud.Host", module + "cloud.Beat":
+				return false
+			}
+		}
+		if is, ok := of.Underlying().(*types.Struct); ok {
+			return holdsAnOffer(is, within...)
+		}
+	case *types.Struct:
+		for field := range of.Fields() {
+			if (field.Exported() || field.Embedded()) && holdsAnOffer(field.Type(), within...) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func takesAny(of types.Type) bool {
+	is, ok := of.Underlying().(*types.Interface)
+	return ok && is.Empty()
+}
+
+func handsOver(call *ast.CallExpr, info *types.Info) bool {
+	takes, ok := types.Unalias(info.TypeOf(call.Fun)).Underlying().(*types.Signature)
+	if !ok {
+		return len(call.Args) == 1 && takesAny(info.TypeOf(call)) && holdsAnOffer(info.TypeOf(call.Args[0]))
+	}
+	for i, arg := range call.Args {
+		last := takes.Params().Len() - 1
+		if last < 0 {
+			return false
+		}
+		param := takes.Params().At(min(i, last)).Type()
+		if list, ok := param.(*types.Slice); ok && takes.Variadic() && i >= last && !call.Ellipsis.IsValid() {
+			param = list.Elem()
+		}
+		if takesAny(param) && holdsAnOffer(info.TypeOf(arg)) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestNoOtherCodeEncodesOrDecodesAnOffer(t *testing.T) {
+	t.Parallel()
+	carriers := map[string]int{
+		"cloud/cloud.go Told":              1,
+		"cloud/cloud.go list":              1,
+		"cloud/store/prime.go beats":       1,
+		"cloud/store/prime.go begin":       1,
+		"cloud/store/prime.go eachServing": 1,
+	}
+	type listed struct {
+		ImportPath, Dir, Export string
+		GoFiles, Deps           []string
+	}
+	list := exec.Command("go", "list", "-export", "-deps", "-json=ImportPath,Dir,Export,GoFiles,Deps", module+"...")
+	list.Stderr = os.Stderr
+	out, err := list.Output()
+	must(t, err)
+	packages := map[string]listed{}
+	for d := json.NewDecoder(strings.NewReader(string(out))); d.More(); {
+		var p listed
+		must(t, d.Decode(&p))
+		packages[p.ImportPath] = p
+	}
+	files := token.NewFileSet()
+	imports := importer.ForCompiler(files, "gc", func(path string) (io.ReadCloser, error) { return os.Open(packages[path].Export) })
+	found := map[string][]string{}
+	for path, p := range packages {
+		if !slices.Contains(p.Deps, module+"cloud/offers") || path == module+"cloud/offers/offertest" {
+			continue
+		}
+		var parsed []*ast.File
+		entries, err := os.ReadDir(p.Dir)
+		must(t, err)
+		for _, entry := range entries {
+			if !slices.Contains(p.GoFiles, entry.Name()) {
+				continue
+			}
+			file, err := parser.ParseFile(files, filepath.Join(p.Dir, entry.Name()), nil, 0)
+			must(t, err)
+			parsed = append(parsed, file)
+		}
+		info := &types.Info{Types: map[ast.Expr]types.TypeAndValue{}, Uses: map[*ast.Ident]types.Object{}, Defs: map[*ast.Ident]types.Object{}}
+		_, err = (&types.Config{Importer: imports}).Check(path, files, parsed, info)
+		must(t, err)
+		for _, file := range parsed {
+			for _, decl := range file.Decls {
+				in := "outside a function"
+				if f, ok := decl.(*ast.FuncDecl); ok {
+					in = f.Name.Name
+				}
+				ast.Inspect(decl, func(n ast.Node) bool {
+					hit := false
+					switch n := n.(type) {
+					case *ast.CallExpr:
+						hit = handsOver(n, info)
+					case *ast.SelectorExpr:
+						hit = (n.Sel.Name == "MarshalJSON" || n.Sel.Name == "UnmarshalJSON") && holdsAnOffer(info.TypeOf(n.X))
+					}
+					if hit {
+						at := files.Position(n.Pos())
+						place := strings.TrimPrefix(path, module) + "/" + filepath.Base(at.Filename) + " " + in
+						found[place] = append(found[place], at.String())
+					}
+					return true
+				})
+			}
+		}
+	}
+	for _, place := range slices.Sorted(maps.Keys(found)) {
+		if at := found[place]; len(at) != carriers[place] {
+			t.Errorf("%s hands an offer to what can encode or decode it %d times, and may do so %d times: %v", place, len(at), carriers[place], at)
+		}
+	}
+	for place := range carriers {
+		if found[place] == nil {
+			t.Errorf("%s no longer carries an offer", place)
 		}
 	}
 }
