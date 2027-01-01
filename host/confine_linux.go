@@ -202,7 +202,7 @@ func ageOf(pid int) time.Duration {
 	if err != nil {
 		return seldom
 	}
-	return time.Duration(now.Nano()) - time.Duration(began)*time.Second/perSecond
+	return time.Duration(now.Nano()) - time.Duration(began)*(time.Second/perSecond)
 }
 
 func figures(file string, names ...string) ([]int64, error) {

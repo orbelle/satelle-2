@@ -63,7 +63,7 @@ func Keep(args []string) int {
 		Apart()
 	}
 	cmd, err := begins(args[1:], held)
-	if err != nil && held != nil {
+	if err != nil && held != nil && held.watch == nil {
 		held, _ = counting(limit)
 		cmd, err = begins(args[1:], held)
 	}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -19,18 +20,19 @@ const (
 	findsChildren = "SATELLE_TEST_FINDS_CHILDREN"
 	listsNone     = "SATELLE_TEST_LISTS_NO_CHILDREN"
 	sharesIt      = "shares-memory"
+	sharesBelow   = 288 << 20
 )
 
 func init() {
+	if os.Getenv(listsNone) != "" {
+		childLists = "/proc/%s/task/*/no-children"
+	}
 	if len(os.Args) > 2 && os.Args[1] == sharesIt {
 		if err := sharesMemory(os.Args[2], os.Args[3:]); err != nil {
 			fmt.Println(err)
 			os.Exit(1)
 		}
 		os.Exit(3)
-	}
-	if os.Getenv(listsNone) != "" {
-		childLists = "/proc/%s/task/*/no-children"
 	}
 	if os.Getenv(findsChildren) != "" {
 		if err := findsItsChildren(); err != nil {
@@ -41,8 +43,8 @@ func init() {
 	}
 }
 
-func bytesRead() (before, after int, err error) {
-	data, err := os.ReadFile("/proc/thread-self/io")
+func bytesRead(process string) (before, after int, err error) {
+	data, err := os.ReadFile("/proc/" + process + "/io")
 	if err == nil {
 		_, err = fmt.Sscanf(string(data), "rchar: %d", &before)
 	}
@@ -63,12 +65,12 @@ func findsItsChildren() error {
 		started = append(started, cmd.Process.Pid)
 		listed += len(fmt.Sprintf("%d ", cmd.Process.Pid))
 	}
-	_, before, err := bytesRead()
+	_, before, err := bytesRead("thread-self")
 	if err != nil {
 		return err
 	}
 	found := below(0)
-	after, _, err := bytesRead()
+	after, _, err := bytesRead("thread-self")
 	if err != nil {
 		return err
 	}
@@ -108,8 +110,40 @@ func TestAProgramRunsAndWhatItLeftIsEndedWhereTheKernelListsNoChildren(t *testin
 	}
 }
 
+func seemsAbove() (seems bool, err error) {
+	pids, sum := append(allBelow(), os.Getpid()), int64(0)
+	for _, pid := range pids {
+		of, _ := figures(statusOf(pid), resident...)
+		sum += bytesIn(of)
+	}
+	if taken := takenBy(pids, sharesBelow); taken > sharesBelow {
+		return false, fmt.Errorf("%d bytes are counted, and that is above %d", taken, sharesBelow)
+	}
+	return sum > sharesBelow, nil
+}
+
+func keeperLooks(times int) error {
+	_, before, err := bytesRead("self")
+	if err != nil {
+		return err
+	}
+	if seems, err := seemsAbove(); err != nil || !seems {
+		return fmt.Errorf("what is shared does not count for each process: %v", err)
+	}
+	after, _, err := bytesRead("self")
+	if err != nil {
+		return err
+	}
+	keeper := strconv.Itoa(os.Getppid())
+	began, _, err := bytesRead(keeper)
+	for now := began; err == nil && now-began < times*(after-before); now, _, err = bytesRead(keeper) {
+		time.Sleep(between)
+	}
+	return err
+}
+
 func sharesMemory(pids string, then []string) error {
-	const shared, own = 32 << 20, 110 << 20
+	const shared, own = 32 << 20, 160 << 20
 	if pids == "" {
 		if _, err := unix.Mmap(3, 0, shared, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED|unix.MAP_POPULATE); err != nil {
 			return err
@@ -122,8 +156,8 @@ func sharesMemory(pids string, then []string) error {
 		return err
 	}
 	long := slices.Repeat([]string{strings.Repeat("x", 100000)}, 15)
-	ends := make(chan error)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	ends := make(chan error, 4)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	for range 4 {
 		go func() {
@@ -134,6 +168,16 @@ func sharesMemory(pids string, then []string) error {
 			ends <- err
 		}()
 	}
+	for seen := 0; seen < 50 && len(ends) == 0; {
+		seems, err := seemsAbove()
+		if err != nil {
+			return err
+		}
+		if seems {
+			seen++
+		}
+	}
+	cancel()
 	for range 4 {
 		if err := <-ends; err != nil {
 			return err
@@ -169,7 +213,9 @@ func sharesMemory(pids string, then []string) error {
 	if err := os.WriteFile(pids, []byte(started), 0o644); err != nil {
 		return err
 	}
-	time.Sleep(4 * seldom)
+	if err := keeperLooks(5); err != nil {
+		return err
+	}
 	fmt.Println("all of it")
 	if len(then) != 0 {
 		return exec.Command("setsid", then...).Run()
@@ -179,31 +225,29 @@ func sharesMemory(pids string, then []string) error {
 
 func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *testing.T) {
 	t.Parallel()
-	const limit = 192 << 20
 	ps, err := exec.LookPath("ps")
 	must(t, err)
-	slow := t.TempDir()
-	write(t, filepath.Join(slow, "ps"), "#!/bin/sh\nsleep 0.3\nexec "+ps+" \"$@\"\n")
-	must(t, os.Chmod(filepath.Join(slow, "ps"), 0o755))
 	for lists, then := range map[string][]string{
 		"":  nil,
 		"1": {"sh", "-c", `echo $$ >> "$0"; { head -c 300M /dev/zero; sleep 300; } | tail > /dev/null`},
 	} {
 		at := t.TempDir()
+		write(t, filepath.Join(at, "ps"), "#!/bin/sh\nmkdir \"$0-has-answered\" || exec sleep 300\nexec "+ps+" \"$@\"\n")
+		must(t, os.Chmod(filepath.Join(at, "ps"), 0o755))
 		pids, kept := filepath.Join(at, "pids"), filepath.Join(at, "script-x"+byKeeper)
 		if then != nil {
 			then = append(then, pids)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), patience)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{Keeping, fmt.Sprintf("%s%d", ofMemory, limit), kept, os.Args[0], sharesIt, pids}, then...)...)
+		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{Keeping, fmt.Sprintf("%s%d", ofMemory, sharesBelow), kept, os.Args[0], sharesIt, pids}, then...)...)
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool {
 			return strings.HasPrefix(e, "XDG_RUNTIME_DIR=") || strings.HasPrefix(e, "DBUS_")
-		}), listsNone+"="+lists, "PATH="+slow+":"+os.Getenv("PATH"))
+		}), listsNone+"="+lists, "PATH="+at+":"+os.Getenv("PATH"))
 		said, _ := cmd.Output()
 		code, spent, started := 3, int64(0), 5
 		if then != nil {
-			code, spent, started = signals+9, limit, 6
+			code, spent, started = signals+9, sharesBelow, 6
 		}
 		if got := cmd.ProcessState.ExitCode(); got != code || spentIn(kept) != spent || string(said) != "all of it\n" {
 			t.Errorf("with %v it ends with %d and not %d, spent %d and said %q", then, got, code, spentIn(kept), said)

@@ -125,15 +125,18 @@ func TestAMachineWithoutASystemdOfTheUserHoldsTheMemoryOfARun(t *testing.T) {
 	if step := f.entries("", "finished"); len(step) != 1 || strings.Contains(string(step[0].Evidence), "memory") {
 		t.Errorf("the run ended with %+v", step)
 	}
+	machine, err := os.Hostname()
+	f.must(err)
+	f.ok("machine", "check", machine)
 	for _, when := range []string{"beside serve", "alone"} {
 		if out, err := f.run("doctor"); !strings.Contains(out, "memory of a run") || strings.Contains(out, "a run starts without its limit of memory") {
 			t.Errorf("%s doctor does not say that the limit holds: %v\n%s", when, err, out)
 		}
+		if text := f.ok("status"); !strings.Contains(text, "\nmemory of one run: at most 64M, from machines.toml\n") || strings.Contains(text, "limit of memory of a run") {
+			t.Errorf("%s status does not name the limit, or says that it is lacking:\n%s", when, text)
+		}
 		if when == "beside serve" {
 			f.stop()
 		}
-	}
-	if text := f.ok("status"); !strings.Contains(text, "\nmemory of one run: at most 64M, from machines.toml\n") || strings.Contains(text, "limit of memory of a run") {
-		t.Errorf("status does not name the limit, or says that it is lacking:\n%s", text)
 	}
 }
