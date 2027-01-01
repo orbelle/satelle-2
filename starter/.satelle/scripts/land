@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+git fetch --quiet origin "$SATELLE_BASE" || exit 75
+if git merge-base --is-ancestor "$SATELLE_REVISION" FETCH_HEAD; then
+	echo "$SATELLE_REVISION is already on $SATELLE_BASE"
+	exit 0
+fi
+git merge-base --is-ancestor FETCH_HEAD "$SATELLE_REVISION" || { echo "$SATELLE_BASE has moved on"; exit 1; }
+git push --quiet origin "$SATELLE_REVISION:refs/heads/$SATELLE_BASE" || exit 75
+echo "$SATELLE_REVISION is on $SATELLE_BASE"

@@ -96,6 +96,16 @@ that leads out of the source is refused, and so is a link.
   [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). The table `from` goes before it.
 - A `.satelle` folder that is already there is never overwritten.
 
+This repository holds a small factory that is made to start others from, in the folder `starter`. Take it at the tag of
+the release that `satelle version` names, so that its files fit your program:
+
+```sh
+satelle init --from https://github.com/orbelle/satelle-2.git --folder starter --revision vX.Y.Z
+```
+
+An earlier tag has no such folder, and `init` says so. Then read `.satelle/README.md`: it says what each part is for,
+and lists what to change first, in order.
+
 ### Take over what is newer in the source
 
 ```sh
@@ -4997,6 +5007,8 @@ holds one test for each of these paths and no other:
 34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
+37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
+38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 
 Anything smaller is a unit test, beside the code.
 
