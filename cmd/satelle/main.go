@@ -261,6 +261,8 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
+  install hooks                     put every hook that satelle has for each agent program into its files in this
+                                    repository, or renew it; it names the line by which git ignores such a file
   services                          ask the server that this factory has joined how each copy of its services does, whether
                                     satelle-hub answers and how far the live data of the factory is behind; it changes
                                     nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
@@ -590,7 +592,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding", "exception"}
+var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding", "exception", "install"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -618,6 +620,7 @@ var outside = map[string]func(call, string) error{
 	"service drop":    call.serviceDrop,
 	"service run":     call.serviceRun,
 	"brief":           call.brief,
+	installHooks:      call.installHooks,
 	installBrief:      call.installBrief,
 	installOwns:       call.installOwns,
 }

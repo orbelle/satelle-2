@@ -203,7 +203,7 @@ func init() {
 	hooked["grok"] = &hooks{
 		file:   ".grok/hooks/satelle.json",
 		key:    "hooks",
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		each:   []hook{asksOwner(runsCommands)},
 		change: claudeHooks,
 	}
 }
