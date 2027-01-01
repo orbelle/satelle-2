@@ -224,6 +224,9 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.Command == "" && len(s.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
 	}
+	if s.Command == "" && s.Memory.most != 0 {
+		c.faults.add("%s: it has memory, and only a step with command runs a script", at)
+	}
 	if s.Criteria && s.Agent == "" {
 		c.faults.add("%s: it has criteria, and only an agent judges them", at)
 	}
@@ -419,6 +422,9 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	if g.Command == "" && g.Ask == "" && len(g.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
+	}
+	if g.Command == "" && g.Ask == "" && g.Memory.most != 0 {
+		c.faults.add("%s: it has memory, and only a gate with command or ask runs a script", at)
 	}
 	if g.Ask == "" && g.Every != 0 {
 		c.faults.add("%s: it has every, and only a gate with an ask and its answer looks again", at)
