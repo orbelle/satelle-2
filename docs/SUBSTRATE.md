@@ -1744,11 +1744,18 @@ its roles once, in one file of `.satelle/workflows`:
 lead = ["request"]
 builder = ["delivery", "infra"]
 tester = ["measure", "infra", { gate = "unit" }]
+
+[can_run.about]
+builder = "Builds what a story asks for, and needs a compiler."
 ```
 
 | Key | What it says |
 |---|---|
 | `can_run.roles` | A table that gives each role of the factory the list of its workflows, and of single gates, each written `{ gate = "NAME" }`. A text is always a workflow and a table always a gate, also when both have the same name. A role is one word without a comma. Satelle knows only `lead`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
+| `can_run.about.NAME` | NAME is a role of `can_run.roles`, and this is one line of text on what it is for. `satelle role` shows it, for `lead` beside the text of Satelle. A role can be without a line. `satelle check` refuses a line for a role that is not in `can_run.roles`, a text of more than one line, and lines for both `lead` and `orchestrator`. A release from before this key cannot read it and refuses the file: set it only when every machine and the server run a release that knows it, which is one whose `satelle help` lists `role`. |
+
+A role says which work a machine is given. What a machine joined for with `satelle join --as` is something else, also where
+both are called `lead`: see [Ask what the roles are](RUN.md#ask-what-the-roles-are).
 
 The machine that hands out the work has the role `lead`, and every other machine is a worker. `orchestrator` is something
 else: the agent or the person that decides for the factory. It keeps that name in `for`, `by`, `first` and `start` of the

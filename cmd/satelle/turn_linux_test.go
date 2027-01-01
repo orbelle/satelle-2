@@ -238,6 +238,30 @@ func TestACommandWithAKeptStateWaitsForNoOther(t *testing.T) {
 	first.Alive()
 }
 
+func TestTheRolesAreToldWithoutReadingTheWholeLedger(t *testing.T) {
+	t.Parallel()
+	w := newLong(t)
+	bin, called := filepath.Join(w.stage, "agents"), filepath.Join(w.stage, "called")
+	for _, name := range []string{"claude", "grok", "agy"} {
+		w.write(filepath.Join(bin, name), "#!/bin/sh\necho "+name+" >> "+called+"\n")
+		w.must(os.Chmod(filepath.Join(bin, name), 0o755))
+	}
+	w.env = append(w.env, "PATH="+bin+":"+w.shellPath())
+	w.losesItsState()
+	w.readsForever(whileEarly)
+	first := w.reading("status")
+	for _, args := range [][]string{{"role"}, {"role", "lead"}, {"role", "worker"}, {"role", "--machine"}} {
+		w.contains(w.ok(args...), "factory trial, in "+w.factory)
+	}
+	first.Alive()
+	if w.keepsState() {
+		t.Error("a state was made")
+	}
+	if exists(called) {
+		t.Errorf("an agent was started: %s", w.read("called"))
+	}
+}
+
 func TestServeStartsWhileACommandMakesTheState(t *testing.T) {
 	t.Parallel()
 	w, c := newLong(t), newCloud(t)

@@ -32,6 +32,7 @@ var usage = `satelle COMMAND
                                     where can_run gives roles, each workflow has to be in a role;
                                     the role lead hands out the work, and orchestrator is still read for it;
                                     a role can also list a gate, which has to be there;
+                                    can_run.about gives a listed role one line on what it is for, which satelle role says;
                                     a workflow that a machine leaves to others has to be there and needs a time;
                                     pool names the command that starts, stops and replaces machines, the secret it
                                     needs and how long a machine may be idle
@@ -243,6 +244,13 @@ var usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
+  role [NAME | --machine [MACHINE]]
+                                    what the roles of machines are for, and which this machine has; with NAME what a
+                                    machine with that role does, what it does not do and why, and what it takes; with
+                                    --machine which roles MACHINE has, or this one, where they come from, what it takes
+                                    and leaves, and what it joined for, which is something else than a role: the word lead
+                                    is in both. It makes no state and starts no agent, and works in a checkout of each
+                                    repository that a factory given to the service of this machine names
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
                                     the web, with the detail; where the factory names a pool, also its machines
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
@@ -463,7 +471,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func endsSoon(name string) bool {
 	_, does := commands[name]
-	return does && name != "serve" || name == "query" || name == "brief"
+	return does && name != "serve" || name == "query" || name == "brief" || name == "role"
 }
 
 func (c call) endedByForce() (done func()) {
@@ -635,6 +643,7 @@ var outside = map[string]func(call, string) error{
 	"service run":     call.serviceRun,
 	"brief":           call.brief,
 	installHooks:      call.installHooks,
+	"role":            call.role,
 	installBrief:      call.installBrief,
 	installOwns:       call.installOwns,
 }
