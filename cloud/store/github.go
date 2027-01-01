@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,8 +48,8 @@ func (g GitHub) Link(ctx context.Context, account int64, factory, browser string
 }
 
 func (g GitHub) Connected(ctx context.Context, who Holder, factory string) (l cloud.GitHubLink, err error) {
-	if who.Factory != "" && who.Factory != factory {
-		return l, cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", who.Factory)
+	if err := who.reaches(factory); err != nil {
+		return l, err
 	}
 	a, err := machineIn(ctx, g.pool, who.ID, factory)
 	if err != nil {
@@ -61,6 +62,50 @@ func (g GitHub) Connected(ctx context.Context, who Holder, factory string) (l cl
 		return l, cloud.Refuse(http.StatusForbidden, "this machine may not lead or work in the factory %s, for %s has neither the right %s nor %s there", factory, a.Name, staff.Needs(staff.Lead), staff.Needs(staff.Work))
 	}
 	return g.connection(ctx, a)
+}
+
+func (g GitHub) Held(ctx context.Context, who Holder, factory string, changes bool) (l cloud.GitHubLink, err error) {
+	if err := who.reaches(factory); err != nil {
+		return l, err
+	}
+	a, err := g.access(ctx, g.pool, who.ID, factory)
+	if err != nil {
+		return l, err
+	}
+	if err := joinedStill(ctx, g.pool, a.id, who.Host); err != nil {
+		return l, err
+	}
+	switch {
+	case !a.May(staff.Manage) && a.May(staff.See):
+		return l, cloud.Refuse(http.StatusForbidden, "%s has not got the right %s in the factory %s, and nothing was changed", a.Name, staff.Manage, factory)
+	case !a.May(staff.Manage):
+		return l, cloud.ErrNotFound
+	case changes && who.Works:
+		return l, cloud.Refuse(http.StatusForbidden, "this machine is signed in for work only, and changes nothing of GitHub")
+	}
+	return g.connection(ctx, a)
+}
+
+func (g GitHub) Installations(ctx context.Context, who Holder) ([]cloud.GitHubInstallation, error) {
+	return installations(ctx, g.pool, who)
+}
+
+func installations(ctx context.Context, q querier, who Holder) ([]cloud.GitHubInstallation, error) {
+	a, err := reads(ctx, q, who)
+	if err != nil {
+		return nil, err
+	}
+	var managed []int64
+	for _, in := range a.Access {
+		if in.May(staff.Manage) {
+			managed = append(managed, in.id)
+		}
+	}
+	rows, err := q.Query(ctx, "SELECT installation, max(owner) FROM cloud.github WHERE factory = ANY($1) GROUP BY installation ORDER BY installation", managed)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[cloud.GitHubInstallation])
 }
 
 func (g GitHub) connection(ctx context.Context, a Access) (l cloud.GitHubLink, err error) {
@@ -119,23 +164,94 @@ func (g GitHub) Connect(ctx context.Context, account int64, factory, browser str
 		if err != nil {
 			return err
 		}
-		done, err := tx.Exec(ctx, "INSERT INTO cloud.github (factory, installation, owner) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", by.id, installation, owner)
+		if err := by.connects(ctx, tx, account, cloud.GitHubInstallation{ID: installation, Account: owner}); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, "DELETE FROM cloud.github_offers WHERE factory = $1 AND browser = $2", by.id, hash(browser))
+		return err
+	})
+}
+
+func (a Access) connects(ctx context.Context, tx pgx.Tx, account int64, to cloud.GitHubInstallation) error {
+	done, err := tx.Exec(ctx, "INSERT INTO cloud.github (factory, installation, owner) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", a.id, to.ID, to.Account)
+	if err != nil {
+		return err
+	}
+	if done.RowsAffected() == 0 {
+		return refused("This factory is connected to an installation already. Disconnect it first.")
+	}
+	return a.notes(ctx, tx, account, cloud.ActGitHub, GitHubConnected, to.Account)
+}
+
+const lockRepositories = "LOCK TABLE cloud.github_repositories IN SHARE ROW EXCLUSIVE MODE"
+
+func (a Access) claims(ctx context.Context, tx pgx.Tx, chosen []cloud.GitHubRepository) (added, elsewhere []string, err error) {
+	for _, r := range chosen {
+		var holds int64
+		var fresh bool
+		if err := tx.QueryRow(ctx, `WITH held AS (SELECT FROM cloud.github_repositories WHERE repository = $1)
+			INSERT INTO cloud.github_repositories AS r (repository, factory, name) VALUES ($1, $2, $3)
+			ON CONFLICT (repository) DO UPDATE SET name = CASE WHEN r.factory = $2 THEN $3 ELSE r.name END RETURNING factory, NOT EXISTS (SELECT FROM held)`, r.ID, a.id, r.Name).Scan(&holds, &fresh); err != nil {
+			return nil, nil, err
+		}
+		if holds != a.id {
+			elsewhere = append(elsewhere, r.Name)
+		} else if fresh {
+			added = append(added, r.Name)
+		}
+	}
+	return added, elsewhere, nil
+}
+
+func (g GitHub) Add(ctx context.Context, who Holder, factory string, to cloud.GitHubInstallation, chosen []cloud.GitHubRepository) error {
+	return g.managing(ctx, who.ID, factory, func(tx pgx.Tx, by Access) error {
+		if _, err := tx.Exec(ctx, lockRepositories); err != nil {
+			return err
+		}
+		var held int64
+		err := tx.QueryRow(ctx, "SELECT installation FROM cloud.github WHERE factory = $1", by.id).Scan(&held)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			reached, err := installations(ctx, tx, who)
+			if err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(reached, func(i cloud.GitHubInstallation) bool { return i.ID == to.ID }) {
+				return refused("No factory that %s manages, and that this sign-in reaches, is connected to this installation, and nothing was changed.", by.Name)
+			}
+			if err := by.connects(ctx, tx, who.ID, to); err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case held != to.ID:
+			return refused("The connection has changed meanwhile, and nothing was saved.")
+		}
+		added, _, err := by.claims(ctx, tx, chosen)
+		if err != nil || len(added) == 0 {
+			return err
+		}
+		return by.notes(ctx, tx, who.ID, cloud.ActGitHub, GitHubAdded, listed(added))
+	})
+}
+
+func (g GitHub) Remove(ctx context.Context, account int64, factory string, repository int64) error {
+	return g.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		var name string
+		err := tx.QueryRow(ctx, "DELETE FROM cloud.github_repositories WHERE factory = $1 AND repository = $2 RETURNING name", by.id, repository).Scan(&name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refused("The repository does not belong to this factory, and nothing was changed.")
+		}
 		if err != nil {
 			return err
 		}
-		if done.RowsAffected() == 0 {
-			return refused("This factory is connected to an installation already. Disconnect it first.")
-		}
-		if _, err := tx.Exec(ctx, "DELETE FROM cloud.github_offers WHERE factory = $1 AND browser = $2", by.id, hash(browser)); err != nil {
-			return err
-		}
-		return by.notes(ctx, tx, account, cloud.ActGitHub, GitHubConnected, owner)
+		return by.notes(ctx, tx, account, cloud.ActGitHub, GitHubRemoved, name)
 	})
 }
 
 func (g GitHub) Choose(ctx context.Context, account int64, factory string, installation int64, chosen []cloud.GitHubRepository) error {
 	return g.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		if _, err := tx.Exec(ctx, "LOCK TABLE cloud.github_repositories IN SHARE ROW EXCLUSIVE MODE"); err != nil {
+		if _, err := tx.Exec(ctx, lockRepositories); err != nil {
 			return err
 		}
 		var same bool
@@ -153,21 +269,12 @@ func (g GitHub) Choose(ctx context.Context, account int64, factory string, insta
 		if err != nil {
 			return err
 		}
-		var added []string
-		for _, r := range chosen {
-			var holds int64
-			var fresh bool
-			if err := tx.QueryRow(ctx, `WITH held AS (SELECT FROM cloud.github_repositories WHERE repository = $1)
-				INSERT INTO cloud.github_repositories AS r (repository, factory, name) VALUES ($1, $2, $3)
-				ON CONFLICT (repository) DO UPDATE SET name = CASE WHEN r.factory = $2 THEN $3 ELSE r.name END RETURNING factory, NOT EXISTS (SELECT FROM held)`, r.ID, by.id, r.Name).Scan(&holds, &fresh); err != nil {
-				return err
-			}
-			if holds != by.id {
-				return refused("%s belongs to another factory, and a repository belongs to one. Nothing was saved.", r.Name)
-			}
-			if fresh {
-				added = append(added, r.Name)
-			}
+		added, elsewhere, err := by.claims(ctx, tx, chosen)
+		if err != nil {
+			return err
+		}
+		if len(elsewhere) != 0 {
+			return refused("%s belongs to another factory, and a repository belongs to one. Nothing was saved.", elsewhere[0])
 		}
 		for _, did := range []struct {
 			what  string
@@ -216,9 +323,15 @@ func (g GitHub) Raise(ctx context.Context, installation, repository int64, act c
 	if err != nil {
 		return err
 	}
-	_, err = g.pool.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT f.id, $3, f.account, $4, '', $5"+connectedTo+" ON CONFLICT DO NOTHING",
-		installation, repository, act.ID, ledger.KindSatelle, string(text))
-	return err
+	return pgx.BeginFunc(ctx, g.pool, func(tx pgx.Tx) error {
+		var factory int64
+		err := tx.QueryRow(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT f.id, $3, f.account, $4, '', $5"+connectedTo+" ON CONFLICT DO NOTHING RETURNING factory",
+			installation, repository, act.ID, ledger.KindSatelle, string(text)).Scan(&factory)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		return cmp.Or(err, raisesAll(ctx, tx, factory))
+	})
 }
 
 func (g GitHub) Disconnect(ctx context.Context, account int64, factory string) error {

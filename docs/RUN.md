@@ -2390,6 +2390,26 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     `machine.check`, of a check of `checks`, of `secrets.NAME.command` or of `pool.command`. A command of an
     agent can still [fetch without it](SUBSTRATE.md#how-a-command-of-an-agent-fetches).
   - When the server gives none, the log of the worker and `satelle status` say why in its words.
+- A machine reads and changes the connection without a browser, with `POST /v1/github` and its sign-in.
+  A person visits GitHub once for an organisation, to connect the first factory. After that whoever has the
+  right `manage` in a factory of that installation can connect each other factory that they manage.
+  The request holds `factory` and:
+  - nothing more, to be told how things stand.
+  - `"do": "connect"`, with the `organisation` when the factory is not connected yet, and the `repositories`
+    to add. It takes none away, and one that cannot be added does not hold up the others.
+  - `"do": "remove"`, with one name in `repositories`, to take that one out.
+  - `"do": "disconnect"`, which does what "Disconnect" does on the page.
+
+  A repository is named `OWNER/NAME`. Capital and small letters count as the same.
+  - The answer says how things stand after the change: `connected`, `organisation`, `uninstalled` or
+    `suspended` when the App is that at GitHub, and `repositories`, each with its `name` and with `lost`
+    when the installation does not reach it any more.
+  - For each repository that the request names, `named` has its `name` and what it `is`: `belongs` to this
+    factory, `free`, `unreached` by the installation, or `elsewhere`, which is another factory. After
+    `connect` the last two say why it was not added.
+  - Whoever may only `see` the factory is told that the right `manage` is missing. A key for one factory
+    reaches only that factory, and uses the installation of no other. A machine that is
+    signed in only for work reads, when its person has the right `manage`, and changes nothing.
 
 ### An issue becomes a request
 
@@ -3089,7 +3109,7 @@ satelle query --server '{"version":1,"parts":{
 | Part | What it has of the story |
 |---|---|
 | `stories` | its step, its tags and why it stands there |
-| `work` | its text, and its current revision with its files. `patch` of a file is the digest of the patch, `from` and `to` are its content before and after as Git names it. The ledger holds no more of it: the text of a patch is in the repository |
+| `work` | its text, and its current revision with its files. An item without a repository has only the ID of its revision, unless its workflow reads paths. `patch` of a file is the digest of the patch, `from` and `to` are its content before and after as Git names it. The ledger holds no more of it: the text of a patch is in the repository |
 | `messages` | what was written about it, and the answers |
 | `events` | all that was recorded about it. An event with `did` `finished` has the result of a gate in `evidence`, with its reason |
 
@@ -4986,7 +5006,8 @@ ledger, one run of each. This shows only what the program does when git is slow.
 
 `make measure-pages` loads each page of a factory 100 times, while 120 machines
 call the server, and prints what a load costs. It changes nothing, and fails only
-when a load of Active takes more than 10 statements. Give it a copy of a ledger.
+when a load of one of the pages takes more than 10 statements, with the check of the sign-in and the visit. The look at the
+factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
 The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
 and every joined machine has the same one:
 
@@ -5011,7 +5032,7 @@ they have few events.
 
 It needs Linux with systemd for the user, `taskset`, `chrt`, and
 [Postgres or Docker](#prerequisites). It takes about 15 minutes with a whole
-processor. With 6.25% a page can take seconds, and the 1400 loads take one to
+processor, after the server has read the ledger. It waits up to three hours for that, and says how long it took. With 6.25% a page can take seconds, and the 1400 loads take one to
 several hours. Choose some of the pages when that is too long. Other work on the
 machine makes the times longer.
 

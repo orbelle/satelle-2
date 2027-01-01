@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,6 +220,69 @@ func (s *liveTables) Events(sequences []uint64) (events []ledger.Event, err erro
 	return events, nil
 }
 
+func (s *liveTables) Told(ids []string) (all []ledger.Event, err error) {
+	for _, e := range s.events {
+		if slices.Contains(ids, e.Subject) {
+			all = append(all, e)
+		}
+	}
+	return all, nil
+}
+
+func (s *liveTables) Carriers(ids []string, spans []Span) ([]ledger.Event, error) {
+	for id, it := range s.items {
+		if it.Closed != 0 && !slices.Contains(ids, id) && slices.ContainsFunc(spans, func(of Span) bool { return of.From < it.Closed && it.Closed < of.To }) {
+			ids = append(ids, id)
+		}
+	}
+	return s.Told(ids)
+}
+
+func (s *liveTables) tellsAlike(t *testing.T, batch int) {
+	t.Helper()
+	staff, about := s.told()
+	for id, it := range s.items {
+		alone, err := TaleOf(s.head, s, id, about[id], func() ([]Crew, error) { return Crews(staff) })
+		if err != nil {
+			t.Errorf("the history of %s from its own events: %v", id, err)
+			continue
+		}
+		text, err := alone.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it.Tale != string(text) {
+			t.Errorf("the history of %s written %d events at a time breaks the rules with %+v and from its own events with %+v, and is\n%s\nand\n%s", id, batch, broken(it.Tale), alone.Breaches, it.Tale, text)
+		}
+	}
+}
+
+func (s *liveTables) told() (staff []ledger.Event, about map[string][]ledger.Event) {
+	about = map[string][]ledger.Event{}
+	for _, e := range s.events {
+		if e.Operation == OpApplied || strings.HasPrefix(e.Operation, "member.") {
+			staff = append(staff, e)
+		}
+		if s.items[e.Subject].Item != nil {
+			about[e.Subject] = append(about[e.Subject], e)
+		}
+		if takes := TakenBy(e); takes != nil {
+			for _, id := range takes.Requests {
+				about[id] = append(about[id], e)
+			}
+		}
+	}
+	return staff, about
+}
+
+func broken(tale string) []Breach {
+	t, err := ReadTale([]byte(tale))
+	if err != nil {
+		return []Breach{{Missing: err.Error()}}
+	}
+	return t.Breaches
+}
+
 func livesFrom(events []ledger.Event, filled, batch int) (*liveTables, error) {
 	s := &liveTables{whole: true, events: events, head: LiveHead{Turns: &Turns{}}, items: map[string]LiveItem{}, revisions: map[string][]LiveRevision{}, schedules: map[string]json.RawMessage{}, sets: map[string]LiveSet{}}
 	if filled != 0 {
@@ -290,6 +354,9 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 	if err != nil {
 		t.Errorf("live rows filled at event %d and written %d events at a time: %v", filled, batch, err)
 		return
+	}
+	if filled == 0 {
+		s.tellsAlike(t, batch)
 	}
 	b, err := OpenLive(&memory{events: events}, s.head, s, func() time.Time { return now }, func(Applied, State) []uint64 { return nil })
 	if err != nil {
@@ -412,6 +479,22 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 	}
 	for _, id := range kept {
 		same("item "+id+", read whole", bare(b.f.state.Items[id]), bare(all.f.state.Items[id]))
+	}
+	if filled != 0 {
+		return
+	}
+	_, about := s.told()
+	for id, it := range b.f.state.Items {
+		if b.f.small[id] {
+			continue
+		}
+		if err := b.Restores(id, about[id]); err != nil {
+			t.Errorf("the texts of %s from its own events: %v", id, err)
+		}
+		texts := func(it *Item) any {
+			return []any{it.Text, it.Messages, it.Wishes, it.Entries, it.Attached, it.Talk.Lines, it.Talk.Drafts, it.Alerts, it.Revision.Files}
+		}
+		same("what "+id+" says", texts(it), texts(all.f.state.Items[id]))
 	}
 }
 

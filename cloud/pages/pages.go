@@ -8,17 +8,16 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"html/template"
 	"math"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -33,16 +32,11 @@ type Factory struct {
 
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
-	State(ctx context.Context, factory, form string) (*store.State, error)
-	CatchUp(ctx context.Context, factory string) error
-	Live(ctx context.Context, factory string, dated bool) (*store.Live, error)
+	Live(ctx context.Context, factory string, dated bool, shown string) (*store.Live, error)
+	Asked(ctx context.Context, factory string, q *query.Question, own *string) (*store.Live, error)
 	Sent(l *store.Live, about ...string) ([]cloud.Act, error)
 	HostsIn(l *store.Live) ([]cloud.Host, error)
 	Stamps(ctx context.Context) ([]store.Stamp, error)
-	Around(o *store.State) Around
-	Numbers(ctx context.Context, form string) ([]store.Numbers, error)
-	Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error
-	Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error)
 	Settings(ctx context.Context, factory string) (applied ledger.Event, found bool, err error)
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
@@ -52,8 +46,8 @@ type Source interface {
 	Detached(ctx context.Context, factory string) ([]cloud.Detached, error)
 	Detach(ctx context.Context, factory string, a cloud.Act, act string, n int, sum string) error
 	TakeBack(ctx context.Context, factory, act string) error
-	Look(ctx context.Context, factory, form string) func(context.Context) (Seen, error)
-	LookAll(ctx context.Context, form string) func(context.Context) (Seen, error)
+	Look(ctx context.Context, factory string) func(context.Context) (Seen, error)
+	LookAll(ctx context.Context) func(context.Context) (Seen, error)
 	Who(ctx context.Context, factory string) (client, person string)
 	Account(ctx context.Context) string
 	Access(ctx context.Context, factory string) Access
@@ -78,23 +72,6 @@ type Site struct {
 	Files  bool
 	Layout func(r *http.Request) assets.Layout
 	Fault  func(w http.ResponseWriter, r *http.Request, err error)
-
-	Version string
-	Form    string
-	Folded  func(events int)
-	Shown   func(why string)
-}
-
-func (s Site) folded(events int) {
-	if s.Folded != nil {
-		s.Folded(events)
-	}
-}
-
-func (s Site) shown(why string) {
-	if s.Shown != nil {
-		s.Shown(why)
-	}
 }
 
 var (
@@ -115,7 +92,6 @@ const (
 	rows  = 100
 	some  = 25
 	brief = 300
-	batch = 500
 	limit = 300 << 10
 
 	longIn = 1000
@@ -126,8 +102,6 @@ type Pages struct {
 	site    Site
 	mux     *http.ServeMux
 	watches watches
-
-	described atomic.Bool
 }
 
 type page struct {
@@ -159,6 +133,7 @@ type page struct {
 	now     time.Time
 	files   bool
 	away    map[string]cloud.Detached
+	sending []string
 
 	Item    *item
 	Inquiry *inquiry
@@ -175,36 +150,21 @@ func (p page) Title(id string) string {
 	return id
 }
 
-func (p page) Unread() bool { return p.kept.reader.err != nil }
-
 func (p page) Behind() string {
-	content, menu := p.kept.lags(), ""
-	if l, ok := p.Content.(*list); ok && l.live != nil {
-		if content = l.lags(); l.live != p.kept && !l.live.live.Ready {
-			menu = strings.Replace(p.kept.lags(), "This page", "The menu", 1)
-		}
-	} else if p.kept.live != nil {
-		content = p.kept.live.Lags("This page")
-	} else if l := p.kept.rows; l != nil {
-		menu = l.live.Lags("The menu")
+	if _, is := p.Content.(*list); is && p.kept.live != nil {
+		return p.kept.live.Lags("This list")
 	}
-	if content != "" && menu != "" {
-		content = strings.TrimSuffix(content, ".") + ". "
-	}
-	return content + menu
+	return p.kept.behind()
 }
 
-func (k *kept) lags() string {
-	switch {
-	case k == nil || k.behind == nil:
+func (k *kept) behind() string {
+	if k == nil || k.live == nil {
 		return ""
-	case k.behind.stuck != 0 && k.behind.stuck != k.behind.event:
-		return fmt.Sprintf("This page is behind: the events from %d on are not shown, because event %d cannot be read. %s", k.behind.event, k.behind.stuck, k.behind.why)
-	case k.behind.why != "":
-		return fmt.Sprintf("This page is behind: event %d cannot be read, and nothing after it is shown. %s", k.behind.event, k.behind.why)
 	}
-	return fmt.Sprintf("This page is behind: the events from %d on are still being read.", k.behind.event)
+	return k.live.Lags("This page")
 }
+
+func (p page) Unread() bool { return p.kept.unread }
 
 func (p page) On(worker string) string {
 	return p.kept.called(worker)
@@ -294,16 +254,6 @@ func (h *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mux.ServeHTTP(w, r)
 }
 
-func (h *Pages) meets(ctx context.Context, k *kept) error {
-	hosts, err := h.source.Hosts(ctx, k.id)
-	if err != nil {
-		return err
-	}
-	k.meet(hosts)
-	_, _, err = k.hears(ctx)
-	return err
-}
-
 func (h *Pages) find(ctx context.Context, name, right string) (Factory, error) {
 	f, _, err := h.locate(ctx, name, right)
 	return f, err
@@ -377,9 +327,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 			h.site.Fault(w, r, err)
 			return
 		}
-		k := h.begin(r.Context(), f)
-		k.lively = template == "stories"
-		seen, unseen, err := h.starts(r, k, template)
+		k, seen, unseen, err := h.starts(r, f, template)
 		marks := func(all, less, late bool, now time.Time) string {
 			if unseen != nil {
 				return ""
@@ -390,12 +338,18 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		var tag string
 		if err == nil {
 			body, tag, err = h.show(k, f, all, template, build, w, r, marks)
+			k.closes()
 		}
-		err = k.mended(err)
-		k.closes()
+		if template == "story" && errors.Is(err, errNoHistory) && r.Context().Err() == nil {
+			if k, seen, unseen, err = h.starts(r, f, template); err == nil {
+				k.unread = true
+				body, tag, err = h.show(k, f, all, template, build, w, r, marks)
+				k.closes()
+			}
+		}
 		if far := (underway{}); errors.As(err, &far) {
 			last := ""
-			if !seen.Reached.Made {
+			if !seen.Reached.Filled {
 				last = marks(false, false, true, time.Now())
 			}
 			body, tag, err = h.reading(w, r, f, all, template, far, last)
@@ -408,26 +362,26 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) starts(r *http.Request, k *kept, template string) (seen Seen, unseen, err error) {
-	ctx, opens := r.Context(), r.URL.Query().Has("open")
-	now := template == "now" && !opens
-	late := now && !h.isWatched(ctx, k.id)
-	if !late {
-		seen, unseen = h.seen(ctx, k.id)
+func (h *Pages) starts(r *http.Request, f Factory, template string) (k *kept, seen Seen, unseen, err error) {
+	ctx := r.Context()
+	late, named := !h.isWatched(ctx, f.ID), []string(nil)
+	shown := ""
+	switch template {
+	case "now":
+		named = actsOf(sentBy(r))
+	case "story":
+		shown = r.PathValue("item")
 	}
-	if now || k.lively && !opens {
-		var ready bool
-		if ready, err = h.lives(ctx, k, now, actsOf(sentBy(r))...); err != nil {
-			return seen, unseen, err
-		}
-		if late && ready {
-			h.watchesFrom(ctx, k.id, Seen{Head: k.live.Last, Hosts: k.hosts})
-		}
+	if !late {
+		seen, unseen = h.seen(ctx, f.ID)
+	}
+	if k, err = h.opens(ctx, f, template != "stories", shown, named...); err == nil && late && k.behind() == "" {
+		h.watchesFrom(ctx, f.ID, Seen{Head: k.live.Last, Hosts: k.hosts, Reached: store.Reached{Sequence: k.live.Sequence, Filled: true}})
 	}
 	if late {
-		seen, unseen = h.seen(ctx, k.id)
+		seen, unseen = h.seen(ctx, f.ID)
 	}
-	return seen, unseen, nil
+	return k, seen, unseen, err
 }
 
 func (h *Pages) unread(w http.ResponseWriter, r *http.Request, template string, err error) {
@@ -469,7 +423,7 @@ func (h *Pages) framed(k *kept, f Factory, factories []Factory, r *http.Request)
 }
 
 func (p *page) marks(mark func(all, less, late bool, now time.Time) string, all, less bool) {
-	late := p.kept.behind != nil || p.waitsForLive() || p.kept.rows != nil && p.kept.rows.live.Lags("") != ""
+	late := p.kept.behind() != ""
 	p.Mark, p.Ask = mark(all, less, late, p.now), p.Base+"changes"
 	asks := url.Values{}
 	for name, is := range map[string]bool{"all": all, "less": less, "late": late} {
@@ -486,25 +440,14 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if template == "now" && !r.URL.Query().Has("open") {
 		return h.now(k, f, factories, w, r, mark)
 	}
-	if k.live == nil {
-		if err := h.refresh(r.Context(), k); err != nil {
-			return nil, "", err
-		}
-		hosts, err := h.source.Hosts(r.Context(), f.ID)
-		if err != nil {
-			return nil, "", err
-		}
-		k.meet(hosts)
-	}
-	hosts := k.hosts
 	var title string
 	var content any
 	var acts []cloud.Act
 	for last := uint64(math.MaxUint64); ; {
 		var found bool
 		title, content, found = build(k, r)
-		if template == "asking" && k.reader.err != nil {
-			return nil, "", k.reader.err
+		if k.broke != nil {
+			return nil, "", k.broke
 		}
 		if !found {
 			return nil, "", ErrNotFound
@@ -529,17 +472,14 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 			break
 		}
 		last = k.head
-		if err := h.refresh(r.Context(), k); err != nil {
+		if err := h.renews(r.Context(), k); err != nil {
 			return nil, "", err
 		}
-		k.meet(hosts)
 	}
 	p := h.framed(k, f, factories, r)
-	p.Status, p.Hosts, p.Content, p.views, p.applied, p.state, p.settled, p.acts = k.status, hosts, content, k.views, k.applied, k.state, k.acts, acts
+	p.Status, p.Hosts, p.Content, p.views, p.applied, p.state, p.settled, p.acts = k.status, k.hosts, content, k.views, k.applied, k.state, k.acts, acts
 	p.person, p.now, p.files = h.who(r.Context(), f.ID), time.Now(), h.site.Files
-	if err := h.menus(r.Context(), &p); err != nil {
-		return nil, "", err
-	}
+	p.menus()
 	if p.away, err = h.away(r.Context(), f.ID); err != nil {
 		return nil, "", err
 	}
@@ -588,10 +528,7 @@ func (h *Pages) show(k *kept, f Factory, factories []Factory, template string, b
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
 		body, err = l.shortened(func() ([]byte, error) { return render(template, p) })
 	}
-	if template == "asking" {
-		err = cmp.Or(err, k.reader.err)
-	}
-	if err = cmp.Or(err, k.faults()); err != nil {
+	if err = cmp.Or(err, k.broke); err != nil {
 		return nil, "", err
 	}
 	if !slices.Equal(ids, left) {

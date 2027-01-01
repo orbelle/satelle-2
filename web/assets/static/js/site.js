@@ -1879,7 +1879,12 @@
     document.addEventListener('submit', signOut);
     addEventListener('storage', signedOut);
     addEventListener('popstate', step);
-    addEventListener('pagehide', leave);
+    // The browser may keep this page as it is left, so nothing of the click may
+    // change it after that.
+    addEventListener('pagehide', function () {
+      leave();
+      settle();
+    });
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');
     if (bar) {

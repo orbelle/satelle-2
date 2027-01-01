@@ -190,6 +190,7 @@ type Agent struct {
 	Check    engine.Duration
 	AtOnce   int      `toml:"at_once"`
 	SignIn   []string `toml:"sign_in"`
+	NoTools  bool     `toml:"no_tools"`
 }
 
 type Factory struct {

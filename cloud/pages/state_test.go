@@ -10,7 +10,6 @@ import (
 	"log"
 	"maps"
 	"os"
-	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -25,11 +24,11 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	flat "github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -53,8 +52,7 @@ var (
 	database cloudtest.Database
 	accounts atomic.Int64
 
-	ofAFactory = []string{"live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live", "states", "acts", "events"}
-	ofAState   = []string{"state_items", "state_rows", "state_lines", "state_sets", "state_acts", "state_troubles", "state_strays"}
+	ofAFactory = []string{"live_values", "live_events", "live_items", "live_revisions", "live_schedules", "live_sets", "live_troubles", "live_strays", "live_sections", "replays", "live", "acts", "events"}
 	vacuuming  sync.Mutex
 )
 
@@ -73,6 +71,7 @@ type held struct {
 	server  *kept.Server
 	conn    *pgx.Conn
 	account int64
+	session string
 	of      map[string]int64
 	names   map[int64]string
 	events  map[string][]ledger.Event
@@ -82,23 +81,18 @@ type held struct {
 
 type itemRows struct {
 	mu         sync.Mutex
-	rows       []int
 	events     int
 	refuses    string
+	unread     []string
 	statements []string
 }
 
-type (
-	statementKey struct{}
-	apartKey     struct{}
-)
-
-func apart(ctx context.Context) context.Context { return context.WithValue(ctx, apartKey{}, true) }
+type statementKey struct{}
 
 func (i *itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	if i.refuses != "" && strings.HasPrefix(data.SQL, i.refuses) {
+	if i.refuses != "" && strings.HasPrefix(data.SQL, i.refuses) || strings.Contains(data.SQL, "cloud.events") && slices.ContainsFunc(data.Args, i.names) {
 		refused, cancel := context.WithCancel(ctx)
 		cancel()
 		ctx = refused
@@ -106,31 +100,20 @@ func (i *itemRows) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.Tr
 	return context.WithValue(ctx, statementKey{}, data.SQL)
 }
 
-var (
-	itemsNamed  = regexp.MustCompile(`(?:FROM |JOIN |, )cloud\.state_items\b(?: (?:AS )?([a-z]+)\b)?`)
-	bodyOfItems = regexp.MustCompile(`(?:^|[^.\w])(?:body|side|brief|stays|\*)(?:\W|$)`)
-)
-
-func readsItems(statement string) bool {
-	return slices.ContainsFunc(itemsNamed.FindAllStringSubmatch(statement, -1), func(named []string) bool {
-		of := regexp.QuoteMeta(named[1])
-		rest := regexp.MustCompile(`\b`+of+`\.(?:factory|form|id|title)\b`).ReplaceAllString(strings.ReplaceAll(statement, named[0], ""), "")
-		return of == "" || regexp.MustCompile(`\b`+of+`\b`).MatchString(rest) || bodyOfItems.MatchString(rest)
-	})
+func (i *itemRows) names(arg any) bool {
+	switch arg := arg.(type) {
+	case string:
+		return slices.Contains(i.unread, arg)
+	case []uint64:
+		return slices.ContainsFunc(arg, func(n uint64) bool { return slices.Contains(i.unread, fmt.Sprint(n)) })
+	}
+	return false
 }
 
 func (i *itemRows) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryEndData) {
-	if ctx.Value(apartKey{}) != nil {
-		return
-	}
 	statement, _ := ctx.Value(statementKey{}).(string)
 	i.notes(statement)
 	i.counts(statement, data.CommandTag)
-	if readsItems(statement) {
-		i.mu.Lock()
-		defer i.mu.Unlock()
-		i.rows = append(i.rows, int(data.CommandTag.RowsAffected()))
-	}
 }
 
 func (*itemRows) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
@@ -158,23 +141,18 @@ func (i *itemRows) notes(statement string) {
 	i.statements = append(i.statements, statement)
 }
 
+func (i *itemRows) reads() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.events
+}
+
 func (i *itemRows) asked() []string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	all := i.statements
 	i.statements, i.events = nil, 0
 	return all
-}
-
-func (i *itemRows) readings(stories int) (n int) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	for _, rows := range i.rows {
-		if rows >= stories {
-			n++
-		}
-	}
-	return n
 }
 
 func (s *source) opens(t testing.TB) {
@@ -200,6 +178,11 @@ func (s *source) opens(t testing.TB) {
 	if err := conn.QueryRow(context.Background(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('pages', $1, $1, $1) RETURNING id", name).Scan(&h.account); err != nil {
 		t.Fatal(err)
 	}
+	h.session = kept.Secret()
+	if _, err := conn.Exec(context.Background(), `WITH hall AS (INSERT INTO cloud.factories (account, name) VALUES ($2, 'hall') RETURNING id), member AS (INSERT INTO cloud.members (factory, account, name, role) SELECT id, $2, 'ann', 'patron' FROM hall)
+		INSERT INTO cloud.sessions (hash, account, expires) VALUES (sha256(convert_to($1, 'UTF8')), $2, now() + interval '1 day')`, h.session, h.account); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (h *held) removes() error {
@@ -211,12 +194,15 @@ func (h *held) removes() error {
 	}
 	defer conn.Close(context.Background())
 	if err := pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		for _, table := range ofAFactory {
+		for _, table := range slices.Concat(ofAFactory, []string{"members"}) {
 			if _, err := tx.Exec(ctx, "DELETE FROM cloud."+table+" WHERE factory = ANY(ARRAY(SELECT id FROM cloud.factories WHERE account = $1))", h.account); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.factories WHERE account = $1", h.account); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM cloud.sessions WHERE account = $1", h.account); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, "DELETE FROM cloud.accounts WHERE id = $1", h.account)
@@ -225,7 +211,7 @@ func (h *held) removes() error {
 		return err
 	}
 	defer vacuuming.Unlock()
-	_, err = conn.Exec(ctx, "VACUUM (SKIP_LOCKED, TRUNCATE false) cloud."+strings.Join(slices.Concat(ofAFactory, ofAState, []string{"factories", "accounts"}), ", cloud."))
+	_, err = conn.Exec(ctx, "VACUUM (SKIP_LOCKED, TRUNCATE false) cloud."+strings.Join(slices.Concat(ofAFactory, []string{"factories", "accounts"}), ", cloud."))
 	return err
 }
 
@@ -247,25 +233,8 @@ func (s *source) reopens(t testing.TB, address string) {
 }
 
 func (w *world) serve(site pages.Site) {
-	folded := site.Folded
-	site.Folded = func(n int) {
-		w.source.folds(n)
-		if folded != nil {
-			folded(n)
-		}
-	}
 	w.source.held.pages = pages.New(w.source, site)
 	w.handler = w.source.held.pages
-}
-
-func (s *source) folds(n int) {
-	s.mu.Lock()
-	s.read += n
-	if s.stop != nil && s.read >= s.stopAt {
-		s.stop()
-	}
-	s.mu.Unlock()
-	time.Sleep(time.Duration(n) * s.takes)
 }
 
 func (s *source) holds(factory string) (id int64, err error) {
@@ -315,64 +284,69 @@ func (s *source) holds(factory string) (id int64, err error) {
 	return id, nil
 }
 
-func (s *source) State(ctx context.Context, factory, form string) (*kept.State, error) {
+func (s *source) Live(ctx context.Context, factory string, dated bool, shown string) (*kept.Live, error) {
+	id, err := s.opened(ctx, factory, false)
+	if err != nil {
+		return nil, err
+	}
+	return s.held.server.LiveOf(ctx, id, dated, shown)
+}
+
+func (s *source) Asked(ctx context.Context, factory string, q *query.Question, own *string) (*kept.Live, error) {
+	id, err := s.opened(ctx, factory, true)
+	if err != nil {
+		return nil, err
+	}
+	person, err := s.held.server.Session(ctx, s.held.session)
+	if err != nil {
+		return nil, err
+	}
+	return s.held.server.Asked(ctx, person.In(s.held.names[id]), q, own)
+}
+
+func (s *source) opened(ctx context.Context, factory string, whole bool) (id int64, err error) {
 	s.mu.Lock()
 	s.states++
 	s.mu.Unlock()
-	id, err := s.holds(factory)
-	if err != nil {
-		return nil, err
+	if id, err = s.holds(factory); err != nil {
+		return 0, err
 	}
-	if err := s.stores(id); err != nil {
-		return nil, err
+	if err := s.stores(id); err != nil || s.unfilled {
+		return id, err
 	}
-	o, err := s.held.server.StateOf(ctx, id, form)
-	if err != nil {
-		return nil, err
+	filled, late := false, false
+	if err := s.reads("SELECT coalesce(bool_or(filled IS NOT NULL), false), coalesce(bool_or(sequence + 100 < (SELECT max(sequence) FROM cloud.events WHERE factory = $1)), false) FROM cloud.live WHERE factory = $1", id, &filled, &late); err != nil || filled && !whole && !late {
+		return id, err
 	}
-	return s.lives(ctx, o, id, form)
+	return id, s.fills(ctx, id, filled)
 }
 
-func (s *source) CatchUp(ctx context.Context, factory string) error {
-	id, err := s.holds(factory)
-	if err != nil {
-		return err
-	}
-	return s.held.server.CatchUpOf(ctx, id)
+func (s *source) reads(what string, factory int64, into ...any) error {
+	s.held.mu.Lock()
+	defer s.held.mu.Unlock()
+	return s.held.conn.QueryRow(context.Background(), what, factory).Scan(into...)
 }
 
-func (s *source) Live(ctx context.Context, factory string, dated bool) (*kept.Live, error) {
-	s.mu.Lock()
-	s.states++
-	s.mu.Unlock()
-	id, err := s.holds(factory)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.stores(id); err != nil || s.unfilled || s.old {
-		return nil, err
-	}
-	if err := s.fills(ctx, id); err != nil {
-		return nil, err
-	}
-	return s.held.server.LiveOf(ctx, id, dated)
-}
-
-func (s *source) fills(ctx context.Context, factory int64) (err error) {
-	h, filled := &s.held, false
-	h.mu.Lock()
-	err = h.conn.QueryRow(context.Background(), "SELECT coalesce((SELECT filled IS NOT NULL FROM cloud.live WHERE factory = $1), false)", factory).Scan(&filled)
-	h.mu.Unlock()
-	if err != nil || filled {
-		return err
-	}
-	return s.settled(ctx)
+func (s *source) fills(ctx context.Context, factory int64, filled bool) error {
+	return s.held.server.Fill(ctx, kept.Unfilled{Factory: factory, Filled: filled}, func() {
+		if s.filling != nil {
+			s.filling()
+		}
+	})
 }
 
 func (s *source) Sent(_ *kept.Live, about ...string) ([]cloud.Act, error) {
 	s.about++
 	s.others++
-	return around{nil, s, ""}.Sent(about...)
+	s.mu.Lock()
+	for _, one := range s.acts {
+		if one.Event == 0 && !one.Waiting() && (one.Handed || !one.Back) {
+			about = append(about, one.ID)
+		}
+	}
+	s.mu.Unlock()
+	s.settling()
+	return s.sent(about...), nil
 }
 
 func (s *source) HostsIn(*kept.Live) ([]cloud.Host, error) { return s.Hosts(context.Background(), "") }
@@ -381,29 +355,20 @@ func (s *source) Stamps(ctx context.Context) (all []kept.Stamp, err error) {
 	s.mu.Lock()
 	factories, closed := slices.Clone(s.factories), s.closed
 	s.mu.Unlock()
-	if s.unfilled || s.old {
-		err = s.forwards(ctx)
-	}
 	for _, f := range factories {
 		s.mu.Lock()
 		empty := len(s.events[f.ID]) == 0
 		s.mu.Unlock()
-		if f.ID == closed || empty || s.unfilled || s.old {
+		if f.ID == closed || empty {
 			continue
 		}
-		id, err := s.holds(f.ID)
-		if err == nil {
-			err = s.fills(ctx, id)
-		}
-		if err != nil {
+		if _, err := s.opened(ctx, f.ID, false); err != nil {
 			return nil, err
 		}
 	}
-	if err == nil {
-		all, err = s.held.server.Stamps(ctx, s.held.account)
-	}
+	all, err = s.held.server.Stamps(ctx, s.held.account)
 	for i := range all {
-		all[i].Now, all[i].Serving, all[i].Ready = s.stamp(), s.serving(), all[i].Ready && !s.unfilled && !s.old
+		all[i].Now, all[i].Serving, all[i].Filled = s.stamp(), s.serving(), all[i].Filled || all[i].Factory == closed
 	}
 	return all, err
 }
@@ -417,72 +382,6 @@ func (s *source) serving() (n int) {
 		}
 	}
 	return n
-}
-
-func (s *source) lives(ctx context.Context, o *kept.State, factory int64, form string) (*kept.State, error) {
-	if !o.Made || o.Filled != (s.unfilled || s.old) {
-		return o, nil
-	}
-	o.Close()
-	if s.unfilled || s.old {
-		if _, err := s.held.conn.Exec(ctx, "UPDATE cloud.live SET filled = NULL WHERE factory = $1", factory); err != nil {
-			return nil, err
-		}
-	}
-	for more := !s.unfilled && !s.old; more; {
-		var err error
-		if more, err = s.held.pages.Round(ctx, filler{s}, false); err != nil {
-			return nil, err
-		}
-	}
-	return s.held.server.StateOf(ctx, factory, form)
-}
-
-type filler struct{ *source }
-
-func (filler) Behind(context.Context, string, string, ...int64) ([]kept.Behind, error) {
-	return nil, nil
-}
-
-type onlyStates struct{ *source }
-
-func (onlyStates) Unfilled(context.Context) ([]kept.Unfilled, error) { return nil, nil }
-
-func (s *source) Unfilled(ctx context.Context) (all []kept.Unfilled, err error) {
-	if s.old {
-		return nil, nil
-	}
-	h := &s.held
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	every, err := h.server.Unfilled(apart(ctx))
-	for _, u := range every {
-		if h.names[u.Factory] != "" {
-			all = append(all, u)
-		}
-	}
-	return all, err
-}
-
-func (s *source) Fill(ctx context.Context, factory int64, form string, part func(*kept.State) (kept.FillPart, error), rest func()) error {
-	parts := 0
-	return s.held.server.Fill(ctx, factory, form, func(o *kept.State) (kept.FillPart, error) {
-		if parts++; parts > 1 && s.breaks != nil {
-			return kept.FillPart{}, s.breaks
-		}
-		if s.filling != nil {
-			s.filling()
-		}
-		return part(o)
-	}, rest)
-}
-
-func (s *source) Mend(ctx context.Context, factory int64) (bool, error) {
-	return s.held.server.Mend(ctx, factory)
-}
-
-func (s *source) Turn(ctx context.Context, factory int64, turns *engine.Turns) error {
-	return s.held.server.Turn(ctx, factory, turns)
 }
 
 func (s *source) stores(factory int64) error {
@@ -506,39 +405,8 @@ func (s *source) stores(factory int64) error {
 }
 
 func (s *source) settled(ctx context.Context) error {
-	for {
-		if more, err := s.held.pages.Round(ctx, s, false); err != nil || !more {
-			return err
-		}
-	}
-}
-
-func (s *source) forwards(ctx context.Context) error {
-	for {
-		if more, err := s.held.pages.Round(ctx, onlyStates{s}, false); err != nil || !more {
-			return err
-		}
-	}
-}
-
-func (s *source) Numbers(ctx context.Context, form string) ([]kept.Numbers, error) {
-	if err := s.forwards(ctx); err != nil {
-		return nil, err
-	}
-	all, err := s.held.server.Numbers(ctx, s.held.account, form)
-	for i := range all {
-		all[i].Serving = s.serving()
-		if all[i].Factory == s.closed {
-			all[i].Numbers = []byte("damaged")
-		}
-	}
-	return all, err
-}
-
-func (s *source) Behind(ctx context.Context, form, program string, _ ...int64) (all []kept.Behind, err error) {
 	s.mu.Lock()
-	var ids []int64
-	names := []string{}
+	var names []string
 	for _, f := range s.factories {
 		if f.ID != s.closed && len(s.events[f.ID]) != 0 {
 			names = append(names, f.ID)
@@ -546,42 +414,11 @@ func (s *source) Behind(ctx context.Context, form, program string, _ ...int64) (
 	}
 	s.mu.Unlock()
 	for _, name := range names {
-		id, err := s.holds(name)
-		if err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if len(ids) == 0 {
-		return nil, nil
-	}
-	all, err = s.held.server.Behind(ctx, form, program, ids...)
-	for i := range all {
-		all[i].Now = s.stamp()
-	}
-	return all, err
-}
-
-func (s *source) StateOf(ctx context.Context, factory int64, form string) (*kept.State, error) {
-	return s.held.server.StateOf(ctx, factory, form)
-}
-
-type around struct {
-	*kept.State
-	of   *source
-	name string
-}
-
-func (s *source) Around(o *kept.State) pages.Around {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	name := o.Name
-	for _, f := range s.factories {
-		if f.ID == o.Name {
-			name = f.Name
+		if _, err := s.opened(ctx, name, true); err != nil {
+			return err
 		}
 	}
-	return around{o, s, name}
+	return nil
 }
 
 func (s *source) stamp() string {
@@ -594,37 +431,8 @@ func (s *source) stamp() string {
 	return fmt.Sprintf("%+v %+v", said, s.acts)
 }
 
-func (a around) Called() (id, name string) { return a.State.Name, a.name }
-
-func (a around) Stamp() string { return a.of.stamp() }
-
-func (a around) Hosts() ([]cloud.Host, error) {
-	a.of.mu.Lock()
-	defer a.of.mu.Unlock()
-	return a.of.hosts, nil
-}
-
-func (a around) Crew() (kept.Access, error) { return kept.Access{}, nil }
-
-func (a around) Sent(about ...string) ([]cloud.Act, error) {
-	a.of.mu.Lock()
-	for _, one := range a.of.acts {
-		if one.Event == 0 && !one.Waiting() && (one.Handed || !one.Back) {
-			about = append(about, one.ID)
-		}
-	}
-	a.of.mu.Unlock()
-	return a.of.sent(about...), nil
-}
-
-func (s *source) KeepForm(ctx context.Context, form string, layout *flat.Layout) error {
-	return s.held.server.KeepForm(ctx, form, layout)
-}
-
-func (s *source) DropStates(context.Context, string, time.Duration) error { return nil }
-
-func (s *source) Look(_ context.Context, factory, form string) func(context.Context) (pages.Seen, error) {
-	return func(ctx context.Context) (pages.Seen, error) {
+func (s *source) Look(_ context.Context, factory string) func(context.Context) (pages.Seen, error) {
+	return func(context.Context) (pages.Seen, error) {
 		s.mu.Lock()
 		s.looked++
 		seen, unseen := pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
@@ -635,28 +443,19 @@ func (s *source) Look(_ context.Context, factory, form string) func(context.Cont
 		if !held {
 			return seen, unseen
 		}
-		o, err := s.held.server.StateOf(apart(ctx), id, form)
-		if err != nil {
-			return seen, cmp.Or(unseen, err)
-		}
-		defer o.Close()
-		seen.Reached = kept.Reached{Sequence: o.Sequence, Made: o.Made && !o.Remake, Stopped: o.Stopped}
-		return seen, unseen
+		return seen, cmp.Or(unseen, s.reads("SELECT coalesce((SELECT sequence FROM cloud.live WHERE factory = $1), 0), EXISTS (SELECT FROM cloud.live WHERE factory = $1 AND filled IS NOT NULL), coalesce((SELECT reached FROM cloud.replays WHERE factory = $1), 0)",
+			id, &seen.Reached.Sequence, &seen.Reached.Filled, &seen.Reached.Read))
 	}
 }
 
-func (s *source) LookAll(_ context.Context, form string) func(context.Context) (pages.Seen, error) {
-	return func(ctx context.Context) (pages.Seen, error) {
+func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {
+	return func(ctx context.Context) (seen pages.Seen, err error) {
 		s.mu.Lock()
 		s.looked++
-		seen, unseen := pages.Seen{Factories: slices.Clone(s.factories)}, s.unseen
+		seen, err = pages.Seen{Factories: slices.Clone(s.factories)}, s.unseen
 		s.mu.Unlock()
-		if unseen != nil {
-			return seen, unseen
-		}
-		var err error
-		if seen.Stamps, err = s.Stamps(ctx); err == nil && slices.ContainsFunc(seen.Stamps, func(s kept.Stamp) bool { return !s.Ready }) {
-			seen.Numbers, err = s.Numbers(ctx, form)
+		if err == nil {
+			seen.Stamps, err = s.Stamps(ctx)
 		}
 		return seen, err
 	}
@@ -691,29 +490,9 @@ func (w *world) statements(path string, person ...string) int {
 	return len(w.source.held.items.asked())
 }
 
-func (c *tally) statementsAnew(path string) int {
-	c.t.Helper()
-	c.statements(path)
-	hosts := slices.Clone(c.source.hosts)
-	hosts[0].Principal += "x"
-	c.source.beat(hosts...)
-	before := len(c.shown)
-	c.pageOf("ann", path)
-	if len(c.shown) == before {
-		c.t.Fatalf("%s does not work its rows out again", path)
-	}
-	return len(c.source.held.items.asked())
-}
-
 func TestNoPageTakesMoreStatementsForMoreRowsTagsOrNames(t *testing.T) {
-	eachWay(t, takesNoMoreStatements)
-}
-
-func takesNoMoreStatements(t *testing.T, live bool) {
 	t.Parallel()
 	w := stocked(t, crowding)
-	w.source.old = !live
-	c := counting(w)
 	grows := func(from, to int) {
 		w.crowds(from, to)
 		for i := from; i < to; i++ {
@@ -731,21 +510,10 @@ func takesNoMoreStatements(t *testing.T, live bool) {
 			w.source.slack.Channels = append(w.source.slack.Channels, cloud.SlackChannel{ID: fmt.Sprint("D", i), Name: fmt.Sprint("room", i)})
 		}
 	}
-	pages := map[string]int{home: 4, home + "?cleared=1": 4, needs: 12, home + "inbox": 16, wanted: 12, plants: 12, home + "agents": 12, standing: 12, membersAt: 12, home + "slack": 12, epics: 13, epics + "/epic-web": 13,
-		workflows: 12, tasks: 12, tasks + "/workflow-sweeping": 16, performance: 16}
-	anew := map[string]int{home: 26, home + "?cleared=1": 26}
-	if live {
-		anew = nil
-		for path := range pages {
-			pages[path] += 3
-		}
-		pages[home], pages[home+"?cleared=1"] = 6, 6
-	}
+	pages := map[string]int{home: 6, home + "?cleared=1": 6, needs: 6, home + "inbox": 8, wanted: 6, plants: 7, home + "agents": 6, standing: 6, membersAt: 6, home + "slack": 6, epics: 7, epics + "/epic-web": 7,
+		workflows: 6, tasks: 6, tasks + "/workflow-sweeping": 9, performance: 7}
 	grows(0, 2)
-	few, fewAnew := map[string]int{}, map[string]int{}
-	for path := range anew {
-		fewAnew[path] = c.statementsAnew(path)
-	}
+	few := map[string]int{}
 	for path := range pages {
 		few[path] = w.statements(path)
 	}
@@ -758,14 +526,9 @@ func takesNoMoreStatements(t *testing.T, live bool) {
 			t.Errorf("%s takes %d statements with few rows and %d with many, and took %d", path, few[path], many, want)
 		}
 	}
-	for path, want := range anew {
-		if many := c.statementsAnew(path); many != fewAnew[path] || many != want {
-			t.Errorf("%s takes %d statements to work out few rows and %d for many, and took %d", path, fewAnew[path], many, want)
-		}
-	}
 	w.source.staffed = true
-	if many := w.statements(home, "cy"); many != own || many != 11 {
-		t.Errorf("Your requests takes %d statements with few rows and %d with many, and took 11", own, many)
+	if many := w.statements(home, "cy"); many != own || many != 8 {
+		t.Errorf("Your requests takes %d statements with few rows and %d with many, and took 8", own, many)
 	}
 }
 
@@ -790,7 +553,7 @@ func (e *ending) ends() {
 
 func rowsOfFactories(t *testing.T, conn *pgx.Conn, h *held) map[string]string {
 	t.Helper()
-	found, err := conn.Query(t.Context(), "SELECT table_name::text FROM information_schema.columns WHERE table_schema = 'cloud' AND column_name = 'factory' AND data_type = 'bigint'")
+	found, err := conn.Query(t.Context(), "SELECT c.relname::text FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE c.relnamespace = 'cloud'::regnamespace AND c.relkind = 'r' AND c.relpersistence = 'p' AND a.attname = 'factory' AND a.atttypid = 'bigint'::regtype")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -848,7 +611,7 @@ func TestATestThatEndsLeavesNoRowAndChangesNothingOfTheOneBeside(t *testing.T) {
 				}
 			}
 			before, there := rowsOfFactories(t, conn, &beside.source.held), rowsOfFactories(t, conn, &s.held)
-			for _, table := range []string{"accounts", "factories", "events", "acts", "states", "state_items", "live", "live_items"} {
+			for _, table := range []string{"accounts", "factories", "events", "acts", "live", "live_items", "live_values", "live_sections"} {
 				if there[table] == "" {
 					t.Errorf("before the test ends it has no row in %s", table)
 				}

@@ -25,7 +25,7 @@ func TestTheBytesOfAPageAndOfAnEventWith300OpenStories(t *testing.T) {
 	}
 	l := largeOf(t, events)
 	var open, mean int
-	if err := l.sql().QueryRow(t.Context(), "SELECT count(*), avg(octet_length(body) + octet_length(side))::bigint FROM cloud.state_items WHERE held").Scan(&open, &mean); err != nil {
+	if err := l.sql().QueryRow(t.Context(), "SELECT count(*), avg(octet_length(i::text))::bigint FROM cloud.live_items i WHERE open").Scan(&open, &mean); err != nil {
 		t.Fatal(err)
 	}
 	if open != stories || mean < usual {
