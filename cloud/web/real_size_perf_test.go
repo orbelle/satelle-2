@@ -240,37 +240,122 @@ func (c *crowd) takesTokens(ctx context.Context, given *atomic.Int64) {
 	}
 }
 
+func (l *large) opensAs(who cloudtest.Person, pages map[string]string) (all map[string]*http.Request) {
+	l.t.Helper()
+	session := l.SignIn(l.server, who).Cookie(l.server, "satelle-session")
+	all = map[string]*http.Request{}
+	for name, path := range pages {
+		page, err := http.NewRequest(http.MethodGet, l.server+path, nil)
+		if err != nil {
+			l.t.Fatal(err)
+		}
+		page.AddCookie(session)
+		all[name] = page
+	}
+	return all
+}
+
+func (l *large) awaitsRows(last uint64, server *pinned) {
+	l.t.Helper()
+	conn := cloudtest.Connect(l.t, l.Owner)
+	defer conn.Close(context.Background())
+	for end := time.Now().Add(theStateIsMade); ; time.Sleep(500 * time.Millisecond) {
+		var filled bool
+		var open int
+		if err := conn.QueryRow(l.t.Context(), "SELECT EXISTS (SELECT FROM cloud.live WHERE filled IS NOT NULL AND sequence = $1), (SELECT count(*) FROM cloud.live_items WHERE open)", int64(last)).Scan(&filled, &open); err != nil {
+			l.t.Fatal(err)
+		}
+		if filled {
+			if open != realsize.OpenItems+realsize.Requests {
+				l.t.Fatalf("the factory has %d open items", open)
+			}
+			return
+		}
+		if server.isGone() || time.Now().After(end) {
+			l.t.Fatalf("the release before does not prepare the factory:\n%s", server.said())
+		}
+	}
+}
+
 func TestTheBuiltServerBearsAFactoryOfRealSizeWithinItsLiveLimits(t *testing.T) {
+	folder, before, chosen := os.Getenv("REAL_SIZE_BUILT"), os.Getenv("REAL_SIZE_BEFORE"), os.Getenv("REAL_SIZE_PAGE")
+	if folder == "" || before == "" {
+		t.Fatal("scripts/real-size.sh builds the programs that this test runs")
+	}
 	if runtime.NumCPU() < realsize.Processors {
 		says(t, exitLacks, fmt.Sprintf("neither passed nor failed: this machine lacks processors, for it has %d and satelle-server runs on %d", runtime.NumCPU(), realsize.Processors))
 	}
-	folder := os.Getenv("REAL_SIZE_BUILT")
-	if folder == "" {
-		folder = program(t)
+	const home = "/f/north/"
+	pages, lasts := map[string]string{"Active": home, "Stories": home + "stories", "Machines": home + "machines", "Status": home + "status",
+		"an open story": home + "stories/" + openID(3), "a finished request": home + "stories/sto_a0000001"}, realsize.Lasts
+	if chosen != "" {
+		if pages[chosen] == "" {
+			t.Fatalf("there is no page %q", chosen)
+		}
+		pages, lasts = map[string]string{chosen: pages[chosen]}, realsize.LastsForOnePage
 	}
 	began := time.Now()
 	stage := func(what string) { t.Logf("after %s %s", time.Since(began).Round(time.Second), what) }
+
 	s := newShelf(t)
-	l := placed(t, []ledger.Event{s.first})
+	l := &large{Stage: cloudtest.On(t, cloudtest.Empty(t)), t: t, id: 1, events: []ledger.Event{s.first}}
+	atServer, atHub := testutil.Hold(t), testutil.Hold(t)
+	l.server = atServer.URL
+	every := fmt.Sprintf("0-%d", runtime.NumCPU()-1)
+	settings := append(l.settings(l.Server), "SATELLE_SERVER_HUB_URL="+atHub.URL, "SATELLE_SERVER_HUB_LOGIN="+l.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)
+	startsServer := func() *pinned {
+		server := &pinned{t: t, name: cloud.ServerName}
+		server.starts(before, every, settings...)
+		server.awaits()
+		atServer.PassTo(strings.TrimPrefix(server.address, "http://"))
+		return server
+	}
+	startsHub := func(folder string) *pinned {
+		hub := &pinned{t: t, name: cloud.HubName}
+		hub.starts(folder, every, "SATELLE_HUB_BASE_URL="+atHub.URL, "SATELLE_HUB_DATABASE_URL="+l.Hub)
+		hub.awaits()
+		atHub.PassTo(strings.TrimPrefix(hub.address, "http://"))
+		return hub
+	}
+	oldServer := startsServer()
+	l.browser = l.SignIn(l.server, cloudtest.Ann)
+	bo := cloudtest.Person{Subject: "sub-bo", Email: "bo@example.com", Principal: "bo@example.com"}
+	cloudtest.Exec(t, l.Server, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts",
+		"INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bo', 'bo@example.com', 'bo@example.com')",
+		"INSERT INTO cloud.members (factory, account, name, role) SELECT f.id, a.id, 'bo', 'patron' FROM cloud.factories f, cloud.accounts a WHERE a.subject = 'sub-bo'")
+	people := []map[string]*http.Request{l.opensAs(cloudtest.Ann, pages), l.opensAs(bo, pages)}
+	github := l.tiesGitHub()
+	oldServer.ends()
+	cloudtest.Hold(t, l.Server, l.id, l.events)
+	cloudtest.Exec(t, l.Server, "INSERT INTO cloud.described (factory, sequence, roles, people) SELECT factory, sequence, set->'Roles', set->'People' FROM (SELECT factory, sequence, (event::json->>'Evidence')::json->'Set' AS set FROM cloud.events) first")
 	s.lives(func(part []ledger.Event) { cloudtest.Hold(t, l.Server, l.id, part) })
 	if s.events < realsize.Events || s.large < realsize.Requests*realsize.StepsOfARequest {
 		t.Fatalf("the factory has %d events, and %d of them are large", s.events, s.large)
 	}
-	stage(fmt.Sprintf("the database has the factory with %d events", s.events))
-	l.Settle()
-	l.Stop()
 	cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
-	github := l.tiesGitHub()
-	stage("the pages of the factory are prepared")
+	stage(fmt.Sprintf("the database has the factory with %d events", s.events))
+	oldServer = startsServer()
+	l.awaitsRows(s.last.Sequence, oldServer)
+	cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
+	for _, person := range people {
+		for name, page := range person {
+			testutil.Until(t, 500*time.Millisecond, "the release before shows "+name, func() bool {
+				_, whole := realsize.Shown(t.Context(), page)
+				return whole
+			}, oldServer.said)
+		}
+	}
+	stage("the release before has prepared the pages of the factory")
+	oldHub := startsHub(before)
+	c := &crowd{large: l, server: oldServer, hub: oldHub, size: realsize.Machines, atWork: realsize.MachinesAtWork, each: realsize.EachEvent, makes: s.goesOn(), last: s.last}
+	c.joins()
+	oldServer.ends()
+	oldHub.ends()
+	stage("the machines have joined, and the release before has ended")
 
-	at := testutil.Hold(t)
-	hub := &pinned{t: t, name: cloud.HubName}
-	hub.starts(folder, fmt.Sprintf("0-%d", runtime.NumCPU()-1), "SATELLE_HUB_BASE_URL="+at.URL, "SATELLE_HUB_DATABASE_URL="+l.Hub)
-	hub.awaits()
-	at.PassTo(strings.TrimPrefix(hub.address, "http://"))
 	server := &pinned{t: t, name: cloud.ServerName, bounds: bounded()}
 	run := realsize.Begin(realsize.Most)
-	server.starts(folder, fmt.Sprintf("0-%d", realsize.Processors-1), append(append(l.settings(l.Server), github...), "SATELLE_SERVER_HUB_URL="+at.URL, fmt.Sprintf("GOMAXPROCS=%d", realsize.Processors))...)
+	server.starts(folder, fmt.Sprintf("0-%d", realsize.Processors-1), append(append(settings, github...), fmt.Sprintf("GOMAXPROCS=%d", realsize.Processors))...)
 	if server.bounds == nil {
 		server.pauses(realsize.Share)
 		t.Log("systemd does not hold satelle-server, so this test does")
@@ -292,62 +377,37 @@ func TestTheBuiltServerBearsAFactoryOfRealSizeWithinItsLiveLimits(t *testing.T) 
 	if ctx.Err() != nil {
 		ends()
 	}
-
-	const home = "/f/north/"
-	pages := map[string]*http.Request{}
-	for name, path := range map[string]string{"Active": home, "Stories": home + "stories", "Machines": home + "machines", "an open story": home + "stories/" + openID(3),
-		"a finished request": home + "stories/sto_a0000001"} {
-		page, err := http.NewRequest(http.MethodGet, server.address+path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		page.AddCookie(l.browser.Cookie(l.server, "satelle-session"))
-		pages[name] = page
-	}
-	read := func(name, shows string) {
-		for ctx.Err() == nil {
-			body, whole := realsize.Shown(ctx, pages[name])
-			if whole && !realsize.Late(body) {
-				if !strings.Contains(body, shows) {
-					t.Fatalf("%s does not show %q:\n%s", name, shows, body)
-				}
-				return
-			}
-			if time.Since(began) > realsize.Most.Ready {
-				run.Fails(fmt.Sprintf("satelle-server does not show every page as it is now within %s,", realsize.Most.Ready))
-				over()
-			}
-			time.Sleep(500 * time.Millisecond)
+	atServer.PassTo(strings.TrimPrefix(server.address, "http://"))
+	loaded, rests := context.WithTimeout(ctx, lasts)
+	defer rests()
+	for _, person := range people {
+		for name, page := range person {
+			c.running.Go(func() { run.Opens(loaded, name, page, realsize.EachOpening) })
 		}
 	}
-	began = time.Now()
-	read("Active", fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, realsize.OpenItems+realsize.Requests))
-	for name := range pages {
-		read(name, "")
+	c.server, c.hub = server, startsHub(folder)
+	for _, m := range c.all {
+		m.Server, m.Hub = c.server.address, c.hub.address
 	}
-	if ctx.Err() != nil {
-		ends()
-	}
-	stage("satelle-server shows each page")
-
-	c := &crowd{large: l, server: server, hub: hub, size: realsize.Machines, atWork: realsize.MachinesAtWork, each: realsize.EachEvent, makes: s.goesOn(), last: s.last}
-	c.joins()
 	c.callsOn()
 	var tokens atomic.Int64
-	loaded, rests := context.WithTimeout(ctx, realsize.Lasts)
-	defer rests()
 	c.takesTokens(loaded, &tokens)
-	for name, page := range pages {
-		c.running.Go(func() { run.Opens(loaded, name, page, realsize.EachOpening) })
+	stage("the load has begun")
+	for loaded.Err() == nil {
+		if _, within := run.Line(); chosen != "" && !within {
+			rests()
+		}
+		select {
+		case <-loaded.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	stage("the load begins")
-	<-loaded.Done()
 	c.ends()
 	stage(fmt.Sprintf("the load is over: %d calls of machines, %d without an answer in time, %d git tokens, %d new events", c.calls.Load(), c.late.Load(), tokens.Load(), c.sent.Load()))
 	if line, within := run.Line(); within && ctx.Err() == nil {
 		for name := range pages {
-			if run.Opened(name) == 0 {
-				t.Fatalf("%s was never shown", name)
+			if run.Opened(name) < len(people) {
+				t.Fatalf("%s was not shown to each person", name)
 			}
 		}
 		if tokens.Load() == 0 || c.sent.Load() == 0 {

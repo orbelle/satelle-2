@@ -765,17 +765,11 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	l := placed(t, events)
 	l.Stop()
 	between, database := relayed(t, l.Database.Server)
-<<<<<<< HEAD
 	server := &pinned{t: t, name: cloud.ServerName, quiet: true}
 	c := &crowd{large: l, server: server, hub: server, size: machinesThatCall, atWork: machinesAtWork, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
 	c.server.begins(folder, "0", l.settings(database)...)
-	for end := time.Now().Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
-=======
-	c := &crowd{large: l, server: &pinned{t: t, name: cloud.ServerName, quiet: true}, open: open, last: events[len(events)-1]}
-	c.server.begins(folder, 0, l.settings(database)...)
 	from := time.Now()
 	for end := from.Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
->>>>>>> c3e6ef43506a2eeb2207850d78f86ae9b882fbd2
 		if time.Now().After(end) {
 			t.Fatalf("the server has not read the ledger within %s", theStateIsMade)
 		}

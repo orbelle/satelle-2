@@ -21,9 +21,11 @@ const (
 	EachOpening    = 5 * time.Second
 	Lasts          = 3 * time.Minute
 
+	LastsForOnePage = time.Minute
+
 	Memory     = 1 << 30
 	Processors = 4
 	Share      = "25%"
 )
 
-var Most = Limits{Memory: 750 << 20, Page: 5 * time.Second, Behind: 10 * time.Second, Ready: 2 * time.Minute}
+var Most = Limits{Memory: 750 << 20, Page: 5 * time.Second, Behind: 10 * time.Second}

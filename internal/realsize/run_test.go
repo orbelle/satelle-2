@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-var wide = Limits{Memory: 1 << 40, Page: time.Hour, Behind: time.Hour, Ready: time.Hour}
+var wide = Limits{Memory: 1 << 40, Page: time.Hour, Behind: time.Hour}
 
 func process(t *testing.T) (pid int, gone chan struct{}, ends func()) {
 	t.Helper()

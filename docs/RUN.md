@@ -5080,8 +5080,23 @@ What the limits of the server rest on:
 `sh scripts/real-size.sh` builds `satelle-server` and `satelle-hub` from the
 checkout, makes a factory of real size, and runs the server against it for three
 minutes within the memory and the processors that it has when it is live. It
-takes no argument and no address: the database, the sign-in and GitHub are
-stand-ins on this machine.
+takes no address: the database, the sign-in and GitHub are stand-ins on this machine.
+
+The run begins like a release. The programs of the release before, which are built
+from its tag, make the tables, prepare the pages of the factory and let the machines
+join. Then they end, and the server of the checkout starts on what they left. What
+it adds to the tables is not filled yet, and from the moment that it listens two
+people open each page at the same time, again and again.
+
+| Command | What it does |
+|---|---|
+| `sh scripts/real-size.sh` | the whole run, for a release |
+| `sh scripts/real-size.sh machines` | opens one page alone, for a minute at most, and ends as soon as a limit is passed; for use while you work on that page. The others are `active`, `stories`, `status`, `story` and `request` |
+| `sh scripts/real-size.sh --from v2.3.483` | takes the release before from this tag or commit, also with the name of a page after it |
+
+Without `--from` the release before is the newest one in the history of the checkout,
+other than the checkout itself. So a fault that only shows while the rows of an
+earlier release are filled needs `--from` with the release before that one.
 
 Its last line says how it ended:
 
@@ -5094,11 +5109,10 @@ Its last line says how it ended:
 
 The run fails when:
 
-- `satelle-server` ends before it is told to, or does not show each page as it is now
-  soon after its start;
+- `satelle-server` ends before it is told to;
 - its memory passes its limit at any time from its start;
-- one of the pages Active, Stories, Machines, an open story and a finished request
-  takes too long. A page that is refused counts from when it was first asked for
+- one of the pages Active, Stories, Machines, Status, an open story and a finished
+  request takes too long. A page that is refused counts from when it was first asked for
   until it is shown;
 - a page says for too long that it is behind, or that the factory is being read.
 
@@ -5127,16 +5141,12 @@ How the share of the processor is worked out:
 - Fly lets a machine save up what it does not use, and spend it at full speed. The
   run gives no such reserve, so it shows a server that has used it up.
 
-The pages of the factory are prepared from its ledger before the server starts, as
-they are in a database that is in use. So the run does not show how a release does
-that has to prepare them all anew.
-
 With systemd for the user a control group holds the server to this. Without it the
 test does: it stops the server for the rest of the 80 ms when it has had its 20 ms,
 and ends it when it takes more than 1 GB.
 
-It needs Linux, Go, `taskset`, four processors and
-[Postgres or Docker](#prerequisites). Other work on the machine makes the pages
+It needs Linux, Go, `git` with the tags of the releases, `tar`, `taskset`, four
+processors and [Postgres or Docker](#prerequisites). Other work on the machine makes the pages
 slower.
 
 ### What the calls of the machines cost

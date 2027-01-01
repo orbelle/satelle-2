@@ -20,8 +20,8 @@ const (
 )
 
 type Limits struct {
-	Memory              int64
-	Page, Behind, Ready time.Duration
+	Memory       int64
+	Page, Behind time.Duration
 }
 
 type most struct {
@@ -49,7 +49,7 @@ func Begin(limits Limits) *Run {
 
 func (r *Run) since() time.Duration { return time.Since(r.began) }
 
-func (r *Run) Fails(what string) {
+func (r *Run) fails(what string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.failures = append(r.failures, fmt.Sprintf("%s %s after its start", what, shown(r.since())))
@@ -70,7 +70,7 @@ func (r *Run) Watch(name string, pid int, gone <-chan struct{}, whole int64, end
 				r.mu.Lock()
 				last := r.peak
 				r.mu.Unlock()
-				r.Fails(fmt.Sprintf("satelle-server ended by itself, with at most %d MB of memory seen before,", last>>20))
+				r.fails(fmt.Sprintf("satelle-server ended by itself, with at most %d MB of memory seen before,", last>>20))
 				ended()
 				return
 			case <-told:
