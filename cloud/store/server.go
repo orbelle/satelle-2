@@ -200,17 +200,17 @@ type shellIn struct {
 	Item     *string
 }
 
-var shelled = fmt.Sprintf(`(SELECT json_build_object('Factory', l.factory, 'Name', $3::text, 'Version', l.version, 'Event', b.event, 'Said', CASE WHEN NOT EXISTS (SELECT FROM unnest($4::bigint[], $5::bigint[]) k (factory, event) WHERE k.factory = l.factory AND k.event = b.event)
+var shelled = fmt.Sprintf(`SELECT json_build_object('Factory', l.factory, 'Name', $3::text, 'Version', l.version, 'Event', b.event, 'Said', CASE WHEN NOT EXISTS (SELECT FROM unnest($4::bigint[], $5::bigint[]) k (factory, event) WHERE k.factory = l.factory AND k.event = b.event)
 		THEN (SELECT e.event FROM cloud.events e WHERE e.factory = l.factory AND e.sequence = b.event) END, 'Machines', h.any, 'Agents', h.agents, 'Item', (SELECT i.title FROM cloud.live_items i WHERE i.factory = l.factory AND i.id = $6),
 		'Process', EXISTS (SELECT FROM cloud.live_items i WHERE i.factory = l.factory AND i.open AND NOT i.task AND i.state->'Process' = 'true'))
 	FROM opened o JOIN cloud.live l ON l.factory = o.id AND l.filled IS NOT NULL JOIN cloud.live_sets b ON b.factory = l.factory AND b.version = l.version
 	CROSS JOIN LATERAL (SELECT count(*) > 0 AS any, coalesce(bool_or(CASE jsonb_typeof(h.agents) WHEN 'array' THEN jsonb_array_length(h.agents) > 0 END), false) AS agents FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host
-		WHERE h.factory = l.factory AND h.removed IS NULL AND NOT (h.seen < clock_timestamp() - interval '%d seconds' AND %s)) h)`, int(forgotten.Seconds()), forWork)
+		WHERE h.factory = l.factory AND h.removed IS NULL AND NOT (h.seen < clock_timestamp() - interval '%d seconds' AND %s)) h`, int(forgotten.Seconds()), forWork)
 
 func (s *Server) Opens(ctx context.Context, session, factory, item string) (Account, *Shell, error) {
 	factories, events := s.by.sets.all()
 	var of *shellIn
-	a, err := s.enters(ctx, session, factory, ", "+shelled, []any{&of}, factories, events, text(item))
+	a, err := s.enters(ctx, session, factory, ", ("+shelled+")", []any{&of}, factories, events, text(item))
 	if err != nil || of == nil {
 		return a, nil, err
 	}

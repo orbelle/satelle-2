@@ -438,14 +438,14 @@ const (
 )
 
 var serves = `WITH t AS MATERIALIZED (SELECT clock_timestamp() AS at), was AS (SELECT * FROM cloud.hosts WHERE factory = $1 AND host = $2)
-		INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments, commands)
+		INSERT INTO cloud.hosts AS h (factory, host, seen, serves, aside, offer, version, agents, attachments, commands)
 		SELECT $1::bigint, $2::bigint, at, at + $3::interval, $4::jsonb, $5::jsonb, $6::text, $7::jsonb, $8::boolean, $9::boolean FROM t
 		ON CONFLICT (factory, host) DO UPDATE SET seen = excluded.seen, serves = excluded.serves, aside = excluded.aside, offer = excluded.offer, version = excluded.version,
 			agents = excluded.agents, attachments = excluded.attachments, commands = excluded.commands RETURNING seen,
-			NOT EXISTS (SELECT FROM was WHERE (was.serves > hosts.seen, was.seen >= hosts.seen - $10::interval, was.aside, was.version, was.attachments, ` + unmeasured("was") + `)
-				IS NOT DISTINCT FROM (hosts.serves > hosts.seen, true, hosts.aside, hosts.version, hosts.attachments, ` + unmeasured("hosts") + `)),
-			NOT EXISTS (SELECT FROM was WHERE nullif(was.offer, 'null') - 'session' IS NOT DISTINCT FROM nullif(hosts.offer, 'null') - 'session'),
-			NOT EXISTS (SELECT FROM was WHERE was.agents IS NOT DISTINCT FROM hosts.agents)`
+			NOT EXISTS (SELECT FROM was WHERE (was.serves > h.seen, was.seen >= h.seen - $10::interval, was.aside, was.version, was.attachments, ` + unmeasured("was") + `)
+				IS NOT DISTINCT FROM (h.serves > h.seen, true, h.aside, h.version, h.attachments, ` + unmeasured("h") + `)),
+			NOT EXISTS (SELECT FROM was WHERE nullif(was.offer, 'null') - 'session' IS NOT DISTINCT FROM nullif(h.offer, 'null') - 'session'),
+			NOT EXISTS (SELECT FROM was WHERE was.agents IS NOT DISTINCT FROM h.agents)`
 
 func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 	aside, err := json.Marshal(slices.Concat([]cloud.Aside{}, b.Aside))

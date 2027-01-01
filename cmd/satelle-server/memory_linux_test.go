@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"runtime/debug"
 	"strings"
 	"testing"
@@ -19,14 +18,6 @@ import (
 )
 
 const noBase = "SATELLE_SERVER_BASE_URL is not set"
-
-var used []byte
-
-func collections() uint32 {
-	var m runtime.MemStats
-	runtime.ReadMemStats(&m)
-	return m.NumGC
-}
 
 func limitLine(t *testing.T, logged string) string {
 	t.Helper()
@@ -88,6 +79,7 @@ func TestTheServerTakesThreeQuartersOfTheMemoryOfItsMachineOrOfASmallerContainer
 				write(filepath.Join(cgroupDir, group, "memory.max"), most+"\n")
 			}
 			debug.SetMemoryLimit(math.MaxInt64)
+			reserved = nil
 			var logged cloudtest.Log
 			err := service.Program{Name: cloud.ServerName, Open: open}.Run(t.Context(), []string{"serve", "--addr", "127.0.0.1:0"}, io.Discard, &logged)
 			if err == nil || err.Error() != noBase {
@@ -103,15 +95,12 @@ func TestTheServerTakesThreeQuartersOfTheMemoryOfItsMachineOrOfASmallerContainer
 			if line := limitLine(t, logged.String()); !strings.Contains(line, says) {
 				t.Errorf("the log says %q, and not %q", line, says)
 			}
-			if c.says != unread {
-				runtime.GC()
-				before := collections()
-				for range 40 {
-					used = make([]byte, 1<<20)
-				}
-				if now := collections(); now != before {
-					t.Errorf("with 40 MB of new data garbage is collected %d times", now-before)
-				}
+			reserves := c.want / 4
+			if c.says == unread {
+				reserves = 0
+			}
+			if got := int64(len(reserved)); got != reserves {
+				t.Errorf("%d bytes are reserved, and not %d", got, reserves)
 			}
 		})
 	}

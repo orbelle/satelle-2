@@ -131,31 +131,39 @@ func TestAPageKeptFromAnEarlierSessionIsNotCurrentAC9(t *testing.T) {
 	f.send()
 	for _, path := range []string{"/f/", "/f/north/", "/f/north/needs", "/f/north/stories", "/f/north/stories/sto_1"} {
 		page := b.Open(server + path)
-		tag := page.Header.Get("ETag")
-		again := func() int {
+		send := func(tag string, script bool) (int, string) {
 			t.Helper()
 			r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, server+path, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
 			r.AddCookie(b.Cookie(server, "satelle-session"))
+			if !script {
+				r.AddCookie(&http.Cookie{Name: "satelle-plain", Value: "1"})
+			}
 			r.Header.Set("If-None-Match", tag)
 			answer, err := http.DefaultTransport.RoundTrip(r)
 			if err != nil {
 				t.Fatal(err)
 			}
 			answer.Body.Close()
-			return answer.StatusCode
+			return answer.StatusCode, answer.Header.Get("ETag")
 		}
-		if code := again(); tag == "" || code != http.StatusNotModified {
-			t.Errorf("AC5: %s has not changed in its session and answers %d", path, code)
+		tags := map[bool]string{}
+		for _, script := range []bool{true, false} {
+			_, tags[script] = send("", script)
+			if code, _ := send(tags[script], script); tags[script] == "" || code != http.StatusNotModified {
+				t.Errorf("AC5: %s has not changed in its session and answers %d, with scripts: %t", path, code, script)
+			}
 		}
 		if out := b.Submit(page, "/auth/logout", nil); out.Status != http.StatusSeeOther {
 			t.Fatalf("AC9: the sign-out from %s answers %d", path, out.Status)
 		}
 		b = s.SignIn(server, cloudtest.Ann)
-		if code := again(); code != http.StatusOK {
-			t.Errorf("AC9: %s with the sign-out form of an ended session is still current: %d", path, code)
+		for script, tag := range tags {
+			if code, _ := send(tag, script); code != http.StatusOK {
+				t.Errorf("AC9: %s with the sign-out form of an ended session is still current: %d, with scripts: %t", path, code, script)
+			}
 		}
 	}
 }

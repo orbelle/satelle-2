@@ -254,6 +254,7 @@ func wholeOf(r *http.Request) string {
 func (h *Pages) asWhole(w http.ResponseWriter, r *http.Request) (leads bool) {
 	if q := r.URL.Query(); q.Has(Whole) && r.Method == http.MethodGet {
 		http.SetCookie(w, &http.Cookie{Name: plainCookie, Value: "1", Path: Root, Secure: strings.HasPrefix(h.site.Base, "https:"), SameSite: http.SameSiteLaxMode})
+		_, r.Pattern = h.mux.Handler(r)
 		q.Del(Whole)
 		to := url.URL{Path: r.URL.Path, RawPath: r.URL.RawPath, RawQuery: q.Encode()}
 		http.Redirect(w, r, to.String(), http.StatusFound)
