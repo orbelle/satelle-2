@@ -359,7 +359,7 @@ func TestAPrimeThatIsCutOffBeginsNoRunThatTheServerDoesNotKnow(t *testing.T) {
 		return ok && strings.Contains(o.why, "the server does not hold yet that "+lost+" was made")
 	})
 	a.role.set(false, true, 1, time.Now())
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	made := b.begins("tidy", "")[0]
 	b.until("the next prime does the run", func() bool { return b.ended(made) })

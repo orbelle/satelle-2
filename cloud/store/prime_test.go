@@ -46,7 +46,7 @@ func (s stage) beat(t *testing.T, who store.Machine, leaves bool) cloud.Naming {
 
 func (s stage) lapse(t *testing.T) {
 	t.Helper()
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'", "UPDATE cloud.hosts SET serves = clock_timestamp()")
 }
 
 func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(t *testing.T) {

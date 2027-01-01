@@ -627,7 +627,7 @@ func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(
 		t.Fatalf("AC5: something new was started after its time: %v", did)
 	}
 	lost := a.events0()[len(b.events0()):]
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	b.raise("sto_3")
 	b.until("the next prime works", func() bool { return b.ended("sto_3") })
@@ -1585,7 +1585,7 @@ func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
 			h, _ := hostIn(b.role.known(), 1)
 			return h.Making()
 		})
-		s.passes(cloud.LeaseLife, a)
+		s.passes(time.Minute, a)
 		a.until("another machine leads", func() bool { return leads() != nil })
 		return nil
 	}))

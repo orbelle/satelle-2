@@ -699,8 +699,9 @@ satelle lead MACHINE
 
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. When several machines have the same name, name
   it by the short name that `satelle status` shows, or as `"machine NUMBER"`.
-- The choice holds beside a machine that would come first by itself, and through an outage of the
-  server. It ends when the named machine stops serving or is lost, hands the role back, is
+- The choice holds beside a machine that would come first by itself, through a gap of less than a
+  minute in which the server does not hear the named machine while it leads, and through an outage of
+  the server. It ends when the named machine stops serving, is not heard for 1 minute while it leads, hands the role back, is
   removed or no longer does `lead`, and when another is named. It does not end because the named machine is
   [held back](#a-machine-that-is-held-back): that one then gives the lead away for a time, and gets it back.
 - `satelle log` says who moved the role, from which machine and to which.
@@ -745,8 +746,8 @@ A step with `prime = true` may run while the lead moves:
 
 #### A machine that lost the lead by silence
 
-A prime that is silent until its lease of 20 seconds has ended loses the lead when another machine is named. So that
-the two do not pass it to and fro:
+A prime that the server does not hear for 1 minute loses the lead when another machine is named. One that is heard again
+within the minute leads on, and has not lost it. So that the two do not pass it to and fro:
 
 - For 5 minutes from then on it does not get the lead back while another machine that can lead serves, also when it
   would come first by its sign-in, or when the other one handed the role back. It does not wait for one that is
@@ -773,7 +774,8 @@ not held back itself. One that has just lost the lead by silence and serves agai
 - A machine that is held back is not named prime while another machine that can lead is there, whatever the sign-in of
   the two is.
 - A prime that comes to that state is told at its next call to hand over when such another machine is there, also when
-  `satelle lead` had named it. What runs on it goes on.
+  `satelle lead` had named it. What runs on it goes on. One that the server does not hear is waited for
+  [1 minute](#when-the-server-does-not-answer) like any other prime, and is told so when it calls again within it.
 - When no such other machine is there, one that is held back leads, in the usual order. A prime among them keeps the
   lead for as long as that lasts.
 - A machine that gave the lead away in this way gets it back by itself once it has not been held back for 5 minutes, or
@@ -3409,8 +3411,9 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   gives no right to lead by itself. A machine leads with it only while it is prime, and only while
   whoever made the key has the right `manage`.
 - The server names one machine prime. It leads while it holds its lease of
-  20 seconds, which it renews all the time. The others stand by, and one of them takes
-  over when it is lost.
+  20 seconds, which it renews all the time. The others stand by. After a sudden end of the
+  prime one of them takes over about 1 minute after its last call, and nothing new starts once the
+  lease has ended. A prime that is stopped in order is replaced at once.
 - A machine that a person signed in without `--device`, or with a key made without `--work`, comes
   before them when it can lead, but for 5 minutes after it
   [lost the lead by silence](#a-machine-that-lost-the-lead-by-silence), and not while it is
@@ -3439,7 +3442,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
 - Lost with its disk are the events and the commits that were not sent yet, the
   attempts that ran, the files and logs of their sessions, and results that were set
   aside there. What the server had is not lost.
-- When it is lost, another machine of the pool becomes prime once the lease has ended,
+- When it is lost, another machine of the pool becomes prime about 1 minute after its last call,
   and goes on with the open stories. It starts the lost work again when
   `machine.work_grace` is over, which is 5 minutes when nothing is set. Where no other is
   left, start a new one in the same way: it fetches the ledger from the server first.
@@ -3919,8 +3922,13 @@ is a worker in a container: it keeps to its lease as if there were others.
   server answers again. The time without a prime counts against no limit.
 - The prime starts new work until its lease ends. After that nothing new starts
   until the server names a prime.
-- When the server answers again, the machine that was prime is waited for: one
-  minute, or `machine.prime_grace` in `satelle.toml`.
+- When only the prime is not heard, and the server answers the others, no other machine is named for 1 minute from
+  its last call. The server cannot tell a prime that has ended from one that it does not hear, so this is also how
+  long it takes until another one leads after a sudden end. A prime that stops in order, hands the role back or over, or is
+  removed is not waited for, and neither is a [last resort](#a-container-that-leads) once a machine that can lead calls.
+  Only the server needs a release that has this.
+- After an outage in which no machine was heard, the machine that was prime is waited for from when the server answers
+  again: one minute, or `machine.prime_grace` in `satelle.toml`. The minute from its last call holds also with `0s`.
 - `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
 - `satelle exception begin` and `satelle exception end` work on every machine that is signed in for a person. The
@@ -5082,7 +5090,7 @@ seconds. With a server that does not know the connection, the prime and the 60
 machines that hold work call each second.
 The prime makes 1000 new events an hour, and the others fetch them. A machine
 that has no answer after ten seconds calls again as the program does, and another
-machine becomes prime when the prime is not heard for 20 seconds. Above the table
+machine becomes prime when the prime is not heard for 1 minute. Above the table
 stand how long a call took, how many had no answer, and how many of the new events
 came in. When these are bad, the server does not bear the machines, and the times
 of the pages hold that too.

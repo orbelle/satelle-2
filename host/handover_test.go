@@ -645,7 +645,7 @@ func TestWorkGoesOnWhileItsMachineMakesItsState(t *testing.T) {
 			}
 			letGo := on.holdsState("satelle 2.9.2")
 			if prime {
-				s.passes(cloud.LeaseLife, a)
+				s.passes(time.Minute, a)
 				b.says("this machine is prime under number")
 			}
 			on.serveNext(takes)
