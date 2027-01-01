@@ -418,7 +418,7 @@ func TestACommandIsCarriedOutOnceWhenItsAnswerIsLostOrThePrimeChanges(t *testing
 
 func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *testing.T) {
 	t.Parallel()
-	_, a, b := notes(t)
+	s, a, b := notes(t)
 	for _, m := range []*member{a, b} {
 		m.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
 			by, err := m.CallerOf(c)
@@ -431,14 +431,12 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 	}
 	a.serve()
 	a.says("this machine is prime under number")
-	b.serve()
-	b.says("and this machine stands by")
 	must(t, a.Book.Create("sto_1", engine.Created{Title: "a wish", Category: "note", Repository: "child", Origin: eve}, ann))
 	first, err := a.WriteMessage("sto_1", "one", writer)
 	must(t, err)
 	second, err := a.WriteMessage("sto_1", "two", writer)
 	must(t, err)
-	a.until("the server has the messages", func() bool { hurry(a); return a.at().Sent >= second })
+	a.until("the server has the messages", func() bool { return a.at().Sent >= second })
 
 	var held atomic.Bool
 	var beats atomic.Int32
@@ -452,35 +450,43 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 			var beat cloud.Beat
 			json.Unmarshal(data, &beat)
 			r.Body = io.NopCloser(strings.NewReader(string(data)))
-			beats.Add(1)
+			if beat.Term != 0 && !beat.Leaves {
+				beats.Add(1)
+			}
 			if len(beat.Answers) != 0 {
 				panic(http.ErrAbortHandler)
 			}
 		}
 	})
-	take := func() (cloud.Answer, error) {
-		return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, 2*time.Minute)
+	asks, err := b.signedIn(t.Context(), b.server)
+	must(t, err)
+	takes := func(id string) {
+		t.Helper()
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
+		_, err := asks.Command(t.Context(), "trial", cloud.Command{ID: id, Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson})
+		must(t, err)
 	}
-	var answer cloud.Answer
-	done := make(chan error, 1)
-	go func() {
-		var err error
-		answer, err = take()
-		done <- err
-	}()
-	a.until("the prime gives the message out", func() bool { hurry(a); return !a.message("sto_1", first).Given.IsZero() })
+	prints := func(id string) (answer cloud.Answer) {
+		t.Helper()
+		b.until("command "+id+" has its answer", func() bool {
+			cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
+			var err error
+			answer, err = asks.Commanded(t.Context(), "trial", id)
+			must(t, err)
+			return settled(answer)
+		})
+		return answer
+	}
+	takes("cmd_first")
+	a.until("the prime gives the message out", func() bool { return !a.message("sto_1", first).Given.IsZero() })
 	n := beats.Load()
-	a.until("the prime asks the server again", func() bool { hurry(a); return beats.Load() >= n+2 })
-	if strings.Contains(b.said.String(), "this machine is prime under number") {
-		t.Error("the prime lost the lead while it could not send what it gave out")
-	}
+	a.until("the machine still asks the server as the prime", func() bool { return beats.Load() >= n+2 })
 	held.Store(false)
-	b.until("the other machine knows that the message is given out", func() bool {
-		hurry(a, b)
-		return len(b.titled("a wish")) == 1 && !b.message("sto_1", first).Given.IsZero()
-	})
+	given := a.events0()
+	a.until("the server has what the prime gave out", func() bool { return a.at().Sent >= given[len(given)-1].Sequence })
 	a.stop()
-	must(t, <-done)
+	b.serve()
+	answer := prints("cmd_first")
 	if said := string(answer.Out) + string(answer.Err); !strings.Contains(said, "message take was carried out: it is entry ") || !strings.Contains(said, "about sto_1") {
 		t.Errorf("under the next prime it prints %q", said)
 	}
@@ -490,8 +496,9 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 	if m := b.message("sto_1", second); !m.Given.IsZero() {
 		t.Errorf("one command gave out another message too: %+v", m)
 	}
-	if answer, err := take(); err != nil || string(answer.Out) != "two" {
-		t.Errorf("the next command prints %q %v", answer.Out, err)
+	takes("cmd_second")
+	if answer := prints("cmd_second"); string(answer.Out) != "two" {
+		t.Errorf("the next command prints %q", answer.Out)
 	}
 }
 

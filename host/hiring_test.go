@@ -171,12 +171,25 @@ func (h hirings) entries(operation string) (all []engine.PoolAnswer) {
 	return all
 }
 
-func (h hirings) nothingWaits() {
+func (h hirings) isCalled(name string) {
 	h.t.Helper()
-	h.shows(PoolRole{Role: "builder", There: 1, Wanted: 1, Most: 2})
-	h.staysSo()
-	if p := h.pool(h.a); p.Why != "" || h.row("builder").Waiting != 0 {
+	cloudtest.Exec(h.t, h.Owner, fmt.Sprintf("UPDATE cloud.credentials SET machine = '%s' WHERE id = 1", name))
+	h.a.until("the prime is called "+name, func() bool { return cloud.NameOf(h.a.role.known(), 1) == name })
+}
+
+func (h hirings) needsNoMachine() {
+	h.t.Helper()
+	from := time.Now()
+	var p PoolStatus
+	h.a.until("the prime has looked at the pool", func() bool {
+		p = h.pool(h.a)
+		return p.At.After(from) && len(p.Roles) != 0
+	})
+	if p.Why != "" || !slices.Contains(p.Roles, PoolRole{Role: "builder", There: 1, Wanted: 1, Most: 2}) {
 		h.t.Errorf("status shows %+v", p)
+	}
+	if called := h.entries(engine.OpPoolCalled); len(called) != 0 {
+		h.t.Errorf("the ledger has %+v", called)
 	}
 }
 
@@ -265,8 +278,8 @@ func TestNoMachineIsStartedForWorkThatWaitsForSomethingElse(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	s.items = 5
-	h := s.hires(2, "1h", "secrets = [\"TWO\"]\n[parallel]\nlimit = 2\n", "[depends]\ntag = \"after\"\nmet_by = [\"last\"]\n", "orchestrator")
-	s.onlyWorks(h.a, 2, "builder-1")
+	h := s.hires(1, "1h", "secrets = [\"TWO\"]\n[parallel]\nlimit = 2\n", "[depends]\ntag = \"after\"\nmet_by = [\"last\"]\n", "orchestrator", "builder")
+	h.isCalled("builder-1")
 	h.has("machines", "builder-1 builder\n")
 	h.a.keeps("a-value-of-one-4803")
 	h.busy("sto_1")
@@ -274,11 +287,11 @@ func TestNoMachineIsStartedForWorkThatWaitsForSomethingElse(t *testing.T) {
 	h.a.raiseAs("sto_sealed", "child", "sealed")
 	h.a.waits("sto_sealed", "it has not got secret TWO")
 	must(t, h.a.Book.Create("sto_2", engine.Created{Title: "after another", Repository: "child", Tags: []string{"after:sto_1"}}, ann))
-	h.nothingWaits()
+	h.needsNoMachine()
 	h.busy("sto_3")
 	h.a.raise("sto_4")
 	h.a.lists("sto_4", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
-	h.nothingWaits()
+	h.needsNoMachine()
 	h.open("sto_1", "sto_2", "sto_3", "sto_4")
 }
 
