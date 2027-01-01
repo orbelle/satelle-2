@@ -331,7 +331,7 @@
 {{end}}</section>
 {{end}}<section class="panel"><p>Connect the factory to the App at GitHub, to say which repositories belong to it.</p>
 {{if .None}}<p><strong>You reach no installation of the App at GitHub.</strong> Install it first, or ask whoever owns the organisation there.</p>
-{{end}}{{if .Waits}}<p><strong>The installation waits for an owner of the organisation at GitHub.</strong> The factory is not connected. Once they have approved it, connect here with step 2.</p>
+{{end}}{{if .Waits}}<p><strong>The installation waits for whoever owns the organisation at GitHub.</strong> The factory is not connected. Once they have agreed to it, connect here with step 2.</p>
 {{end}}<ol><li><a href="{{.Install}}">Install the App at GitHub</a>, where it is not installed yet.</li>
 <li><a href="{{.Choose}}">Connect at GitHub</a>, where the App is installed already, or when GitHub did not bring you back after the installation.</li></ol></section>
 {{end}}{{end}}{{template "close" .}}{{end}}

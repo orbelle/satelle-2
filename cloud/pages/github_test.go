@@ -54,7 +54,7 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 	const (
 		choose  = `<a href="https://github.example/in?a=1">Connect at GitHub</a>`
 		install = `<a href="https://github.example/new">Install the App at GitHub</a>`
-		waits   = "waits for an owner of the organisation"
+		waits   = "waits for whoever owns the organisation"
 		none    = "You reach no installation"
 		gone    = "The App was uninstalled at GitHub"
 		paused  = "The App is suspended at GitHub"

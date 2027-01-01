@@ -327,7 +327,7 @@ func TestAnInstallationThatWaitsForAnOwnerConnectsNothing(t *testing.T) {
 	c.GitHub.ComesBack(c.server+cloud.GitHubConnectedPath, 0)
 	c.leavesGitHub("an installation that waits", func() {
 		page := c.ann.Follow(c.ann.Click(c.opensGitHub(c.ann, "north"), install))
-		if page.Status != http.StatusOK || !strings.Contains(page.Body, "waits for an owner of the organisation") {
+		if page.Status != http.StatusOK || !strings.Contains(page.Body, "waits for whoever owns the organisation") {
 			t.Errorf("the page does not say that the installation waits: %d at %s\n%s", page.Status, page.URL, page.Body)
 		}
 	})
