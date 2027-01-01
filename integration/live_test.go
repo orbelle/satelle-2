@@ -5,11 +5,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
-
-	versions "github.com/orbelle/satelle/v2/internal/release"
 )
 
 const (
@@ -21,7 +20,12 @@ git archive -o "$2/source.tar" "$1"
 mkdir "$2/source"
 tar -xf "$2/source.tar" -C "$2/source"
 cd "$2/source"
-go build -ldflags "$3" -o "$2/" ./cmd/satelle ./cmd/satelle-hub ./cmd/satelle-server
+go build -o "$2/" ./cmd/satelle-hub ./cmd/satelle-server
+git init -q -b main
+git add -A
+git commit -q -m before
+go run ./cmd/dist -release -only "$3" -out "$2/release"
+mv "$2/release/satelle-"* "$2/satelle"
 `
 )
 
@@ -31,8 +35,8 @@ func releaseBefore(t *testing.T, commit string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	build := toolchainCommand("sh", "-euc", buildTheReleaseBefore, "sh", commit, before, versions.LDFlags("2.3.490", commit))
-	build.Dir = ".."
+	build := toolchainCommand("sh", "-euc", buildTheReleaseBefore, "sh", commit, before, runtime.GOOS+"/"+runtime.GOARCH)
+	build.Dir, build.Env = "..", toolchainEnv(fixtureNamed()...)
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
