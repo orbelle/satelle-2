@@ -3232,6 +3232,11 @@ names its version, and for each part which rows (`where`), which fields (`give`)
 or latest first, and how many at most (`most`). All of these can be left out. The answer is one line with all of it
 as of one moment. `last` in it is that moment and the last event of the ledger.
 
+The events of an answer are written while they are read, so a long answer takes no more memory than a short one. When
+reading breaks off, the command ends with an error, and what it has written by then is not whole JSON. A script
+therefore looks at the exit code before it uses the answer. The same holds for `satelle log --json` and
+`satelle story ls --json`.
+
 The stories that are blocked, the one that has stood longest first:
 
 ```sh
@@ -5375,6 +5380,44 @@ ledger, one run of each. This shows only what the program does when git is slow.
 | of it, asking git which overdue stories lack their files | 10.28 | 32.97 |
 | the request | 0.00, "context deadline exceeded" | 0.05 |
 | the lead | lost, the other machine leads under the next number | kept under the same number, renewed about every 7 seconds |
+
+### What query, log and story ls take on a large ledger
+
+`TestQueryLogAndStoryLsEachTakeLessThan200MBForALedgerOf1400MB`
+(`cmd/satelle/cost_perf_test.go`) makes a ledger of 1.5 GB as JSON, with 51,000
+events `finished` and 4,800 items, and a kept state that fits it. It reads the
+highest resident memory of each command from `/proc`, and fails at 200 MB. It
+takes about three minutes, 3 GB of disk, and runs four commands at a time:
+
+```sh
+go test -tags perf -count=1 -timeout 20m -v -run TestQueryLogAndStoryLsEachTakeLessThan200MB ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead. The name of
+its file has to be `satelle`. One from before this change takes 4 GB for the
+first question and more for the others, so choose one command with
+`-run 'TestQueryLogAndStoryLsEachTakeLessThan200MB.*/query_finished'`.
+
+Measured on 2027-01-01 on one machine (Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz, 4 processors, 8 GB, Linux
+6.12.121-adc.1). "Before" is revision 83b545ac, and "after" is the change that brought
+this section. Where the last column has a number, both programs answered on
+the same ledger one after the other, and printed the same bytes apart from `last`.
+
+| Command | After, in the test | After | Before |
+|---|---|---|---|
+| `query`, all events `finished` with their evidence | 103,472 kB | 85,704 kB | 4,011,364 kB |
+| `query`, all events with their evidence, by `id` | 98,412 kB | | not run |
+| the same by `-id` | 104,656 kB | | not run |
+| the same by `at` | 109,820 kB | | not run |
+| `log` | 132,768 kB | | not run |
+| `log --json` | 35,872 kB | | not run |
+| `log ID`, the longest item | 31,360 kB | 26,244 kB | 62,532 kB |
+| `log ID --json` | 26,968 kB | 26,732 kB | 71,704 kB |
+| `story ls` | 70,172 kB | 65,932 kB | 104,500 kB |
+| `story ls --json` | 70,700 kB | 67,256 kB | 105,420 kB |
+
+Most of what `query` and `story ls` take is the state of the items, which grows
+with their number and not with the events.
 
 ### What the pages cost on a real ledger
 

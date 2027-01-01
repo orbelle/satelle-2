@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -63,6 +64,14 @@ func reads(t *testing.T, parts string) *query.Question {
 	return q
 }
 
+func wholly(tells *query.Telling, f *query.Facts) (line query.Line, err error) {
+	var out bytes.Buffer
+	if err := tells.Whole(f, false, &out); err != nil {
+		return line, err
+	}
+	return line, json.Unmarshal(out.Bytes(), &line)
+}
+
 func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 	t.Parallel()
 	held, ended := story("sto_d", "open", 4*time.Hour, "x"), story("sto_e", "shut", 5*time.Hour)
@@ -92,7 +101,7 @@ func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 		{"events", `{"where":{"item":"sto_b"},"give":["did"],"most":2}`, `[{"id":2,"did":"moved"},{"id":4,"did":"moved"}]`},
 		{"events", `{"where":{"at":{"newer":"2h"}},"give":[]}`, `[{"id":6}]`},
 	} {
-		line, err := reads(t, fmt.Sprintf("%q:%s", c.part, c.asks)).Tell().Whole(f)
+		line, err := wholly(reads(t, fmt.Sprintf("%q:%s", c.part, c.asks)).Tell(), f)
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.part, c.asks, err)
 		}
@@ -109,7 +118,7 @@ func TestWhatAParkedStepAsksOfThePersonIsAmongTheActionsWithItsAnswers(t *testin
 	asked.EnteredBy, asked.Last = 12, engine.Action{Reason: "Shall it be printed?", By: "ann"}
 	f := facts(story("sto_a", "shut", time.Hour), asked)
 	f.Applied.Sets["v"].Workflows["way"].Steps["asked"] = engine.Step{Park: true, For: engine.ForPerson, Answers: []engine.StepAnswer{{Title: "Yes", Follows: "It is printed.", To: "open"}}}
-	line, err := reads(t, `"actions":{"give":["item","title","step","kind","for","options"]}`).Tell().Whole(f)
+	line, err := wholly(reads(t, `"actions":{"give":["item","title","step","kind","for","options"]}`).Tell(), f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +132,7 @@ func TestARowIsToldAtTheMomentItBecomesOldEnoughAndNotTwice(t *testing.T) {
 	t.Parallel()
 	f := facts(story("sto_a", "shut", time.Hour), story("sto_b", "shut", 0), story("sto_c", "open", 90*time.Minute))
 	tells := reads(t, `"stories":{"where":{"step":"shut","since":{"older":"2h","newer":"4h"}},"give":[]}`).Tell()
-	line, err := tells.Whole(f)
+	line, err := wholly(tells, f)
 	if err != nil || len(line.Parts["stories"].Rows) != 0 {
 		t.Fatalf("a story of an hour is told as one of two: %+v, %v", line, err)
 	}
@@ -452,7 +461,7 @@ func TestAShortAnswerIsCutAndSaysHowToGetTheRest(t *testing.T) {
 	if s := answers(`"items":{"give":["id","became"]}`)["items"]; len(s.Rows) == 0 || len(s.Rows) >= 746 || s.Next != len(s.Rows) || *s.Total != 746 {
 		t.Errorf("a machine gets %d of %d items, and the next is %d", len(s.Rows), *s.Total, s.Next)
 	}
-	line, err := reads(t, `"stories":{"where":{"id":"sto_07"}}`).Tell().Whole(f)
+	line, err := wholly(reads(t, `"stories":{"where":{"id":"sto_07"}}`).Tell(), f)
 	if err != nil || !strings.Contains(string(line.Parts["stories"].Rows[0]), long) {
 		t.Errorf("the whole answer of the command line is cut: %v", err)
 	}

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -203,6 +204,14 @@ func (s *Store) query(text string, args ...any) (events []ledger.Event, err erro
 		return nil, err
 	}
 	return events, nil
+}
+
+func (s *Store) through(see func(ledger.Event) error, text string, args ...any) (err error) {
+	failed := s.each(func(e ledger.Event) bool {
+		err = see(e)
+		return err == nil
+	}, text, args...)
+	return cmp.Or(err, failed)
 }
 
 func (s *Store) each(see func(ledger.Event) bool, text string, args ...any) error {

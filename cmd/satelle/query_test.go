@@ -2,9 +2,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -12,8 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type answer struct {
@@ -400,5 +407,135 @@ func TestAStreamThatWasKilledGoesOnWithAllThatCameSince(t *testing.T) {
 	}
 	if n := len(want); n < 6 {
 		t.Errorf("only %d lines came", n)
+	}
+}
+
+func TestEachAnswerHasTheSameBytesAsOneThatIsPutTogetherWhole(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t, "satelle.toml", "[people]", `[roles]
+user = ["ask", "follow"]
+admin = ["ask", "follow", "see", "change", "answer", "manage"]
+
+[people]
+boss = ["admin"]`, "satelle.toml", fmt.Sprintf("%q = [\"owner\", \"editor\"]\n", u.Username), "")
+	w.grow(func(g *grown, b *engine.Book) {
+		g.must(b.Member(staff.Joined, staff.Membership{Who: u.Username, Role: "user"}, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}))
+		for id, by := range map[string]engine.Actor{"sto_own": g.by, "sto_mine": g.by, "sto_other": {Name: "boss", Kind: ledger.KindPerson}} {
+			g.must(b.Create(id, engine.Created{Title: "<" + id + "> & \u2028 é\vthe\fend", Text: "a text", Repository: "child"}, by))
+		}
+		for i, at := range []string{"05Z", "05.5Z", "05.25Z", "04Z", "05.50Z", "05Z", "06Z", "05.123456789Z"} {
+			g.events = ledger.Append(g.events, ledger.Event{At: "2026-01-02T03:04:" + at, Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: []string{engine.OpTagged, "host.checked"}[i/2%2],
+				Subject: []string{"sto_own", "sto_other", "sto_mine"}[i%3], Station: "draft", Evidence: "{\"Added\":[\"red\"],\"Reason\":\"<a> & \u2028 \\\"said\\\" é\\nmore " + strings.Repeat("x", i) + "\"}"})
+		}
+	})
+	w.ok("message", "tell", "sto_own", "Hold <it> & wait")
+	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	events, err := store.Read(0)
+	w.must(errors.Join(err, store.Close()))
+	type given struct {
+		ID       uint64          `json:"id"`
+		At       time.Time       `json:"at"`
+		Actor    string          `json:"actor"`
+		Did      string          `json:"did"`
+		Item     string          `json:"item"`
+		Evidence json.RawMessage `json:"evidence"`
+	}
+	at := func(e ledger.Event) time.Time {
+		at, err := time.Parse(time.RFC3339Nano, e.At)
+		w.must(err)
+		return at.UTC()
+	}
+	did := func(e ledger.Event) string { return strings.TrimPrefix(e.Operation, "engine.") }
+	byID := func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) }
+	orders := []struct {
+		asks string
+		most int
+		by   func(a, b ledger.Event) int
+	}{
+		{``, 0, byID},
+		{`,"order":["id"]`, 0, byID},
+		{`,"order":["-id"]`, 0, func(a, b ledger.Event) int { return byID(b, a) }},
+		{`,"order":["-id"],"most":3`, 3, func(a, b ledger.Event) int { return byID(b, a) }},
+		{`,"order":["at"]`, 0, func(a, b ledger.Event) int { return at(a).Compare(at(b)) }},
+		{`,"order":["at"],"most":4`, 4, func(a, b ledger.Event) int { return at(a).Compare(at(b)) }},
+		{`,"order":["-at"]`, 0, func(a, b ledger.Event) int { return at(b).Compare(at(a)) }},
+		{`,"order":["did","-id"]`, 0, func(a, b ledger.Event) int { return cmp.Or(strings.Compare(did(a), did(b)), byID(b, a)) }},
+	}
+	same := func(who string, args []string, want string) {
+		t.Helper()
+		got, err := w.command(args...).Output()
+		w.must(err)
+		if string(got) != want {
+			t.Errorf("for %s %q prints\n%s\nand put together whole\n%s", who, args, got, want)
+		}
+	}
+	person := w.env
+	for _, c := range []struct {
+		who, more string
+		env       []string
+		sees      func(subject string) bool
+		stories   int
+	}{
+		{"a session", `"machines":{},`, append(slices.Clone(person), "CLAUDECODE=1"), func(string) bool { return true }, 3},
+		{"a person", "", person, func(subject string) bool { return subject == "sto_own" || subject == "sto_mine" }, 2},
+	} {
+		w.env = c.env
+		for _, o := range orders {
+			seen := slices.DeleteFunc(slices.Clone(events), func(e ledger.Event) bool { return !c.sees(e.Subject) })
+			slices.SortStableFunc(seen, o.by)
+			if o.most != 0 {
+				seen = seen[:o.most]
+			}
+			rows := []json.RawMessage{}
+			for _, e := range seen {
+				var row bytes.Buffer
+				encoder := json.NewEncoder(&row)
+				encoder.SetEscapeHTML(false)
+				w.must(encoder.Encode(given{e.Sequence, at(e), e.Actor, did(e), e.Subject, json.RawMessage(e.Evidence)}))
+				rows = append(rows, row.Bytes())
+			}
+			got, err := w.command("query", question(`"stories":{},`+c.more+`"messages":{},"events":{"give":["at","actor","did","item","evidence"]`+o.asks+`}`)).Output()
+			w.must(err)
+			var line query.Line
+			w.must(json.Unmarshal(got, &line))
+			if len(line.Parts["stories"].Rows) != c.stories || len(line.Parts["messages"].Rows) != 1 {
+				t.Fatalf("%s sees %s", c.who, got)
+			}
+			line.Parts["events"] = query.Given{Whole: true, Rows: rows}
+			want, err := line.JSON()
+			w.must(err)
+			if !bytes.Equal(got, want) {
+				t.Errorf("for %s with %q the answer is\n%s\nand put together whole\n%s", c.who, o.asks, got, want)
+			}
+		}
+		var text bytes.Buffer
+		whole := call{out: &text}
+		said := func() string {
+			defer text.Reset()
+			return text.String()
+		}
+		of := entries(slices.DeleteFunc(slices.Clone(events), func(e ledger.Event) bool { return e.Subject != "sto_own" }))
+		w.must(whole.encode(of))
+		same(c.who, []string{"log", "sto_own", "--json"}, said())
+		whole.entries(of, othersIn(of, nil))
+		same(c.who, []string{"log", "sto_own"}, said())
+		var rows []row
+		w.json(&rows, "story", "ls")
+		if len(rows) != c.stories {
+			t.Fatalf("%s sees the stories %+v", c.who, rows)
+		}
+		w.must(whole.encode(rows))
+		same(c.who, []string{"story", "ls", "--json"}, said())
+		var lines [][]string
+		for _, r := range rows {
+			lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial(), r.news()})
+		}
+		whole.table(lines)
+		same(c.who, []string{"story", "ls"}, said())
 	}
 }

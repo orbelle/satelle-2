@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -377,6 +379,82 @@ func TestTheLogOfAllItemsIsPrintedWhileItIsReadWithTheNamesAndTitlesOfTheWholeLe
 	}
 	if strings.NewReplacer(magenta, "", usual, "").Replace(coloured) != bare {
 		t.Error("with colours the log has other columns than without")
+	}
+}
+
+func TestTheLogOfAnItemAndTheListOfStoriesArePrintedRowByRow(t *testing.T) {
+	t.Parallel()
+	const rows = 5
+	broken := errors.New("the ledger cannot be read")
+	name := func(i int) string { return fmt.Sprintf("row-%d", i) }
+	handed := func(writes int, fails bool, out *bytes.Buffer, hand func(i int) error) func() error {
+		pass := 0
+		return func() error {
+			pass++
+			for i := range rows {
+				if pass == writes && i != 0 && !strings.Contains(out.String(), name(i-1)) {
+					t.Errorf("row %d is read before row %d is printed", i+1, i)
+				}
+				if pass == writes && fails && i == rows-1 {
+					return broken
+				}
+				if err := hand(i); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	none := func() error { return errors.New("the item has no entries") }
+	log := func(print func(c call, each eachEvent) error) func(call, int, bool, *bytes.Buffer) error {
+		return func(c call, writes int, fails bool, out *bytes.Buffer) error {
+			var see func(ledger.Event) error
+			pass := handed(writes, fails, out, func(i int) error {
+				return see(ledger.Event{Sequence: uint64(i + 1), At: "2026-12-26T01:02:03Z", Actor: "satelle", Operation: "engine.moved", Subject: "sto_a", Evidence: fmt.Sprintf(`{"To":"code","Reason":%q}`, name(i))})
+			})
+			return print(c, func(to func(ledger.Event) error) error {
+				see = to
+				return pass()
+			})
+		}
+	}
+	for _, c := range []struct {
+		name   string
+		call   call
+		writes int
+		print  func(c call, writes int, fails bool, out *bytes.Buffer) error
+	}{
+		{"log ID", call{}, 3, log(func(c call, each eachEvent) error { return c.logOne(each, nil, none) })},
+		{"log ID with colours", call{colours: true}, 4, log(func(c call, each eachEvent) error { return c.logOne(each, nil, none) })},
+		{"log ID --json", call{json: true}, 1, log(func(c call, each eachEvent) error { return c.logJSON(each, none) })},
+		{"story ls", call{}, 2, nil},
+		{"story ls --json", call{json: true}, 1, nil},
+	} {
+		if c.print == nil {
+			c.print = func(of call, writes int, fails bool, out *bytes.Buffer) error {
+				var see func(row) error
+				pass := handed(writes, fails, out, func(i int) error { return see(row{ID: name(i), Title: "a story"}) })
+				return of.stories(func(to func(row) error) error {
+					see = to
+					return pass()
+				})
+			}
+		}
+		for _, fails := range []bool{false, true} {
+			var out bytes.Buffer
+			of := c.call
+			of.out = &out
+			err := c.print(of, c.writes, fails, &out)
+			if fails != errors.Is(err, broken) || !fails && err != nil {
+				t.Errorf("%s ends with %v", c.name, err)
+			}
+			if got := strings.Count(out.String(), "row-"); fails && got != rows-1 || !fails && got != rows {
+				t.Errorf("%s prints %d rows", c.name, got)
+			}
+			if of.json && json.Valid(out.Bytes()) == fails {
+				t.Errorf("%s, which ends with %v, prints\n%s", c.name, err, out.String())
+			}
+		}
 	}
 }
 
