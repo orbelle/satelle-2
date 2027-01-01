@@ -22,7 +22,7 @@ func TestThePageOfAStoryReadsNoTextAndNoRevisionOfAnotherOpenStory(t *testing.T)
 	for i := range 5 {
 		id := fmt.Sprintf("sto_%d", i)
 		w.create(id, engine.Created{Title: "Ode", Text: "the words of " + id + " end"})
-		w.must(w.book.Revise(id, engine.Revision{ID: fmt.Sprintf("rev-%d", i), Paths: []string{"the path of " + id + " end"}, Files: []engine.FileChange{{To: "the path of " + id + " end", Patch: "+the patch of " + id + " end"}}}, patron))
+		w.must(w.book.Revise(id, engine.Revision{ID: fmt.Sprintf("rev-%d", i), Base: "base", Change: fmt.Sprintf("change-%d", i), Paths: []string{"the path of " + id + " end"}, Files: []engine.FileChange{{To: "the path of " + id + " end", Patch: "+the patch of " + id + " end"}}}, patron))
 	}
 	w.must(w.source.settled(t.Context()))
 	address, sent := cloudtest.Rows(t, database.Server)
