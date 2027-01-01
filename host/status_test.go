@@ -155,8 +155,8 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 		t.Errorf("a machine alone can run %+v", s.CanRun)
 	}
 	w.sets(name, "max_stories=0")
-	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {tester + "gate one; " + nothingNew}, "sto_two": {builder + "gate two; " + nothingNew},
-		"sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked; " + nothingNew}, "sto_plain": {nothingNew}})
+	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {nothingNew}, "sto_two": {nothingNew},
+		"sto_asked": {outside + ", and nobody looks for it: " + nothingNew}, "sto_plain": {nothingNew}})
 	w.sets(name, "max_stories=")
 	among := func(prime bool, roles ...string) {
 		t.Helper()
@@ -419,7 +419,7 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 	must(t, err)
 	w.recorded(tasks[0])
 	w.sets(hostname(), "max_stories=0")
-	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
+	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": nothingNew, "sto_agent": "agent writer is at its limit until ", "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
 	w.sets(hostname(), "max_stories=")
 	says("given work again", map[string]string{"sto_command": "is due, and serve is not running", "sto_agent": "agent writer is at its limit until "})
 }

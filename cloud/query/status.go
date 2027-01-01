@@ -742,7 +742,7 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 			}
 		}
 		if t.Rules {
-			if role := o.withoutRole(a, t.Stays); role != "" {
+			if role := o.WithoutRole(a, t.Stays); role != "" {
 				says(role + o.Resting(o.Running, a, t.Stays))
 			}
 		}

@@ -446,8 +446,12 @@ func TestStatusNamesWhatHoldsTheMachineBackAtEachItemThatWaits(t *testing.T) {
 				if is.Machine == nil || !strings.HasPrefix(is.Machine.Takes(), "takes no further item, held back: "+why) {
 					t.Errorf("the machine says %+v", is.Machine)
 				}
+				want := "it is held back: " + why
+				if c.config != "" {
+					want = "the factory works on 1 of 1 items; " + want
+				}
 				for _, id := range []string{"sto_2", "sto_3"} {
-					if !slices.ContainsFunc(is.Places, func(l Line) bool { return l.Item == id && l.What == "it is held back: "+why }) {
+					if !slices.ContainsFunc(is.Places, func(l Line) bool { return l.Item == id && l.What == want }) {
 						t.Errorf("%s waits for %+v and %+v", id, is.Places, is.Waits)
 					}
 				}

@@ -385,10 +385,12 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 	for name, config := range map[string]string{"with places": "", "at the pace": "[parallel]\nlimit = 1\n"} {
 		t.Run(name, func(t *testing.T) {
 			proc(t)
+			want := "it is short of memory: free memory is 6% and the least is 30%"
 			w := newSmall(t)
 			w.apply()
 			if config != "" {
 				w.parallel("[machine]\n", "[machine]\n"+config)
+				want = "the factory works on 1 of 1 items; " + want
 			}
 			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 				must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
@@ -406,7 +408,7 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 			must(t, err)
 			for _, id := range []string{"sto_2", "sto_3"} {
 				if !slices.ContainsFunc(s.Places, func(l Line) bool {
-					return l.Item == id && l.What == "it is short of memory: free memory is 6% and the least is 30%"
+					return l.Item == id && l.What == want
 				}) {
 					t.Errorf("%s waits for %+v and %+v", id, s.Places, s.Waits)
 				}

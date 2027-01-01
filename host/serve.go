@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -123,6 +125,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	os.Remove(f.runtime(lacksFile))
 	os.Remove(f.runtime(checkFile))
 	os.Remove(f.runtime(wordsFile))
+	os.Remove(f.runtime(reasonsFile))
 	os.Remove(f.runtime(poolFile))
 	f.able.from = time.Now()
 	f.program.starts(version)
@@ -441,15 +444,19 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		},
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
-			var waits engine.Waits
-			if errors.As(err, &waits) && f.unoffered(a, f.able.offer(nil), true).Why != "" {
+			if err == nil {
 				return who, nil
 			}
-			if err != nil {
-				f.crowd.leaves(pieceOf(a))
-				f.hiring.notes(pieceOf(a), machineless{visit: a.Visit})
+			var waits engine.Waits
+			c, unread := f.Config(ctx)
+			w := f.workFor(ctx, c, unread, a)
+			if errors.As(err, &waits) && placing.Of(w, placing.Words).Why != "" {
+				return who, nil
 			}
-			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
+			f.reasons.notes(f, a, cmp.Or(placing.Author(w).Why, err.Error()), false)
+			f.crowd.leaves(pieceOf(a))
+			f.hiring.notes(pieceOf(a), machineless{visit: a.Visit})
+			if errors.As(err, &waits) || a.Kind == engine.KindAgent && f.keeps(a.Item) {
 				if err := f.meets(a.Item, err.Error(), false); err != nil {
 					tell(err.Error())
 				}
