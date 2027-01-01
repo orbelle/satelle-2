@@ -316,8 +316,12 @@ func relayed(t *testing.T, database string) (*timed, string) {
 type crowd struct {
 	*large
 	server *pinned
+	hub    *pinned
+	size   int
+	atWork int
+	each   time.Duration
+	makes  func(n int) (ledger.Event, error)
 	all    []*station
-	open   []*engine.Item
 
 	mu     sync.Mutex
 	lead   *station
@@ -423,9 +427,9 @@ func (c *crowd) joins() {
 			c.t.Fatalf("a machine is not answered: status %d", client.Status(err))
 		}
 	}
-	for i := range machinesThatCall {
-		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork, notices: make(chan struct{}, 1)}
-		m.Server, m.Hub = c.server.address, c.server.address
+	for i := range c.size {
+		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= c.atWork, notices: make(chan struct{}, 1)}
+		m.Server, m.Hub = c.server.address, c.hub.address
 		m.last, m.hash = c.last.Sequence, c.last.Hash
 		if _, err := m.Join(c.t.Context(), "north", c.events[0], ""); err != nil {
 			c.t.Fatalf("a machine cannot join: status %d", client.Status(err))
@@ -440,8 +444,8 @@ func (c *crowd) joins() {
 		calls(m)
 		held += len(m.leases)
 	}
-	if held != machinesAtWork {
-		c.t.Fatalf("%d machines hold work, and not %d", held, machinesAtWork)
+	if held != c.atWork {
+		c.t.Fatalf("%d machines hold work, and not %d", held, c.atWork)
 	}
 }
 
@@ -482,7 +486,7 @@ func (c *crowd) callsOn() {
 			return ctx.Err() == nil
 		}
 		c.running.Go(func() {
-			for ok := rest(time.Duration(i) * time.Second / machinesThatCall); ok; {
+			for ok := rest(time.Duration(i) * time.Second / time.Duration(c.size)); ok; {
 				asked := time.Now()
 				n, err := c.beat(m)
 				if err != nil {
@@ -504,8 +508,8 @@ func (c *crowd) callsOn() {
 	}
 	c.running.Go(func() {
 		made := 0
-		for rest(time.Until(c.began.Add(time.Duration(made+1) * betweenEvents))) {
-			for ; made < int(time.Since(c.began)/betweenEvents); made++ {
+		for rest(time.Until(c.began.Add(time.Duration(made+1) * c.each))) {
+			for ; made < int(time.Since(c.began)/c.each); made++ {
 				if err := c.adds(made); err != nil {
 					c.t.Errorf("a new event cannot be made: %v", err)
 					return
@@ -516,14 +520,21 @@ func (c *crowd) callsOn() {
 	})
 }
 
+func describes(open []*engine.Item) func(n int) (ledger.Event, error) {
+	return func(n int) (ledger.Event, error) {
+		it := open[n%len(open)]
+		evidence, err := json.Marshal(engine.Created{Category: it.Category, Tags: append(slices.Clone(it.Tags), fmt.Sprintf("measured-%d", n))})
+		return ledger.Event{Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpDescribed, Subject: it.ID, Station: it.Step, Evidence: string(evidence)}, err
+	}
+}
+
 func (c *crowd) adds(n int) error {
-	it := c.open[n%len(c.open)]
-	evidence, err := json.Marshal(engine.Created{Category: it.Category, Tags: append(slices.Clone(it.Tags), fmt.Sprintf("measured-%d", n))})
+	e, err := c.makes(n)
 	if err != nil {
 		return err
 	}
-	next := ledger.Append([]ledger.Event{c.last}, ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpDescribed, Subject: it.ID, Station: it.Step, Evidence: string(evidence)})
-	c.last = next[1]
+	e.At = time.Now().UTC().Format(time.RFC3339Nano)
+	c.last = ledger.Append([]ledger.Event{c.last}, e)[1]
 	c.unsent = append(c.unsent, c.last)
 	return nil
 }
@@ -754,8 +765,9 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	l := placed(t, events)
 	l.Stop()
 	between, database := relayed(t, l.Database.Server)
-	c := &crowd{large: l, server: &pinned{t: t, name: cloud.ServerName, quiet: true}, open: open, last: events[len(events)-1]}
-	c.server.begins(folder, 0, l.settings(database)...)
+	server := &pinned{t: t, name: cloud.ServerName, quiet: true}
+	c := &crowd{large: l, server: server, hub: server, size: machinesThatCall, atWork: machinesAtWork, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
+	c.server.begins(folder, "0", l.settings(database)...)
 	from := time.Now()
 	for end := from.Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(end) {

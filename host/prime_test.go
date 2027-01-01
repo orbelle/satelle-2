@@ -627,7 +627,7 @@ func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(
 		t.Fatalf("AC5: something new was started after its time: %v", did)
 	}
 	lost := a.events0()[len(b.events0()):]
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	b.raise("sto_3")
 	b.until("the next prime works", func() bool { return b.ended("sto_3") })
@@ -960,7 +960,7 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 		hosts, err := m.askHosts(t.Context(), m.server, "trial")
 		must(t, err)
 		l := hosts[0].Load()
-		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 8 && l.Measures[0].Name == cpuUse
 	})
 	for _, e := range m.events0() {
 		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "within the limits") {
@@ -1585,7 +1585,7 @@ func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
 			h, _ := hostIn(b.role.known(), 1)
 			return h.Making()
 		})
-		s.passes(cloud.LeaseLife, a)
+		s.passes(time.Minute, a)
 		a.until("another machine leads", func() bool { return leads() != nil })
 		return nil
 	}))

@@ -713,9 +713,15 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 	if a := read("grok", `{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t","is_error":true,"content":"no such file"}]}}`); len(a.refused) != 0 {
 		t.Errorf("a plain error counts as a refusal: %+v", a)
 	}
-	said := `{"type":"result","is_error":false,"result":"Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f() {} is right.\\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
+	said := `{"type":"result","is_error":false,"result":"func f() {} is right.\n{\"verdict\":\"passed\",\"reason\":\"it has {braces}\"}"}`
 	if a := read("grok", said); a.verdict != engine.Passed || a.reason != "it has {braces}" {
 		t.Errorf("%+v", a)
+	}
+	if a := read("grok", strings.Replace(said, "func f()", `Compared with {\"verdict\":\"failed\",\"reason\":\"old\"}, func f()`, 1)); a.verdict != "" {
+		t.Errorf("one of two verdicts that differ was taken: %+v", a)
+	}
+	if a := read("grok", `{"type":"result","is_error":false,"result":"I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure."}`); a.verdict != engine.Passed || a.reason != "old" {
+		t.Errorf("a verdict with text around it was not read: %+v", a)
 	}
 	if a := read("grok", `{"type":"result","is_error":true,"errors":["cancelled"],"result":"{\"verdict\":\"passed\",\"reason\":\"x\"}"}`); a.verdict != "" {
 		t.Errorf("a session that ended in error has a verdict: %+v", a)
@@ -724,7 +730,6 @@ func TestTheReadersTakeWhatTheProgramsReallyPrint(t *testing.T) {
 		t.Error("the refusal that Grok really prints was not read")
 	}
 	for _, reply := range []string{
-		`I was shown {\"verdict\":\"passed\",\"reason\":\"old\"} and I am not sure.`,
 		`{\"verdict\":\"passed\",\"reason\":\"old\"} {`,
 		`{\"answer\":{\"verdict\":\"passed\",\"reason\":\"old\"}}`,
 	} {

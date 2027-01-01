@@ -129,12 +129,15 @@ func TestThePrimeKeepsTheLeadWhileItsCallIsPutTogether(t *testing.T) {
 
 func TestAMachineThatCannotTakeOverDoesNotKeepTheLeadByRenewing(t *testing.T) {
 	t.Parallel()
-	for name, fails := range map[string]func(b *member, goesOn func(bool)){
-		"the ledger cannot be fetched": func(_ *member, goesOn func(bool)) { goesOn(true) },
-		"it hangs for too long": func(b *member, _ func(bool)) {
+	for name, fails := range map[string]func(s *site, b *member, goesOn func(bool)){
+		"the ledger cannot be fetched": func(_ *site, _ *member, goesOn func(bool)) { goesOn(true) },
+		"it hangs for too long": func(s *site, b *member, _ func(bool)) {
+			b.tenure.calls.Lock()
 			b.tenure.mu.Lock()
-			defer b.tenure.mu.Unlock()
 			b.tenure.until = time.Now()
+			b.tenure.mu.Unlock()
+			b.tenure.calls.Unlock()
+			s.passes(time.Minute)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,7 +147,7 @@ func TestAMachineThatCannotTakeOverDoesNotKeepTheLeadByRenewing(t *testing.T) {
 			term := b.at().Term
 			b.actsAtNoTimeFor(pastTheLease)
 			s.stillLeads(lead, b)
-			fails(b, goesOn)
+			fails(s, b, goesOn)
 			a.until("the other machine leads", func() bool {
 				if b.mayAct() {
 					t.Fatal("the one that cannot take over acts as prime")

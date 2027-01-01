@@ -17,6 +17,7 @@ var paths = []string{
 	"TestADeveloperHandsInACommitOfAForkAndSeesOnItsRequestWhatBecameOfIt",
 	"TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt",
 	"TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt",
+	"TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing",
 	"TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost",
 	"TestAFactoryKeepsAContainerForItsTests",
 	"TestAFactorySeesWhatItsMachineHasAndOnlyTheWorkThatNeedsItWaits",

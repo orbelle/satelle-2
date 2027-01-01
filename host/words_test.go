@@ -79,7 +79,7 @@ func (w *trial) tagged(id string, tags ...string) {
 	w.t.Helper()
 	r := engine.Revision{ID: git(w.t, w.child, "rev-parse", "HEAD")}
 	must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Tags: tags, Revision: r}, ann))
-	w.pushed.Store(id, r.ID)
+	w.pushes(id, r.ID)
 }
 
 func (w *trial) comesTo(id string, kind engine.Kind, gate string) engine.Action {
@@ -123,7 +123,7 @@ func (w *trial) carriedBy(task string, stories ...string) {
 	must(w.t, w.Book.Do(due[i], satelle, ""))
 	r := engine.Revision{ID: git(w.t, w.child, "rev-parse", "HEAD")}
 	must(w.t, w.Book.Revise(task, r, satelle))
-	w.pushed.Store(task, r.ID)
+	w.pushes(task, r.ID)
 }
 
 func TestAMachineOffersAWordWhileItsScriptPasses(t *testing.T) {
@@ -456,7 +456,7 @@ func TestAStepOfThePrimeWaitsUntilThePrimeOffersItsWords(t *testing.T) {
 	for _, workflow := range []string{"plain", "any"} {
 		id := "sto_" + workflow
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow, Revision: begun}, ann))
-		w.pushed.Store(id, begun.ID)
+		w.pushes(id, begun.ID)
 	}
 	beside := func(words ...string) {
 		t.Helper()

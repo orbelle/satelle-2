@@ -91,7 +91,7 @@ func TestAMachineShortOfMemoryIsOneLimitForTheOrchestratorUntilItTakesWorkAgain(
 	}
 	m.until("the limit is there", func() bool { return len(m.openTroubles()) == 1 })
 	found := m.openTroubles()[0]
-	if found.Kind != engine.KindLimit || found.For != engine.ForOrchestrator || !strings.HasSuffix(found.Title, ": short of memory") || found.Reason != "free memory is 7% and the least is 10%" || len(found.Machines) != 1 {
+	if found.Kind != engine.KindLimit || found.For != engine.ForOrchestrator || !strings.HasSuffix(found.Title, ": short of memory") || found.Reason != "free memory is 7% and the least is 30%" || len(found.Machines) != 1 {
 		t.Errorf("the limit is %+v", found)
 	}
 	m.raise("sto_2")

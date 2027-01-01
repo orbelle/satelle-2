@@ -232,9 +232,7 @@ func (c call) tellsBrief(program string, b host.Briefing) {
 		c.say("nothing to change: %s has the hook that gives a session the brief", b.Path)
 		return
 	}
-	for _, h := range b.Taken {
-		c.say("took away the hook of %s that calls %s", h.Event, plain(h.Calls))
-	}
+	c.tookAway(b)
 	c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
 	c.say("commit that file, so that every checkout of the repository has it")
 }

@@ -135,7 +135,7 @@ func init() {
 	hooked["agy"] = &hooks{
 		file:   ".agents/hooks.json",
 		key:    "satelle-owns",
-		owns:   hook{event: beforeCommand, matcher: "run_command", handler: claudeCalls("satelle " + ChangesCommand)},
+		each:   []hook{asksOwner("run_command")},
 		change: claudeHooks,
 	}
 }

@@ -376,6 +376,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.hearing.goes(now, j.Name)
 	}
 	f.role.know(n.Hosts)
+	f.still.hears(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
 	if lacks == nil {
@@ -587,6 +588,7 @@ func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client
 		return s, asked, n, err
 	}
 	err = answered(whole, err)
+	f.still.calls(asked, !unanswered(err))
 	return s, asked, n, errors.Join(err, f.heardOf(j, asked, err))
 }
 

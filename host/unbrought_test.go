@@ -1,6 +1,7 @@
 package host
 
 import (
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -111,6 +112,45 @@ func TestTheStoryGoesOnFromTheCommitOfAMachineWhosePushWasRefused(t *testing.T) 
 	fl.begins("sto_1", 1)
 	if got := strings.Fields(read(t, fl.stage, "judged-sto_1")); len(got) == 0 || slices.ContainsFunc(got, func(judged string) bool { return judged != made }) {
 		t.Errorf("the gates judged %q and not %s", got, made)
+	}
+	a.opens("sto_busy")
+	a.once("sto_busy")
+}
+
+func TestTheStoryGoesOnFromTheCommitOfAMachineThatGotNoGitToken(t *testing.T) {
+	g := givesTokens(t)
+	fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
+	git(t, fl.bare, "config", "http.receivepack", "true")
+	address := g.serves(filepath.Dir(fl.bare), func(string, *http.Request) {})
+	git(t, b.child, "remote", "set-url", "--push", "origin", address+"/"+filepath.Base(fl.bare))
+	why := "GitHub gave no token, and the log of the server names the status"
+	g.why.Store(&why)
+	b.opens("sto_1")
+	at := a.names("sto_1", isFor(why))
+	made := b.head("sto_1")
+	if at.Commit != made {
+		t.Errorf("status names %s, and the commit is %s", at.Commit, made)
+	}
+	r := b.handsOver()
+	if len(r.Work) != 1 {
+		t.Fatalf("%+v was handed over", r.Work)
+	}
+	r.Work[0].Since = r.Work[0].Since.Add(-3 * time.Minute)
+	b.rewrite(r)
+	b.serveNext(takes)
+	a.names("sto_1", func(u Unbrought) bool {
+		return u.Commit == made && u.Until.Equal(at.Until.Add(-3*time.Minute)) && strings.Contains(u.For, why)
+	})
+	before := g.asked.Load()
+	b.until("the server is asked again and again", func() bool { return g.asked.Load() >= before+2 })
+	if has(t, fl.bare, made) {
+		t.Error("the commit is at the git remote before there was a token")
+	}
+	g.why.Store(nil)
+	a.goesOnFrom("sto_1", made)
+	fl.begins("sto_1", 1)
+	if lacks := a.itemNow("sto_1").Lacks; len(lacks) != 0 {
+		t.Errorf("a machine is recorded as lacking something: %+v", lacks)
 	}
 	a.opens("sto_busy")
 	a.once("sto_busy")
