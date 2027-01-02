@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -226,15 +227,16 @@ func TestASlowMachineThatStopsIsStillHeardToStop(t *testing.T) {
 			fl := outageOf(memorySite(t), "")
 			a, b := fl.hosts[0], fl.hosts[1]
 			fl.ready()
-			a.whenAsking(func(*http.Request) { time.Sleep(answering * 6 / 10) })
+			var calls atomic.Int32
+			a.whenAsking(func(*http.Request) { calls.Add(1); time.Sleep(answering * 6 / 10) })
 			a.raise("sto_1")
 			if j, err := a.Joined(); err != nil || j.Unsent == 0 {
 				t.Fatalf("it has nothing left to send when it stops: %+v %v", j, err)
 			}
-			began := time.Now()
+			before := calls.Load()
 			a.stop()
-			if took := time.Since(began); took <= answering {
-				t.Errorf("its calls took only %s", took)
+			if n := calls.Load() - before; n < 2 {
+				t.Errorf("it made %d calls while it stopped, which do not take longer than one may", n)
 			}
 			if said := a.said.String(); strings.Contains(said, unheard) {
 				t.Errorf("it says\n%s", said)
