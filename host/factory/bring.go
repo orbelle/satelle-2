@@ -76,12 +76,13 @@ func (p Place) Onto(ctx context.Context) string {
 }
 
 func (r Repository) Latest(ctx context.Context, remote, to string) error {
-	asked, cancel := context.WithTimeout(ctx, Trying)
+	limit := GitLimit()
+	asked, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	_, err := r.Tree().Git(asked, "fetch", "--quiet", "--keep", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
 		"+refs/heads/"+r.Branch+":"+to)
 	if err != nil && ctx.Err() == nil && asked.Err() != nil {
-		return GitFault(fmt.Sprintf("there was no answer within %s", Trying))
+		return GitFault(fmt.Sprintf("there was no answer within %s", limit))
 	}
 	return err
 }

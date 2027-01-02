@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
@@ -235,13 +236,13 @@ func TestAHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 		hosttest.Must(t, err)
 		me := this(t, now.Joined.Hosts)
 		if _, room := factory.Offered(me); room || !strings.Contains(me.Cannot(), reason) || now.Items != 0 || now.Name != "trial" || len(now.Person) != 0 {
-			t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, me.Offer)
+			t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, offertest.Text(me.Offer))
 		}
 	}
 	shows()
 	with := cloud.Host{Offer: b.OfferWith(t.Context(), &factory.OfAside{File: "aside", Results: []factory.Outcome{{Item: "sto_1"}}})}
 	if !strings.Contains(with.Cannot(), reason) || len(share.ResultsOf(with, "aside")) != 1 {
-		t.Errorf("AC3: a host that cannot work offers what was set aside as %s", with.Offer)
+		t.Errorf("AC3: a host that cannot work offers what was set aside as %s", offertest.Text(with.Offer))
 	}
 	b.Stop()
 	cloudtest.Exec(t, s.Owner, `UPDATE cloud.hosts SET offer = '{"items":1}' WHERE host = 2`)
@@ -290,7 +291,7 @@ func TestACommitLinksOnlyWhereTheRepositoryHasAWebAddress(t *testing.T) {
 		"ssh://git@work/team/trial.git":   "",
 		"git.example.com:team/trial.git":  "",
 	} {
-		if got := work.WebOf(address, "0123abcd"); got != want {
+		if got := factory.WebOf(address, "0123abcd"); got != want {
 			t.Errorf("%q leads to %q, and not to %q", address, got, want)
 		}
 	}

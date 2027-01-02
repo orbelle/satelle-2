@@ -19,6 +19,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -108,60 +109,62 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 
 func TestAStepWhoseSecretCannotBeReadGoesToAMachineThatCanReadIt(t *testing.T) {
 	testutil.Beside(t)
-	s := hosttest.NewSite(t, cloudtest.Migrated(t))
-	const value = "a-value-of-one-4717"
-	fl := s.Fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{
-		"small.toml": hosttest.UsesOne,
-		"plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
-	}, map[string]string{"one": hosttest.ReadsOne, "use": "echo \"it is $ONE\"\n", "hold": hosttest.Hold})
-	a, b := fl.Hosts[0], fl.Hosts[1]
-	fl.Ready()
-	fl.AllKeepOne(value)
-	by := func(id, operation string) (who []string) {
-		for _, did := range a.Did(id, operation) {
-			who = append(who, did.Worker)
+	hosttest.Virtually(t, func(t *testing.T) {
+		s := hosttest.MemorySite(t)
+		const value = "a-value-of-one-4717"
+		fl := s.Fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{
+			"small.toml": hosttest.UsesOne,
+			"plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		}, map[string]string{"one": hosttest.ReadsOne, "use": "echo \"it is $ONE\"\n", "hold": hosttest.Hold})
+		a, b := fl.Hosts[0], fl.Hosts[1]
+		fl.Ready()
+		fl.AllKeepOne(value)
+		by := func(id, operation string) (who []string) {
+			for _, did := range a.Did(id, operation) {
+				who = append(who, did.Worker)
+			}
+			return who
 		}
-		return who
-	}
-	hosttest.Must(t, os.Remove(a.VaultOne()))
-	a.RaiseAt("sto_1")
-	a.Until("the story ends", func() bool { return a.Ended("sto_1") })
-	if started, lapsed := by("sto_1", engine.OpStarted), by("sto_1", engine.OpLapsed); !slices.Equal(started, []string{"host 1", "host 2"}) || !slices.Equal(lapsed, []string{"host 1"}) {
-		t.Errorf("the step was given to %q, and lapsed on %q", started, lapsed)
-	}
-	if done := hosttest.ResultsIn(t, a.Events0(), "sto_1"); len(done) != 1 || done[0].Verdict != engine.Passed {
-		t.Errorf("the step ended as %+v", done)
-	}
+		hosttest.Must(t, os.Remove(a.VaultOne()))
+		a.RaiseAt("sto_1")
+		a.Until("the story ends", func() bool { return a.Ended("sto_1") })
+		if started, lapsed := by("sto_1", engine.OpStarted), by("sto_1", engine.OpLapsed); !slices.Equal(started, []string{"host 1", "host 2"}) || !slices.Equal(lapsed, []string{"host 1"}) {
+			t.Errorf("the step was given to %q, and lapsed on %q", started, lapsed)
+		}
+		if done := hosttest.ResultsIn(t, a.Events0(), "sto_1"); len(done) != 1 || done[0].Verdict != engine.Passed {
+			t.Errorf("the step ended as %+v", done)
+		}
 
-	hosttest.Must(t, os.Remove(b.VaultOne()))
-	a.RaiseAt("sto_2")
-	a.Waits("sto_2", factory.Nobody, "m1: "+hosttest.NoOne, "m2: "+hosttest.NoOne)
-	a.RaiseAt("sto_3")
-	a.Waits("sto_3", factory.Nobody, "m1: "+hosttest.NoOne, "m2: "+hosttest.NoOne)
-	for _, id := range []string{"sto_plain1", "sto_plain2"} {
-		a.RaiseAs(id, "child", "plain")
-		a.Until(id+" is started", a.Started(id))
-	}
-	fl.OpenItem("sto_plain1", "sto_plain2")
-	if one, other := by("sto_plain1", engine.OpStarted), by("sto_plain2", engine.OpStarted); len(one) != 1 || len(other) != 1 || one[0] == other[0] {
-		t.Errorf("the stories without the secret were given to %q and %q", one, other)
-	}
-	if started, lapsed := by("sto_2", engine.OpStarted), by("sto_2", engine.OpLapsed); !slices.Equal(started, []string{"host 2"}) || !slices.Equal(lapsed, started) || len(by("sto_3", engine.OpStarted)) != 0 {
-		t.Errorf("without the secret sto_2 was given to %q and lapsed on %q, and sto_3 was given to %q", started, lapsed, by("sto_3", engine.OpStarted))
-	}
+		hosttest.Must(t, os.Remove(b.VaultOne()))
+		a.RaiseAt("sto_2")
+		a.Waits("sto_2", factory.Nobody, "m1: "+hosttest.NoOne, "m2: "+hosttest.NoOne)
+		a.RaiseAt("sto_3")
+		a.Waits("sto_3", factory.Nobody, "m1: "+hosttest.NoOne, "m2: "+hosttest.NoOne)
+		for _, id := range []string{"sto_plain1", "sto_plain2"} {
+			a.RaiseAs(id, "child", "plain")
+			a.Until(id+" is started", a.Started(id))
+		}
+		fl.OpenItem("sto_plain1", "sto_plain2")
+		if one, other := by("sto_plain1", engine.OpStarted), by("sto_plain2", engine.OpStarted); len(one) != 1 || len(other) != 1 || one[0] == other[0] {
+			t.Errorf("the stories without the secret were given to %q and %q", one, other)
+		}
+		if started, lapsed := by("sto_2", engine.OpStarted), by("sto_2", engine.OpLapsed); !slices.Equal(started, []string{"host 2"}) || !slices.Equal(lapsed, started) || len(by("sto_3", engine.OpStarted)) != 0 {
+			t.Errorf("without the secret sto_2 was given to %q and lapsed on %q, and sto_3 was given to %q", started, lapsed, by("sto_3", engine.OpStarted))
+		}
 
-	now, err := a.Status(t.Context())
-	hosttest.Must(t, err)
-	text, err := json.Marshal(now)
-	hosttest.Must(t, err)
-	said := []string{string(text), a.Said.String(), b.Said.String()}
-	for _, e := range a.Events0() {
-		said = append(said, e.Evidence)
-	}
-	said = append(said, hosttest.Column(t, s.Owner, "SELECT offer::text FROM cloud.hosts UNION ALL SELECT result FROM cloud.leases UNION ALL SELECT event FROM cloud.events")...)
-	if all := strings.Join(said, "\n"); strings.Contains(all, value) || strings.Contains(all, hosttest.PrintedOne) || !strings.Contains(all, "it is [hidden]") {
-		t.Error("the value or what the script of the secret printed left its host, or the test did not see what the command said")
-	}
+		now, err := a.Status(t.Context())
+		hosttest.Must(t, err)
+		text, err := json.Marshal(now)
+		hosttest.Must(t, err)
+		said := []string{string(text), a.Said.String(), b.Said.String()}
+		for _, e := range a.Events0() {
+			said = append(said, e.Evidence)
+		}
+		said = append(said, s.Memory.Texts()...)
+		if all := strings.Join(said, "\n"); strings.Contains(all, value) || strings.Contains(all, hosttest.PrintedOne) || !strings.Contains(all, "it is [hidden]") {
+			t.Error("the value or what the script of the secret printed left its host, or the test did not see what the command said")
+		}
+	})
 }
 
 func TestTheNextLookForAnAnswerIsMadeWhereTheSecretCanBeRead(t *testing.T) {
@@ -529,44 +532,46 @@ func TestWhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails
 
 func TestAnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits(t *testing.T) {
 	testutil.Beside(t)
-	for _, name := range []string{"coder", "alone"} {
-		hosttest.RunsAs(t, "at-its-limit-"+name, `case $(cat) in *sto_2*) echo half > half ;; esac
+	hosttest.Virtually(t, func(t *testing.T) {
+		for _, name := range []string{"coder", "alone"} {
+			hosttest.RunsAs(t, "at-its-limit-"+name, `case $(cat) in *sto_2*) echo half > half ;; esac
 echo '{"type":"result","is_error":true,"result":"You'"'"'ve hit your 5-hour limit"}'
 exit 1
 `)
-	}
-	s := hosttest.NewSite(t, cloudtest.Migrated(t))
-	agent := func(name, family, more string) string {
-		return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"at-its-limit-%s\"\nfamily = \"%s\"\nlimit = \"1m\"\nagain = \"1h\"\n%s", name, name, family, more)
-	}
-	flow := func(name, does string) string {
-		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, does)
-	}
-	fl := s.Fleet(2, "", map[string]string{
-		"small.toml": flow("small", "command = \"hold\""), "rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
-		"spared.toml": flow("spared", "agent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]"), "alone.toml": flow("alone", "agent = \"alone\"\nskill = \"do\""),
-		"../skills/do.md": "Do it.\n", "../agents.toml": agent("coder", "one", "fallback = \"spare\"\n") + agent("spare", "two", "") + agent("alone", "one", ""),
-	}, map[string]string{"hold": hosttest.Hold})
-	a, b := fl.Hosts[0], fl.Hosts[1]
-	fl.Ready()
-	a.RaiseAt("sto_1")
-	a.Until("the prime works on the first", a.Started("sto_1"))
-	hosttest.Must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "spared"}, hosttest.Ann))
-	a.Until("the second ends", func() bool { return a.Ended("sto_2") })
-	starts := a.Did("sto_2", engine.OpStarted)
-	if len(starts) != 2 || starts[0].Agent != "coder" || starts[1].Agent != "spare" || starts[0].Worker != "host 2" || starts[1].Worker != "host 2" {
-		t.Errorf("AC1: %+v", starts)
-	}
-	it, err := a.Item("sto_2")
-	hosttest.Must(t, err)
-	if got := hosttest.Git(t, a.Child, "show", it.Revision.ID+":half"); got != "half" || !slices.Contains(it.Families, "one") {
-		t.Errorf("AC2: what was done before the limit is %q, by %v", got, it.Families)
-	}
-	hosttest.Must(t, a.Book.Create("sto_3", engine.Created{Title: "three", Repository: "child", Workflow: "alone"}, hosttest.Ann))
-	a.Waits("sto_3", "agent alone is at its limit until ")
-	b.Waits("sto_3", "agent alone is at its limit until ")
-	hosttest.Write(t, filepath.Join(fl.Folder, "open-sto_1"), "")
-	a.Until("the first ends", func() bool { return a.Ended("sto_1") })
+		}
+		s := hosttest.MemorySite(t)
+		agent := func(name, family, more string) string {
+			return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"at-its-limit-%s\"\nfamily = \"%s\"\nlimit = \"1m\"\nagain = \"1h\"\n%s", name, name, family, more)
+		}
+		flow := func(name, does string) string {
+			return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, does)
+		}
+		fl := s.Fleet(2, "", map[string]string{
+			"small.toml": flow("small", "command = \"hold\""), "rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
+			"spared.toml": flow("spared", "agent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]"), "alone.toml": flow("alone", "agent = \"alone\"\nskill = \"do\""),
+			"../skills/do.md": "Do it.\n", "../agents.toml": agent("coder", "one", "fallback = \"spare\"\n") + agent("spare", "two", "") + agent("alone", "one", ""),
+		}, map[string]string{"hold": hosttest.Hold})
+		a, b := fl.Hosts[0], fl.Hosts[1]
+		fl.Ready()
+		a.RaiseAt("sto_1")
+		a.Until("the prime works on the first", a.Started("sto_1"))
+		hosttest.Must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "spared"}, hosttest.Ann))
+		a.Until("the second ends", func() bool { return a.Ended("sto_2") })
+		starts := a.Did("sto_2", engine.OpStarted)
+		if len(starts) != 2 || starts[0].Agent != "coder" || starts[1].Agent != "spare" || starts[0].Worker != "host 2" || starts[1].Worker != "host 2" {
+			t.Errorf("AC1: %+v", starts)
+		}
+		it, err := a.Item("sto_2")
+		hosttest.Must(t, err)
+		if got := hosttest.Git(t, a.Child, "show", it.Revision.ID+":half"); got != "half" || !slices.Contains(it.Families, "one") {
+			t.Errorf("AC2: what was done before the limit is %q, by %v", got, it.Families)
+		}
+		hosttest.Must(t, a.Book.Create("sto_3", engine.Created{Title: "three", Repository: "child", Workflow: "alone"}, hosttest.Ann))
+		a.Waits("sto_3", "agent alone is at its limit until ")
+		b.Waits("sto_3", "agent alone is at its limit until ")
+		hosttest.Write(t, filepath.Join(fl.Folder, "open-sto_1"), "")
+		a.Until("the first ends", func() bool { return a.Ended("sto_1") })
+	})
 }
 
 func TestThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *testing.T) {
@@ -1098,13 +1103,7 @@ func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *
 		said = &cloudtest.Log{}
 		return h, bare, said, func(s string) { said.Write([]byte(s + "\n")) }
 	}
-	missing := func(h *ahead) []string {
-		var o factory.Offer
-		if text := h.OfferWith(h.T.Context(), nil); text != nil {
-			hosttest.Must(h.T, json.Unmarshal(text, &o))
-		}
-		return o.Missing
-	}
+	missing := func(h *ahead) []string { return h.OfferWith(h.T.Context(), nil).Said().Missing }
 	at := func(h *ahead, bare string) string {
 		return hosttest.Git(h.T, bare, "for-each-ref", "--format=%(objectname)", "refs/heads/satelle/*.*")
 	}
@@ -1386,7 +1385,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 		sent := w.Offer(t.Context())
 		o, ok := factory.Offered(cloud.Host{Offer: sent})
 		if !ok || o.Items != want || i != 0 && o.Load.Number != want {
-			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, sent, want)
+			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, offertest.Text(sent), want)
 		}
 	}
 	this := cloud.Host{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}
@@ -1598,8 +1597,7 @@ func TestAStepThatNoMachineCanDoIsMarkedAndOneThatWaitsForRoomIsNot(t *testing.T
 		w.Role.Know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: !c.off, Offer: text}})
 		who, why, full := w.Assign(t.Context(), engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
 		hosttest.Must(t, w.Meets("sto_1", why, len(full) != 0))
-		var said factory.Offer
-		hosttest.Must(t, json.Unmarshal(w.Offer(t.Context()), &said))
+		said := w.Offer(t.Context()).Said()
 		if who != "" || !slices.Equal(said.Nowhere, c.want) || strings.HasPrefix(said.Waits["sto_1"], "no machine can do it: ") != (c.want != nil) {
 			t.Errorf("%s: it goes to %q, %v are marked, and it waits for %q", c.name, who, said.Nowhere, said.Waits["sto_1"])
 		}
@@ -1653,8 +1651,7 @@ func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership { return &factory.Membership{} }))
 	kept := filepath.Join(w.Root, ".git")
 	hosttest.Must(t, os.Rename(kept, kept+"-away"))
-	var behind factory.Offer
-	hosttest.Must(t, json.Unmarshal(w.Offer(t.Context()), &behind))
+	behind := w.Offer(t.Context()).Said()
 	hosttest.Must(t, os.Rename(kept+"-away", kept))
 	for i, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		hosttest.Must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "article"}, hosttest.Ann))
@@ -1943,6 +1940,15 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 	command.Secrets = []string{"TWO"}
 	if who, why, _ := w.Assign(t.Context(), command); who != "host 2" {
 		t.Errorf("a command waits for a secret that its repository may not use: %q %s", who, why)
+	}
+	offers("", "")
+	sent := offertest.Text(hosts[1].Offer)
+	for field, want := range map[string]string{"notes": "", "lacks": "what it offers cannot be read: lacks: "} {
+		hosts[1].Offer = offertest.Of(strings.TrimSuffix(sent, "}") + fmt.Sprintf(`,%q:5}`, field))
+		w.Role.Know(hosts)
+		if who, why, _ := w.Assign(t.Context(), agent); who != map[bool]string{true: "host 2"}[want == ""] || !strings.Contains(why, want) {
+			t.Errorf("when its %s cannot be read, it goes to %q: %s", field, who, why)
+		}
 	}
 }
 
@@ -2436,60 +2442,67 @@ const crewed = "[people]\nann = [\"admin\"]\n[roles]\nadmin = [\"ask\", \"follow
 
 func TestWorkOnAMachineThatMayNoLongerDoItGoesOnElsewhereAtOnce(t *testing.T) {
 	testutil.Beside(t)
+	becomes := func(role string) func(m *cloudtest.Memory) {
+		return func(m *cloudtest.Memory) { m.Role("bo", role) }
+	}
 	for _, c := range []struct {
-		name, was, change, why string
-		host                   int
+		name, was string
+		change    func(m *cloudtest.Memory)
+		why       string
+		host      int
 	}{
-		{"a smaller role", "developer", "UPDATE cloud.members SET role = 'helper' WHERE name = 'bo'", "it takes only steps of stories that bo contributes to", 2},
-		{"a role that only sees", "developer", "UPDATE cloud.members SET role = 'guest' WHERE name = 'bo'", "it takes no work: it does watch (lead was chosen, and bo has no right manage)", 2},
-		{"a role with no right to a machine", "developer", "UPDATE cloud.members SET role = 'user' WHERE name = 'bo'", "it takes no work", 2},
-		{"another choice", "developer", "UPDATE cloud.hosts SET does = 'watch' WHERE host = 2", "it takes no work: it does watch", 2},
-		{"the prime loses manage", "admin", "UPDATE cloud.members SET role = 'helper' WHERE name = 'bo'", "", 1},
+		{"a smaller role", "developer", becomes("helper"), "it takes only steps of stories that bo contributes to", 2},
+		{"a role that only sees", "developer", becomes("guest"), "it takes no work: it does watch (lead was chosen, and bo has no right manage)", 2},
+		{"a role with no right to a machine", "developer", becomes("user"), "it takes no work", 2},
+		{"another choice", "developer", func(m *cloudtest.Memory) { m.Does(2, staff.Watch) }, "it takes no work: it does watch", 2},
+		{"the prime loses manage", "admin", becomes("helper"), "", 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			testutil.Beside(t)
-			s := hosttest.NewSite(t, cloudtest.Migrated(t))
-			fl := s.Fleet(2, crewed, map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen}, map[string]string{"hold": "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n"})
-			a, b := fl.Hosts[0], fl.Hosts[1]
-			fl.Gives(c.host, "bo", c.was)
-			fl.Ready()
-			ids := []string{"sto_1", "sto_2"}
-			for i, id := range ids {
-				a.RaiseAt(id)
-				a.Until(id+" is begun", func() bool { return factory.Exists(filepath.Join(fl.Folder, id)) })
-				if who := a.Runs(id); who != fmt.Sprintf("host %d", i+1) {
-					t.Fatalf("%s is with %s", id, who)
+			hosttest.Virtually(t, func(t *testing.T) {
+				s := hosttest.MemorySite(t)
+				fl := s.Fleet(2, crewed, map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen}, map[string]string{"hold": "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n"})
+				a, b := fl.Hosts[0], fl.Hosts[1]
+				fl.Gives(c.host, "bo", c.was)
+				fl.Ready()
+				ids := []string{"sto_1", "sto_2"}
+				for i, id := range ids {
+					a.RaiseAt(id)
+					a.Until(id+" is begun", func() bool { return factory.Exists(filepath.Join(fl.Folder, id)) })
+					if who := a.Runs(id); who != fmt.Sprintf("host %d", i+1) {
+						t.Fatalf("%s is with %s", id, who)
+					}
 				}
-			}
-			lost, next, goesOn := ids[c.host-1], a, "host 1"
-			if c.host == 1 {
-				next, goesOn = b, "host 2"
-			}
-			left := hosttest.PidsIn(t, filepath.Join(fl.Folder, "left-"+lost+"-1"))
-			cloudtest.Exec(t, s.Owner, c.change)
-			next.Until("the work was taken back", func() bool { return len(next.Did(lost, engine.OpLapsed)) == 1 })
-			next.Until("what the step started has ended", func() bool { return hosttest.AllDead(left) })
-			for _, id := range ids {
-				hosttest.Write(t, filepath.Join(fl.Folder, "open-"+id), "")
-			}
-			next.Until("both end", func() bool { return next.Ended("sto_1") && next.Ended("sto_2") })
-			if why := next.Did(lost, engine.OpLapsed)[0].Reason; !strings.Contains(why, c.why) {
-				t.Errorf("it was taken back because %q, and not %q", why, c.why)
-			}
-			for i, step := range next.Did(lost, engine.OpStarted) {
-				if i != 0 && step.Worker != goesOn {
-					t.Errorf("%s went on at %s", step.Step, step.Worker)
+				lost, next, goesOn := ids[c.host-1], a, "host 1"
+				if c.host == 1 {
+					next, goesOn = b, "host 2"
 				}
-			}
-			ends := 0
-			for _, e := range next.Events0() {
-				if e.Subject == lost && e.Station == "first" && e.Operation == engine.OpFinished {
-					ends++
+				left := hosttest.PidsIn(t, filepath.Join(fl.Folder, "left-"+lost+"-1"))
+				c.change(s.Memory)
+				next.Until("the work was taken back", func() bool { return len(next.Did(lost, engine.OpLapsed)) == 1 })
+				next.Until("what the step started has ended", func() bool { return hosttest.AllDead(left) })
+				for _, id := range ids {
+					hosttest.Write(t, filepath.Join(fl.Folder, "open-"+id), "")
 				}
-			}
-			if ends != 1 || ledger.Verify(next.Events0()) != nil {
-				t.Errorf("the step was finished %d times, or the ledger does not hold together", ends)
-			}
+				next.Until("both end", func() bool { return next.Ended("sto_1") && next.Ended("sto_2") })
+				if why := next.Did(lost, engine.OpLapsed)[0].Reason; !strings.Contains(why, c.why) {
+					t.Errorf("it was taken back because %q, and not %q", why, c.why)
+				}
+				for i, step := range next.Did(lost, engine.OpStarted) {
+					if i != 0 && step.Worker != goesOn {
+						t.Errorf("%s went on at %s", step.Step, step.Worker)
+					}
+				}
+				ends := 0
+				for _, e := range next.Events0() {
+					if e.Subject == lost && e.Station == "first" && e.Operation == engine.OpFinished {
+						ends++
+					}
+				}
+				if ends != 1 || ledger.Verify(next.Events0()) != nil {
+					t.Errorf("the step was finished %d times, or the ledger does not hold together", ends)
+				}
+			})
 		})
 	}
 }

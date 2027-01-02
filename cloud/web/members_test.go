@@ -17,8 +17,10 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
+	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -117,13 +119,31 @@ func has(role string, any ...string) bool {
 	return slices.ContainsFunc(any, func(right string) bool { return staff.Gives(ranks[role], right) })
 }
 
+func (c *club) mailedLink(n int) string {
+	c.t.Helper()
+	testutil.Until(c.t, 50*time.Millisecond, fmt.Sprintf("%d mails went out", n), func() bool { return len(c.Mail.Sent()) == n }, c.Log.String)
+	return regexp.MustCompile(regexp.QuoteMeta(c.server) + `/invitation/\S+`).FindString(c.Mail.Sent()[n-1].Text)
+}
+
+func (c *club) invitation(name string) string {
+	c.t.Helper()
+	id := regexp.MustCompile(`/invitation-(\d+)[^"]*"[^>]*>` + name + `<`).FindStringSubmatch(c.ann.Open(c.server + "/f/north/members").Body)
+	if id == nil {
+		c.t.Fatalf("the invitation of %s is not listed", name)
+	}
+	return id[1]
+}
+
 func TestOnlyAConfirmedAddressJoinsByItsLink(t *testing.T) {
 	t.Parallel()
-	c := newClub(t, cloudtest.New(t))
+	c := newMailClub(t)
 	made := c.asks(c.ann, "north", url.Values{"do": {"invite"}, "address": {personOf("bo").Email}, "name": {"bo"}, "role": {"user"}})
 	link := regexp.MustCompile(`<code id="link">([^<]+)</code> <button type="button" data-copy="link" hidden>Copy</button>`).FindStringSubmatch(made.Body)
 	if made.Status != http.StatusOK || link == nil || made.Header.Get("Cache-Control") != "no-store" || strings.Contains(made.Body, `id="refresh"`) {
 		t.Fatalf("the link is not shown to be copied, or not kept from a cache and a refresh: %d %v\n%s", made.Status, made.Header, made.Body)
+	}
+	if got := c.mailedLink(1); got != link[1] {
+		t.Fatalf("the link in the mail is %q, and the one that is shown %q", got, link[1])
 	}
 	path := strings.TrimPrefix(link[1], c.server)
 	if again := c.ann.Open(c.server + "/f/north/members"); !strings.Contains(again.Body, ">bo</a>") || strings.Contains(again.Body, path) {
@@ -163,6 +183,56 @@ func TestOnlyAConfirmedAddressJoinsByItsLink(t *testing.T) {
 	}
 	if again := person.Submit(page, path, nil); again.Status != http.StatusNotFound {
 		t.Errorf("the link works again: %d", again.Status)
+	}
+
+	old := c.mailedLink(2)
+	sent := c.asks(c.ann, "north", url.Values{"do": {"again"}, "invitation": {c.invitation("dee")}})
+	fresh := c.mailedLink(3)
+	if sent.Status != http.StatusOK || fresh == old || !strings.Contains(sent.Body, `<code id="link">`+fresh+`</code>`) || !strings.Contains(sent.Body, "It is mailed to "+personOf("dee").Email) {
+		t.Fatalf("Send again mails %q after %q, and is answered %d:\n%s", fresh, old, sent.Status, sent.Body)
+	}
+	if again := c.ann.Open(c.server + "/f/north/members"); strings.Contains(again.Body, fresh) {
+		t.Errorf("the page that is opened again shows the new link again:\n%s", again.Body)
+	}
+	if page := dee.Open(old); page.Status != http.StatusNotFound {
+		t.Errorf("the link before Send again is answered %d", page.Status)
+	}
+	if page := dee.Open(fresh); page.Status != http.StatusOK {
+		t.Errorf("the new link is answered %d", page.Status)
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.invitations SET expires = clock_timestamp() WHERE used IS NULL AND ended IS NULL")
+	if _, page := c.signsIn("dee", strings.TrimPrefix(fresh, c.server)); page.Status != http.StatusForbidden {
+		t.Errorf("a link that is too old is answered %d:\n%s", page.Status, page.Body)
+	}
+}
+
+func TestTheLinkOfAnInvitationStaysInNoLogNoEventAndNotInTheDatabase(t *testing.T) {
+	t.Parallel()
+	c := newMailClub(t)
+	stands := func(state string, mails int) {
+		t.Helper()
+		testutil.Until(t, 50*time.Millisecond, fmt.Sprintf("%d mails are %s", mails, state), func() bool {
+			return c.number("SELECT count(*) FROM cloud.invitations WHERE state = $1", state) == mails
+		}, c.Log.String)
+	}
+	links := map[string]string{"sent": c.invites("bo", "user")}
+	stands("sent", 1)
+	c.signsIn("bo", strings.TrimPrefix(links["sent"], c.server))
+	links["sent for a machine"] = c.toldInvitations(c.at, inviting("dee", "user")).Link
+	stands("sent", 2)
+	c.Mail.Refuses(posttest.Refusal{Status: http.StatusUnprocessableEntity, Name: "validation_error", Message: "The address is none."})
+	links["failed"] = c.invites("cy", "user")
+	stands("failed", 1)
+	for state, link := range links {
+		secret := link[strings.LastIndex(link, "/")+1:]
+		if strings.Contains(c.Log.String(), secret) {
+			t.Errorf("the log holds the link of a mail that is %s:\n%s", state, c.Log.String())
+		}
+		for _, table := range []string{"invitations", "outgoing", "acts", "events"} {
+			if n := c.number("SELECT count(*) FROM cloud."+table+" t WHERE to_jsonb(t)::text LIKE '%' || $1 || '%'", secret); n != 0 {
+				t.Errorf("%d rows of %s hold the link of a mail that is %s", n, table, state)
+			}
+		}
 	}
 }
 
@@ -218,7 +288,6 @@ func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
-	withoutOldState(t, c.Owner)
 	cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.issues (factory, id, key, kind, place, words, level, ended) SELECT id, 'iss_00000001', 'issue-room', 'room', 'desk', 'short of room', 1, clock_timestamp() FROM cloud.factories")
 	number := c.north.finds(missing("quill", engine.KindLimit))[0]
 	for role := range ranks {
@@ -460,11 +529,14 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 			t.Errorf("after %v the members are %s", act.values, now)
 		}
 	}
-	id := regexp.MustCompile(`/invitation-(\d+)[^"]*"[^>]*>dee<`).FindStringSubmatch(c.ann.Open(c.server + members).Body)
-	if id == nil {
-		t.Fatal("the invitation of dee is not listed")
+	if page := c.asks(c.ann, "north", url.Values{"do": {"invite"}, "address": {personOf("eve").Email}, "name": {"eve"}, "role": {"user"}}); !strings.Contains(page.Body, "Give this link to eve yourself, as no mail is sent.") {
+		t.Errorf("a server without mail does not say that the link is passed on by hand:\n%s", page.Body)
 	}
-	if done := c.asks(c.ann, "north", url.Values{"do": {"withdraw"}, "invitation": {id[1]}}); done.Status != http.StatusSeeOther || strings.Contains(rows(), ">dee<") {
+	id, before := c.invitation("dee"), c.ann.Open(c.server+members).Body
+	if page := c.asks(c.ann, "north", url.Values{"do": {"again"}, "invitation": {id}}); page.Status != http.StatusConflict || !strings.Contains(page.Body, "This server sends no mail") || c.ann.Open(c.server+members).Body != before {
+		t.Errorf("a server without mail that is asked to send again answers %d:\n%s", page.Status, page.Body)
+	}
+	if done := c.asks(c.ann, "north", url.Values{"do": {"withdraw"}, "invitation": {id}}); done.Status != http.StatusSeeOther || strings.Contains(rows(), ">dee<") {
 		t.Errorf("the invitation is not taken back at once: %d", done.Status)
 	}
 }

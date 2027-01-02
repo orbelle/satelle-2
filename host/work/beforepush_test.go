@@ -486,7 +486,7 @@ func TestAWorktreeIsNotResetUnderAnotherScriptOfItsItem(t *testing.T) {
 		files := &found.(*work.Turn).Files
 		close(stands)
 		(&hosttest.Member{Trial: w}).Until("the reset waits for the script", func() bool {
-			if files.TryRLock() {
+			if hosttest.TryRLock(files) {
 				files.RUnlock()
 				return false
 			}

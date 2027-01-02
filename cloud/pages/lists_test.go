@@ -352,7 +352,7 @@ func TestTheLineUnderTheTitleSaysForEachKindWhatBelongsToIt(t *testing.T) {
 			"member-bo":      "bo | role :reader may :raise requests, see everything of the factory access :bo@example.com | AGE",
 			"member-cy":      "cy | role :mute may :nothing access :cy@example.com last :not recorded yet | —",
 			"member-monitor": "monitor | role :reader may :raise requests, follow their own requests access :with a key kind :service last :not posted yet | —",
-			"invitation-7":   "dee | state :invited role :reader may :raise requests, see everything of the factory access :by link, until DATE | —",
+			"invitation-7":   "dee | state :invited role :reader may :raise requests, see everything of the factory access :by link, until DATE mail :not mailed | —",
 		},
 		epics:                        {"epic-web": "A web of words |  | 0% 0 done, 4 open | AGE"},
 		workflows:                    {"workflow-custom": "custom | start :category custom | —"},

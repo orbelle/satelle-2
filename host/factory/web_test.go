@@ -90,7 +90,7 @@ func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 	})
 	invite := func(name string) string {
 		t.Helper()
-		secret, err := d.Held.Invite(t.Context(), d.Account, "trial", name+"@example.com", name, "user")
+		secret, err := d.Held.Invite(t.Context(), d.Account, "trial", name+"@example.com", name, "user", false)
 		hosttest.Must(t, err)
 		return secret
 	}

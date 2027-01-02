@@ -18,7 +18,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/share"
-	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -498,24 +497,9 @@ func (f *Factory) Follow(ctx context.Context, s client.SignIn, j *factory.Member
 		}
 	}
 	halt()
-	from := max(min(j.Sent, last, head.Sequence), 1) - 1
-	mine, err := f.Store.Read(from)
+	mine, theirs, same, err := f.Branched(ctx, s, j, last, head)
 	if err != nil {
 		return err
-	}
-	if len(mine) == 0 {
-		return errors.New("this machine has joined and its ledger is gone")
-	}
-	theirs, err := factory.Fetched(ctx, s, j.Name, from, mine[0].Prev)
-	if err != nil {
-		return err
-	}
-	same := 0
-	for same < min(len(mine), len(theirs)) && mine[same].Hash == theirs[same].Hash {
-		same++
-	}
-	if same == 0 {
-		return fmt.Errorf("the hub holds another ledger as %s, and this one is left as it is", j.Name)
 	}
 	common, _ := ledger.Head(mine[:same])
 	theirs = theirs[same:]
@@ -527,7 +511,8 @@ func (f *Factory) Follow(ctx context.Context, s client.SignIn, j *factory.Member
 			if err := f.Store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
 				return err
 			}
-			f.Told = work.Told{}
+			f.Told = factory.Told{}
+			f.SaidAt.Store(nil)
 			f.Pending.Forget()
 			f.Restarts.Add(1)
 			return nil

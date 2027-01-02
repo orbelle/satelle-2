@@ -250,7 +250,6 @@ esac
 	f.ok("login", server.URL)
 	f.ok("join", "--as", "lead", "--no-service")
 	f.serve()
-	lack := f.lackIsListed()
 	id := f.story("A part", "a text", "")
 
 	reads := func(title string) (open work.Action) {
@@ -263,7 +262,7 @@ esac
 			}
 			return open.ID != 0
 		})
-		f.tells(f.ok("status"), fmt.Sprintf("\nActions %d\n  %s  ", 1+lack, id), fmt.Sprintf("\n    action %d, %s: %s\n", open.ID, open.Kind, title))
+		f.tells(f.ok("status"), "\nActions 1\n  "+id+"  ", fmt.Sprintf("\n    action %d, %s: %s\n", open.ID, open.Kind, title))
 		return open
 	}
 	f.ok("reply", fmt.Sprint(reads("Which colour").ID), "2", "the calm one")
@@ -333,11 +332,10 @@ func TestAnActionReachesTheOperatorOnceAReviewerLetsItThrough(t *testing.T) {
 	w.write(filepath.Join(w.stage, "verdicts-@action"), "failed say what each one costs\npassed only a person can pay\n")
 	id := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
 	w.serve()
-	lack := w.lackIsListed()
 	w.until("the reviewer reads", func() bool {
 		return slices.ContainsFunc(w.status().Runs, func(l factory.Line) bool { return l.Item == id && l.What == "reviewing the action" })
 	})
-	if s, said := w.status(), w.ok("status"); len(s.Actions)+len(s.Orchestrator)+len(s.Person) != 0 || countIn(said, "Actions") != lack || strings.Contains(said, "Which part") {
+	if s, said := w.status(), w.ok("status"); len(s.Actions)+len(s.Orchestrator)+len(s.Person) != 0 || countIn(said, "Actions") != 0 || strings.Contains(said, "Which part") {
 		t.Errorf("before its review the action is shown: %+v\n%s", s.Actions, said)
 	}
 	w.must(os.Remove(pause))
@@ -504,9 +502,10 @@ func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T
 	waitsFor(second, engine.Orchestrator)
 	waitsFor(third, engine.Operator)
 	said, log := w.ok("status"), w.ok("log", third)
+	_, listed, _ := strings.Cut(said, "\nActions ")
 	w.contains(said, "\n    action "+passed+", decide, only you: Which part\n", "\n    only you have: the account at the bank\n")
 	w.contains(log, "released "+passed+" decide, only you", "only you have: the account at the bank")
-	if s := w.status(); len(s.Actions) != 2 || s.Actions[0].Item != third || s.Actions[0].Mark != "the account at the bank" || !s.Actions[1].Unmarked || strings.Index(said, third) > strings.Index(said, second) {
+	if s := w.status(); len(s.Actions) != 2 || s.Actions[0].Item != third || s.Actions[0].Mark != "the account at the bank" || !s.Actions[1].Unmarked || !strings.Contains(listed, third) || strings.Index(listed, third) > strings.Index(listed, second) {
 		t.Errorf("the marked action is not first: %+v\n%s", s.Actions, said)
 	}
 	if strings.Contains(said, "satelle action pass "+passed) || strings.Contains(said+log, "\x1b") {

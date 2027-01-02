@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"errors"
 	"os"
 	"slices"
 	"sync"
@@ -23,6 +24,22 @@ const (
 	ByService = "service"
 	ByHand    = "hand"
 )
+
+var ErrHeld = errors.New("another satelle holds the lock")
+
+func (f *Factory) Locks(name string, limit time.Duration) (*os.File, error) {
+	file, err := os.OpenFile(f.Runtime(name), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(limit); syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(Between) {
+		if time.Now().After(end) {
+			file.Close()
+			return nil, ErrHeld
+		}
+	}
+	return file, nil
+}
 
 func (f *Factory) Holder() string {
 	if !f.Serving() {

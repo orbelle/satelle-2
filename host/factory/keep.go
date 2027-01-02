@@ -31,7 +31,7 @@ type keeper struct {
 
 func Keep(args []string) int {
 	limit := int64(0)
-	if text, is := strings.CutPrefix(args[0], ofMemory); is {
+	if text, is := strings.CutPrefix(args[0], OfMemory); is {
 		limit, _ = strconv.ParseInt(text, 10, 64)
 		args = args[1:]
 	}
@@ -152,7 +152,7 @@ func (k *keeper) reap() (left bool) {
 }
 
 func (k *keeper) sweep() (may bool) {
-	pids := below(k.program)
+	pids := Below(k.program)
 	may = len(pids) == 0
 	for _, pid := range pids {
 		may = !errors.Is(syscall.Kill(pid, syscall.SIGKILL), syscall.EPERM) || may

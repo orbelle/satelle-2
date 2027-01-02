@@ -15,6 +15,10 @@ const NoGrace = "work_grace = \"0s\"\n"
 
 func (s *Site) Silent(d time.Duration, hosts ...int) {
 	s.T.Helper()
+	if s.Memory != nil {
+		s.Memory.Silent(d, hosts...)
+		return
+	}
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
 	change := "BEGIN; SELECT pg_advisory_xact_lock(id) FROM cloud.factories; "
 	for _, id := range hosts {

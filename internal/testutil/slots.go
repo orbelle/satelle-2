@@ -20,6 +20,7 @@ import (
 
 type places struct {
 	dir  string
+	of   string
 	most int
 	wait sync.Mutex
 
@@ -42,27 +43,35 @@ func Places(most int) (done func()) {
 	if err != nil {
 		panic(err)
 	}
-	shared = p
+	clocks := &places{dir: p.dir, of: "clock-", most: realClocks, held: map[string]*os.File{}}
+	shared, countsClock = p, func(t *testing.T) {
+		clocks.givesTo(t)
+		p.givesTo(t)
+	}
 	return func() {
 		own.Close()
-		p.clear()
+		p.clear(clocks)
 	}
 }
 
 func Beside(t *testing.T) {
 	t.Helper()
 	t.Parallel()
-	if shared == nil {
-		return
+	if shared != nil {
+		shared.givesTo(t)
 	}
+}
+
+func (p *places) givesTo(t *testing.T) {
+	t.Helper()
 	name := t.Name()
 	for at := strings.LastIndexByte(name, '/'); at > 0; at = strings.LastIndexByte(name[:at], '/') {
-		shared.giveBack(name[:at])
+		p.giveBack(name[:at])
 	}
-	if err := shared.take(name); err != nil {
+	if err := p.take(name); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { shared.giveBack(name) })
+	t.Cleanup(func() { p.giveBack(name) })
 }
 
 func (p *places) take(name string) error {
@@ -126,7 +135,7 @@ func (p *places) one() (*os.File, error) {
 	return nil, nil
 }
 
-func (p *places) path(n int) string { return filepath.Join(p.dir, strconv.Itoa(n)) }
+func (p *places) path(n int) string { return filepath.Join(p.dir, p.of+strconv.Itoa(n)) }
 
 func (p *places) lock(n int) (*os.File, error) {
 	if err := os.Mkdir(p.dir, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
@@ -159,7 +168,7 @@ func (p *places) stands(file *os.File, n int) bool {
 	return err == nil && os.SameFile(locked, now)
 }
 
-func (p *places) clear() {
+func (p *places) clear(clocks *places) {
 	var all []*os.File
 	defer func() {
 		for _, file := range all {
@@ -172,6 +181,9 @@ func (p *places) clear() {
 			return
 		}
 		all = append(all, file)
+	}
+	for n := range clocks.most {
+		os.Remove(clocks.path(n))
 	}
 	for n := range p.most {
 		os.Remove(p.path(n))

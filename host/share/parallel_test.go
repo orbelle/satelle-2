@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -171,7 +172,7 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 		w.Begin(id, factory.Worker)
 	}
 
-	other := func(takes int) json.RawMessage {
+	other := func(takes int) offertest.Received {
 		text, err := hosttest.OfferText(factory.Offer{Items: takes, Load: &cloud.Load{Number: takes, Most: 4, Why: "it is hot"}})
 		hosttest.Must(t, err)
 		return text
@@ -227,6 +228,7 @@ func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 		t.Errorf("with all places taken the seventh goes to %q: %s", who, why)
 	}
 	w.Put(map[string]string{factory.MachinesFile: "[machines.nut]\nmax_stories = 2\n[machines.home]\nmax_stories = 1\n"})
+	w.Sets("work", "max_stories=")
 	w.ThreeMachines(2, factory.Offer{Items: 3, MaxStories: 5}, home)
 	is("with one that said 5 and works on 3", engine.Pace{Number: 6, Limit: 8, Reach: 8, By: engine.ByLoad})
 }

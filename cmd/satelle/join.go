@@ -48,6 +48,9 @@ func (c call) join(f *host.Factory) error {
 		return err
 	}
 	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
+	if j.Aside != 0 {
+		c.say("events of this machine that never reached the server before another machine was prime: %d; serve sets them aside in a file here, and satelle log names that file", j.Aside)
+	}
 	if len(j.Hosts) > 1 {
 		c.say("the factory has %d machines: the prime hands the work out, and each does what it is there for", len(j.Hosts))
 	}

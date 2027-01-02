@@ -218,6 +218,7 @@ type Factory struct {
 	Making     sync.Mutex
 	targets    sync.Map
 	gitSaid    gitSaid
+	Git        *gitKeeper
 	configs    readings[Config]
 	staffed    readings[map[string]Agent]
 	tooled     readings[map[string]Tool]
@@ -226,6 +227,7 @@ type Factory struct {
 	Syncing    sync.Mutex
 	Role       role
 	Checks     map[string]int
+	SaidAt     atomic.Pointer[Told]
 	Asides     asides
 	Pending    pendings
 
@@ -241,6 +243,7 @@ type Factory struct {
 	fits     Fits
 	Program  program
 	Gauge    Gauge
+	Overruns overruns
 	Waits    sync.Map
 	Tried    sync.Map
 
@@ -262,6 +265,7 @@ type Factory struct {
 	Begun     Begun
 	trusting  sync.Mutex
 	untrusted map[string]string
+	Gathering gathering
 }
 
 var ErrNothingApplied = errors.New("nothing is applied yet: commit " + Folder + " and run apply")
@@ -322,7 +326,7 @@ func Look(ctx context.Context, root, exports string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, readsInTurn(ctx))
+	return f.Opened(store, readsInTurn(ctx))
 }
 
 func readsAll(f *Factory, host string) (err error) {
@@ -341,8 +345,12 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 	return open(root, readsInTurn(ctx))
 }
 
+func NewFactory(root string) *Factory {
+	return &Factory{Root: root, Live: map[string]int{}, Quick: map[string][]engine.Action{}, Checks: map[string]int{}, Share: Share{Tasks: map[int64]*Task{}}, Hearing: NoticeLine{Woken: make(chan struct{}, 1)}, Able: Able{Found: map[string]Found{}}}
+}
+
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, Live: map[string]int{}, Quick: map[string][]engine.Action{}, Checks: map[string]int{}, Share: Share{Tasks: map[int64]*Task{}}, Hearing: NoticeLine{Woken: make(chan struct{}, 1)}, Able: Able{Found: map[string]Found{}}}
+	f := NewFactory(root)
 	if err := errors.Join(os.MkdirAll(f.Runtime(), 0o700), os.Chmod(f.Runtime(), 0o700)); err != nil {
 		return nil, err
 	}
@@ -350,10 +358,10 @@ func open(root string, read func(f *Factory, host string) error) (*Factory, erro
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, read)
+	return f.Opened(store, read)
 }
 
-func (f *Factory) opened(store *Store, read func(f *Factory, host string) error) (_ *Factory, err error) {
+func (f *Factory) Opened(store *Store, read func(f *Factory, host string) error) (_ *Factory, err error) {
 	f.Store = store
 	f.Say = func(string) {}
 	host, _ := os.Hostname()
@@ -610,13 +618,13 @@ func (c *Config) name(dir string) error {
 	}
 	c.Machines, c.runs, c.leaves, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]map[string]engine.Duration{}, map[string]int{}, map[string]string{}
 	c.memory, c.heavy = map[string]int64{}, map[string]int{}
-	if err := errors.Join(numberIn(c.stories, engine.RunningStories, "", engine.RunningMax, file.MaxStories), numberIn(c.heavy, engine.RunningCount, "", engine.RunningHeavy, file.HeavyGates), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
+	if err := errors.Join(numberIn(c.stories, engine.RunningStories, "", engine.RunningMax, file.MaxStories), numberIn(c.heavy, engine.RunningCount, "", engine.RunningHeavy, file.HeavyGates), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", MemoryKey, file.RunMemory)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
 		of := "machines." + name + "."
-		if err := errors.Join(numberIn(c.stories, engine.RunningStories, name, of+engine.RunningMax, m.MaxStories), numberIn(c.heavy, engine.RunningCount, name, of+engine.RunningHeavy, m.HeavyGates), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
+		if err := errors.Join(numberIn(c.stories, engine.RunningStories, name, of+engine.RunningMax, m.MaxStories), numberIn(c.heavy, engine.RunningCount, name, of+engine.RunningHeavy, m.HeavyGates), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+MemoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {

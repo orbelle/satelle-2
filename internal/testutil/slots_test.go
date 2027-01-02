@@ -17,6 +17,7 @@ import (
 const (
 	placesEnv   = "GO_TEST_PLACES"
 	programsEnv = "GO_TEST_PLACES_PROGRAMS"
+	mostEnv     = "GO_TEST_PLACES_MOST"
 	allPlaces   = 4
 )
 
@@ -101,6 +102,16 @@ func TestARunInPlaces(t *testing.T) {
 	})
 }
 
+func TestARunOnTheRealClock(t *testing.T) {
+	p := inPlaces(t)
+	for n := range realClocks {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			OnTheRealClock(t, "it counts the tests beside it")
+			p.meets(t)
+		})
+	}
+}
+
 func TestARunThatIsKilledInItsPlaces(t *testing.T) {
 	p := inPlaces(t)
 	for range allPlaces {
@@ -123,35 +134,39 @@ func newPlaces(t *testing.T) placed {
 	return p
 }
 
-func (p placed) runs(test string, programs int) *exec.Cmd {
+func (p placed) runs(test string, programs, most int) *exec.Cmd {
 	cmd := exec.Command(os.Args[0], "-test.run=^"+test+"$", "-test.timeout=1m")
-	cmd.Env = append(os.Environ(), placesEnv+"="+p.dir, fmt.Sprint(programsEnv, "=", programs))
+	cmd.Env = append(os.Environ(), placesEnv+"="+p.dir, fmt.Sprint(programsEnv, "=", programs), fmt.Sprint(mostEnv, "=", most))
 	return cmd
 }
 
 func TestTestsOfSeveralProgramsShareOneNumberOfPlaces(t *testing.T) {
-	p := newPlaces(t)
-	var all []*Program
-	for range 3 {
-		all = append(all, Start(t, p.runs("TestARunInPlaces", 3)))
-	}
-	for _, program := range all {
-		if err := program.Wait(); err != nil {
-			t.Errorf("a program ended with %v:\n%s", err, program.Said())
-		}
-	}
-	if p.marked("over") || !p.marked("full") {
-		t.Errorf("more than %d tests ran at once: %v, and that many did: %v", allPlaces, p.marked("over"), p.marked("full"))
-	}
-	if _, err := os.Stat(filepath.Join(os.TempDir(), fmt.Sprintf("satelle-places-%d-%d", os.Getuid(), os.Getpid()))); !errors.Is(err, fs.ErrNotExist) {
-		t.Errorf("the places are left after the last program: %v", err)
+	for run, most := range map[string]int{"TestARunInPlaces": allPlaces, "TestARunOnTheRealClock": 8 * realClocks} {
+		t.Run(run, func(t *testing.T) {
+			p := newPlaces(t)
+			var all []*Program
+			for range 3 {
+				all = append(all, Start(t, p.runs(run, 3, most)))
+			}
+			for _, program := range all {
+				if err := program.Wait(); err != nil {
+					t.Errorf("a program ended with %v:\n%s", err, program.Said())
+				}
+			}
+			if p.marked("over") || !p.marked("full") {
+				t.Errorf("more than %d tests ran at once: %v, and that many did: %v", allPlaces, p.marked("over"), p.marked("full"))
+			}
+			if _, err := os.Stat(filepath.Join(os.TempDir(), fmt.Sprintf("satelle-places-%d-%d", os.Getuid(), os.Getpid()))); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("the places are left after the last program: %v", err)
+			}
+		})
 	}
 }
 
 func TestAProgramThatWasKilledKeepsNoPlace(t *testing.T) {
-	Killed(t, newPlaces(t).runs("TestARunThatIsKilledInItsPlaces", 1), syscall.SIGKILL)
+	Killed(t, newPlaces(t).runs("TestARunThatIsKilledInItsPlaces", 1, allPlaces), syscall.SIGKILL)
 	p := newPlaces(t)
-	if program := Start(t, p.runs("TestARunInPlaces", 1)); program.Wait() != nil || !p.marked("full") {
+	if program := Start(t, p.runs("TestARunInPlaces", 1, allPlaces)); program.Wait() != nil || !p.marked("full") {
 		t.Errorf("the next program did not get every place:\n%s", program.Said())
 	}
 }

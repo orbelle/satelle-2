@@ -587,11 +587,10 @@ func (l *large) empties() {
 	}
 }
 
-func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T) {
+func TestEveryPageAndEveryToolAnswers(t *testing.T) {
 	t.Parallel()
 	l := largeOf(t, grown(t, 40, 10, 100, time.Now()))
 	staffs(t, l.Owner)
-	withoutOldState(t, l.Owner)
 	l.restart()
 	for path, at := range l.every("north") {
 		if got := l.fetch(at.path, ""); !itself(got) || strings.Contains(got.body, "behind") {
@@ -617,21 +616,9 @@ func TestEveryPageAndEveryToolAnswersWithoutTheTablesOfTheOldState(t *testing.T)
 	}
 }
 
-func withoutOldState(t *testing.T, owner string) {
-	t.Helper()
-	var tables []string
-	if err := cloudtest.Connect(t, owner).QueryRow(t.Context(), "SELECT array_agg('DROP TABLE cloud.' || quote_ident(relname) || ' CASCADE') FROM pg_class WHERE relnamespace = 'cloud'::regnamespace AND relkind = 'r' AND (relname IN ('states', 'forms') OR relname LIKE 'state\\_%')").Scan(&tables); err != nil {
-		t.Fatal(err)
-	}
-	if len(tables) < 3 {
-		t.Fatalf("the old state has the tables %q", tables)
-	}
-	cloudtest.Exec(t, owner, tables...)
-}
-
 var (
 	ofTheLedger = regexp.MustCompile(`cloud\.events`)
-	writesRows  = regexp.MustCompile(`(?:INSERT INTO|UPDATE|DELETE FROM) cloud\.(?:live|state|form|replays)\w*|cloud\.raises\(`)
+	writesRows  = regexp.MustCompile(`(?:INSERT INTO|UPDATE|DELETE FROM) cloud\.(?:live|replays)\w*|cloud\.raises\(`)
 )
 
 func TestAFilledFactoryThatNobodyOpensIsNotAskedForNewEvents(t *testing.T) {

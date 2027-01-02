@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -42,6 +44,32 @@ func (w *Trial) SaysAll(f *host.Factory) map[string]any {
 	Must(w.T, err)
 	told["the question"] = string(answer)
 	return told
+}
+
+func (w *Trial) GoesLikeTheLedger(f *host.Factory) {
+	w.T.Helper()
+	all, err := host.Open(w.Root)
+	Must(w.T, err)
+	defer all.Close()
+	says := func(f *host.Factory) map[string]any {
+		said := w.SaysAll(f)
+		f.Book.View(func(_ engine.Applied, state engine.State) { said["what landed"] = state.Landings("child") })
+		sides, err := f.SetAsides()
+		Must(w.T, err)
+		noted, err := f.ToldNow()
+		Must(w.T, err)
+		said["what was set aside"], said["what was noted of agents"] = sides, noted
+		return said
+	}
+	got, want := says(f), says(all)
+	if len(want["what landed"].(engine.Landings).Landed) == 0 || len(want["what was set aside"].(query.Asides).Missed) == 0 || len(want["what was noted of agents"].(factory.Told).Of) == 0 {
+		w.T.Fatalf("the ledger holds too little to compare: %v", want)
+	}
+	for what := range want {
+		if !reflect.DeepEqual(got[what], want[what]) {
+			w.T.Errorf("%s is\n%+v\nand by the whole ledger\n%+v", what, got[what], want[what])
+		}
+	}
 }
 
 func (w *Trial) ReadsLikeTheLedger(form string) *host.Factory {

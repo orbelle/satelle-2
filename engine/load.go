@@ -37,12 +37,16 @@ type file struct {
 	Depends    *Depends
 	Epics      *Epics
 	Offers     *Offers
-	CanRun     *struct{ Roles any } `toml:"can_run"`
-	Groups     []Group
-	Waiting    *Waiting
-	Requests   *Requests
-	Criteria   *Criteria
-	Inbox      *Inbox
+	CanRun     *struct {
+		Roles any
+		About map[string]string
+	} `toml:"can_run"`
+	Groups   []Group
+	Waiting  *Waiting
+	Items    *Items
+	Requests *Requests
+	Criteria *Criteria
+	Inbox    *Inbox
 }
 
 type UnknownKey string
@@ -182,10 +186,15 @@ func (s *Set) add(name string) error {
 		if s.CanRun, err = canRun(f.CanRun.Roles); err != nil {
 			return err
 		}
+		s.CanRun.About = f.CanRun.About
 	}
 	if f.Waiting != nil {
 		once("table waiting")
 		s.Waiting = f.Waiting
+	}
+	if f.Items != nil {
+		once("table items")
+		s.Items = f.Items
 	}
 	if f.Requests != nil {
 		once("table requests")

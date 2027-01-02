@@ -70,7 +70,7 @@ func (f *Factory) takeAsks(now time.Time) {
 	}
 }
 
-func (f *Factory) checkScript(ctx context.Context, c factory.Config) error {
+func (f *Factory) CheckScript(ctx context.Context, c factory.Config) error {
 	return f.ScriptPasses(ctx, c, c.Machine.Check, f.Environ(c), nil)
 }
 
@@ -160,7 +160,9 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if factory.KeepsApart != nil {
 		look(factory.SetApart, factory.AccessGood, factory.Again, factory.KeepsApart)
 	}
-	if limit := f.RunMemory(c).Most; limit != 0 {
+	var inForce *engine.Set
+	f.Book.View(func(applied engine.Applied, _ engine.State) { inForce = applied.Sets[applied.Current] })
+	if limit := f.MemoryToHold(c, inForce); limit != 0 {
 		look(factory.HoldsRun, factory.AccessGood, factory.SecretBad, func() error { return f.HoldsMemory(ctx, c, limit) })
 	}
 	f.lookAtTools(ctx, tools, factory.Tool.Scoped, look)
@@ -224,7 +226,7 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 		})
 	}
 	if c.Machine.Check != "" {
-		look(scriptOf(c.Machine.Check), factory.AccessGood, factory.SecretBad, func() error { return f.checkScript(ctx, c) })
+		look(scriptOf(c.Machine.Check), factory.AccessGood, factory.SecretBad, func() error { return f.CheckScript(ctx, c) })
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
 		n := c.Checks[name]

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -199,6 +200,33 @@ func TestWhatACutOffRunLeftGoesAfterTheNextStart(t *testing.T) {
 			m.Until("what it left goes", func() bool { return len(namedIn(filesOf(t, home), first)) == 0 })
 			m.Until("the story ends", func() bool { return m.Ended(id) })
 		})
+	}
+}
+
+func TestWhatASessionThatWasAskedOnceMoreLeftGoes(t *testing.T) {
+	home := leaving(t)
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	item := "left_" + factory.NewUUID()
+	goOn := w.Paused("again-" + item)
+	s := factory.AgentSession{ID: factory.NewUUID(), Item: item, Dir: w.Root, Prompt: "behave silent\nagain passed it is done\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
+	ended := make(chan engine.Report, 1)
+	go func() {
+		ended <- w.AnswerOf(t.Context(), factory.Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, s, nil)
+	}()
+	testutil.Until(t, 20*time.Millisecond, "the session is asked", func() bool {
+		return strings.Contains(hosttest.Read(t, os.Getenv("STAGE"), "notes"), "again claude "+item+" ")
+	}, func() string { return "" })
+	before := filesOf(t, home)
+	if said := w.DropsLeft(hosttest.Week); len(said) != 0 || len(namedIn(before, s.ID)) < 4 || !maps.Equal(before, filesOf(t, home)) {
+		t.Errorf("while it is asked something is removed: %q", said)
+	}
+	goOn()
+	if r := <-ended; r.Verdict != engine.Passed || r.Session != s.ID {
+		t.Fatalf("%+v", r)
+	}
+	if said := w.DropsLeft(hosttest.Week); len(said) != 0 || len(filesOf(t, home)) != 0 || len(w.RecordsLeft()) != 0 {
+		t.Errorf("after the time there is still %v: %q", slices.Sorted(maps.Keys(filesOf(t, home))), said)
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -31,7 +31,7 @@ const (
 
 const (
 	theHub    = "the hub"
-	SetApart  = "agents kept from secrets"
+	SetApart  = cloud.KeptApart
 	HoldsRun  = "limit of memory of a run"
 	OfTool    = "tool "
 	LacksFile = "lacks.json"
@@ -304,14 +304,6 @@ func (a *Able) HasLooked() bool {
 	return a.Looked
 }
 
-func (o Offer) HasNot(needs []string) (why string, surely bool) {
-	return query.HasNot(o.Has, o.Lacks, needs)
-}
-
-func (o Offer) MissingOf(needs []string) []string {
-	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool { return o.Lacks[need] == "" })
-}
-
 func (a *Able) Learn(need string, good, bad time.Duration, look func() error) {
 	began := time.Now()
 	a.Mu.Lock()
@@ -400,7 +392,7 @@ func (a *Able) KeepOnly(known map[string]bool, parts []string, began time.Time) 
 }
 
 func (r Repository) gives(ctx context.Context, remote string) error {
-	ctx, cancel := context.WithTimeout(ctx, Trying)
+	ctx, cancel := context.WithTimeout(ctx, GitLimit())
 	defer cancel()
 	if _, err := r.Tree().Git(ctx, "ls-remote", "--exit-code", remote, "refs/heads/"+r.Branch); err != nil {
 		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
@@ -412,7 +404,7 @@ func (r Repository) Lets(ctx context.Context, remote string) error {
 	if err := r.gives(ctx, remote); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, Trying)
+	ctx, cancel := context.WithTimeout(ctx, GitLimit())
 	defer cancel()
 	if _, err := r.Tree().Git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
 		return fmt.Errorf("the remote %s%s%w", remote, takesNoPush, err)
@@ -489,7 +481,7 @@ func (f *Factory) Drains() (items []string) {
 	return items
 }
 
-func (f *Factory) notSent(Refusals, notes, exceptions int, unread error) string {
+func (f *Factory) notSent(refusals, notes, exceptions int, unread error) string {
 	last, ahead := f.Store.Last()
 	j, unjoined := f.Membership()
 	asides, unrecorded := f.Unrecorded()
@@ -506,7 +498,7 @@ func (f *Factory) notSent(Refusals, notes, exceptions int, unread error) string 
 		return "story " + stories[0].ID
 	case notes != 0:
 		return "that a note was given"
-	case Refusals != 0:
+	case refusals != 0:
 		return "that an act was refused"
 	case exceptions != 0:
 		return "what ran under an exception"
@@ -521,7 +513,7 @@ func (f *Factory) notSent(Refusals, notes, exceptions int, unread error) string 
 	return ""
 }
 
-func (f *Factory) Offer(ctx context.Context) json.RawMessage { return f.OfferWith(ctx, nil) }
+func (f *Factory) Offer(ctx context.Context) offers.Received { return f.OfferWith(ctx, nil) }
 
 func (f *Factory) given(ctx context.Context) string {
 	c, err := f.Config(ctx)
@@ -541,8 +533,10 @@ func (f *Factory) FullName() string {
 	return name
 }
 
-func (f *Factory) OfferWith(ctx context.Context, aside *OfAside) json.RawMessage {
+func (f *Factory) OfferWith(ctx context.Context, aside *OfAside) offers.Received {
+	counted := f.countedOverrun()
 	o := f.OwnOffer()
+	o.Overrun = counted
 	o.Runs, o.Room = f.Running(), f.Crowd.now()
 	still := f.Still.says()
 	drains, missing, stops, kept := f.Drains(), f.missingNow(), f.Stops.Load(), f.Share.kept()
@@ -603,9 +597,6 @@ func (f *Factory) OfferWith(ctx context.Context, aside *OfAside) json.RawMessage
 			return true
 		})
 	})
-	text, err := json.Marshal(o)
-	if err != nil {
-		return nil
-	}
-	return text
+	said, _ := offers.Write(o)
+	return said
 }

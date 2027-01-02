@@ -60,8 +60,10 @@ type Finder struct {
 	State   engine.State
 	Hosts   []cloud.Host
 	Full    *engine.Full
-	Stalls  []engine.Stall
+	Pool    string
 	At      time.Time
+
+	Progress engine.Progress
 }
 
 func Machines(hosts []cloud.Host) (all []Machine) {
@@ -143,8 +145,6 @@ func LeftOf(hosts []cloud.Host, state engine.State) (left []string) {
 	}
 	return left
 }
-
-func Late(s engine.Stall) int64 { return s.Late().Add(time.Second - 1).Unix() }
 
 func (m Machine) FullBy() string {
 	_, most, limit, ok := m.Takes()

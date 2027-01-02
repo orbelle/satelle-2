@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -68,6 +70,63 @@ func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *te
 	}
 }
 
+func TestAnApplyEndsOnlyTheSettingWhoseOwnKeyItChanges(t *testing.T) {
+	t.Parallel()
+	writes := func(source, key, machine, value string) *Set {
+		set := far()
+		set.Source = source
+		set.MaxStories, set.HeavyGates, set.MachineTypes = map[string]int{"barn": 7}, map[string]int{"barn": 7}, map[string]string{"barn": Balanced}
+		switch n, _ := strconv.Atoi(value); {
+		case value == "":
+		case key == RunningMax:
+			set.MaxStories[machine] = n
+		case key == RunningHeavy:
+			set.HeavyGates[machine] = n
+		default:
+			set.MachineTypes[machine] = value
+		}
+		return set
+	}
+	for key, value := range map[string]struct{ first, second, set string }{
+		RunningMax:   {"6", "5", "1"},
+		RunningHeavy: {"1", "2", "3"},
+		RunningType:  {Dedicated, Server, Balanced},
+	} {
+		for _, machine := range []string{"", "nut"} {
+			for how, file := range map[string][2]string{"added": {"", value.first}, "changed": {value.first, value.second}, "taken out": {value.second, ""}} {
+				t.Run(key+" on "+strconv.Quote(machine)+" "+how, func(t *testing.T) {
+					w := newWorld(t, writes("one", key, machine, file[0]))
+					w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+					for _, of := range []string{"", "nut", "home"} {
+						w.pass(time.Hour)
+						w.must(w.book.SetRunning([]RunningChange{{Key: RunningMax, Machine: of, To: "1"}, {Key: RunningHeavy, Machine: of, To: "3"}, {Key: RunningType, Machine: of, To: Balanced}}, "for "+strconv.Quote(of), fits, owner))
+					}
+					applied, _ := w.fold()
+					want := slices.DeleteFunc(applied.Running.All(), func(v RunningValue) bool { return v.Key == key && v.Machine == machine })
+					w.pass(time.Hour)
+					_, err := w.book.Apply(writes("two", key, machine, file[1]), owner)
+					w.must(err)
+					applied, _ = w.fold()
+					if got := applied.Running.All(); len(got) != 8 || !slices.Equal(got, want) {
+						t.Errorf("these stay:\n%+v, and not\n%+v", got, want)
+					}
+					events, err := w.book.store.Read(0)
+					w.must(err)
+					last := events[len(events)-1]
+					if last.Operation != OpRunningSet {
+						t.Fatalf("the ledger ends with %+v", last)
+					}
+					w.must(with(last, func(v runningEvent) {
+						if !slices.Equal(v.Changes, []RunningChange{{Key: key, Machine: machine, From: value.set}}) || v.Reason != "commit two changes machines.toml" {
+							t.Errorf("the ledger says that these ended: %+v", v)
+						}
+					}))
+				})
+			}
+		}
+	}
+}
+
 func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t *testing.T) {
 	set := far()
 	set.Roles = map[string][]string{"admin": {RightAnswer, RightManage}, "maker": {RightAsk, RightChange}}
@@ -86,6 +145,56 @@ func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t 
 	w.must(w.book.SetRunning([]RunningChange{{Key: "max_stories", To: "3"}}, "why", fits, orchestrator))
 	if got := roleOf(t, w.store); got != Orchestrator {
 		t.Errorf("the orchestrator changes it as %q", got)
+	}
+}
+
+func TestOnlyWhoMayChangeARunningSettingSaysThatItsEndWasSeen(t *testing.T) {
+	t.Parallel()
+	writes := func(source string, most int) *Set {
+		set := far()
+		set.Source, set.MaxStories = source, map[string]int{"": most}
+		set.Roles = map[string][]string{"admin": {RightAnswer, RightManage, RightChange}, "maker": {RightAsk, RightChange}}
+		set.People = map[string][]string{"ann": {"admin"}, "bo": {"maker"}}
+		return set
+	}
+	w := newWorld(t, writes("one", 9))
+	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+	for most, source := range []string{"two", "three"} {
+		w.must(w.book.SetRunning([]RunningChange{{Key: RunningMax, To: "1"}}, "it is hot", fits, owner))
+		_, err := w.book.Apply(writes(source, most+5), owner)
+		w.must(err)
+	}
+	ended := func() []EndedSettings { _, state := w.fold(); return state.Ended() }
+	all := ended()
+	if len(all) != 2 || all[0].Commit != "two" || all[1].Commit != "three" {
+		t.Fatalf("these wait to be seen: %+v", all)
+	}
+	n := len(w.store.events)
+	for _, c := range []struct {
+		by   Actor
+		want string
+	}{
+		{bystander, "this needs the right answer"},
+		{Actor{Name: "coder", Kind: ledger.KindAgent}, "which only a person has"},
+		{Client("Claude for ann", "ann"), "which only a person has"},
+	} {
+		w.refused(w.book.SawPast(all[0].Event, c.by), c.want)
+	}
+	if len(w.store.events) != n {
+		t.Fatal("what is refused was recorded")
+	}
+	for i, c := range []struct {
+		by   Actor
+		role string
+	}{{owner, "admin"}, {orchestrator, Orchestrator}} {
+		w.must(w.book.SawPast(all[i].Event, c.by))
+		if got := roleOf(t, w.store); got != c.role {
+			t.Errorf("%s saw it as %q", c.by.Name, got)
+		}
+		w.refused(w.book.SawPast(all[i].Event, c.by), "is nothing that waits to be seen")
+		if left := ended(); len(left) != 1-i {
+			t.Errorf("after %s saw one, these wait: %+v", c.by.Name, left)
+		}
 	}
 }
 

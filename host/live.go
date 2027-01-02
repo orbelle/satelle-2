@@ -80,7 +80,7 @@ func (v *LiveView) Read(ctx context.Context, latest int) (work.Live, error) {
 func (v *LiveView) placed(ctx context.Context, l work.Live) work.Live {
 	p := &l.Process
 	if head := v.f.Tree().Commit(ctx, "HEAD"); v.git.applied != p.Commit || v.git.head != head {
-		v.git = byGit{applied: p.Commit, head: head, newer: v.f.Newer(ctx, p.Commit), link: work.WebOf(v.f.Address(ctx), p.Commit)}
+		v.git = byGit{applied: p.Commit, head: head, newer: v.f.Newer(ctx, p.Commit), link: factory.WebOf(v.f.Address(ctx), p.Commit)}
 		if p.Date.IsZero() {
 			v.git.date = v.f.About(ctx, p.Commit).Date
 		}
@@ -108,7 +108,7 @@ func (v *LiveView) last() *heard {
 }
 
 func (v *LiveView) Ask(ctx context.Context) {
-	f := around(&factory.Factory{Root: v.root})
+	f := Around(&factory.Factory{Root: v.root})
 	j, err := f.Membership()
 	var now *heard
 	if err == nil && j != nil && !f.Serving() {

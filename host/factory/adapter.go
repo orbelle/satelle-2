@@ -19,7 +19,10 @@ import (
 type adapter struct {
 	Args     func(AgentSession) []string
 	Stdin    func(AgentSession) string
+	GoesOn   func(args []string, id, file, prompt string) (again []string, stdin string)
 	InWords  bool
+	apart    bool
+	Told     func(AgentSession) string
 	Out      func([]byte, *Answer)
 	Limit    func(said string, now time.Time) (until time.Time, reached bool)
 	Markers  []string
@@ -53,6 +56,8 @@ type AgentSession struct {
 	Model        string
 	Effort       string
 	Dir          string
+	Reader       bool
+	Checkout     string
 	Facts        string
 	Attached     string
 	Repositories string
@@ -370,6 +375,15 @@ func (s AgentSession) mode(reads, edits, runs string) string {
 		return edits
 	}
 	return reads
+}
+
+func (s AgentSession) folders() (all []string) {
+	for _, folder := range []string{filepath.Dir(s.File), s.Checkout, s.Dir, s.Facts, s.Repositories, s.Attached} {
+		if folder != "" && !slices.ContainsFunc(all, func(in string) bool { return folder == in || strings.HasPrefix(folder, in+"/") }) {
+			all = append(all, folder)
+		}
+	}
+	return all
 }
 
 func (s AgentSession) option(flag, value string) []string {

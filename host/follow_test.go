@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -346,38 +347,40 @@ func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 
 func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
-	s := hosttest.NewSite(t, cloudtest.Migrated(t))
-	s.Line = shelf.Newer
-	fl := s.Held()
-	a, b := fl.Hosts[0], fl.Hosts[1]
-	b.ServeProgram(hosttest.Installed(t, shelf.Older), shelf.Older)
-	fl.Ready()
-	source, err := b.Source()
-	hosttest.Must(t, err)
-	dir, err := b.Substrate(t.Context(), source)
-	hosttest.Must(t, err)
-	hosttest.Write(t, filepath.Join(dir, factory.ConfigFile), "of_a_later_release = 1\n"+hosttest.Read(t, dir, factory.ConfigFile))
-	fault := fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source)
-	want := "it runs " + shelf.Older + ", which cannot read " + fault + ", and the lead runs " + shelf.Newer
-	a.Until("the prime knows", func() bool { return a.OfHost(2).Unread == want })
-	a.RaiseAt("sto_1")
-	a.Until("the prime works", a.Started("sto_1"))
-	a.RaiseAt("sto_2")
-	for _, m := range fl.Hosts {
-		m.Until("status says why no work goes there", func() bool {
-			now, err := m.Status(t.Context())
-			hosttest.Must(t, err)
-			return slices.ContainsFunc(append(now.Places, now.Waits...), func(l factory.Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "m2: "+want) }) ||
-				m == b && now.Unread == fault && now.Name == "trial" && m.OfHost(2).Unread == want
-		})
-	}
-	fl.OpenItem("sto_1", "sto_2")
-	for _, step := range append(a.Did("sto_1", engine.OpStarted), a.Did("sto_2", engine.OpStarted)...) {
-		if step.Worker != "host 1" {
-			t.Errorf("%s was given %s", step.Worker, step.Step)
+	hosttest.Virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		s := hosttest.MemorySite(t)
+		s.Line = shelf.Newer
+		fl := s.Held()
+		a, b := fl.Hosts[0], fl.Hosts[1]
+		b.ServeProgram(hosttest.Installed(t, shelf.Older), shelf.Older)
+		fl.Ready()
+		source, err := b.Source()
+		hosttest.Must(t, err)
+		dir, err := b.Substrate(t.Context(), source)
+		hosttest.Must(t, err)
+		hosttest.Write(t, filepath.Join(dir, factory.ConfigFile), "of_a_later_release = 1\n"+hosttest.Read(t, dir, factory.ConfigFile))
+		fault := fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source)
+		want := "it runs " + shelf.Older + ", which cannot read " + fault + ", and the lead runs " + shelf.Newer
+		a.Until("the prime knows", func() bool { return a.OfHost(2).Unread == want })
+		a.RaiseAt("sto_1")
+		a.Until("the prime works", a.Started("sto_1"))
+		a.RaiseAt("sto_2")
+		for _, m := range fl.Hosts {
+			m.Until("status says why no work goes there", func() bool {
+				now, err := m.Status(t.Context())
+				hosttest.Must(t, err)
+				return slices.ContainsFunc(append(now.Places, now.Waits...), func(l factory.Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "m2: "+want) }) ||
+					m == b && now.Unread == fault && now.Name == "trial" && m.OfHost(2).Unread == want
+			})
 		}
-	}
+		fl.OpenItem("sto_1", "sto_2")
+		for _, step := range append(a.Did("sto_1", engine.OpStarted), a.Did("sto_2", engine.OpStarted)...) {
+			if step.Worker != "host 1" {
+				t.Errorf("%s was given %s", step.Worker, step.Step)
+			}
+		}
+	})
 }
 
 func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
@@ -385,7 +388,7 @@ func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
 	shelf := newShelf()
 	w := hosttest.NewTrial(t)
 	w.ApplyNow()
-	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: json.RawMessage(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.Major))}, {ID: 2, Machine: "attic", Serves: true}})
+	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: offertest.Of(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.Major))}, {ID: 2, Machine: "attic", Serves: true}})
 	want := "it does not say what it can do, nor which satelle it runs, and the lead runs " + shelf.Newer
 	if why, _ := w.Unfit(t.Context(), w.Role.Known()[1], engine.Action{}, "child", nil); why != want {
 		t.Errorf("it says %q", why)
@@ -442,16 +445,16 @@ func TestTheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 	w := hosttest.NewTrial(t)
 	w.ApplyNow()
 	w.Program.Starts(shelf.Older)
-	if err := json.Unmarshal(w.Offer(t.Context()), &before); err != nil || before.Items != 0 {
+	if err := json.Unmarshal([]byte(offertest.Text(w.Offer(t.Context()))), &before); err != nil || before.Items != 0 {
 		t.Errorf("a host that knows only its program is read as %+v %v", before, err)
 	}
 	w.CheckPasses()
 	w.Able.Items, w.Able.Found["one"], w.Able.Found["two"] = 3, factory.Found{}, factory.Found{Fault: "no"}
-	text := w.Offer(t.Context())
-	if err := json.Unmarshal(text, &before); err != nil || before.Items != 3 || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
+	text := offertest.Text(w.Offer(t.Context()))
+	if err := json.Unmarshal([]byte(text), &before); err != nil || before.Items != 3 || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
 		t.Errorf("%s is read as %+v %v", text, before, err)
 	}
-	if !strings.Contains(string(text), fmt.Sprintf(`"runs":{"version":"%d.9.1","commit":"0123abcd","build":"release"}`, shelf.Major)) {
+	if !strings.Contains(text, fmt.Sprintf(`"runs":{"version":"%d.9.1","commit":"0123abcd","build":"release"}`, shelf.Major)) {
 		t.Errorf("the offer is %s", text)
 	}
 }

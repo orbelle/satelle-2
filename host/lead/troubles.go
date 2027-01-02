@@ -10,6 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 type troubles struct {
@@ -42,11 +43,14 @@ func (f *Factory) NoteTroubles(ctx context.Context, hosts []cloud.Host) error {
 		return err
 	}
 	find := query.Finder{Hosts: hosts, At: now}
+	if c.Pool != nil {
+		find.Pool = c.Pool.Secret
+	}
 	var found []engine.Trouble
 	words := f.WordsDue(due)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		find.Applied, find.State = applied, state
-		find.Full, find.Stalls = engine.WhatNext(applied, state, now).Full, engine.Stalls(applied, state, due)
+		find.Full, find.Progress = engine.WhatNext(applied, state, now).Full, engine.ProgressOf(applied, state, now)
 		found = find.Troubles(state.Troubles, f.nowhere(state.Troubles, due, words), due)
 	})
 	late, sure := f.Hiring.Trouble()
@@ -91,7 +95,7 @@ func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []qu
 		if share.WordsMissing(words[i], open, a.Item, add) {
 			continue
 		}
-		if t, ok := f.Tried.Load(share.PieceOf(a)); ok && t.(factory.Tried).Of == share.NowOf(a) {
+		if t, ok := f.Tried.Load(work.PieceOf(a)); ok && t.(factory.Tried).Of == work.NowOf(a) {
 			if t := t.(factory.Tried); t.Nowhere {
 				add(a.Item, factory.Veil(t.Why), t.Missing...)
 			}

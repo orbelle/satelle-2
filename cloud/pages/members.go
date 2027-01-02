@@ -10,14 +10,16 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
-	DoInvite   = "invite"
+	DoInvite   = cloud.InvitationInvite
 	DoRole     = "role"
+	DoAgain    = cloud.InvitationAgain
 	DoOut      = "out"
-	DoWithdraw = "withdraw"
+	DoWithdraw = cloud.InvitationWithdraw
 	DoService  = "service"
 	DoReader   = "reader"
 	DoRekey    = "rekey"
@@ -60,6 +62,7 @@ type sure struct {
 type member struct {
 	Person     cloud.Person
 	Invitation int64
+	Mail       bool
 	Name       string
 	At         string
 	Token      string
@@ -67,7 +70,10 @@ type member struct {
 
 func (m member) Buttons() (all []button) {
 	if m.Invitation != 0 {
-		return []button{{Text: "Take back", Follows: "The link lets nobody in any more. To invite them later, make a new one."}}
+		if m.Mail {
+			all = append(all, button{Text: "Send again", Follows: fmt.Sprintf("A new link that holds for %d days is mailed. The link before it lets nobody in any more.", int(store.InvitationLife.Hours()/24))})
+		}
+		return append(all, button{Text: "Take back", Follows: "The link lets nobody in any more. To invite them later, make a new one."})
 	}
 	if len(m.Person.Roles) != 0 {
 		all = append(all, button{Text: "Give this role", Follows: "The role holds from their next request."})
@@ -117,6 +123,20 @@ func held(p cloud.Person) string {
 	return cmp.Or(p.Role, "no role")
 }
 
+func (c people) mailOf(i cloud.Invitation) string {
+	state, why := i.Mailed(), i.Why
+	switch {
+	case i.State == "" && !c.Mail:
+		return ""
+	case i.State == engine.MessageWaits && c.Mail:
+		why = cmp.Or(why, "it is about to be sent")
+	}
+	if why != "" {
+		state += ": " + why
+	}
+	return state
+}
+
 func (c people) May(role string) string { return mayDo(c.Rights[role]) }
 
 func (p page) Sees() bool { return p.access.May(engine.RightSee) }
@@ -124,8 +144,9 @@ func (p page) Sees() bool { return p.access.May(engine.RightSee) }
 func (p page) Manages() bool { return p.access.May(engine.RightManage) }
 
 type standsAs struct {
-	key, role, may, in, now string
-	last                    cell
+	key, role, may, in, now, mail string
+
+	last cell
 	member
 }
 
@@ -155,8 +176,8 @@ func (p page) crewOf(c people) (all []standsAs) {
 		all = append(all, s)
 	}
 	for _, i := range c.Invitations {
-		all = append(all, standsAs{key: fmt.Sprintf("%s-%d", kindInvitation, i.ID), role: i.Role, may: c.May(i.Role), in: "by link, until " + utc(i.Expires), last: cell{Text: "not yet"},
-			member: member{Person: cloud.Person{Address: i.Address}, Invitation: i.ID, Name: i.Name}})
+		all = append(all, standsAs{key: fmt.Sprintf("%s-%d", kindInvitation, i.ID), role: i.Role, may: c.May(i.Role), in: "by link, until " + utc(i.Expires), last: cell{Text: "not yet"}, mail: c.mailOf(i),
+			member: member{Person: cloud.Person{Address: i.Address}, Invitation: i.ID, Mail: c.Mail, Name: i.Name}})
 	}
 	return all
 }
@@ -179,7 +200,8 @@ func (p page) People() table {
 			r.Stands = []cell{stateTag(badge(toneSome, invited)), role}
 		}
 		r.tag("may", s.may)
-		if r.tag("access", s.in); s.Person.Service {
+		r.tag("access", s.in)
+		if r.tag("mail", s.mail); s.Person.Service {
 			r.Under = append(r.Under, cell{Chips: []chip{ofKind.chip(kindOfService(s.Person))}})
 		}
 		if r.Updated = (cell{Text: none}); !s.last.Ago.IsZero() {
@@ -211,7 +233,7 @@ func (p page) showMember(v *item, t thing) bool {
 		v.Fields, s.in = []field{{Label: "State", Text: invited}}, s.Person.Address+", "+s.in
 	}
 	v.Title = s.Name
-	v.Fields = append(v.Fields, filledIn(field{Label: "Role", Text: s.role}, field{Label: "May", Text: s.may}, field{Label: "Has now", Text: s.now}, field{Label: "Comes in", Text: s.in}, seen)...)
+	v.Fields = append(v.Fields, filledIn(field{Label: "Role", Text: s.role}, field{Label: "May", Text: s.may}, field{Label: "Has now", Text: s.now}, field{Label: "Comes in", Text: s.in}, field{Label: "Mail", Text: s.mail}, seen)...)
 	s.At, s.Token = c.At, p.Account.Form
 	v.Member = &s.member
 	return true
@@ -263,6 +285,12 @@ func (h *Pages) changeMembers(w http.ResponseWriter, r *http.Request, c people) 
 			return h.members(w, r, c)
 		}
 	}
+	name := change.Name
+	for _, i := range c.Invitations {
+		if change.Do == DoAgain && i.ID == id {
+			name = i.Name
+		}
+	}
 	secret, err := h.source.ChangeCrew(r.Context(), factory, change)
 	if err != nil {
 		return err
@@ -277,7 +305,7 @@ func (h *Pages) changeMembers(w http.ResponseWriter, r *http.Request, c people) 
 		}
 		c.Link = secret
 		for _, i := range c.Invitations {
-			if i.Name == change.Name {
+			if i.Name == name {
 				c.Made = i
 			}
 		}

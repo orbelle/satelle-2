@@ -106,7 +106,7 @@ func (fl *Fleet) Ready() {
 		known := fl.Hosts[0].Role.Known()
 		return len(known) == len(fl.Hosts) && !slices.ContainsFunc(known, func(h cloud.Host) bool {
 			o, _ := factory.Offered(h)
-			remote, lacks := o.HasNot([]string{factory.RemoteOf("child")})
+			remote, lacks := factory.HasNot(o, []string{factory.RemoteOf("child")})
 			return o.Check == nil || o.Check.State == cloud.CheckRuns || !h.Serves || o.Lacks[factory.RepositoryOf("child")] != "" || !slices.Contains(o.Has, factory.RepositoryOf("child")) || remote != "" && !lacks
 		})
 	})
@@ -152,7 +152,7 @@ const TwoSteps = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = 
 
 const Seen = "[gates.seen]\ncommand = \"look\"\n[[workflows.rule]]\nworkflow = \"small\"\n"
 
-const Hold = "echo start >> $stage/$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATELLE_ITEM ]; do sleep 0.1; done\necho $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
+var Hold = "echo start >> $stage/$SATELLE_ITEM\n" + Awaits("$stage/open-$SATELLE_ITEM") + "echo $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
 
 func (m *Member) Waits(id string, want ...string) {
 	m.T.Helper()
@@ -194,7 +194,7 @@ func (fl *Fleet) AllKeepOne(value string) {
 	})
 }
 
-const leaves = "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + Hold
+var leaves = "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + Hold
 
 const Parks = "[steps.parked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"parked\"\n"
 
@@ -346,6 +346,10 @@ func (w *Trial) Of(id, name string) {
 
 func (fl *Fleet) Gives(host int, name, role string) {
 	fl.T.Helper()
+	if fl.Memory != nil {
+		fl.Memory.Gives(int64(host), name, role)
+		return
+	}
 	cloudtest.Exec(fl.T, fl.Owner,
 		"INSERT INTO cloud.members (factory, account, name, role) SELECT id, account, 'ann', 'admin' FROM cloud.factories",
 		"INSERT INTO cloud.accounts (namespace, subject, email, principal) SELECT namespace, 'sub-"+name+"', '"+name+"@example.com', '"+name+"' FROM cloud.accounts LIMIT 1",

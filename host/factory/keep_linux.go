@@ -13,18 +13,34 @@ func adopt() error { return unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) 
 
 func itself() (string, error) { return "/proc/self/exe", nil }
 
-func below(int) (pids []int) {
+func Below(int) (pids []int) {
+	lists, _ := filepath.Glob(ChildLists)
+	if len(lists) == 0 {
+		return amongAll()
+	}
+	for _, list := range lists {
+		data, _ := os.ReadFile(list)
+		for word := range strings.FieldsSeq(string(data)) {
+			if pid, err := strconv.Atoi(word); err == nil {
+				pids = append(pids, pid)
+			}
+		}
+	}
+	return pids
+}
+
+func amongAll() (pids []int) {
 	stats, _ := filepath.Glob("/proc/[0-9]*/stat")
-	own := strconv.Itoa(os.Getpid())
 	for _, stat := range stats {
-		data, _ := os.ReadFile(stat)
-		said := strings.Fields(string(data[strings.LastIndexByte(string(data), ')')+1:]))
-		if len(said) < 2 || said[1] != own {
+		pid, err := strconv.Atoi(filepath.Base(filepath.Dir(stat)))
+		if err != nil {
 			continue
 		}
-		if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(stat))); err == nil {
+		if parent, _, err := above(pid); err == nil && parent == os.Getpid() {
 			pids = append(pids, pid)
 		}
 	}
 	return pids
 }
+
+var ChildLists = "/proc/self/task/*/children"

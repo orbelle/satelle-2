@@ -12,6 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -158,6 +159,26 @@ func IsBefore(until time.Time) bool {
 
 func Says() cloud.Beat {
 	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Readers: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
+}
+
+func (f *Factory) Branched(ctx context.Context, s client.SignIn, j *Membership, last uint64, head cloud.Head) (mine, theirs []ledger.Event, same int, err error) {
+	from := max(min(j.Sent, last, head.Sequence), 1) - 1
+	if mine, err = f.Store.Read(from); err != nil {
+		return nil, nil, 0, err
+	}
+	if len(mine) == 0 {
+		return nil, nil, 0, errors.New("this machine has joined and its ledger is gone")
+	}
+	if theirs, err = Fetched(ctx, s, j.Name, from, mine[0].Prev); err != nil {
+		return nil, nil, 0, err
+	}
+	for same < min(len(mine), len(theirs)) && mine[same].Hash == theirs[same].Hash {
+		same++
+	}
+	if same == 0 {
+		return nil, nil, 0, fmt.Errorf("the hub holds another ledger as %s, and this one is left as it is", j.Name)
+	}
+	return mine, theirs, same, nil
 }
 
 func (f *Factory) Recorded(file string) (bool, error) {

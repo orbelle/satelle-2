@@ -182,22 +182,24 @@ func TestAHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *test
 
 func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 	testutil.Beside(t)
-	s := hosttest.NewSite(t, cloudtest.Migrated(t))
-	s.Grace = "change_wait = \"1s\"\n"
-	fl := s.Fleet(2, "", map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen}, map[string]string{"hold": hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	a, b, replace, over := fl.Shares()
-	replace()
-	b.GoesOn(over)
-	a.Until("what was cut off has lapsed", func() bool { return len(a.Did("sto_2", engine.OpLapsed)) == 1 })
-	for _, id := range []string{"sto_1", "sto_2"} {
-		hosttest.Write(t, filepath.Join(fl.Folder, "open-"+id), "")
-	}
-	for i, id := range []string{"sto_1", "sto_2"} {
-		a.Until(id+" ends", func() bool { return a.Ended(id) })
-		if n := a.Starts(id, "first"); n != i+1 || len(a.Did(id, engine.OpLapsed)) != i {
-			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.Did(id, engine.OpLapsed))
+	hosttest.Virtually(t, func(t *testing.T) {
+		s := hosttest.MemorySite(t)
+		s.Grace = "change_wait = \"1s\"\n"
+		fl := s.Fleet(2, "", map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen}, map[string]string{"hold": hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n"})
+		a, b, replace, over := fl.Shares()
+		replace()
+		b.GoesOn(over)
+		a.Until("what was cut off has lapsed", func() bool { return len(a.Did("sto_2", engine.OpLapsed)) == 1 })
+		for _, id := range []string{"sto_1", "sto_2"} {
+			hosttest.Write(t, filepath.Join(fl.Folder, "open-"+id), "")
 		}
-	}
+		for i, id := range []string{"sto_1", "sto_2"} {
+			a.Until(id+" ends", func() bool { return a.Ended(id) })
+			if n := a.Starts(id, "first"); n != i+1 || len(a.Did(id, engine.OpLapsed)) != i {
+				t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.Did(id, engine.OpLapsed))
+			}
+		}
+	})
 }
 
 func leasesOf(t *testing.T, s *hosttest.Site, where string) []string {
@@ -375,10 +377,10 @@ func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	if len(r.Work) != 1 || r.Work[0].Item != two || r.Work[0].Kind != engine.KindCold || r.Work[0].Session == "" {
 		t.Fatalf("%+v was handed over", r.Work)
 	}
-	over, reads := b.Runtime("sessions", "over", "repositories"), filepath.Join(b.SessionDir(r.Work[0].Session), "repositories")
-	hosttest.Must(t, os.MkdirAll(over, 0o700))
+	over, empty, reads := b.Runtime("sessions", "over", "repositories"), b.Runtime("sessions", "over", "start"), filepath.Join(b.SessionDir(r.Work[0].Session), "repositories")
+	hosttest.Must(t, errors.Join(os.MkdirAll(over, 0o700), os.MkdirAll(empty, 0o700)))
 	b.ServeNext(hosttest.Takes)
-	b.Until("the files of a reader that is over are removed", func() bool { return !factory.Exists(over) })
+	b.Until("the files of a reader that is over are removed", func() bool { return !factory.Exists(over) && !factory.Exists(empty) })
 	if !factory.Exists(filepath.Join(reads, "child")) {
 		t.Error("the reader that goes on has lost the files of the repositories")
 	}

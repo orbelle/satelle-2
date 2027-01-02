@@ -73,7 +73,7 @@ func (f *Factory) Target(id string) (string, error) {
 }
 
 func (f *Factory) Place(ctx context.Context, id string) (Place, error) {
-	p, err := f.placeOf(id)
+	p, err := f.PlaceOf(id)
 	if err != nil || p.Name == "" {
 		return p, err
 	}
@@ -84,7 +84,7 @@ func (f *Factory) Place(ctx context.Context, id string) (Place, error) {
 	return f.PlaceBy(id, c)
 }
 
-func (f *Factory) placeOf(id string) (Place, error) {
+func (f *Factory) PlaceOf(id string) (Place, error) {
 	name, err := f.Target(id)
 	if err != nil {
 		return Place{}, err
@@ -97,7 +97,7 @@ func (f *Factory) placeOf(id string) (Place, error) {
 }
 
 func (f *Factory) PlaceBy(id string, c Config) (Place, error) {
-	p, err := f.placeOf(id)
+	p, err := f.PlaceOf(id)
 	if err != nil || p.Name == "" {
 		return p, err
 	}

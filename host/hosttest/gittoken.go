@@ -3,13 +3,16 @@ package hosttest
 import (
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
@@ -21,30 +24,46 @@ const (
 	Forge       = "git.example:8443"
 )
 
-type tokens struct {
-	t     *testing.T
-	dir   string
-	Host  string
-	Why   atomic.Pointer[string]
-	Asked atomic.Int32
-	Ends  func()
+type Tokens struct {
+	t      *testing.T
+	Dir    string
+	Host   string
+	Token  string
+	Why    atomic.Pointer[string]
+	status atomic.Int32
+	Lasts  atomic.Int64
+	Bad    atomic.Pointer[string]
+	Asked  atomic.Int32
+	Ends   func()
 }
 
-func GivesTokens(t *testing.T) *tokens {
+func (g *Tokens) Says(status int, why string) {
+	g.status.Store(int32(status))
+	g.Why.Store(&why)
+}
+
+func TokenNumber(n int32) string { return fmt.Sprintf("%s-%d", ServedToken, n) }
+
+func GivesTokens(t *testing.T) *Tokens {
 	t.Helper()
-	g := &tokens{t: t, dir: t.TempDir(), Host: Forge}
+	g := &Tokens{t: t, Dir: t.TempDir(), Host: Forge, Token: ServedToken}
+	g.status.Store(http.StatusBadGateway)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var asked cloud.AskGitToken
 		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil || r.URL.Path != cloud.GitTokenPath || asked.Factory != "trial" || r.Header.Get("Authorization") != "Bearer the-sign-in" {
 			t.Errorf("the server is asked %s for %+v: %v", r.URL.Path, asked, err)
 		}
-		g.Asked.Add(1)
+		n := g.Asked.Add(1)
 		if why := g.Why.Load(); why != nil {
-			w.WriteHeader(http.StatusBadGateway)
+			w.WriteHeader(int(g.status.Load()))
 			json.NewEncoder(w).Encode(cloud.Fault{Text: *why})
 			return
 		}
-		json.NewEncoder(w).Encode(cloud.GitToken{Token: ServedToken, Host: g.Host})
+		if lasts := time.Duration(g.Lasts.Load()); lasts != 0 {
+			json.NewEncoder(w).Encode(cloud.GitToken{Token: TokenNumber(n), Ends: time.Now().Add(lasts), Host: g.Host})
+			return
+		}
+		json.NewEncoder(w).Encode(cloud.GitToken{Token: g.Token, Host: g.Host})
 	}))
 	t.Cleanup(server.Close)
 	g.Ends = server.Close
@@ -62,13 +81,13 @@ func GivesTokens(t *testing.T) *tokens {
 	return g
 }
 
-func (g *tokens) Serves(dir string, saw func(user string, r *http.Request)) (address string) {
+func (g *Tokens) Serves(dir string, saw func(user string, r *http.Request)) (address string) {
 	t := g.t
 	t.Helper()
 	serve := gitBackend(t, dir)
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name, password, _ := r.BasicAuth()
-		if password != "her-own" && password != ServedToken {
+		if bad := g.Bad.Load(); password != "her-own" && !strings.HasPrefix(password, ServedToken) || bad != nil && password == *bad {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			http.Error(w, "sign in", http.StatusUnauthorized)
 			return
@@ -84,11 +103,11 @@ func (g *tokens) Serves(dir string, saw func(user string, r *http.Request)) (add
 	return host.URL
 }
 
-func (g *tokens) Git(does, protocol, host, more string) (string, error) {
-	return factory.Tree{Dir: g.dir}.Feed(g.t.Context(), "protocol="+protocol+"\nhost="+host+"\n"+more+"\n", "credential", does)
+func (g *Tokens) Git(does, protocol, host, more string) (string, error) {
+	return factory.Tree{Dir: g.Dir}.Feed(g.t.Context(), "protocol="+protocol+"\nhost="+host+"\n"+more+"\n", "credential", does)
 }
 
-func (g *tokens) HasHelper(setting, gives string) (told func() string) {
+func (g *Tokens) HasHelper(setting, gives string) (told func() string) {
 	g.t.Helper()
 	at := g.t.TempDir()
 	program, seen, config := filepath.Join(at, "helper"), filepath.Join(at, "seen"), filepath.Join(at, "gitconfig")

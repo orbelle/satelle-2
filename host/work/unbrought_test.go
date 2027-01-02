@@ -53,6 +53,7 @@ func TestTheStoryGoesOnFromTheCommitOfAMachineWhosePushWasRefused(t *testing.T) 
 
 func TestTheStoryGoesOnFromTheCommitOfAMachineThatGotNoGitToken(t *testing.T) {
 	g := hosttest.GivesTokens(t)
+	hosttest.WaitsForToken(t, time.Second)
 	fl, a, b := hosttest.NewSite(t, cloudtest.Migrated(t)).BusyPrime()
 	hosttest.Git(t, fl.Bare, "config", "http.receivepack", "true")
 	address := g.Serves(filepath.Dir(fl.Bare), func(string, *http.Request) {})

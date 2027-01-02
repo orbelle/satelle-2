@@ -2,10 +2,10 @@ package factory
 
 import (
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -51,28 +51,11 @@ type (
 	PoolStatus  = query.PoolStatus
 )
 
-type PoolAsk struct {
-	ID     string `json:"id"`
-	Act    string `json:"act"`
-	Object string `json:"object,omitempty"`
-	Host   int64  `json:"host"`
-}
+type PoolAsk = offers.PoolAsk
 
-func (a PoolAsk) String() string { return strings.TrimSpace(a.Act + " " + a.Object) }
+type PoolSaid = offers.PoolSaid
 
-type PoolSaid struct {
-	ID      string         `json:"id"`
-	Verdict engine.Verdict `json:"verdict"`
-	Text    string         `json:"text"`
-}
-
-type PoolOffer struct {
-	Led   string      `json:"led,omitempty"`
-	Asks  *PoolAsk    `json:"asks,omitempty"`
-	Runs  string      `json:"runs,omitempty"`
-	Said  *PoolSaid   `json:"said,omitempty"`
-	Shows *PoolStatus `json:"shows,omitempty"`
-}
+type PoolOffer = offers.Pool
 
 type Machineless struct {
 	Visit int

@@ -76,7 +76,7 @@ func (f *Factory) unlike(ctx context.Context, a engine.Action) (string, error) {
 	}
 	was := a.Last.Revision
 	if p.HasCommits() {
-		asked, cancel := context.WithTimeout(ctx, factory.Trying)
+		asked, cancel := context.WithTimeout(ctx, factory.GitLimit())
 		defer cancel()
 		if err := p.Repository.Fetch(asked, p.ID, was.ID); err != nil {
 			return "", err

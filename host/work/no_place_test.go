@@ -340,10 +340,12 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 	for name, config := range map[string]string{"with places": "", "at the pace": "[parallel]\nlimit = 1\n"} {
 		t.Run(name, func(t *testing.T) {
 			hosttest.Proc(t)
+			want := "it is short of memory: free memory is 6% and the least is 30%"
 			w := hosttest.NewSmall(t)
 			w.ApplyNow()
 			if config != "" {
 				w.Parallel("[machine]\n", "[machine]\n"+config)
+				want = "the factory works on 1 of 1 items; " + want
 			}
 			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 				hosttest.Must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, hosttest.Ann))
@@ -361,7 +363,7 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 			hosttest.Must(t, err)
 			for _, id := range []string{"sto_2", "sto_3"} {
 				if !slices.ContainsFunc(s.Places, func(l factory.Line) bool {
-					return l.Item == id && l.What == "it is short of memory: free memory is 6% and the least is 30%"
+					return l.Item == id && l.What == want
 				}) {
 					t.Errorf("%s waits for %+v and %+v", id, s.Places, s.Waits)
 				}
@@ -447,7 +449,7 @@ func TestWorkHandedToAMachineThatThenRanShortOfMemoryIsGivenBack(t *testing.T) {
 }
 
 func TestTheLimitOfWorkWithoutAPlaceLeavesOutWhatComesBeforeAndAfterItsScript(t *testing.T) {
-	testutil.Beside(t)
+	testutil.OnTheRealClock(t, "it needs a real process: the script of a secret is held for longer than the limit")
 	const longer = 11 * time.Second
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	fl := s.HoldsUp("10s")

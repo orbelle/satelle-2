@@ -1,7 +1,6 @@
 package factory
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -24,41 +24,13 @@ const (
 	RefusedMark      = "refused "
 )
 
-type KeptActor struct {
-	engine.Actor
-	SignedIn string `json:",omitempty"`
-}
+type KeptActor = offers.KeptActor
 
-type KeptOpening struct {
-	engine.NewException
-	For KeptActor
-}
+type KeptOpening = offers.KeptOpening
 
-type KeptEnd struct {
-	engine.ExceptionEnded
-	For KeptActor
-}
+type KeptEnd = offers.KeptEnd
 
-type KeptException struct {
-	ID    string
-	Begun *KeptOpening      `json:",omitempty"`
-	Ran   []engine.OwnedRun `json:",omitempty"`
-	Ended *KeptEnd          `json:",omitempty"`
-}
-
-func (k KeptException) empty() bool { return k.Begun == nil && len(k.Ran) == 0 && k.Ended == nil }
-
-func (k KeptException) Without(all []engine.Exception, refused func(mark string) bool) KeptException {
-	x := cmp.Or(engine.ExceptionIn(all, k.ID), &engine.Exception{})
-	if x.ID != "" || refused(k.ID) {
-		k.Begun = nil
-	}
-	k.Ran = slices.DeleteFunc(slices.Clone(k.Ran), func(r engine.OwnedRun) bool { return x.Has(r.Mark) || refused(r.Mark) })
-	if k.Ended != nil && (x.Ended != nil && x.Ended.Mark == k.Ended.Mark || refused(k.Ended.Mark)) {
-		k.Ended = nil
-	}
-	return k
-}
+type KeptException = offers.KeptException
 
 func (f *Factory) ExceptionFile(id string) string {
 	return f.Runtime(ExceptionsFolder, filepath.Base(id)+".json")
@@ -74,7 +46,7 @@ func (f *Factory) KeptExceptions() (list []KeptException, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if !k.empty() {
+		if !k.Empty() {
 			list = append(list, k)
 		}
 	}
@@ -102,7 +74,7 @@ func (f *Factory) KeepsException(id string, change func(k *KeptException)) error
 		if err != nil {
 			return err
 		}
-		if change(&k); k.empty() {
+		if change(&k); k.Empty() {
 			if err := os.Remove(f.ExceptionFile(id)); !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
@@ -186,7 +158,7 @@ func (f *Factory) ExceptionsLeft() ([]KeptException, error) {
 				return nil, err
 			}
 		}
-		if !now.empty() {
+		if !now.Empty() {
 			left = append(left, now)
 		}
 	}

@@ -3,7 +3,9 @@ package host_test
 import (
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -18,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/work"
@@ -26,9 +29,18 @@ import (
 
 var eventsRead atomic.Int64
 
+var sequenceRead atomic.Pointer[func(sequence uint64)]
+
 func init() {
 	sqlite.MustRegisterDeterministicScalarFunction("counted", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
 		eventsRead.Add(1)
+		if sees := sequenceRead.Load(); sees != nil {
+			var e struct{ Sequence uint64 }
+			if err := json.Unmarshal([]byte(args[0].(string)), &e); err != nil {
+				return nil, err
+			}
+			(*sees)(e.Sequence)
+		}
 		return args[0], nil
 	})
 }
@@ -37,6 +49,22 @@ func eventsBy(do func()) int64 {
 	before := eventsRead.Load()
 	do()
 	return eventsRead.Load() - before
+}
+
+func sequencesBy(do func()) (read map[uint64]int) {
+	read = map[uint64]int{}
+	var mu sync.Mutex
+	sees := func(sequence uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		read[sequence]++
+	}
+	sequenceRead.Store(&sees)
+	defer sequenceRead.Store(nil)
+	do()
+	mu.Lock()
+	defer mu.Unlock()
+	return maps.Clone(read)
 }
 
 const few, more = 2, 60
@@ -91,10 +119,7 @@ func TestAPrimeStartsNoGitForFilesThatItHolds(t *testing.T) {
 	hosttest.Must(t, past.Revise("sto_1", made, factory.Satelle))
 	hosttest.Must(t, w.Book.Follow())
 	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
-	offers := func() (o factory.Offer) {
-		hosttest.Must(t, json.Unmarshal(w.OfferWith(t.Context(), nil), &o))
-		return o
-	}
+	offers := func() factory.Offer { return w.OfferWith(t.Context(), nil).Said() }
 	testutil.Until(t, factory.FileTick, "files that are there are not asked for again", func() bool {
 		started()
 		if o := offers(); len(o.Files) != 0 {
@@ -224,5 +249,61 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 		if it, err := w.Item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
 			t.Fatalf("it is not open with its revision: %+v %v", it, err)
 		}
+	}
+}
+
+func TestAServeWithAStateThatFitsReadsOnlyTheLaterEventsUntilItsFirstStep(t *testing.T) {
+	for what, member := range map[string]func(*hosttest.Trial) *hosttest.Member{
+		"alone": func(w *hosttest.Trial) *hosttest.Member {
+			return &hosttest.Member{Trial: w, Line: "satelle test", Stop: func() {}}
+		},
+		"as the lead that has joined": func(w *hosttest.Trial) *hosttest.Member {
+			m := hosttest.NewSite(t, cloudtest.Migrated(t)).Member(w, false)
+			_, err := m.Join(t.Context(), m.Server, "")
+			hosttest.Must(t, err)
+			m.ServeNow()
+			m.Says("this machine is prime under number")
+			m.SentAll()
+			m.Stop()
+			return m
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := hosttest.NewSmall(t)
+			w.ApplyNow()
+			w.HasFinished(more)
+			m := member(w)
+			f, err := host.Read(w.Root, &factory.Opener{Form: "mine"})
+			hosttest.Must(t, errors.Join(err, f.Close()))
+			kept, err := w.KeptAt()
+			hosttest.Must(t, err)
+			m.RaiseAt("sto_1")
+			hosttest.Must(t, m.Close())
+			base := factory.NewFactory(m.Root)
+			store, err := factory.OpenStore(base.Runtime("ledger.db"))
+			hosttest.Must(t, err)
+			base.Store = store
+			m.Factory = host.Around(base)
+			m.CountsEvents()
+			if all := sequencesBy(func() { store.Newest(1) }); all[kept.Sequence+1] == 0 {
+				t.Fatalf("what is read is not counted: %v", all)
+			}
+			read := sequencesBy(func() {
+				opened, err := base.Opened(store, factory.GoesOnOrReads(&factory.Opener{Form: "mine"}))
+				hosttest.Must(t, err)
+				m.Factory = host.Around(opened)
+				m.ServeNow()
+				m.Until("it works", func() bool { return m.Ended("sto_1") })
+				m.Stop()
+			})
+			for sequence, times := range read {
+				if sequence < kept.Sequence {
+					t.Errorf("event %d is read %d times, and the state is of event %d", sequence, times, kept.Sequence)
+				}
+			}
+			if read[kept.Sequence+1] == 0 {
+				t.Errorf("no later event is read: %v", read)
+			}
+		})
 	}
 }

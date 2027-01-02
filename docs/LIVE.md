@@ -1,8 +1,8 @@
 # Live rows: how the pages read a factory
 
 This page is the design of the live rows, and says why they are as they are. Every page of a factory, every answer to an AI client, a
-machine or a service, and the numbers in the list of factories read them. [The steps](#the-steps) say what each story brought and what
-is still to come. [HOSTING.md](HOSTING.md#the-live-rows) says what runs today.
+machine or a service, and the numbers in the list of factories read them. [The steps](#the-steps) say what each story brought.
+[HOSTING.md](HOSTING.md#the-live-rows) says what runs today.
 
 Before, `satelle-server` kept a second picture of each factory in `cloud.states` and `cloud.state_*`, in bytes that only a program with
 the same Go types could read. A loop wrote it after the event was stored, and a changed Go type made it again from the first event. This
@@ -48,7 +48,7 @@ One row for a factory. Key: `factory`. No other index. Its pages are filled to h
 | `places` | bigint | born: the place of the next item |
 | `placed` | integer | each event after which another number of items is at a place, such as `engine.started`, `engine.finished`, `engine.lapsed`, `engine.waited`, `parallel.left` |
 | `worked`, `crowd` | bigint | every event that has a time: two running sums, see [the rules that look past the item](#the-rules-that-look-past-the-item) |
-| `state` | jsonb | by key: `Limits` `engine.limited`; `Pace` `parallel.changed`; `Line` `line.ordered`, `engine.moved`, `engine.ended`; `Moved` carries, and steps at a step where stories are set aside; `Finished` `engine.moved`; `Questions` born from a question of a service; `Asks` `question.*`; `Orchestrating`, `Orchestrated` `orchestrator.*` and the events of the agent that acts; `Removed` `host.removed`; `Running` `running.*`; `Members`, `Out` `member.*`; `Landings` `engine.moved`, `engine.ended`; `Until`, the latest time seen, every event that raises it |
+| `state` | jsonb | by key: `Limits` `engine.limited`; `Pace` `parallel.changed`; `Line` `line.ordered`, `engine.moved`, `engine.ended`; `Moved` carries, and steps at a step where stories are set aside; `Finished` `engine.moved`; `Questions` born from a question of a service; `Asks` `question.*`; `Orchestrating`, `Orchestrated` `orchestrator.*` and the events of the agent that acts; `Removed` `host.removed`; `Running` `running.taken`, `running.set`; `Ended` `running.set` of an apply, `running.seen`; `Members`, `Out` `member.*`; `Landings` `engine.moved`, `engine.ended`; `Until`, the latest time seen, every event that raises it |
 | `filled` | timestamptz | no event: the filler, once the factory has all its rows |
 | `filling` | timestamptz | whoever finds more events missing than one part holds. The filler works them in and empties it |
 | `turned`, `turned_to` | jsonb, bigint | `trouble.*`: for an open limit or blocker that became the other, the event at which it last did, by its number; and the event up to which that holds. Both are null until the filler has written them |
@@ -137,6 +137,8 @@ Three things came out of the measurement, and not out of the request:
 
 ## What is not kept
 
+The tables of the second picture are gone since sto_4d8cdc53. This is what the pages read in their place.
+
 `cloud.states`:
 
 | Column | What a page reads instead |
@@ -169,7 +171,7 @@ The other tables:
 | `cloud.state_acts` | the event that the act in `cloud.acts` names. An act of a ledger that came from another server has no row there, so an address of such an act finds nothing |
 | `cloud.state_troubles` | `live_troubles` |
 | `cloud.state_strays` | `live_strays`, and the event it names |
-| `cloud.forms`: `form`, `layout`, `since` | nothing needs it. It serves only to read bytes of another release and to say when they are deleted, and there are no such bytes |
+| `cloud.forms`: `form`, `layout`, `since` | nothing needs it. It served only to read bytes of another release and to say when they were deleted, and there are no such bytes |
 
 A set of workflows and a revision never change, so a copy may hold them in memory once it has read them, up to a fixed
 number, and need not ask whether they still hold. It holds nothing else of a factory.
@@ -316,6 +318,33 @@ A page that shows the same reads the same rows, however many stories have ended.
 the open items and the runs that found nothing, so no ended row is read for it. A number under a filter or a repository, of an epic, or of the days of the figures
 is counted in Postgres from their rows, so there it goes through as many rows as it counts. A search goes through all stories that it may find.
 The rows that Postgres sends stay the same.
+
+## What a request may read
+
+- **Only what is there.** A request reads rows that were written when the events came in. It works nothing out from events.
+  What is not filled yet is said to be missing, and the filler brings it.
+- **At most its bound.** Each read of a request has a bound in rows and in bytes. A column that can be large is
+  read only for the one item that is shown: `paths` of `live_revisions`, `state` and `tale` of `live_items`, and the text of an event.
+- **Also just after a start.** The bound does not depend on what the process remembers. A cold start reads what a warm server reads.
+
+`TestEveryRequestReadsNoMoreThanItsBoundAlsoJustAfterAStart` in `cloud/web/bounds_test.go` holds `satelle-server` and `satelle-hub` to it.
+It asks each route, each tool of the AI clients, and each view and act of the tools `read` and `do`. A server that has just started answers each of them, and the test
+counts the rows and the bytes that Postgres sends for it. The bounds are in `cloud/web/testdata/bounds.txt`, one line for each
+request: rows, bytes, name. A route, a tool or a view without a line fails the test.
+
+A bound is at most a tenth above what was counted, also where that is far too much. These reads do not keep to the rule yet. The
+numbers are of the factory of the test, with 32 open items, 32 ended ones and three events of 280 KB:
+
+| Read | Where | What it reads too much |
+|---|---|---|
+| the open items, for each page of a factory, for nearly every tool and for `GET /v1/items/{item}` | `liveItem` with `liveOpen` in `cloud/store/live.go` | `state` of every open item, with the reasons of its gates: 0.9 MB. Seven parts of the tool `read` do it twice |
+| the items that a list shows, in `read` with `find` and in `stories` | the same, by `liveNamed` | `paths` of every revision of each item on the list: 1.3 MB |
+| the events for a machine and for `GET /events` | `Events` in `cloud/store/hub.go` and `cloud/store/server.go` | 500 whole events, with no bound in bytes: 3.8 MB |
+| `POST /v1/query`, and the parts of `read` that are asked there too | `status`, `Facts` and `events` in `cloud/store/ask.go` | whole items with all `paths` and `state`, and the text of the events: up to 4.9 MB |
+| the tool `read` | `fills` in `cloud/pages/read.go` | the words of every item, from their events |
+| `POST /replay` | `cloud/store/replay.go` | every event of the factory, since it writes the rows anew |
+
+Whoever mends one of them lowers the bounds of its requests in the same change, and takes its line out of this table.
 
 ## How a column is added
 
@@ -478,18 +507,15 @@ the machines need of it.
 
 | Step | What the pages read after it |
 |---|---|
-| sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop goes on writing |
+| sto_b42a3b3a, which is done: the five tables that [the tables](#the-tables) names, writing them, filling them | the list of stories from live rows. All else from `cloud.states` and `cloud.state_*`, which the loop went on writing then |
 | sto_38b28b25, which is done: [the repair that a person starts](HOSTING.md#the-live-rows) | the same |
 | sto_3e1d610a, which is done: `cloud.live_events` with its key alone, and `named` in `cloud.live` | the answers to the questions of AI clients and machines from live rows, but for `actions` and for `messages` that name no item, as [Hosting](HOSTING.md#the-live-rows) lists them. The views of an AI client as before |
 | sto_1544a159, which is done: the columns `turned` and `turned_to` of `live`, an index of the ended items by `closed`, and `lz4` for `live_items.state` | also Active, the menu and the numbers in the list of factories from live rows |
 | sto_0d9bcf1a, which is done, in place of sto_53e32693: the columns `tale`, `visited`, `stood`, `checked`, `breached` and `talks` of `live_items` and `added` of `live`, the tables `live_troubles`, `live_strays`, `live_values` and `live_sections`, and the filler that fills a column from the item | every page and every answer to an AI client or a service from live rows. The loop has ended, and so has the making again |
-| sto_1de4097b | the same. The old tables are dropped |
+| sto_4d8cdc53, which is done, in place of sto_1de4097b: the nine tables of the second picture are dropped | the same |
 
-**Since sto_0d9bcf1a the program reads and writes none of `cloud.states`, `cloud.state_*` and `cloud.forms`.** The one
-before still does, so no program does once that release runs on every copy.
-
-`cloud.forms` goes with the other six, in the same version of the schema, which raises the lowest version. The text of
-sto_1de4097b names six tables and was written before `cloud.forms` was there: it is the seventh.
+**Version 48 of the schema dropped all nine tables**, `cloud.state_rows` and `cloud.state_lines` among them, and raised the lowest
+version to 46. A release before v2.3.484 still needs them, and does not start on that schema.
 
 Where the design departs from the request:
 

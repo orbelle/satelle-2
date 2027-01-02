@@ -13,10 +13,10 @@ func whole(f *factory.Factory, err error) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return around(f), nil
+	return Around(f), nil
 }
 
-func around(f *factory.Factory) *Factory {
+func Around(f *factory.Factory) *Factory {
 	return &Factory{Factory: &lead.Factory{Factory: &share.Factory{Factory: &work.Factory{Factory: f}}}}
 }
 

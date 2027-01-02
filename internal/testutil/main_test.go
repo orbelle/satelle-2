@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"os"
+	"strconv"
 	"testing"
 )
 
@@ -10,7 +11,8 @@ func TestMain(m *testing.M) {
 		serveAsStub()
 	}
 	if os.Getenv(placesEnv) != "" {
-		done := Places(allPlaces)
+		most, _ := strconv.Atoi(os.Getenv(mostEnv))
+		done := Places(most)
 		code := m.Run()
 		done()
 		os.Exit(code)

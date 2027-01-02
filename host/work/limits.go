@@ -42,7 +42,7 @@ func (f *Factory) limitedElsewhere(name string, a factory.Agent, now time.Time) 
 			return false
 		}
 		o, _ := factory.Offered(h)
-		n := o.HeardOf(name)
+		n := factory.HeardOf(o, name)
 		if !a.Is(n.Agent) || n.State != cloud.AtLimit || !n.Named || !now.Before(n.Until) {
 			return false
 		}
@@ -101,7 +101,7 @@ func (f *Factory) NoteLimit(name string, a factory.Agent, all []Hearing, now tim
 		return engine.AtMachine{Account: account, ID: at.Host.ID, Host: recordedAs(at.Host)}
 	}
 	said := func(at Hearing) error {
-		n := at.Offer.HeardOf(name)
+		n := factory.HeardOf(at.Offer, name)
 		return f.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: on(at), Until: n.Until, Named: n.Named, Reason: n.Reason}, factory.Satelle)
 	}
 	from := p.SaidAt
@@ -113,7 +113,7 @@ func (f *Factory) NoteLimit(name string, a factory.Agent, all []Hearing, now tim
 	}
 	var latest *Hearing
 	for i, at := range all {
-		n := at.Offer.HeardOf(name)
+		n := factory.HeardOf(at.Offer, name)
 		if !a.Is(n.Agent) {
 			continue
 		}
@@ -123,18 +123,18 @@ func (f *Factory) NoteLimit(name string, a factory.Agent, all []Hearing, now tim
 		if n.State != cloud.AtLimit || !now.Before(n.Until) || n.Ended(p, f.knows) || !stands && !n.Named {
 			continue
 		}
-		spot := spot{at.Host.ID, name}
-		if !stands && f.Told.of[spot].State != cloud.AtLimit {
+		spot := factory.Spot{ID: at.Host.ID, Agent: name}
+		if !stands && f.Told.Of[spot].State != cloud.AtLimit {
 			continue
 		}
-		if told := f.Told.at[spot]; !stands && told.After(from) {
+		if told := f.Told.At[spot]; !stands && told.After(from) {
 			from = told
 		}
-		if latest == nil || n.Until.After(latest.Offer.HeardOf(name).Until) {
+		if latest == nil || n.Until.After(factory.HeardOf(latest.Offer, name).Until) {
 			latest = &all[i]
 		}
 	}
-	if stands && latest != nil && latest.Offer.HeardOf(name).Until.After(limit.Until) {
+	if stands && latest != nil && factory.HeardOf(latest.Offer, name).Until.After(limit.Until) {
 		return said(*latest)
 	}
 	if stands && !limit.Named || !stands && latest == nil || now.Sub(from) < a.AgainAfter() {
@@ -155,7 +155,7 @@ func (f *Factory) NoteLimit(name string, a factory.Agent, all []Hearing, now tim
 func askerOf(name string, a factory.Agent, last int64, all []Hearing) (asker Hearing, found bool) {
 	order := func(at Hearing) int {
 		rank := 0
-		if !a.Is(at.Offer.HeardOf(name).Agent) {
+		if !a.Is(factory.HeardOf(at.Offer, name).Agent) {
 			rank = 2
 		}
 		if at.Host.ID <= last {

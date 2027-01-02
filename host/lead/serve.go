@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"syscall"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -15,28 +14,12 @@ const unheld = 500 * time.Millisecond
 
 var ErrServing = errors.New("serve already runs for this factory")
 
-var errHeld = errors.New("another satelle holds the lock")
-
 func (f *Factory) Lock() (*os.File, error) {
 	file, err := f.Locks("serve.lock", unheld)
-	if errors.Is(err, errHeld) {
+	if errors.Is(err, factory.ErrHeld) {
 		return nil, ErrServing
 	}
 	return file, err
-}
-
-func (f *Factory) Locks(name string, limit time.Duration) (*os.File, error) {
-	file, err := os.OpenFile(f.Runtime(name), os.O_CREATE|os.O_RDWR, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	for end := time.Now().Add(limit); syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil; time.Sleep(factory.Between) {
-		if time.Now().After(end) {
-			file.Close()
-			return nil, errHeld
-		}
-	}
-	return file, nil
 }
 
 func (f *Factory) lapse() error {

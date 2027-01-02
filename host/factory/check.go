@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -117,11 +118,7 @@ func (n NoRemote) Error() string { return string(n) }
 
 var ErrCut = errors.New("the look was ended")
 
-type Ask struct {
-	ID   string    `json:"id"`
-	Host int64     `json:"host"`
-	At   time.Time `json:"at"`
-}
+type Ask = offers.Ask
 
 func (f *Factory) sourceNow() string {
 	source, _ := f.Source()
@@ -255,4 +252,20 @@ func (c Config) Called(hosts []cloud.Host, name string) (found []cloud.Host) {
 		}
 	}
 	return found
+}
+
+func (c Config) OneCalled(hosts []cloud.Host, name string) (h cloud.Host, called string, err error) {
+	found := c.Called(hosts, name)
+	var known []string
+	for _, h := range hosts {
+		known = append(known, cloud.NameOf(hosts, h.ID))
+	}
+	slices.Sort(known)
+	switch len(found) {
+	case 0:
+		return h, "", engine.Refusal(fmt.Sprintf("this factory has no machine %s: it has %s", name, strings.Join(known, ", ")))
+	case 1:
+		return found[0], cloud.NameOf(hosts, found[0].ID), nil
+	}
+	return h, "", engine.Refusal(fmt.Sprintf("more than one machine is called %s: name it as machine NUMBER, of %s", name, strings.Join(known, ", ")))
 }

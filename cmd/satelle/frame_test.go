@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -80,7 +81,7 @@ func trialLive() seen {
 			by("planner@home", happens(3*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Verdict":"passed"}`, true)),
 			by("reviewer@nut", happens(4*time.Minute, "sto_plan", engine.OpFinished, "plan", `{"Gate":"plan-review","Verdict":"failed"}`, true)),
 			by("ann", happens(5*time.Minute, "sha256:x", engine.OpApplied, "", `{"Set":{"Source":"0123abcd"}}`, false)),
-			happens(6*time.Minute, "", work.OpChecked, "", `{"Host":"nut (host 2)","Agent":"reviewer","State":"failing"}`, false),
+			happens(6*time.Minute, "", factory.OpChecked, "", `{"Host":"nut (host 2)","Agent":"reviewer","State":"failing"}`, false),
 		}}}
 }
 

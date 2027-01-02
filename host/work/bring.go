@@ -36,7 +36,7 @@ func (f *Factory) Brings(ctx context.Context, p factory.Place, commit string) er
 
 func (f *Factory) fetched(ctx context.Context, p factory.Place, id, commit string) error {
 	err := p.Repository.Fetch(ctx, id, commit)
-	f.Notes(ctx, commitsOf(id, p.Name), factory.Stuck{Item: p.ID, Name: p.Name, Repository: p.Repository, Sends: true, Try: func(ctx context.Context) error {
+	f.Notes(ctx, commitsOf(id, p.Name), factory.Stuck{Item: p.ID, Name: p.Name, Repository: p.Repository, Try: func(ctx context.Context) error {
 		now := commit
 		if id == p.ID {
 			it, err := f.Item(id)
@@ -579,6 +579,7 @@ func (f *Factory) Forgets() {
 		}
 		return true
 	})
+	f.Reasons.forgets(f)
 }
 
 type endings struct {

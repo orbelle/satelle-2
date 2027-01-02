@@ -29,12 +29,15 @@ point() {
 	kill -9 "$(cat "$STAGE/serve.pid")"
 	sleep 300
 }
+again=$(printf '%s\n' "$arguments" | grep -x -e --resume -e --conversation)
+test -z "$again" || prompt=$(cat "$STAGE/sessions/$id.prompt")
 item=$(fact item)
 step=$(fact step)
 gate=$(fact gate)
 change=$(fact 'the change')
 writes=$(fact 'files that may be written')
 model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
+model=${model:-none}
 talk=$(fact talk)
 if test -e "$HOME/.leaves"; then
 	leaves
@@ -42,6 +45,15 @@ if test -e "$HOME/.leaves"; then
 	test -n "$item" || kind=question
 	test -z "$talk" || kind=talk
 	echo "$id ${kind:-step}" >> "$HOME/.leaves"
+fi
+if test -n "$again"; then
+	note "again $program $item $id"
+	while test -e "$STAGE/pause-again-$item"; do sleep 0.1; done
+	set -- $(order again)
+	test $# != 0 || silent
+	verdict=$1
+	shift
+	say "$verdict" "$*"
 fi
 if test -n "$talk"; then
 	step=talk
@@ -143,6 +155,9 @@ if test -n "$writes"; then
 		{
 			"$SATELLE" brief && echo "ended with $?"
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief && echo "ended with $?"
+			started='{"conversationId":"a","rootConversationId":"a"}'
+			echo "$started" | "$SATELLE" brief --hook agy && echo "ended with $?"
+			echo "$started" | env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief --hook agy && echo "ended with $?"
 		} > "$STAGE/briefed.part" 2>&1
 		mv "$STAGE/briefed.part" "$STAGE/briefed" ;;
 	raise)

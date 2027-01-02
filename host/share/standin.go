@@ -22,7 +22,7 @@ func (f *Factory) doneBy(ctx context.Context, o factory.Offer, a engine.Action) 
 		}
 	}
 	agent, err := f.Agent(ctx, a.Item, a.Agent)
-	why, _ = o.HasNot([]string{need})
+	why, _ = factory.HasNot(o, []string{need})
 	if err != nil || agent.Fallback == "" {
 		return "", why, Wanting
 	}
@@ -35,8 +35,8 @@ func (f *Factory) doneBy(ctx context.Context, o factory.Offer, a engine.Action) 
 	}
 	instead := a
 	instead.Agent = agent.Fallback
-	needs := append([]string{f.NeedOf(ctx, a.Item, agent.Fallback)}, o.MissingOf([]string{f.CommandNeed(ctx, instead)})...)
-	if also, surely := o.HasNot(needs); surely {
+	needs := append([]string{f.NeedOf(ctx, a.Item, agent.Fallback)}, factory.MissingIn(o, []string{f.CommandNeed(ctx, instead)})...)
+	if also, surely := factory.HasNot(o, needs); surely {
 		return "", why + ", and its fallback does not take over: " + also, Wanting
 	} else if also != "" {
 		return "", why + ", and its fallback does not take over: " + also, perhaps
@@ -75,21 +75,6 @@ func (f *Factory) aloneOffer(ctx context.Context) (o factory.Offer, err error) {
 		}
 	}
 	return o, nil
-}
-
-func (f *Factory) DoneAlone(ctx context.Context, a engine.Action) (name, why string, missing []string) {
-	if a.Agent == "" {
-		return "", "", nil
-	}
-	o, err := f.aloneOffer(ctx)
-	if err != nil {
-		return "", err.Error(), nil
-	}
-	name, why, is := f.doneBy(ctx, o, a)
-	if is == Wanting {
-		return "", factory.Nobody + why, append(o.MissingOf([]string{f.NeedOf(ctx, a.Item, a.Agent)}), f.MissingCommands(ctx, o, a)...)
-	}
-	return name, why, nil
 }
 
 func (f *Factory) offerAt(ctx context.Context, worker string) (o factory.Offer, machine string, err error) {

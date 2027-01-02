@@ -31,19 +31,20 @@ var (
 )
 
 const (
-	hubSetting   = "SATELLE_SERVER_HUB_URL"
-	hubLogin     = "SATELLE_SERVER_HUB_LOGIN"
-	hubPassword  = "SATELLE_SERVER_HUB_PASSWORD"
-	mailKey      = "SATELLE_SERVER_RESEND_KEY"
-	mailSecret   = "SATELLE_SERVER_RESEND_WEBHOOK_SECRET"
-	mailDomain   = "SATELLE_SERVER_MAIL_DOMAIN"
-	mailOrigin   = "SATELLE_SERVER_RESEND_URL"
-	slackSetting = "SATELLE_SERVER_SLACK_"
-	githubApp    = "SATELLE_SERVER_GITHUB_APP_"
-	githubHook   = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
-	githubSite   = "SATELLE_SERVER_GITHUB_URL"
-	githubAPI    = "SATELLE_SERVER_GITHUB_API_URL"
-	checkSetting = "SATELLE_SERVER_CHECK_"
+	formerSetting = "SATELLE_SERVER_FORMER_URLS"
+	hubSetting    = "SATELLE_SERVER_HUB_URL"
+	hubLogin      = "SATELLE_SERVER_HUB_LOGIN"
+	hubPassword   = "SATELLE_SERVER_HUB_PASSWORD"
+	mailKey       = "SATELLE_SERVER_RESEND_KEY"
+	mailSecret    = "SATELLE_SERVER_RESEND_WEBHOOK_SECRET"
+	mailDomain    = "SATELLE_SERVER_MAIL_DOMAIN"
+	mailOrigin    = "SATELLE_SERVER_RESEND_URL"
+	slackSetting  = "SATELLE_SERVER_SLACK_"
+	githubApp     = "SATELLE_SERVER_GITHUB_APP_"
+	githubHook    = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
+	githubSite    = "SATELLE_SERVER_GITHUB_URL"
+	githubAPI     = "SATELLE_SERVER_GITHUB_API_URL"
+	checkSetting  = "SATELLE_SERVER_CHECK_"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
@@ -60,6 +61,11 @@ HOST may be the word private: each private address of this machine.
   SATELLE_SERVER_OIDC_NAMESPACE      the name that accounts of that sign-in service are kept under
   SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin and alone makes factories; whoever a factory invites signs in too
   SATELLE_SERVER_OWNER_PRINCIPAL     the name of the owner
+
+After the server got another address:
+
+  SATELLE_SERVER_FORMER_URLS         the https addresses that it had before, with a space or a comma between them. Machines go on there, keys and checks sign in there,
+                                     and a link to a page there leads to SATELLE_SERVER_BASE_URL. Without it the server has one address
 
 With satelle-hub, which does the work of the machines:
 
@@ -162,6 +168,10 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 			return none, err
 		}
 	}
+	var err error
+	if c.Former, err = formers(c.Base); err != nil {
+		return none, err
+	}
 	if os.Getenv(hubSetting) != "" {
 		var err error
 		if c.Hub, err = service.Origin(hubSetting); err != nil {
@@ -255,13 +265,39 @@ func allOrNone(prefix string, keys map[string]*string) (set bool, err error) {
 	return true, nil
 }
 
+func each(list string) []string {
+	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+func formers(base string) (former []string, err error) {
+	set := os.Getenv(formerSetting)
+	if strings.TrimSpace(set) == "" {
+		return nil, nil
+	}
+	for i, value := range each(set) {
+		address, err := cloud.Origin(value)
+		if err != nil || !strings.HasPrefix(address, "https://") {
+			return nil, fmt.Errorf("%s: value %d is not an https address, such as https://old.satelle.example", formerSetting, i+1)
+		}
+		address = strings.TrimSuffix(address, ":443")
+		if address == strings.TrimSuffix(base, ":443") {
+			return nil, fmt.Errorf("%s: value %d is the address in SATELLE_SERVER_BASE_URL", formerSetting, i+1)
+		}
+		former = append(former, address)
+	}
+	if len(former) == 0 {
+		return nil, fmt.Errorf("%s: it holds no address", formerSetting)
+	}
+	return former, nil
+}
+
 func checks() (keys []ed25519.PublicKey, factory string, err error) {
 	var values string
 	set, err := allOrNone(checkSetting, map[string]*string{"KEYS": &values, "FACTORY": &factory})
 	if err != nil || !set {
 		return nil, "", err
 	}
-	for i, value := range strings.FieldsFunc(values, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+	for i, value := range each(values) {
 		der, _ := base64.StdEncoding.DecodeString(value)
 		parsed, _ := x509.ParsePKIXPublicKey(der)
 		key, ok := parsed.(ed25519.PublicKey)

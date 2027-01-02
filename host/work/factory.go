@@ -14,7 +14,7 @@ type Factory struct {
 	Turns sync.Map
 	Mu    sync.Mutex
 	Kept  sync.Mutex
-	Told  Told
+	Told  factory.Told
 	Talks talks
 
 	endedTrials endings
@@ -36,4 +36,6 @@ type Factory struct {
 	seats    map[string]bool
 	called   bool
 	fetching sync.Map
+
+	Reasons reasons
 }

@@ -84,13 +84,9 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 		t.Errorf("status lists the schedule for %q", on)
 	}
 
-	empties := func() {
-		t.Helper()
-		w.Sets("attic", "max_stories=0")
-		w.Sets("barn", "max_stories=0")
-	}
 	w.AllSent()
-	empties()
+	w.Sets("attic", "max_stories=0")
+	w.Sets("barn", "max_stories=0")
 	_, err = w.StartSchedule("tidy", "attic", by)
 	hosttest.Holds(t, err, "no run of schedule tidy starts: attic: it can run scribe, and workflow tidy is for smith")
 	if w.RunsSchedule("tidy", "host 2") {
@@ -101,10 +97,11 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	}
 	w.Edit(factory.MachinesFile, "can_run = [\"smith\"]", "can_run = [\"scribe\"]")
 	w.Put(nil)
-	empties()
 	for what, a := range hosttest.WorkOf(ids[0], "tidy") {
 		w.GoesAs("with nothing new and without the role: "+what+" of its own task", a, "", "it can run scribe, and workflow tidy is for smith")
 	}
+	w.Sets("attic", "max_stories=")
+	w.Sets("barn", "max_stories=")
 
 	w.Put(map[string]string{"workflows/rules.toml": hosttest.OnlyRule, factory.MachinesFile: "max_stories = 9\n"})
 	w.JoinedBy(map[string]factory.Offer{"box": {Items: 90}})
@@ -170,14 +167,14 @@ func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	testutil.Beside(t)
-	const unlisted = "SATELLE_CAN_RUN names role smth"
+	const unlisted, asked = "SATELLE_CAN_RUN names role smth", "waits for a machine that can run scribe: "
 	for name, c := range map[string]struct {
 		table  string
 		leaves string
 		roles  map[string]string
 		beside []string
 	}{
-		"a table":                             {roleTable, "", map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": unlisted}, []string{"scribe"}},
+		"a table":                             {roleTable, "", map[string]string{"smith": asked, "smth": asked}, []string{"scribe"}},
 		"no table":                            {"", "", map[string]string{"smth": unlisted}, nil},
 		"a workflow that it leaves to others": {"", "small = \"1h\"\n", map[string]string{"": "it leaves workflow small to other machines"}, nil},
 	} {
@@ -270,6 +267,12 @@ func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
 	w.HoldsAll(factory.RepositoryOf("child"), factory.AgentOf("coder"))
 	for what, a := range ofAgents {
 		w.GoesAs("alone "+what+" of an agent", a, "", factory.Nobody+none)
+	}
+	hosttest.Must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "written"}, hosttest.Ann))
+	s, err := w.Status(t.Context())
+	hosttest.Must(t, err)
+	if !slices.ContainsFunc(s.Waits, func(l factory.Line) bool { return l.Item == "sto_bare" && l.What == factory.Nobody+none }) {
+		t.Errorf("while no serve runs, status says %+v", s.Waits)
 	}
 	for what, a := range work {
 		w.GoesAs("alone "+what+" of a command", a, w.Me(), "")

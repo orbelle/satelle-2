@@ -21,6 +21,15 @@ func (w *Trial) Quill() (found engine.Trouble) {
 	return found
 }
 
+func (w *Trial) WithoutONE() (found engine.Trouble) {
+	for _, t := range w.OpenTroubles() {
+		if strings.HasPrefix(t.Title, "secret ONE") {
+			return t
+		}
+	}
+	return found
+}
+
 func (m *Member) OfTrouble(operation string) (found []ledger.Event) {
 	m.T.Helper()
 	for _, e := range m.Events0() {

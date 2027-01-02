@@ -208,11 +208,8 @@ func (f *Factory) TakeExceptions(from Carried) error {
 
 func (f *Factory) ExceptionsOf(hosts []cloud.Host, head cloud.Head) (faults error) {
 	for _, h := range hosts {
-		var said struct {
-			Exceptions []factory.KeptException `json:"exceptions"`
-		}
-		if !h.This && json.Unmarshal(h.Offer, &said) == nil {
-			faults = errors.Join(faults, f.takeExceptions(said.Exceptions, hosts, head, h.ID, h.Principal))
+		if !h.This {
+			faults = errors.Join(faults, f.takeExceptions(h.Offer.Said().Exceptions, hosts, head, h.ID, h.Principal))
 		}
 	}
 	return errors.Join(faults, f.CarryExceptions())

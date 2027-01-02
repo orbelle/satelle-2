@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -43,6 +44,7 @@ func newKept(t *testing.T) *hosttest.Trial {
 	hosttest.Must(t, w.Book.Troubled([]engine.Trouble{{Key: "lacks-tool quill", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Items: []string{"sto_open"}}},
 		func(engine.Trouble) bool { return true }, factory.Satelle))
 	hosttest.Must(t, w.Book.Note(factory.OpNotTaken, "sto_open", work.NotTaken{Item: "sto_open", Host: "host 2", Event: "x", Reason: "too late"}, factory.Satelle))
+	hosttest.Must(t, w.Book.Note(factory.OpChecked, "", factory.Health{ID: 1, Host: "host 1", Agent: "coder", Program: "p", Model: "m", State: cloud.Working}, factory.Satelle))
 	return w
 }
 
@@ -326,15 +328,11 @@ func TestServeKeepsTheStateThatItMadeAtItsStart(t *testing.T) {
 		_, err = s.DB.Exec(text, args...)
 		hosttest.Must(t, err)
 	}
-	shown := 0
 	for _, c := range w.Damages() {
-		if !slices.Contains([]string{"nothing is kept", "another program kept it", "it is no database", "its events were replaced", "it is ahead of the ledger"}, c.When) {
-			continue
-		}
-		shown++
 		c.Does()
 		f, err := host.ToServe(w.Root, &factory.Opener{Form: "mine"})
 		hosttest.Must(t, err)
+		w.GoesLikeTheLedger(f)
 		if !f.MakesState() {
 			t.Fatalf("when %s, its state counts as in place", c.When)
 		}
@@ -357,7 +355,34 @@ func TestServeKeepsTheStateThatItMadeAtItsStart(t *testing.T) {
 			t.Errorf("when %s, a command made the state again: %q", c.When, lines)
 		}
 	}
-	if shown != 5 {
-		t.Errorf("%d of 5 cases are shown", shown)
+}
+
+func TestAServeThatGoesOnFromTheKeptStateSaysWhatTheWholeLedgerSays(t *testing.T) {
+	testutil.Beside(t)
+	w := newKept(t)
+	goesOn := func(when string) {
+		t.Helper()
+		before, err := w.KeptAt()
+		hosttest.Must(t, err)
+		f, err := host.ToServe(w.Root, &factory.Opener{Form: "mine"})
+		hosttest.Must(t, err)
+		defer f.Close()
+		if now, err := w.KeptAt(); err != nil || now != before || f.MakesState() || f.SaidAt.Load() == nil {
+			t.Errorf("%s the kept state is not used, so this shows nothing: %+v, %v", when, now, err)
+		}
+		w.GoesLikeTheLedger(f)
 	}
+	w.ReadsLikeTheLedger("mine")
+	goesOn("with nothing later")
+	w.Gated("sto_later", "host 2", 1)
+	hosttest.Must(t, w.Book.Note(factory.OpChecked, "", factory.Health{ID: 2, Host: "host 2", Agent: "coder", Program: "p", Model: "m", State: cloud.Failing}, factory.Satelle))
+	goesOn("with a few later events")
+	first, err := w.KeptAt()
+	hosttest.Must(t, err)
+	last := w.ManyEventsCome()
+	w.ReadsLikeTheLedger("mine")
+	if now, err := w.KeptAt(); err != nil || now == first || now.Sequence != last {
+		t.Fatalf("no command wrote the state again: %+v, %v", now, err)
+	}
+	goesOn("after a command wrote it again")
 }

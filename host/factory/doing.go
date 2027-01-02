@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -41,12 +42,7 @@ func (a *Activity) hears(did string) {
 	}
 }
 
-type Doing struct {
-	Event uint64 `json:"event"`
-	What  string `json:"what,omitempty"`
-	Ago   int64  `json:"ago"`
-	Heard int64  `json:"heard"`
-}
+type Doing = offers.Doing
 
 func (f *Factory) shown(text string) string {
 	if text == "" {
@@ -69,7 +65,7 @@ func firstOf(text string, most int) string {
 	return string(all[:min(len(all), most)])
 }
 
-func (f *Factory) printed(path string) (a Activity, err error) {
+func (f *Factory) printed(path string, hide func(string) string) (a Activity, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return a, err
@@ -88,7 +84,7 @@ func (f *Factory) printed(path string) (a Activity, err error) {
 		text = text[bytes.IndexAny(text, "\r\n")+1:]
 	}
 	text = text[:bytes.LastIndexAny(text, "\r\n")+1]
-	whole := Veil(terminalCodes.ReplaceAllString(string(text), ""))
+	whole := hide(terminalCodes.ReplaceAllString(string(text), ""))
 	a = Activity{At: about.ModTime(), Heard: about.ModTime()}
 	for _, line := range slices.Backward(strings.FieldsFunc(whole, func(r rune) bool { return r == '\r' || r == '\n' })) {
 		if a.Did = f.shown(line); a.Did != "" {
@@ -121,7 +117,7 @@ func (f *Factory) Doing(now time.Time) (all []Doing) {
 		r.child.saying.Unlock()
 		if r.child.Session == "" {
 			var err error
-			if did, err = f.printed(filepath.Join(r.child.Scratch, "out")); err != nil {
+			if did, err = f.printed(filepath.Join(r.child.Scratch, "out"), HidesIn(r.child.SignIn)); err != nil {
 				continue
 			}
 		}

@@ -22,3 +22,14 @@ func GivesGh(t *testing.T, token, from string) {
 	t.Setenv(factory.GitToken, token)
 	t.Setenv("SATELLE_FACTORY_URL", from)
 }
+
+func (w *Trial) ChangesVet(text string) (source string) {
+	w.T.Helper()
+	w.Edit("scripts/vet", "set -eu", "set -eu\n"+text+"exit 0")
+	Git(w.T, w.Root, "commit", "--quiet", "-am", "Ask gh")
+	w.ApplyNow()
+	w.Story("sto_1", "child")
+	source, err := w.Source()
+	Must(w.T, err)
+	return source
+}

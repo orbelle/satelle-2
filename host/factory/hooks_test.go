@@ -41,6 +41,15 @@ func checkout(t *testing.T, settings string) (dir, file string) {
 	return dir, file
 }
 
+func checkoutOfAgy(t *testing.T, settings string) (dir, file string) {
+	t.Helper()
+	dir = t.TempDir()
+	hosttest.Write(t, filepath.Join(dir, factory.Folder, factory.ConfigFile), "")
+	file = filepath.Join(dir, agyFile)
+	hosttest.Write(t, file, settings)
+	return dir, file
+}
+
 func TestOnlyHooksOfSatelleThatCallAMissingCommandAreReplaced(t *testing.T) {
 	testutil.Beside(t)
 	others := []string{
@@ -95,35 +104,94 @@ func TestOnlyHooksOfSatelleThatCallAMissingCommandAreReplaced(t *testing.T) {
 	}
 }
 
+func TestOnlyWhatSatelleWroteInTheHooksOfAgyIsReplaced(t *testing.T) {
+	testutil.Beside(t)
+	const before = `{
+	"lint" : {"SessionStart":[ {"command":"satelle brief --hook agy"} ],   "enabled": false},
+	"satelle": `
+	const after = `,
+	"reminder": { "PreInvocation":[{"command":"./<remind>.sh","timeout":7.50}] }  }
+`
+	const status = `{"command":"satelle status"}`
+	const own = `{"type":"command","command":"./greet.sh && satelle brief","timeout":7.50}`
+	const stop = `"Stop":[{"command":"satelle hook gate"}]`
+	dir, file := checkoutOfAgy(t, before+`{`+stop+`, "SessionStart": [`+status+`, {"command":"satelle hook gate"}, {"type":"command","command":"satelle brief"}, `+own+`]}`+after)
+	if notes := factory.DeadHooks(dir, hasStatus); len(notes) != 1 || !strings.Contains(notes[0], agyFile+": the hook of SessionStart calls satelle hook gate") || !strings.Contains(notes[0], "satelle agy install brief") {
+		t.Errorf("before it is installed the check names %q", notes)
+	}
+	b, err := factory.InstallBrief(dir, "agy", hasStatus)
+	hosttest.Must(t, err)
+	if want := []factory.Hook{{Event: "SessionStart", Calls: "satelle hook gate"}, {Event: "SessionStart", Calls: "satelle brief"}}; !b.Changed || !slices.Equal(b.Taken, want) {
+		t.Errorf("it took away %q", b.Taken)
+	}
+	made := hosttest.Read(t, dir, agyFile)
+	inside, starts := strings.CutPrefix(made, before)
+	inside, ends := strings.CutSuffix(inside, after)
+	if !starts || !ends {
+		t.Fatalf("what is outside of the hook satelle changed:\n%s", made)
+	}
+	want := `{` + stop + `,"SessionStart":[` + status + `,` + own + `,{"type":"command","command":"satelle brief --hook agy","timeout":30}]}`
+	if !factory.SameJSON([]byte(inside), []byte(want)) || !strings.Contains(inside, "7.50") {
+		t.Errorf("the hook satelle is now\n%s", inside)
+	}
+	info, err := os.Stat(file)
+	hosttest.Must(t, err)
+	b, err = factory.InstallBrief(dir, "agy", hasStatus)
+	hosttest.Must(t, err)
+	again, err := os.Stat(file)
+	hosttest.Must(t, err)
+	if b.Changed || !os.SameFile(info, again) || hosttest.Read(t, dir, agyFile) != made {
+		t.Errorf("run again it changes the file:\n%s", hosttest.Read(t, dir, agyFile))
+	}
+	if notes := factory.DeadHooks(dir, hasStatus); len(notes) != 0 {
+		t.Errorf("it still names %q", notes)
+	}
+}
+
 func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	testutil.Beside(t)
-	refused := func(dir, file, settings string) {
+	refused := func(program, dir, file, settings string) {
 		t.Helper()
-		_, err := factory.InstallBrief(dir, "claude", hasStatus)
+		_, err := factory.InstallBrief(dir, program, hasStatus)
 		hosttest.Holds(t, err, file)
 		hosttest.Holds(t, err, "left as it is")
 		if notes := factory.DeadHooks(dir, hasStatus); len(notes) != 1 || !strings.Contains(notes[0], file) {
 			t.Errorf("of %q the check says %q", settings, notes)
 		}
-		if now := hosttest.Read(t, dir, claudeFile); now != settings {
+		if now := hosttest.Read(t, filepath.Dir(file), filepath.Base(file)); now != settings {
 			t.Errorf("%q became %q", settings, now)
 		}
 	}
 	for _, settings := range []string{`{"hooks": {`, `[]`, ``, `{"hooks": []}`, `{"hooks": {"Stop": {}}}`, `{"hooks": {"Stop": [{"matcher": "x"}]}}`, `{"hooks": {"Stop": [{"hooks": ["satelle hook"]}]}}`} {
 		dir, file := checkout(t, settings)
-		refused(dir, file, settings)
+		refused("claude", dir, file, settings)
 	}
-	dir, file := checkout(t, "")
-	elsewhere := filepath.Join(t.TempDir(), "settings.json")
-	hosttest.Write(t, elsewhere, "{}")
-	hosttest.Must(t, os.Remove(file))
-	hosttest.Must(t, os.Symlink(elsewhere, file))
-	refused(dir, file, "{}")
+	for _, settings := range []string{`{"satelle": {`, `[]`, `{"satelle": []}`, `{"satelle": {"SessionStart": {}}}`, `{"satelle": {"SessionStart": ["satelle brief"]}}`} {
+		dir, file := checkoutOfAgy(t, settings)
+		refused("agy", dir, file, settings)
+	}
+	for program, made := range map[string]func(*testing.T, string) (string, string){"claude": checkout, "agy": checkoutOfAgy} {
+		dir, file := made(t, "")
+		elsewhere := filepath.Join(t.TempDir(), "settings.json")
+		hosttest.Write(t, elsewhere, "{}")
+		hosttest.Must(t, os.Remove(file))
+		hosttest.Must(t, os.Symlink(elsewhere, file))
+		refused(program, dir, file, "{}")
+	}
+
+	const off = `{"satelle": {"enabled": false, "SessionStart": [{"command": "satelle hook gate"}]}}`
+	dir, file := checkoutOfAgy(t, off)
+	_, err := factory.InstallBrief(dir, "agy", hasStatus)
+	hosttest.Holds(t, err, file+" is left as it is")
+	hosttest.Holds(t, err, "switched off")
+	if notes := factory.DeadHooks(dir, hasStatus); len(notes) != 0 || hosttest.Read(t, dir, agyFile) != off {
+		t.Errorf("of a hook that is switched off the check says %q, and the file is\n%s", notes, hosttest.Read(t, dir, agyFile))
+	}
 
 	outside := t.TempDir()
 	dir, _ = checkout(t, "{}")
 	hosttest.Must(t, os.Symlink(outside, filepath.Join(dir, ".grok")))
-	_, err := factory.InstallOwns(dir, "grok")
+	_, err = factory.InstallOwns(dir, "grok")
 	hosttest.Holds(t, err, "left as it is")
 	if factory.Exists(filepath.Join(outside, "hooks")) {
 		t.Error("it wrote through a link to a place outside of the checkout")
@@ -136,6 +204,87 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	hosttest.Holds(t, err, "is a work folder of the factory")
 	if now := hosttest.Read(t, dir, claudeFile); now != "{}" {
 		t.Errorf("from the work folder of another repository it wrote %q", now)
+	}
+}
+
+func TestAnExtensionOfPiThatSatelleDidNotWriteIsLeft(t *testing.T) {
+	testutil.Beside(t)
+	const (
+		brief    = ".pi/extensions/satelle-brief.js"
+		mine     = ".pi/extensions/mine.ts"
+		index    = ".pi/extensions/index.ts"
+		manifest = ".pi/extensions/package.json"
+		settings = ".pi/settings.json"
+	)
+	with := func(files map[string]string) (dir string) {
+		t.Helper()
+		dir, _ = checkout(t, "{}")
+		for name, text := range files {
+			hosttest.Write(t, filepath.Join(dir, name), text)
+		}
+		return dir
+	}
+	stay := func(dir string, files map[string]string) {
+		t.Helper()
+		for name, text := range files {
+			if now := hosttest.Read(t, dir, name); now != text {
+				t.Errorf("%s was %q and is %q", name, text, now)
+			}
+		}
+	}
+	for _, files := range []map[string]string{
+		{mine: "export default 1", settings: `{ "theme":"light" }`},
+		{manifest: `{"name":"mine"}`},
+		{manifest: `{"pi":{"extensions":["gone.ts"]}}`},
+		{mine: "export default 1", manifest: `{"pi":{"extensions":["./mine.ts","./satelle-brief.js"]}}`},
+	} {
+		dir := with(files)
+		for _, changes := range []bool{true, false} {
+			b, err := factory.InstallBrief(dir, "pi", hasStatus)
+			hosttest.Must(t, err)
+			if b.Changed != changes || b.Path != filepath.Join(dir, brief) {
+				t.Errorf("beside %q it did %+v", files, b)
+			}
+		}
+		stay(dir, files)
+	}
+	ours := hosttest.Read(t, func() string {
+		dir := with(nil)
+		_, err := factory.InstallBrief(dir, "pi", hasStatus)
+		hosttest.Must(t, err)
+		return dir
+	}(), brief)
+	for _, c := range []struct {
+		says  string
+		files map[string]string
+	}{
+		{"left as it is", map[string]string{brief: "export default 1"}},
+		{"left as it is", map[string]string{brief: ""}},
+		{"left as it is", map[string]string{brief: ours + "// mine"}},
+		{index, map[string]string{index: "export default 1"}},
+		{manifest, map[string]string{mine: "export default 1", manifest: `{"pi":{"extensions":["./mine.ts"]}}`}},
+	} {
+		dir := with(c.files)
+		_, err := factory.InstallBrief(dir, "pi", hasStatus)
+		hosttest.Holds(t, err, c.says)
+		hosttest.Holds(t, err, filepath.Join(dir, brief))
+		stay(dir, c.files)
+		if _, had := c.files[brief]; !had && factory.Exists(filepath.Join(dir, brief)) {
+			t.Errorf("beside %q it wrote the file that pi would not load", c.files)
+		}
+		if notes := factory.DeadHooks(dir, hasStatus); len(notes) != 0 {
+			t.Errorf("beside %q the check says %q", c.files, notes)
+		}
+	}
+	for _, inside := range []string{"", "extensions"} {
+		dir, elsewhere := with(nil), t.TempDir()
+		hosttest.Must(t, os.MkdirAll(filepath.Join(elsewhere, inside), 0o755))
+		hosttest.Must(t, os.Symlink(elsewhere, filepath.Join(dir, ".pi")))
+		_, err := factory.InstallBrief(dir, "pi", hasStatus)
+		hosttest.Holds(t, err, "is a link to a place outside of")
+		if factory.Exists(filepath.Join(elsewhere, "extensions/satelle-brief.js")) {
+			t.Error("it wrote through a link to a place outside of the checkout")
+		}
 	}
 }
 
@@ -340,3 +489,5 @@ func TestTheLineByWhichGitIgnoresTheHooksIsNamed(t *testing.T) {
 		})
 	}
 }
+
+const agyFile = ".agents/hooks.json"

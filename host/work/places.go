@@ -39,6 +39,15 @@ func (f *Factory) Allows(c factory.Config) (number, most int) {
 	return number, cmp.Or(c.Machine.Most, number)
 }
 
+func (f *Factory) withoutFewer(number int) int {
+	f.Gauge.Mu.Lock()
+	defer f.Gauge.Mu.Unlock()
+	if less := f.Gauge.Governor.Fewer; less != nil && number != 0 {
+		return max(number, less.Was)
+	}
+	return number
+}
+
 func (f *Factory) Speaks(c factory.Config, unread bool, now time.Time) error {
 	p := f.Pool()
 	if p == nil {
@@ -48,6 +57,9 @@ func (f *Factory) Speaks(c factory.Config, unread bool, now time.Time) error {
 	w := factory.AtHand{Unread: unread, Ends: f.RunsEnd(), Short: load.Short != nil, Hold: saidBack(load.Held), Runs: f.runsHere()}
 	if !unread {
 		w.Own, w.Most = f.Allows(c)
+		if w.Less = c.Machine.Dynamic; w.Less {
+			w.Full = f.withoutFewer(w.Own)
+		}
 	}
 	return p.Says(f.Root, func() factory.AtHand {
 		w.Busy = slices.Collect(maps.Keys(PlacesIn(f.BusyHere(c))))

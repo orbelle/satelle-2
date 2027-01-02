@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 )
 
@@ -53,7 +54,7 @@ func tokenOfWorker() (host, token string) {
 func givenToken() (host, token string) {
 	if dir := os.Getenv(GitSignIn); dir != "" {
 		var hosts map[string]signedIn
-		data, err := os.ReadFile(filepath.Join(dir, hostsFile))
+		data, err := os.ReadFile(filepath.Join(dir, HostsFile))
 		if err != nil || json.Unmarshal(data, &hosts) != nil {
 			return "", ""
 		}
@@ -67,7 +68,7 @@ func givenToken() (host, token string) {
 	return tokenOfWorker()
 }
 
-func valueIn(env []string, name string) (value string) {
+func ValueIn(env []string, name string) (value string) {
 	for _, e := range env {
 		if n, v, _ := strings.Cut(e, "="); n == name {
 			value = v
@@ -77,7 +78,7 @@ func valueIn(env []string, name string) (value string) {
 }
 
 func gitSettings(env []string) (n int, ok bool) {
-	count := valueIn(env, GitCount)
+	count := ValueIn(env, GitCount)
 	if count == "" {
 		return 0, true
 	}
@@ -99,17 +100,17 @@ func OwnHelper(env []string) []string {
 		return env
 	}
 	own := "!'" + strings.ReplaceAll(program, "'", `'\''`) + "' " + GivesGit
-	return append(slices.Clone(env), fmt.Sprintf("%s=%d", GitCount, n+2),
+	return append(append(slices.Clone(env), asksKeeper()...), fmt.Sprintf("%s=%d", GitCount, n+2),
 		fmt.Sprintf("%s%d=%s", GitKey, n, gitHelper), fmt.Sprintf("%s%d=", GitValue, n),
 		fmt.Sprintf("%s%d=%s", GitKey, n+1, gitHelper), fmt.Sprintf("%s%d=%s", GitValue, n+1, own))
 }
 
 func withoutServer(env []string) []string {
-	env = append(slices.Clone(env), "GIT_TERMINAL_PROMPT=0")
+	env = append(Without(slices.Clone(env), []string{GitAsks, GhSignIn}), "GIT_TERMINAL_PROMPT=0")
 	n, _ := gitSettings(env)
 	for i := 1; i < n; i++ {
 		before, at := strconv.Itoa(i-1), strconv.Itoa(i)
-		if valueIn(env, GitKey+at) == gitHelper && strings.HasSuffix(valueIn(env, GitValue+at), "' "+GivesGit) {
+		if ValueIn(env, GitKey+at) == gitHelper && strings.HasSuffix(ValueIn(env, GitValue+at), "' "+GivesGit) {
 			env = append(env, GitKey+before+"=satelle.none", GitKey+at+"=satelle.none")
 		}
 	}
@@ -145,25 +146,20 @@ func refusesAgent() error {
 	return nil
 }
 
-func tokenOfServer(ctx context.Context, host string) (string, error) {
+func tokenOfServer(ctx context.Context) (given cloud.GitToken, err error) {
 	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
 	if err != nil {
-		return "", err
+		return given, err
 	}
 	if at.Factory == "" {
-		return "", errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
+		return given, errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
 	}
-	given, err := at.GitToken(ctx, at.Factory)
-	if err != nil {
-		return "", err
+	given, err = at.GitToken(ctx, at.Factory)
+	Conceal(given.Token)
+	if err == nil {
+		_, err = tokenFor(given, given.Host)
 	}
-	switch given.Host {
-	case "":
-		return "", errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
-	case host:
-		return given.Token, nil
-	}
-	return "", fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, host)
+	return given, err
 }
 
 func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
@@ -193,6 +189,9 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 		return nil
 	case "erase":
 		otherHelpers(ctx, "reject", asked)
+		if said["username"] == AsToken {
+			AsksServe(ctx, GitAsked{Does: "erase", Token: said["password"]})
+		}
 		return nil
 	default:
 		return nil
@@ -207,7 +206,7 @@ func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writ
 	if said["protocol"] != "https" || !fromServer() || !startedHere() {
 		return nil
 	}
-	token, err := tokenOfServer(ctx, said["host"])
+	token, err := serverToken(ctx, said["host"])
 	if err != nil {
 		return fmt.Errorf(NoToken+"%w", err)
 	}

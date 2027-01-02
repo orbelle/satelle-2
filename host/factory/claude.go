@@ -330,7 +330,7 @@ func init() {
 		File:   ".claude/settings.json",
 		dir:    "CLAUDE_PROJECT_DIR",
 		Key:    "hooks",
-		Each:   []HookLine{{Name: briefName, Event: "SessionStart", Handler: BriefHook, Calls: []string{"brief"}}, asksOwner(runsCommands)},
+		Each:   []HookLine{{Name: briefName, Event: "SessionStart", Handler: BriefHook, Calls: []string{"brief"}, again: true}, asksOwner(runsCommands)},
 		Change: ClaudeHooks,
 	}
 }
@@ -344,6 +344,7 @@ var Claude = adapter{
 		empties:  claudeEmpties,
 	},
 	Stdin:    func(s AgentSession) string { return s.Prompt },
+	GoesOn:   func(args []string, _, _, prompt string) ([]string, string) { return resuming(args), prompt },
 	Markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	levels:   []string{"low", "medium", "high", "xhigh", "max"},
 	outranks: []string{"CLAUDE_CODE_EFFORT_LEVEL"},
@@ -375,6 +376,9 @@ var Claude = adapter{
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", s.Schema(), "--tools", strings.Join(tools, ","),
 		}, s.option("--add-dir", s.Facts), s.option("--add-dir", s.Repositories), s.option("--add-dir", s.Attached))
+		if s.Reader {
+			args = append(args, "--add-dir", filepath.Dir(s.File))
+		}
 		rules := s.rules([]string{"Edit"}, "/", "Bash")
 		if len(s.Reads) != 0 {
 			args = append(args, "--settings", claudeJudges(s.Reads))

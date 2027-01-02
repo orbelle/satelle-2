@@ -72,6 +72,8 @@ type world struct {
 	releases     string
 	remotes      string
 	server       string
+	from         string
+	trusts       string
 	db           cloudtest.Database
 	issuer       *oidctest.Issuer
 	mail         *posttest.Resend
@@ -178,7 +180,7 @@ func (s *service) kill() {
 
 func (w *world) pages(hub *service) *service {
 	w.t.Helper()
-	s := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-server"}
+	s := &service{Address: testutil.Hold(w.t), w: w, name: filepath.Join(w.from, "satelle-server")}
 	s.env = []string{"SATELLE_SERVER_BASE_URL=" + s.URL, "SATELLE_SERVER_HUB_URL=" + hub.URL,
 		"SATELLE_SERVER_DATABASE_URL=" + w.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + w.issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
 		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com",
@@ -218,7 +220,7 @@ func (w *world) serveThePages() {
 	if w.db.Server == "" {
 		w.db = cloudtest.Empty(w.t)
 	}
-	hub := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-hub"}
+	hub := &service{Address: testutil.Hold(w.t), w: w, name: filepath.Join(w.from, "satelle-hub")}
 	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + w.db.Hub}
 	if w.contents != nil {
 		hub.env = append(hub.env, "SATELLE_HUB_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_HUB_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
@@ -323,6 +325,9 @@ func (w *world) machine(name string, r release) *machine {
 	stand := filepath.Join(repoRoot(w.t), "cmd", "satelle", "testdata", "bin")
 	m.path = m.bin + ":" + stand + ":" + os.Getenv("PATH")
 	m.env = append(isolatedEnv(w.t, root), "PATH="+m.path, "STAGE="+w.stage, "SATELLE_RELEASE_BASE="+w.releases)
+	if w.trusts != "" {
+		m.env = append(m.env, "SSL_CERT_FILE="+w.trusts)
+	}
 	if err := os.MkdirAll(m.bin, 0o700); err != nil {
 		w.t.Fatal(err)
 	}
@@ -418,17 +423,6 @@ func (m *machine) status() (s standing) {
 	m.w.t.Helper()
 	m.reads(&s, "status")
 	return s
-}
-
-func (m *machine) lackIsListed() (actions int) {
-	m.w.t.Helper()
-	if testutil.LandlockLacks() == nil {
-		return 0
-	}
-	m.w.await("status lists that agents are not kept from secrets", func() bool {
-		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return t.Title == "agents kept from secrets: missing" })
-	})
-	return 1
 }
 
 type entry struct {

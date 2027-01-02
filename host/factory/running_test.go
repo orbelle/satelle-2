@@ -10,9 +10,11 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
@@ -192,7 +194,7 @@ func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
 		if got := w.ReadConfig().Machine.Most; got != most {
 			t.Errorf("%s the machine takes %d, and not %d", when, got, most)
 		}
-		all, err := w.Settings(t.Context(), "")
+		all, err := w.Settings(t.Context(), factory.Hostname())
 		hosttest.Must(t, err)
 		if s := all[0]; s.Key != engine.RunningMax || s.Value != strconv.Itoa(most) || s.Reason != says {
 			t.Errorf("%s the setting is %+v, and not %d: %s", when, s, most, says)
@@ -210,81 +212,74 @@ func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
 	w.ApplyNow()
 	takes("with the first number again", 6, "written in machines.toml")
 
-	w.Sets("", "max_stories=5")
+	w.Sets(factory.Hostname(), "max_stories=5")
 	writes(3)
-	set, _, err := w.Load(t.Context(), hosttest.Git(t, w.Root, "rev-parse", "HEAD"))
-	hosttest.Must(t, err)
-	_, err = w.Book.Apply(set, hosttest.Ann)
-	hosttest.Must(t, err)
-	takes("after an apply of an earlier program", 3, "written in machines.toml, and the running setting 5 is above it")
-}
-
-func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T) {
-	w := hosttest.NewTrial(t)
-	file := func(alias string, most int) map[string]string {
-		return map[string]string{factory.MachinesFile: "max_stories = " + strconv.Itoa(most) + "\nmachine_type = \"balanced\"\n[machines.nut-one]\nalias = \"" + alias + "\"\n"}
-	}
-	remain := func(when string, want ...string) {
-		t.Helper()
-		if got := w.SetNow(); !slices.Equal(got, want) {
-			t.Errorf("%s these are set: %q, and not %q", when, got, want)
-		}
-	}
-	inForce := func(when string, most int, of string) {
-		t.Helper()
-		for _, machine := range []string{"nut-one", "another"} {
-			if m := w.On(machine).Machine; m.Most != most || m.Type != of {
-				t.Errorf("%s %s takes %d as %s, and not %d as %s", when, machine, m.Most, m.Type, most, of)
-			}
-		}
-	}
-	w.Put(file("nut", 6))
-	hosttest.Must(t, w.TakeSettings(t.Context()))
-	w.Sets("", "max_stories=4", "machine_type=dedicated", "heavy_gates=2", "parallel.limit=9")
-	const tags = "nut-one machine_tags=machine:container,b"
-	w.Sets("nut", "max_stories=4", "machine_type=dedicated", "heavy_gates=3", "machine_tags=machine:container,b")
-	all := []string{"heavy_gates=2", "machine_type=dedicated", "max_stories=4", "parallel.limit=9", "nut-one heavy_gates=3", tags, "nut-one machine_type=dedicated", "nut-one max_stories=4"}
-	w.Put(map[string]string{"skills/other.md": "Do it.\n"})
-	remain("after an apply of another file", all...)
-	inForce("after an apply of another file", 4, engine.Server)
-
-	w.Put(file("box", 6))
-	remain("after an apply of another alias", "parallel.limit=9", tags)
-	inForce("after an apply of another alias", 6, engine.Balanced)
-
-	w.Sets("", "max_stories=4", "machine_type=dedicated", "heavy_gates=2")
-	w.Sets("box", "max_stories=4", "machine_type=dedicated", "heavy_gates=3")
-	w.Put(map[string]string{"skills/other.md": "Do it well.\n"})
-	remain("set again, and after an apply of another file", all...)
-	w.Put(file("box", 5))
-	remain("after an apply of another number", "parallel.limit=9", tags)
-	inForce("after an apply of another number", 5, engine.Balanced)
-
-	w.Sets("", "max_stories=4")
-	hosttest.Must(t, os.Remove(filepath.Join(w.Root, factory.Folder, factory.MachinesFile)))
-	w.Put(nil)
-	remain("after an apply without the file", "parallel.limit=9", tags)
-}
-
-func TestAnApplyEndsWhatWasSetWhenTheCommitBeforeItCannotBeRead(t *testing.T) {
-	w := hosttest.NewTrial(t)
 	w.ApplyNow()
-	hosttest.Must(t, w.TakeSettings(t.Context()))
-	w.Sets("", "max_stories=1")
-	set, _, err := w.Load(t.Context(), hosttest.Git(t, w.Root, "rev-parse", "HEAD"))
-	hosttest.Must(t, err)
-	set.Source = strings.Repeat("0", 40)
-	_, err = w.Book.Apply(set, hosttest.Ann)
-	hosttest.Must(t, err)
-	w.Put(map[string]string{"skills/other.md": "Do it.\n"})
-	if got := w.SetNow(); len(got) != 0 {
-		t.Errorf("these are still set: %q", got)
-	}
-	events, err := w.Log("")
-	hosttest.Must(t, err)
-	last := events[len(events)-1]
-	if last.Operation != engine.OpRunningSet || !strings.Contains(last.Evidence, "is not known: the commit applied before it cannot be read") {
-		t.Errorf("the ledger ends with %+v", last)
+	takes("with a setting of the machine that stays", 3, "written in machines.toml, and the running setting 5 is above it")
+}
+
+func TestAMachineThatIsHeldBackStaysSoWhenTheCommitChangesSomethingElse(t *testing.T) {
+	const (
+		all    = "max_stories = 6\n"
+		nut    = "[machines.nut-one]\nalias = \"nut\"\n"
+		ofAll  = "max_stories=4"
+		ofNut  = "nut-one max_stories=0"
+		unread = true
+	)
+	for name, c := range map[string]struct {
+		file   string
+		unread bool
+		ends   string
+	}{
+		"can_run is added": {all + nut + "can_run = [\"scribe\"]\n", false, ""},
+		"can_run is added after a commit that cannot be read": {all + nut + "can_run = [\"scribe\"]\n", unread, ""},
+		"another alias":          {all + "[machines.nut-one]\nalias = \"box\"\n", false, ""},
+		"leaves is added":        {all + nut + "leaves = { small = \"20m\" }\n", false, ""},
+		"another number for all": {"max_stories = 5\n" + nut, false, ofAll},
+		"another number for all after a commit that cannot be read": {"max_stories = 5\n" + nut, unread, ofAll},
+		"a number for the machine":                                  {all + nut + "max_stories = 6\n", false, ofNut},
+		"the file is taken out":                                     {"", false, ofAll},
+	} {
+		t.Run(name, func(t *testing.T) {
+			testutil.Beside(t)
+			w := hosttest.NewSmall(t)
+			w.Put(map[string]string{"workflows/rules.toml": "[can_run.roles]\nscribe = [\"small\"]\n" + hosttest.OnlyRule, factory.MachinesFile: all + nut})
+			hosttest.Must(t, w.TakeSettings(t.Context()))
+			w.Sets("", ofAll, "machine_type=server", "heavy_gates=2", "parallel.limit=9")
+			w.Sets("nut", "max_stories=0", "machine_type=server", "heavy_gates=3", "machine_tags=b")
+			if c.unread {
+				set, _, err := w.Load(t.Context(), hosttest.Git(t, w.Root, "rev-parse", "HEAD"))
+				hosttest.Must(t, err)
+				set.Source = strings.Repeat("0", 40)
+				_, err = w.Book.Apply(set, hosttest.Ann)
+				hosttest.Must(t, err)
+			}
+			want := slices.DeleteFunc(w.SetNow(), func(v string) bool { return v == c.ends })
+			before, err := w.Log("")
+			hosttest.Must(t, err)
+			if c.file == "" {
+				hosttest.Must(t, os.Remove(filepath.Join(w.Root, factory.Folder, factory.MachinesFile)))
+				w.Put(nil)
+			} else {
+				w.Put(map[string]string{factory.MachinesFile: c.file})
+			}
+			if got := w.SetNow(); !slices.Equal(got, want) {
+				t.Errorf("these are set: %q, and not %q", got, want)
+			}
+			after, err := w.Log("")
+			hosttest.Must(t, err)
+			var did []string
+			for _, e := range after[len(before):] {
+				did = append(did, e.Operation)
+			}
+			events := []string{engine.OpApplied}
+			if c.ends != "" {
+				events = append(events, engine.OpRunningSet)
+			}
+			if !slices.Equal(did, events) {
+				t.Errorf("the ledger has %q, and not %q", did, events)
+			}
+		})
 	}
 }
 
@@ -292,7 +287,7 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 	w := hosttest.NewSmall(t)
 	w.Put(map[string]string{factory.MachinesFile: "machine_type = \"dedicated\"\n[machines.desk]\nmachine_type = \"off\"\n"})
 	w.Role.Know(nil)
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"type":"dedicated"}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"type":"dedicated"}`)}
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: factory.Hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -324,7 +319,7 @@ func TestSettingSaysWhichTagsAMachineHasAndWhereTheyComeFrom(t *testing.T) {
 	w.Put(map[string]string{factory.MachinesFile: "max_stories = 2\n"})
 	w.Role.Know(nil)
 	w.Begun.Tags = []string{"here"}
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"tags":["machine:container","b"]}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"tags":["machine:container","b"]}`)}
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: "a-" + factory.Hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -370,7 +365,7 @@ func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
 	}
 	file("[machines.desk]\nalias = \"nut\"\n")
 	w.Role.Know(nil)
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"max_stories":1}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"max_stories":1}`)}
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: factory.Hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -397,8 +392,8 @@ func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
 	says("", "3 it is so")
 	says("box", "3 it is so")
 	file("[machines.desk]\nalias = \"oak\"\n")
-	says("", "-1", said)
-	says("box", said)
+	says("", "3 it is so")
+	says("box", "3 it is so")
 	file("max_stories = 2\n")
 	says("", "2 written in machines.toml")
 	says("box", "2 written in machines.toml")

@@ -111,16 +111,22 @@ func TestWorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
 
 func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	testutil.Beside(t)
-	m := hosttest.Alone(t, hosttest.AgentWork(factory.AgentsFile, strings.Replace(hosttest.Coder, "5m", "40s", 1)))
-	id := "sto_limit"
+	m := hosttest.Alone(t, hosttest.AgentWork(factory.AgentsFile, strings.Replace(hosttest.Coder, "5m", "40s", 1), factory.MachinesFile, "max_stories = -1\n"))
+	id, beside := "sto_limit", "sto_limitbeside"
 	m.Paused(id)
+	goOn := m.Paused(beside)
+	m.LeftDynamic(2, nil, time.Now())
 	m.ServeNext(hosttest.Takes)
 	m.RaiseAt(id)
 	pid := m.AtWork(id)
+	m.RaiseAt(beside)
+	m.AtWork(beside)
 	keeper := keeperOf(pid)
 	time.Sleep(15 * time.Second)
 	first := m.HandsOver()
 	m.ServeNext(hosttest.Takes)
+	goOn()
+	m.Until("the other session ends", func() bool { return m.Ended(beside) })
 	second := m.HandsOver()
 	last := time.Now()
 	m.ServeNext(hosttest.Takes)
@@ -128,6 +134,9 @@ func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 		t.Errorf("the limit was %v and is %v", a.Deadline, b.Deadline)
 	}
 	m.Until("the session ends", func() bool { return m.Trial.Counts(id)[engine.OpFinished] != 0 })
+	if l := m.Kept(); l.Number != 1 || l.Fewer == nil || !strings.Contains(l.Why, id+" ran out of the limit of 40s of one session of step first") {
+		t.Errorf("what ran beside it before the changes is forgotten: %+v", l)
+	}
 	at := map[string]time.Time{}
 	for _, e := range m.Events0() {
 		if e.Subject != id || at[e.Operation] != (time.Time{}) {

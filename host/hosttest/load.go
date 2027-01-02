@@ -23,11 +23,7 @@ func Stat(t *testing.T, busy, idle int) {
 	Write(t, filepath.Join(factory.ProcDir, "stat"), fmt.Sprintf("cpu  %d 0 0 %d 0 0 0 0 0 0\ncpu0 1 1 1 1 1 1 1 1 1 1\n", 1000+busy, 1000+idle))
 }
 
-func (w *Trial) OfferNow() (o factory.Offer) {
-	w.T.Helper()
-	Must(w.T, json.Unmarshal(w.Offer(w.T.Context()), &o))
-	return o
-}
+func (w *Trial) OfferNow() factory.Offer { return w.Offer(w.T.Context()).Said() }
 
 func (m *Member) Memory(at time.Time, free, pressure float64) (short string) {
 	m.T.Helper()

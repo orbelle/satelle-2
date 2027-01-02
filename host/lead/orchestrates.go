@@ -1,9 +1,6 @@
 package lead
 
 import (
-	"github.com/orbelle/satelle/v2/host/share"
-	"github.com/orbelle/satelle/v2/host/work"
-
 	"context"
 	"encoding/json"
 	"os"
@@ -13,6 +10,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 func (f *Factory) HearSession(at time.Time) error {

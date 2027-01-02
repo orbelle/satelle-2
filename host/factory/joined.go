@@ -32,6 +32,7 @@ type Joined struct {
 	SignedIn string `json:",omitempty"`
 	Key      string `json:",omitempty"`
 	Unsent   uint64
+	Aside    int                `json:"-"`
 	Fault    string             `json:",omitempty"`
 	Hosts    []cloud.Host       `json:",omitempty"`
 	Others   bool               `json:",omitempty"`
@@ -196,8 +197,12 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 		return nil, err
 	}
 	var more []ledger.Event
+	sent, aside := max(head.Sequence, 1), 0
 	if head.Sequence != 0 {
 		if more, err = f.continued(ctx, s, name, mine, head); err != nil {
+			sent, aside = f.parted(ctx, s, name, uint64(len(mine)), head)
+		}
+		if err != nil && aside == 0 {
 			return nil, fmt.Errorf("another factory has joined as %s, and its ledger is not this one, so nothing here is changed: %w", name, err)
 		}
 	}
@@ -208,7 +213,7 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 	if _, _, err := engine.Fold(all); err != nil {
 		return nil, err
 	}
-	if unsent := len(all) - int(head.Sequence); unsent > 0 && does != "" && does != staff.Lead {
+	if unsent := len(all) - int(head.Sequence); unsent > 0 && aside == 0 && does != "" && does != staff.Lead {
 		hosts, err := s.Hosts(ctx, name)
 		if err != nil && client.Status(err) != http.StatusNotFound {
 			return nil, err
@@ -232,16 +237,32 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 	}
 	if err := f.SetJoined(func(was *Membership) *Membership {
 		if was != nil && was.Server == s.Server && was.Name == name {
-			was.Sent, was.Hosts, was.Removed = max(head.Sequence, 1), hosts, false
+			was.Sent, was.Hosts, was.Removed = sent, hosts, false
 			return was
 		}
-		return &Membership{Server: s.Server, Name: name, Sent: max(head.Sequence, 1), Hosts: hosts}
+		return &Membership{Server: s.Server, Name: name, Sent: sent, Hosts: hosts}
 	}); err != nil {
 		return nil, err
 	}
 	source, _ := f.Source()
 	f.HoldCommit(ctx, source)
-	return f.Joined()
+	j, err := f.Joined()
+	if j != nil && aside != 0 {
+		j.Unsent, j.Aside = 0, aside
+	}
+	return j, err
+}
+
+func (f *Factory) parted(ctx context.Context, s client.SignIn, name string, last uint64, head cloud.Head) (common uint64, aside int) {
+	j, err := f.Membership()
+	if j == nil || err != nil || j.Server != s.Server || j.Name != name {
+		return 0, 0
+	}
+	mine, theirs, same, err := f.Branched(ctx, s, j, last, head)
+	if err != nil || same == len(mine) || same == len(theirs) {
+		return 0, 0
+	}
+	return mine[same-1].Sequence, len(mine) - same
 }
 
 func (f *Factory) name(ctx context.Context) (string, error) {

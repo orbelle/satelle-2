@@ -2,7 +2,6 @@ package factory
 
 import (
 	"context"
-	"encoding/json"
 	"slices"
 	"sync"
 	"time"
@@ -75,10 +74,7 @@ func (f *Factory) starting(by *Opener, j *Membership) (b cloud.Beat, known bool)
 	}
 	b = Says()
 	b.Version, b.Agents, b.Aside = runs.Version, this.Agents, this.Aside
-	var drains []string
-	var last struct{ Drains []string }
-	json.Unmarshal(this.Offer, &last)
-	drains = last.Drains
+	drains := slices.Clone(this.Offer.Said().Drains)
 	if r, mine, err := f.HandedOver(); err == nil && mine {
 		for _, e := range r.Work {
 			if e.Lease != nil {
@@ -91,14 +87,7 @@ func (f *Factory) starting(by *Opener, j *Membership) (b cloud.Beat, known bool)
 			b.Holds = append(b.Holds, cloud.Lease{ID: l.ID, Result: l.Result})
 		}
 	}
-	offer := map[string]any{}
-	json.Unmarshal(this.Offer, &offer)
-	if offer == nil {
-		offer = map[string]any{}
-	}
-	delete(offer, "stops")
-	offer["making"], offer["runs"], offer["drains"] = true, runs, drains
-	text, err := json.Marshal(offer)
-	b.Offer = text
+	var err error
+	b.Offer, err = this.Offer.Starting(runs, drains)
 	return b, err == nil
 }

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -118,16 +119,20 @@ func (p Parallel) String() string {
 	return engine.Pace{Number: p.Number, Limit: p.Limit, Reach: p.Reach, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
 }
 
-type Unheard struct {
-	Machine int64
-	Since   time.Time
-	Until   time.Time
-}
-
 type Attachments struct {
 	Item     string
 	Attached []engine.Attached
 }
+
+type (
+	Unheard     = offers.Unheard
+	Outcome     = offers.Outcome
+	PoolRole    = offers.PoolRole
+	PoolFailure = offers.PoolFailure
+	PoolDue     = offers.PoolDue
+	PoolTurn    = offers.PoolTurn
+	PoolStatus  = offers.PoolStatus
+)
 
 type Unpassed struct {
 	Machine string
@@ -146,49 +151,6 @@ type Setting struct {
 	At      *time.Time `json:",omitempty"`
 	Reason  string     `json:",omitempty"`
 	Note    string     `json:",omitempty"`
-}
-
-type PoolRole struct {
-	Role    string
-	Waiting int
-	There   int
-	Coming  int
-	Wanted  int
-	Fewest  int
-	Most    int
-}
-
-type PoolFailure struct {
-	Call string
-	Why  string
-	Next time.Time
-}
-
-type PoolDue struct {
-	Machine string
-	Reason  string
-}
-
-type PoolTurn struct {
-	PoolDue
-	Since  time.Time
-	Holds  string `json:",omitempty"`
-	Called bool   `json:",omitempty"`
-	New    string `json:",omitempty"`
-}
-
-type PoolStatus struct {
-	At      time.Time    `json:",omitzero"`
-	Roles   []PoolRole   `json:",omitempty"`
-	Used    string       `json:",omitempty"`
-	Lost    []string     `json:",omitempty"`
-	Call    string       `json:",omitempty"`
-	Since   *time.Time   `json:",omitempty"`
-	Why     string       `json:",omitempty"`
-	Failure *PoolFailure `json:",omitempty"`
-
-	Replaces *PoolTurn `json:",omitempty"`
-	Due      []PoolDue `json:",omitempty"`
 }
 
 func NotEnded(all []engine.Exception) (left []engine.Exception) {
@@ -214,16 +176,14 @@ type Joined struct {
 }
 
 type Told struct {
-	Items   int               `json:"items"`
-	Waits   map[string]string `json:"waits"`
-	Turns   map[string]string `json:"turns"`
-	Places  []string          `json:"places"`
-	Kept    []Unheard         `json:"kept"`
-	Missing []string          `json:"missing"`
-	Files   []string          `json:"files"`
-	Pool    struct {
-		Shows *PoolStatus `json:"shows"`
-	} `json:"pool"`
+	Items   int
+	Waits   map[string]string
+	Turns   map[string]string
+	Places  []string
+	Kept    []Unheard
+	Missing []string
+	Files   []string
+	Shows   *PoolStatus
 }
 
 func (t Told) Of(a engine.Action) (why string, full bool) {
@@ -233,36 +193,14 @@ func (t Told) Of(a engine.Action) (why string, full bool) {
 
 func GateAt(a engine.Action) string { return a.Item + " " + a.Gate }
 
-func ToldBy(h cloud.Host) (t Told) {
-	json.Unmarshal(h.Offer, &t)
-	if t.Pool.Shows != nil {
-		t.Pool.Shows.At = h.Seen
+func ToldBy(h cloud.Host) Told {
+	o := h.Offer.Said()
+	t := Told{Items: o.Items, Waits: o.Waits, Turns: o.Turns, Places: o.Places, Kept: o.Kept, Missing: o.Missing, Files: o.Files}
+	if o.Pool != nil && o.Pool.Shows != nil {
+		shows := *o.Pool.Shows
+		shows.At, t.Shows = h.Seen, &shows
 	}
 	return t
-}
-
-type Outcome struct {
-	Item   string
-	Step   string
-	Gate   string `json:",omitempty"`
-	Event  string
-	Act    string         `json:",omitempty"`
-	Asks   bool           `json:",omitempty"`
-	For    uint64         `json:",omitempty"`
-	Start  *engine.Action `json:",omitempty"`
-	Result *engine.Result `json:",omitempty"`
-	Why    string         `json:",omitempty"`
-	Left   bool           `json:",omitempty"`
-}
-
-func (o Outcome) What() string {
-	switch {
-	case o.Act != "":
-		return o.Act
-	case o.Gate != "":
-		return "the result of " + engine.WorkOf(o.Gate)
-	}
-	return "the result of the step"
 }
 
 type SetAside struct {
@@ -384,6 +322,9 @@ type Status struct {
 	KeptFrom     []StatusLine
 	Attached     []Attachments
 	Schedules    []engine.Scheduled
+	Progress     engine.Progress
+
+	EndedSettings []engine.EndedSettings
 
 	Titles map[string]string
 	Named  []string
@@ -440,6 +381,7 @@ func (o StatusOf) Begin() *Status {
 	slices.SortStableFunc(s.Actions, func(a, b StatusAction) int { return min(1, len(b.Mark)) - min(1, len(a.Mark)) })
 	s.Commit = set.Commit
 	s.Past = unsaid(state.Strays())
+	s.EndedSettings = state.Ended()
 	s.Brought = applied.Brought[applied.Current]
 	if set.Applies != nil {
 		s.Applies = set.Applies.Workflow
@@ -447,6 +389,7 @@ func (o StatusOf) Begin() *Status {
 	s.Intake = applied.Intake(state, o.At)
 	s.Waiting = engine.WaitingStories(applied, state)
 	s.Next = engine.WhatNext(applied, state, o.At)
+	s.Progress = engine.ProgressOf(applied, state, o.At)
 	s.Held = engine.Holding(applied, state, o.At)
 	s.Wishes = engine.UnansweredWishes(state)
 	s.Asks = engine.Unread(state)
@@ -804,7 +747,7 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 			}
 		}
 		if t.Rules {
-			if role := o.withoutRole(a, t.Stays); role != "" {
+			if role := o.WithoutRole(a, t.Stays); role != "" {
 				says(role + o.Resting(o.Running, a, t.Stays))
 			}
 		}
@@ -1061,9 +1004,9 @@ func (o StatusOf) Says(asides Asides, left func(engine.Action) (time.Duration, b
 	joined.Hosts = asked
 	return Values{"applied": s.Applied, "commit": s.Commit, "brought": broughtBy(s.Brought), "applies": s.Applies, "held": s.Held, "runs": s.Runs, "places": s.Places, "waits": s.Waits,
 		"actions": s.Actions, "troubles": s.Troubles, "person": s.Person, "orchestrator": s.Orchestrator, "on_hold": s.OnHold, "queues": s.Queues, "load": s.Load, "intake": s.Intake,
-		"waiting": s.Waiting, "next": s.Next, "views": s.Views, "joined": joined, "others": s.Others, "parallel": s.Parallel, "unpassed": s.Unpassed, "settings": s.Settings,
+		"waiting": s.Waiting, "next": s.Next, "progress": s.Progress, "views": s.Views, "joined": joined, "others": s.Others, "parallel": s.Parallel, "unpassed": s.Unpassed, "settings": s.Settings, "ended_settings": s.EndedSettings,
 		"unheard": s.Unheard, "messages": s.Messages, "past": s.Past, "wishes": s.Wishes, "asks": s.Asks, "kept_from": s.KeptFrom, "attached": s.Attached, "schedules": s.Schedules,
-		"session": o.session(), "exceptions": NotEnded(o.State.Exceptions), "pool": o.Told.Pool.Shows}
+		"session": o.session(), "exceptions": NotEnded(o.State.Exceptions), "pool": o.Told.Shows}
 }
 
 func (o StatusOf) session() any {

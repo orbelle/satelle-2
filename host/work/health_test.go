@@ -58,24 +58,24 @@ func TestAResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	w.ApplyNow()
 	coder, err := w.Agent(t.Context(), "", "coder")
 	hosttest.Must(t, err)
-	var want []work.Health
+	var want []factory.Health
 	is := func(state, reason string, until time.Time) {
 		t.Helper()
-		want = append(want, work.Health{Host: "nut", Agent: "coder", Program: "claude", Model: "coder-model", State: state, Reason: reason, Until: until})
+		want = append(want, factory.Health{Host: "nut", Agent: "coder", Program: "claude", Model: "coder-model", State: state, Reason: reason, Until: until})
 		for range 3 {
 			hosttest.Must(t, w.NoteAgents(t.Context(), []cloud.Host{{Machine: "nut", This: true}}, false))
 		}
 		events, err := w.Store.Read(0)
 		hosttest.Must(t, err)
-		var got []work.Health
+		var got []factory.Health
 		for _, e := range events {
-			if e.Operation == work.OpChecked {
-				var said work.Health
+			if e.Operation == factory.OpChecked {
+				var said factory.Health
 				hosttest.Must(t, json.Unmarshal([]byte(e.Evidence), &said))
 				got = append(got, said)
 			}
 		}
-		if !slices.EqualFunc(got, want, func(a, b work.Health) bool {
+		if !slices.EqualFunc(got, want, func(a, b factory.Health) bool {
 			same := a.Until.Equal(b.Until)
 			a.Until, b.Until = time.Time{}, time.Time{}
 			return same && a == b

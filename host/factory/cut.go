@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 )
 
 const (
@@ -18,13 +18,7 @@ type notLeading struct{ error }
 
 func (n notLeading) Unwrap() error { return n.error }
 
-type Cut struct {
-	Item   string `json:"item"`
-	Event  uint64 `json:"event"`
-	Reason string `json:"reason"`
-}
-
-func (c Cut) Of(a engine.Action) bool { return a.Prime && a.Item == c.Item && a.Event() == c.Event }
+type Cut = offers.Cut
 
 func (f *Factory) MarkOf(run string) string { return f.Runtime(CutFolder, filepath.Base(run)) }
 

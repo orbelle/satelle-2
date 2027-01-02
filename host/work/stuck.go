@@ -37,7 +37,7 @@ func (f *Factory) TryAgain(ctx context.Context) error {
 			f.Notes(ctx, need, s, nil)
 			continue
 		}
-		asked, cancel := context.WithTimeout(ctx, factory.Trying)
+		asked, cancel := context.WithTimeout(ctx, factory.GitLimit())
 		err := s.Try(asked)
 		cancel()
 		f.Notes(ctx, need, s, err)

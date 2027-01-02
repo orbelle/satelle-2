@@ -105,6 +105,14 @@ func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (se
 	if c.Do == pages.DoService || c.Do == pages.DoReader || c.Do == pages.DoRekey {
 		return "the-key-of-" + c.Name, nil
 	}
+	if c.Do == pages.DoAgain {
+		for i := range s.crew.Invitations {
+			if s.crew.Invitations[i].ID == c.Invitation {
+				s.crew.Invitations[i].ID += 100
+			}
+		}
+		return "http://satelle.example/invitation/a-new-word", nil
+	}
 	if c.Do != pages.DoInvite {
 		return "", nil
 	}
@@ -710,6 +718,22 @@ func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
 	}
 }
 
+type inProcess struct{ http.Handler }
+
+func (p inProcess) RoundTrip(sent *http.Request) (*http.Response, error) {
+	r := sent.Clone(sent.Context())
+	r.RequestURI = r.URL.RequestURI()
+	if r.Body == nil {
+		r.Body = http.NoBody
+	}
+	defer r.Body.Close()
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, r)
+	answer := rec.Result()
+	answer.Request = sent
+	return answer, nil
+}
+
 func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
 	w.t.Helper()
 	mux := http.NewServeMux()
@@ -720,11 +744,9 @@ func (w *world) browse(path string) (*browsertest.Browser, *browsertest.Page) {
 		rw.Write(rec.Body.Bytes())
 	})
 	mux.Handle(assets.Prefix, assets.Handler())
-	ts := httptest.NewServer(mux)
-	w.t.Cleanup(ts.Close)
 	w.get(path)
-	b := browsertest.New(w.t, nil)
-	return b, b.Open(ts.URL + path)
+	b := browsertest.New(w.t, inProcess{mux})
+	return b, b.Open("http://127.0.0.1" + path)
 }
 
 func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {

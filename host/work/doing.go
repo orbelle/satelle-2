@@ -45,9 +45,7 @@ func (f *Factory) did(h cloud.Host, here bool) map[uint64]Did {
 		data, _ := os.ReadFile(f.Runtime(DoingFile))
 		json.Unmarshal(data, &now)
 	} else {
-		var said factory.Offer
-		json.Unmarshal(h.Offer, &said)
-		now.Does = said.Does
+		now.Does = h.Offer.Said().Does
 	}
 	all := map[uint64]Did{}
 	for _, d := range now.Does {

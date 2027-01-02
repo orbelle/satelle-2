@@ -17,6 +17,11 @@ import (
 
 func (f *Factory) Recall(now time.Time) {
 	s := &factory.Beginning{At: now}
+	if last, err := f.Store.Last(); err == nil {
+		f.Overruns.Mu.Lock()
+		f.Overruns.Read = last
+		f.Overruns.Mu.Unlock()
+	}
 	if data, err := os.ReadFile(f.Runtime(factory.LoadFile)); err != nil || json.Unmarshal(data, &s.Left) != nil {
 		s.Left = cloud.Load{}
 	}
@@ -46,8 +51,10 @@ func (f *Factory) Settle(c factory.Config) error {
 		return nil
 	}
 	g.Start = nil
-	b := factory.Bounds{Most: c.Machine.Most, Dynamic: c.Machine.Dynamic, Holds: had}
+	less := factory.Governor{Fewer: s.Left.Fewer.With(g.Governor.Fewer, s.At)}
+	b := less.Bounds(c, had, s.At)
 	now := factory.Resumed(s.Left, s.At, b)
+	now.Fewer = less.Fewer
 	g.Governor = now
 	if s.At.Sub(s.Left.At) < factory.Remembered {
 		g.Short, g.Back = s.Left.Short, s.Left.OutOfRoom()
@@ -70,15 +77,16 @@ func (f *Factory) Recount(ctx context.Context) error {
 	if !counted {
 		return nil
 	}
-	b := factory.Bounds{Most: c.Machine.Most, Dynamic: c.Machine.Dynamic, Holds: len(f.Has(c)[f.Me()])}
+	holds := len(f.Has(c)[f.Me()])
 	g.Mu.Lock()
 	defer g.Mu.Unlock()
 	if !g.Governor.Counted {
 		return nil
 	}
+	b := g.Governor.Bounds(c, holds, time.Now())
 	g.Governor.Count(b)
 	g.Governor.Counted = false
-	l := *g.Last
+	l := g.Bare
 	l.Number, l.Most, l.Why = g.Governor.Number, b.Highest(g.Governor.Number), g.Governor.Began
 	return f.KeepLoad(l)
 }
@@ -91,13 +99,13 @@ func (f *Factory) becomesDynamic(c factory.Config) error {
 	if done {
 		return nil
 	}
-	b := factory.Bounds{Most: c.Machine.Most, Dynamic: true, Holds: len(PlacesIn(f.Has(c)[f.Me()]))}
+	holds := len(PlacesIn(f.Has(c)[f.Me()]))
 	g.Mu.Lock()
 	defer g.Mu.Unlock()
 	if g.Governor.Dynamic {
 		return nil
 	}
-	l := *g.Last
+	l, b := g.Bare, g.Governor.Bounds(c, holds, time.Now())
 	g.Governor.Turn(b, l.Number)
 	g.Governor.Began = fmt.Sprintf("since %s is %d it goes on with at most one place more than it works on", engine.RunningMax, engine.Dynamic)
 	l.Number, l.Most, l.Why, l.By, l.Dynamic = g.Governor.Number, b.Highest(g.Governor.Number), g.Governor.Began, "", true
@@ -105,6 +113,12 @@ func (f *Factory) becomesDynamic(c factory.Config) error {
 }
 
 func (f *Factory) KeepLoad(l cloud.Load) error {
+	f.Gauge.Bare = l
+	if l.Fewer = f.Gauge.Governor.Fewer; l.Fewer != nil && l.Dynamic {
+		if l.Why += "; " + l.Fewer.String(); l.Number == l.Fewer.Most {
+			l.By = ByOverrun
+		}
+	}
 	f.Gauge.Last = &l
 	text, err := json.Marshal(l)
 	if err != nil {
@@ -138,7 +152,7 @@ func (f *Factory) Measure(ctx context.Context, now time.Time) error {
 }
 
 func (f *Factory) gauges(c factory.Config, now time.Time) error {
-	if err := errors.Join(f.Settle(c), f.becomesDynamic(c)); err != nil {
+	if err := errors.Join(f.Settle(c), f.becomesDynamic(c), f.Overran(context.Background()), f.takesFewer(c, nil, now)); err != nil {
 		return err
 	}
 	if !c.Machine.Dynamic {
@@ -194,6 +208,7 @@ func (f *Factory) gauges(c factory.Config, now time.Time) error {
 func (f *Factory) Number(c factory.Config) int {
 	f.Settle(c)
 	f.becomesDynamic(c)
+	f.takesFewer(c, nil, time.Now())
 	b := factory.Bounds{Most: c.Machine.Most}
 	if l := f.Loaded(); l != nil {
 		return b.Within(l.Number)

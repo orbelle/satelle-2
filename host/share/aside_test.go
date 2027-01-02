@@ -204,6 +204,10 @@ func TestWhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 		if l.Do != "seen "+strconv.FormatUint(list[0].At, 10) {
 			t.Errorf("AC3: it is seen by %q and not %d", l.Do, list[0].At)
 		}
+		hosttest.Holds(t, again.Saw(list[0].At, hosttest.Lead), "only a person says that they saw it")
+		if left, _ := named(again); len(left) != len(got)-i {
+			t.Errorf("after an agent was refused status names %+v", left)
+		}
 		hosttest.Must(t, again.Saw(list[0].At, hosttest.Ann))
 		if left, _ := named(again); len(left) != len(got)-i-1 {
 			t.Errorf("AC3: after it was seen status names %+v", left)

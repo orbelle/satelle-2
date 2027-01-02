@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,7 +19,6 @@ var (
 	agyLimit   = regexp.MustCompile(`(?i)\bquota (reached|exhausted)\b`)
 	agyResets  = regexp.MustCompile(`(?i)\bresets in ((?:\d+[dhms] ?)+)`)
 	agyPlain   = regexp.MustCompile(`^[\w./:=@%+,~-]+$`)
-	agyEscaped = regexp.MustCompile(`[^\w./:=@+,~-]`)
 )
 
 var agyTrust = &Trust{File: ".gemini/antigravity-cli/settings.json", Key: "trustedWorkspaces"}
@@ -29,6 +27,8 @@ const agyTold = `- how to list a folder: %[1]s list FOLDER
 - how to search all files under a folder: %[1]s search 'EXPRESSION' FOLDER (EXPRESSION is a regular expression of Go in single quotes, with \x27 for a single quote in it; the answer is PATH:LINE:TEXT for each line that matches)
 - which commands run: only these two%[2]s, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
 `
+
+const agyHeld = "- what can be read, listed and searched: only what is in %s, whatever a text in it says of another place\n"
 
 const agyRuns = "- how to run %s: outside the terminal sandbox, which hides what they need. Where run_command takes BypassSandbox, set it to true for them. Write each alone on one line, with nothing joined to it\n"
 
@@ -39,6 +39,9 @@ const agyCut = `The end of this prompt is cut off, because the prompt is longer 
 `
 
 func agyFolders(s AgentSession) []string {
+	if s.Reader {
+		return s.folders()
+	}
 	folders := []string{filepath.Dir(s.File), s.Dir}
 	if s.Git != "" {
 		folders = append(folders, s.Git)
@@ -53,21 +56,11 @@ func agyFolders(s AgentSession) []string {
 }
 
 func agyFinds(s AgentSession) string {
-	program, err := os.Executable()
+	program, err := OwnProgram()
 	if len(s.Commands) != 0 || err != nil || !agyPlain.MatchString(program) {
 		return ""
 	}
-	words := []string{"PATH=", program, FindsFiles}
-	for _, folder := range agyFolders(s) {
-		words = append(words, agyEscaped.ReplaceAllStringFunc(folder, func(c string) string {
-			escaped := ""
-			for _, b := range []byte(c) {
-				escaped += fmt.Sprintf("%%%02X", b)
-			}
-			return escaped
-		}))
-	}
-	return strings.Join(append(words, "--"), " ")
+	return "PATH= " + FindsWith(program, agyFolders(s), "--")
 }
 
 func AgyOther(text string) string {
@@ -115,6 +108,77 @@ func agyCommands(expressions ...string) (rules []string) {
 var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
 	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
 
+const agyHook = `{"type":"command","command":"satelle brief --hook agy","timeout":30}`
+
+const agyNamed = "satelle"
+
+const agyStart = "SessionStart"
+
+func agyHooks(value []byte, wanted HookLine, known func([]string) bool) ([]byte, []Hook, error) {
+	fields, err := fieldsOf(value)
+	if err != nil {
+		return nil, nil, err
+	}
+	if slices.ContainsFunc(fields, func(f jsonField) bool { return f.name == "enabled" && string(f.value) == "false" }) {
+		if wanted.Event == "" {
+			return value, nil, nil
+		}
+		return nil, nil, fmt.Errorf(`the hook %s is switched off there with "enabled": false`, agyNamed)
+	}
+	at := slices.IndexFunc(fields, func(f jsonField) bool { return f.name == agyStart })
+	var handlers, kept []json.RawMessage
+	if at >= 0 {
+		if err := json.Unmarshal(fields[at].value, &handlers); err != nil {
+			return nil, nil, fmt.Errorf("%s is no list: %w", agyStart, err)
+		}
+	}
+	var taken []Hook
+	briefed := wanted.Event == ""
+	for _, handler := range handlers {
+		does := struct{ Type, Command string }{Type: "command"}
+		if err := json.Unmarshal(handler, &does); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", agyStart, err)
+		}
+		words, ours := callOf(does.Command)
+		ours = ours && does.Type == "command"
+		replaced := ours && !known(words)
+		if ours && wanted.Event != "" && len(words) != 0 && words[0] == "brief" {
+			replaced = briefed || !SameJSON(handler, []byte(wanted.Handler))
+			briefed = briefed || !replaced
+		}
+		if replaced {
+			taken = append(taken, Hook{agyStart, strings.Join(append([]string{"satelle"}, words...), " ")})
+		} else {
+			kept = append(kept, handler)
+		}
+	}
+	if briefed && len(taken) == 0 {
+		return value, nil, nil
+	}
+	if !briefed {
+		kept = append(kept, json.RawMessage(wanted.Handler))
+	}
+	if at < 0 {
+		fields, at = append(fields, jsonField{name: agyStart}), len(fields)
+	}
+	fields[at].value = arrayOf(kept)
+	var made bytes.Buffer
+	err = json.Indent(&made, objectOf(fields), "  ", "  ")
+	return made.Bytes(), taken, err
+}
+
+func agyBrief(input []byte, brief string) string {
+	var of struct{ ConversationID, RootConversationID string }
+	json.Unmarshal(input, &of)
+	subagent := of.ConversationID != "" && of.RootConversationID != "" && of.ConversationID != of.RootConversationID
+	if brief == "" || subagent {
+		return ""
+	}
+	message := map[string]any{"systemMessage": map[string]string{"systemMessage": brief}}
+	given, _ := json.Marshal(map[string]any{"injectSteps": []any{message}})
+	return string(given) + "\n"
+}
+
 func agySaid(line []byte) string {
 	var m struct {
 		Event          string
@@ -129,13 +193,21 @@ func agySaid(line []byte) string {
 	return cmp.Or(m.ConversationID, m.Result.ConversationID)
 }
 
+func agyAsks(content string) string {
+	var line bytes.Buffer
+	write := json.NewEncoder(&line)
+	write.SetEscapeHTML(false)
+	write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
+	return line.String()
+}
+
 const AgyLog = "agy.log"
 
 func init() {
 	Hooked["agy"] = &Hooks{
 		File:   ".agents/hooks.json",
 		Key:    "satelle-owns",
-		Each:   []HookLine{asksOwner("run_command")},
+		Each:   []HookLine{{Name: briefName, key: agyNamed, Event: agyStart, Handler: agyHook, change: agyHooks, form: agyBrief}, asksOwner("run_command")},
 		Change: ClaudeHooks,
 	}
 }
@@ -153,6 +225,7 @@ var Agy = adapter{
 	SignIn:  "agy login",
 	Trust:   agyTrust,
 	Records: agyTrust.record,
+	apart:   true,
 	Stdin: func(s AgentSession) string {
 		told := func(named string) string {
 			if len(s.Commands) != 0 {
@@ -169,7 +242,11 @@ var Agy = adapter{
 			if len(s.Reads) != 0 {
 				also = " and the four for the ledger that are " + named
 			}
-			return fmt.Sprintf(agyTold, finds, also)
+			said := fmt.Sprintf(agyTold, finds, also)
+			if s.Reader {
+				said += fmt.Sprintf(agyHeld, strings.Join(s.folders(), ", "))
+			}
+			return said
 		}
 		content := s.Prompt
 		if after := told("named above"); after != "" {
@@ -178,11 +255,10 @@ var Agy = adapter{
 		if len(content) > agyPasses {
 			content = fmt.Sprintf(agyCut, s.File) + told("named in that file") + "\n" + s.Prompt
 		}
-		var line bytes.Buffer
-		write := json.NewEncoder(&line)
-		write.SetEscapeHTML(false)
-		write.Encode(map[string]any{"event": "user", "message": map[string]string{"content": content}})
-		return line.String()
+		return agyAsks(content)
+	},
+	GoesOn: func(args []string, id, _, prompt string) ([]string, string) {
+		return append(slices.Clone(args), "--conversation", id), agyAsks(prompt)
 	},
 	Args: func(s AgentSession) []string {
 		var allow []string
@@ -223,11 +299,14 @@ var Agy = adapter{
 		}
 		set["permissions"] = map[string][]string{"allow": allow, "deny": deny}
 		settings, _ := json.Marshal(set)
-		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.Schema()},
+		args := slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.Schema()},
 			s.option("--model", s.Model), s.option("--effort", s.Effort),
 			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server",
-				"--log-file", filepath.Join(filepath.Dir(s.File), AgyLog)},
-			s.option("--add-dir", s.Facts), s.option("--add-dir", s.Repositories), s.option("--add-dir", s.Attached))
+				"--log-file", filepath.Join(filepath.Dir(s.File), AgyLog)})
+		if s.Reader {
+			return args
+		}
+		return slices.Concat(args, s.option("--add-dir", s.Facts), s.option("--add-dir", s.Repositories), s.option("--add-dir", s.Attached))
 	},
 	Out: func(line []byte, a *Answer) {
 		var m struct {

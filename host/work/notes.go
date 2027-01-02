@@ -181,18 +181,14 @@ func (f *Factory) gave(h handout, item, session string, at time.Time) error {
 
 func (f *Factory) NoteGivens(hosts []cloud.Host) error {
 	for _, h := range hosts {
-		var said struct {
-			Notes []factory.GivenNote `json:"notes"`
-		}
+		notes := h.Offer.Said().Notes
 		if h.This {
 			var err error
-			if said.Notes, err = f.Givens(); err != nil {
+			if notes, err = f.Givens(); err != nil {
 				f.Say(factory.GivensUnread + err.Error())
 			}
-		} else if json.Unmarshal(h.Offer, &said) != nil {
-			continue
 		}
-		for _, g := range said.Notes {
+		for _, g := range notes {
 			if g.ID == "" || f.Book.Did(g.ID) {
 				continue
 			}

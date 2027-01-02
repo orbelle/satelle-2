@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -27,10 +28,7 @@ const (
 
 type Outcome = query.Outcome
 
-type OfAside struct {
-	File    string
-	Results []Outcome
-}
+type OfAside = offers.Aside
 
 type aside struct {
 	Events  int

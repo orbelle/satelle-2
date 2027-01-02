@@ -4,12 +4,15 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -115,10 +118,15 @@ func TestGitAsksTheServerOnlyOnAStartedWorkerWithoutATokenOfItsOwn(t *testing.T)
 }
 
 func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
+	hosttest.GivesGh(t, "", "")
 	g := hosttest.GivesTokens(t)
+	g.Lasts.Store(int64(time.Hour))
 	bin, at := t.TempDir(), t.TempDir()
-	asks := "for as in env 'env -u SATELLE_SESSION' 'env -u SATELLE_SESSION SATELLE_FACTORY=" + at + "' 'env -u SATELLE_SESSION -u SATELLE_FACTORY'; do\nprintf 'protocol=https\\nhost=" + hosttest.Forge + "\\n\\n' | GIT_TERMINAL_PROMPT=0 $as git credential fill >> '" + at + "/got' 2>&1 || true\ndone\ngit --version > '" + at + "/works'\nenv > '" + at + "/env'\n"
-	hosttest.Write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+asks+"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+	program, err := os.Executable()
+	hosttest.Must(t, err)
+	asks := "for as in env 'env -u SATELLE_SESSION' 'env -u SATELLE_SESSION SATELLE_FACTORY=" + at + "' 'env -u SATELLE_SESSION -u SATELLE_FACTORY'; do\nprintf 'protocol=https\\nhost=" + hosttest.Forge + "\\n\\n' | GIT_TERMINAL_PROMPT=0 $as git credential fill >> '" + at + "/got' 2>&1 || true\n$as gh auth token --hostname " + hosttest.Forge + " >> '" + at + "/got-gh' 2>&1 || true\ndone\ngit --version > '" + at + "/works'\nenv > '" + at + "/env'\n"
+	links := "mkdir -p '" + at + "/own'\nln -sf '" + program + "' '" + at + "/own/gh'\nenv -u SATELLE_SESSION SATELLE_GH_SIGNIN='" + at + "/own' '" + at + "/own/gh' auth token --hostname " + hosttest.Forge + " >> '" + at + "/got-gh' 2>&1 || true\n"
+	hosttest.Write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+asks+links+"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 	hosttest.Must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
 	hosttest.AtHome(t)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
@@ -127,14 +135,18 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 		if said := hosttest.Read(t, at, "got"); strings.Contains(said, hosttest.ServedToken) != want {
 			t.Errorf("%s gets from git %q", who, said)
 		}
+		if said := hosttest.Read(t, at, "got-gh"); strings.Contains(said, hosttest.ServedToken) != want {
+			t.Errorf("%s gets from gh %q", who, said)
+		}
 		if said := hosttest.Read(t, at, "works"); !strings.HasPrefix(said, "git version") {
 			t.Errorf("git of %s says %q", who, said)
 		}
-		if said := hosttest.Read(t, at, "env"); !strings.Contains(said, "PATH=") || strings.Contains(said, hosttest.ServedToken) {
-			t.Errorf("the environment of %s holds the token, or is not there", who)
+		if said := hosttest.Read(t, at, "env"); !strings.Contains(said, "PATH=") || strings.Contains(said, hosttest.ServedToken) || strings.Contains(said, factory.GitAsks+"=") != want {
+			t.Errorf("the environment of %s holds the token, is not there, or does not fit what it may ask serve", who)
 		}
 		hosttest.Must(t, os.Remove(filepath.Join(at, "env")))
 		hosttest.Must(t, os.Remove(filepath.Join(at, "got")))
+		hosttest.Must(t, os.Remove(filepath.Join(at, "got-gh")))
 		hosttest.Must(t, os.Remove(filepath.Join(at, "works")))
 	}
 	for _, names := range []bool{false, true} {
@@ -143,14 +155,16 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 			of = " of a factory that names secrets"
 		}
 		w := hosttest.NewTrial(t)
+		t.Setenv("SATELLE_FACTORY", w.Root)
 		w.Edit("scripts/vet", "set -eu", "set -eu\n"+asks+"exit 0\n")
 		if names {
-			w.Vault("echo x")
+			w.Vault("echo the-secret-of-the-pool-2718")
 		} else {
 			hosttest.Git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 		}
 		w.ApplyNow()
 		w.Starts(factory.Begun{})
+		w.KeepsToken()
 		w.Story("sto_1", "child")
 		source, err := w.Source()
 		hosttest.Must(t, err)
@@ -170,12 +184,41 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 			t.Fatalf("%+v %v", r, err)
 		}
 		got("an agent"+of, false)
+		check := c
+		check.Machine.Check = "vet"
+		hosttest.Must(t, w.CheckScript(t.Context(), check))
+		got("the script of machine.check"+of, false)
+		w.Read(t.Context(), "OTHER", factory.Secret{Command: filepath.Join(w.Root, factory.Folder, "scripts", "vet")})
+		got("the script of a secret"+of, false)
+		if names {
+			c.Pool = &factory.Pool{Command: "vet", Secret: "BUILDER"}
+			if r := w.CallsPool(t.Context(), c, factory.PoolAsk{Act: "start"}); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			got("the script of pool.command"+of, false)
+		}
+	}
+	k := factory.GitKept.Load()
+	for who, c := range map[string]struct{ pid, word string }{"with another word": {strconv.Itoa(os.Getpid()), "another"}, "at another process": {strconv.Itoa(os.Getppid()), k.Word}} {
+		if runtime.GOOS != "linux" && c.word == k.Word {
+			continue
+		}
+		t.Setenv(factory.GitAsks, c.pid+" "+c.word+" "+k.Socket())
+		if answer, err := factory.AsksServe(t.Context(), factory.GitAsked{Does: "get", Host: hosttest.Forge}); answer.Token != "" || answer.Fault == "" && err == nil {
+			t.Errorf("%s serve says %+v, %v", who, answer, err)
+		}
 	}
 	before := g.Asked.Load()
 	t.Setenv("SATELLE_SESSION", "one")
 	said, err := g.Git("fill", "https", hosttest.Forge, "")
 	if hosttest.Holds(t, err, "an agent gets no git token of the server"); said != "" || g.Asked.Load() != before {
 		t.Errorf("in the session of an agent git gets %q", said)
+	}
+	link := filepath.Join(at, "own", "gh")
+	cmd := exec.Command(link, "auth", "token", "--hostname", hosttest.Forge)
+	cmd.Env = append(os.Environ(), factory.GhSignIn+"="+filepath.Dir(link))
+	if said, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(said), "no oauth token found") || g.Asked.Load() != before {
+		t.Errorf("in the session of an agent gh gets %q, %v", said, err)
 	}
 }
 

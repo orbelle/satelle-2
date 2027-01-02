@@ -1,6 +1,7 @@
 package factory_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,10 +11,10 @@ import (
 	"github.com/orbelle/satelle/v2/host/hosttest"
 )
 
-func TestAListingAndASearchReachOnlyTheFoldersTheyAreGiven(t *testing.T) {
+func TestAListingASearchAndAReadReachOnlyTheFoldersTheyAreGiven(t *testing.T) {
 	top, err := filepath.EvalSymlinks(t.TempDir())
 	hosttest.Must(t, err)
-	work, beside, outside := filepath.Join(top, "the work"), filepath.Join(top, "the work of others"), filepath.Join(top, "outside")
+	work, beside, outside := filepath.Join(top, "the = work"), filepath.Join(top, "the = work of others"), filepath.Join(top, "outside")
 	for path, text := range map[string]string{
 		work + "/a.go":         "package a\nfunc TestAlpha() {}\n",
 		work + "/in/b.go":      "func TestBeta() {}",
@@ -33,9 +34,18 @@ func TestAListingAndASearchReachOnlyTheFoldersTheyAreGiven(t *testing.T) {
 	t.Setenv("RIPGREP_CONFIG_PATH", work+"/.ripgreprc")
 	t.Chdir(work)
 	find := func(asked ...string) (string, error) {
-		var out strings.Builder
-		err := factory.Files(&out, append([]string{top + "/gone", strings.ReplaceAll(work, " ", "%20"), "--"}, asked...))
-		return out.String(), err
+		t.Helper()
+		var said [2]string
+		var errs [2]error
+		for i, end := range []string{"--", "do"} {
+			var out strings.Builder
+			errs[i] = factory.Files(&out, append(strings.Fields(factory.FindsWith("satelle", []string{top + "/gone", work}, end))[2:], asked...))
+			said[i] = out.String()
+		}
+		if said[0] != said[1] || fmt.Sprint(errs[0]) != fmt.Sprint(errs[1]) {
+			t.Errorf("%q gives %q, %v after -- and %q, %v after do", asked, said[0], errs[0], said[1], errs[1])
+		}
+		return said[0], errs[0]
 	}
 	const expression = `^func Test\w+\(`
 	for _, c := range []struct {
@@ -48,19 +58,26 @@ func TestAListingAndASearchReachOnlyTheFoldersTheyAreGiven(t *testing.T) {
 		{[]string{"search", expression, "."}, work + "/a.go:2:func TestAlpha() {}\n" + work + "/in/b.go:1:func TestBeta() {}\n" + work + "/in/long:2:func TestLong() {}\n"},
 		{[]string{"search", "Beta", "in"}, work + "/in/b.go:1:func TestBeta() {}\n"},
 		{[]string{"search", "Gamma", "."}, ""},
+		{[]string{"read", "a.go"}, "1:package a\n2:func TestAlpha() {}\n"},
+		{[]string{"read", work + "/inner/b.go"}, "1:func TestBeta() {}\n"},
+		{[]string{"read", "in/long", "2", "9"}, "2:func TestLong() {}\n"},
+		{[]string{"read", "a.go", "1", "1"}, "1:package a\n"},
 	} {
 		if got, err := find(c.asked...); err != nil || got != c.want {
 			t.Errorf("%q gives %v and\n%.300s", c.asked, err, got)
 		}
 	}
-	for _, folder := range []string{outside, "..", "in/../../outside", beside, "way", work + "/way", "linked.go", "/"} {
-		for _, asked := range [][]string{{"list", folder}, {"search", "Secret", folder}} {
-			if got, err := find(asked...); err == nil || !strings.Contains(err.Error(), "is in no folder that this session may read") || got != "" {
-				t.Errorf("%q is not refused: %v\n%s", asked, err, got)
+	for _, path := range []string{outside, "..", "in/../../outside", beside, "way", work + "/way", "linked.go", "/", outside + "/secret.go", "../outside/secret.go", "way/secret.go", beside + "/secret.go",
+		outside + "/missing", "missing", "way/missing"} {
+		for _, asked := range [][]string{{"list", path}, {"search", "Secret", path}, {"read", path}, {"read", path, "1", "9"}} {
+			if got, err := find(asked...); err == nil || err.Error() != "there is no such file or folder in what this session may read" || got != "" {
+				t.Errorf("%q is not refused, or it tells more: %v\n%s", asked, err, got)
 			}
 		}
 	}
-	if got, err := find("search", "(", "."); err == nil || got != "" {
-		t.Errorf("an expression that is none gives %q", got)
+	for _, asked := range [][]string{{"search", "(name", "."}, {"list", "one-name", "another-name"}, {"read", "a.go", "name", "2"}, {"read", "in"}, {"name"}} {
+		if got, err := find(asked...); err == nil || got != "" || strings.Contains(err.Error(), "name") {
+			t.Errorf("%q gives %q, and the error repeats it or is missing: %v", asked, got, err)
+		}
 	}
 }

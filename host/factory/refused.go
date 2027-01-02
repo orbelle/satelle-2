@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/cloud/offers"
 )
 
 const (
@@ -15,15 +17,7 @@ const (
 	RefusalsUnread = "a refusal that is kept here is not told: "
 )
 
-type RefusedAct struct {
-	ID       string `json:",omitempty"`
-	By       string
-	Kind     string `json:",omitempty"`
-	Act      string
-	Item     string `json:",omitempty"`
-	Reason   string
-	SignedIn string `json:",omitempty"`
-}
+type RefusedAct = offers.RefusedAct
 
 func (f *Factory) Refusals() ([]RefusedAct, error) {
 	return unnoted(f, "refused", func(RefusedAct) bool { return true })

@@ -81,11 +81,37 @@ func (f *Factory) launchers(s AgentSession) (dir string, err error) {
 }
 
 func (f *Factory) AskAgent(ctx context.Context, agent Agent, s AgentSession, env []string) engine.Report {
-	if c := HandOf(ctx).At(); c != nil {
-		agent.Effort = c.Agent.Effort
+	c, err := f.SessionOf(ctx, agent, s, env)
+	if err != nil {
+		r, _ := f.Report(agent, s, Answer{}, err)
+		return r
 	}
-	r := engine.Report{Verdict: engine.Cannot, Session: s.ID, Family: agent.Family, Model: agent.Model, Effort: agent.Effort}
-	a, err := f.run(ctx, agent, s, env)
+	r, _ := f.EndOf(ctx, agent, s, c)
+	if c.IsOver() {
+		f.Clear(c)
+	}
+	return r
+}
+
+func (f *Factory) SessionOf(ctx context.Context, agent Agent, s AgentSession, env []string) (*Child, error) {
+	if c := HandOf(ctx).At(); c != nil {
+		return c, nil
+	}
+	c, err := f.begin(ctx, agent, s, env)
+	if err != nil {
+		os.RemoveAll(s.Attached)
+	}
+	return c, err
+}
+
+func (f *Factory) EndOf(ctx context.Context, agent Agent, s AgentSession, c *Child) (r engine.Report, read bool) {
+	agent.Effort = c.Agent.Effort
+	a, err := f.run(ctx, agent, c)
+	return f.Report(agent, s, a, err)
+}
+
+func (f *Factory) Report(agent Agent, s AgentSession, a Answer, err error) (r engine.Report, read bool) {
+	r = engine.Report{Verdict: engine.Cannot, Session: s.ID, Family: agent.Family, Model: agent.Model, Effort: agent.Effort}
 	r.Session = cmp.Or(a.Session, s.ID)
 	r.Ran = Veil(a.Ran)
 	r.Unstarted = a.unbegun && !a.limited
@@ -96,6 +122,7 @@ func (f *Factory) AskAgent(ctx context.Context, agent Agent, s AgentSession, env
 	case err != nil:
 		r.Reason = err.Error()
 	case s.Actions && a.Action != nil:
+		read = true
 		call, err := engine.CallOf(a.Action)
 		if r.Verdict, r.Reason, r.Call = "", a.Reason, call; err != nil {
 			r.Verdict, r.Reason = engine.Failed, err.Error()
@@ -105,6 +132,7 @@ func (f *Factory) AskAgent(ctx context.Context, agent Agent, s AgentSession, env
 		r.Reason = fmt.Sprintf("%s ended with no verdict that can be read", agent.Program)
 		r.Unread = !a.limited && len(a.Refused) == 0 && !r.Unstarted
 	default:
+		read = true
 		r.Verdict = a.Verdict
 		r.Reason = a.Reason
 		r.Answer, r.Because = a.Word, a.Because
@@ -142,7 +170,7 @@ func (f *Factory) AskAgent(ctx context.Context, agent Agent, s AgentSession, env
 	}
 	r.Refused = a.Refused
 	if len(a.Refused) == 0 || r.Verdict == engine.Passed || r.Call != nil {
-		return r
+		return r, read
 	}
 	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.Refused[len(a.Refused)-1])
 	if r.Verdict == engine.Cannot {
@@ -153,7 +181,7 @@ func (f *Factory) AskAgent(ctx context.Context, agent Agent, s AgentSession, env
 	} else {
 		r.Reason += "; " + refusal
 	}
-	return r
+	return r, read
 }
 
 func (f *Factory) begin(ctx context.Context, agent Agent, s AgentSession, env []string) (*Child, error) {
@@ -166,6 +194,17 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s AgentSession, env []
 		}
 		return nil, fault
 	}
+	dir := f.SessionDir(s.ID)
+	s.File = filepath.Join(dir, "prompt.md")
+	if s.Reader && use.apart {
+		if _, err := readerProgram(); err != nil {
+			return nil, err
+		}
+		s.Checkout, s.Dir = s.Dir, filepath.Join(dir, StartFolder)
+		if err := errors.Join(os.RemoveAll(s.Dir), os.MkdirAll(s.Dir, 0o700)); err != nil {
+			return nil, err
+		}
+	}
 	if err := f.Trusts(agent.Program, append(slices.Clone(s.Trusted), s.Dir)...); err != nil {
 		return nil, err
 	}
@@ -173,12 +212,13 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s AgentSession, env []
 	if err != nil {
 		return nil, err
 	}
-	h := HandOf(ctx)
-	if !h.Goes(BeingStarted) {
+	if !HandOf(ctx).Goes(BeingStarted) {
 		return nil, ErrHanded
 	}
-	dir := f.SessionDir(s.ID)
 	s.Model, s.Effort = agent.Model, agent.asks()
+	if use.Told != nil {
+		s.Prompt += use.Told(s)
+	}
 	if use.InWords {
 		s.Prompt += s.InWords()
 	}
@@ -192,51 +232,72 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s AgentSession, env []
 		}
 		use.sets = slices.Concat(use.sets, use.toolless.sets)
 	}
-	s.File = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o700), WriteFile(s.File, s.Prompt)); err != nil {
 		return nil, err
 	}
-	file, through, err := f.Registered(OfAgent, s.Item)
-	if err != nil {
-		return nil, err
+	g := &startedWith{Item: s.Item, Dir: s.Dir, Args: use.Args(s), Memory: f.RunMemory(s.Config).Most}
+	if use.InWords {
+		g.Words = s.InWords()
 	}
-	argv := append(append(f.Limited(through, s.Config), program), use.Args(s)...)
-	cmd := exec.Command(argv[0], argv[1:]...)
-	cmd.Dir = s.Dir
-	cmd.Env = slices.Concat(Without(WithoutMarkers(append(around, env...)), use.outranks), use.sets, []string{"SATELLE_SESSION=" + s.ID})
+	g.Env = slices.Concat(Without(WithoutMarkers(append(around, env...)), use.outranks), use.sets, []string{"SATELLE_SESSION=" + s.ID})
 	if len(s.Commands) != 0 {
 		commands, err := f.launchers(s)
 		if err != nil {
 			return nil, err
 		}
-		cmd.Env = append(cmd.Env, "PATH="+commands+string(os.PathListSeparator)+f.path())
+		g.Env = append(g.Env, "PATH="+commands+string(os.PathListSeparator)+f.path())
 	}
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	given := ""
 	if use.Stdin != nil {
-		given := filepath.Join(dir, "stdin")
+		given = filepath.Join(dir, "stdin")
 		if err := WriteFile(given, Veil(use.Stdin(s))); err != nil {
 			return nil, err
 		}
+	}
+	c := &Child{Agent: agent, Session: s.ID, Attached: s.Attached, Again: g, Answer: Answer{Commands: s.Commands, Dir: s.Dir}}
+	if agent.Limit != 0 {
+		c.Deadline = time.Now().Add(time.Duration(agent.Limit))
+	}
+	err = f.Starts(ctx, c, program, g, g.Args, given, func(file string, env []string) error {
+		return f.keepsLeft(agent.Program, s, file, env)
+	})
+	if err != nil {
+		os.Remove(f.LeftFile(s.ID))
+		return nil, err
+	}
+	return c, nil
+}
+
+func (f *Factory) Starts(ctx context.Context, c *Child, program string, g *startedWith, args []string, given string, keeps func(file string, env []string) error) error {
+	file, through, err := f.Registered(OfAgent, g.Item)
+	if err != nil {
+		return err
+	}
+	argv := append(append(Limited(through, g.Memory), program), args...)
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Env = g.Dir, slices.Clone(g.Env)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if given != "" {
 		in, err := os.Open(given)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		defer in.Close()
 		cmd.Stdin = in
 	}
 	out, stdout, err := os.Pipe()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer stdout.Close()
 	faults, stderr, err := os.Pipe()
 	if err != nil {
 		out.Close()
-		return nil, err
+		return err
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c := &Child{File: file, Agent: agent, Session: s.ID, Attached: s.Attached, Answer: Answer{Calls: map[string]string{}, Commands: s.Commands, Dir: s.Dir}, Doing: Activity{Heard: time.Now()}}
+	c.File, c.Answer.Calls, c.Doing = file, map[string]string{}, Activity{Heard: time.Now()}
 	if c.Scratch, err = f.Folder(file); err == nil {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(c.Scratch, OwnFiles))
 		err = c.Hears(f, out, faults)
@@ -244,11 +305,8 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s AgentSession, env []
 	if err == nil {
 		err = ctx.Err()
 	}
-	if agent.Limit != 0 {
-		c.Deadline = time.Now().Add(time.Duration(agent.Limit))
-	}
 	if err == nil {
-		if err = f.keepsLeft(agent.Program, s, file, cmd.Env); err != nil {
+		if err = keeps(file, cmd.Env); err != nil {
 			err = fmt.Errorf("what it leaves cannot be recorded: %w", err)
 		}
 	}
@@ -256,16 +314,15 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s AgentSession, env []
 		err = c.Start(cmd)
 	}
 	if err != nil {
-		os.Remove(f.LeftFile(s.ID))
 		out.Close()
 		faults.Close()
 		c.Log.Close()
 		EndLeft(file)
 		f.Removes(file, c.Scratch)
-		return nil, fmt.Errorf("%s ended with %w", agent.Program, err)
+		return fmt.Errorf("%s ended with %w", c.Agent.Program, err)
 	}
-	h.Works(c)
-	return c, nil
+	HandOf(ctx).Works(c)
+	return nil
 }
 
 func (f *Factory) Trusts(program string, dirs ...string) error {
@@ -297,19 +354,10 @@ func (f *Factory) Distrusted(program string) bool {
 	return f.untrusted[program] != ""
 }
 
-func (f *Factory) run(ctx context.Context, agent Agent, s AgentSession, env []string) (Answer, error) {
-	c := HandOf(ctx).At()
-	if c == nil {
-		var err error
-		if c, err = f.begin(ctx, agent, s, env); err != nil {
-			os.RemoveAll(s.Attached)
-			return Answer{}, err
-		}
-	}
+func (f *Factory) run(ctx context.Context, agent Agent, c *Child) (Answer, error) {
 	if err := c.Wait(ctx); err != nil {
 		return Answer{}, err
 	}
-	f.Clear(c)
 	_, err := c.Outcome()
 	a := c.Answer
 	a.unbegun = !a.Began && !errors.Is(ctx.Err(), context.Canceled) && !cloud.SignedOut(a.Fault+"\n"+c.last)

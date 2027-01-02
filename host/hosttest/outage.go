@@ -13,7 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 )
 
-const PerHost = "echo start $PWD >> $stage/$SATELLE_ITEM\nwhile [ ! -e $PWD/../open-$SATELLE_ITEM ]; do sleep 0.1; done\necho $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
+var PerHost = "echo start $PWD >> $stage/$SATELLE_ITEM\n" + Awaits("$PWD/../open-$SATELLE_ITEM") + "echo $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
 
 func OutageOf(s *Site, limit string) *Fleet {
 	s.T.Helper()
@@ -42,6 +42,10 @@ func (m *Member) CutOff() {
 func (s *Site) CutsOffPrime(prime *Member) {
 	s.T.Helper()
 	lasts := func() {
+		if s.Memory != nil {
+			s.Memory.LeadEnds(func(_, until time.Time) time.Time { return until.Add(time.Hour) })
+			return
+		}
 		cloudtest.Exec(s.T, s.Owner, "UPDATE cloud.primes SET until = until + interval '1 hour'")
 	}
 	prime.Cut.Store(true)

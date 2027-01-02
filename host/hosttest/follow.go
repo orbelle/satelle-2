@@ -3,7 +3,6 @@ package hosttest
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,6 +17,8 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/lead"
 )
@@ -130,11 +131,11 @@ func (w *Trial) FollowKey() {
 
 func (w *Trial) Besides(prime string) {
 	w.T.Helper()
-	var offer json.RawMessage
+	var offer offertest.Received
 	if prime != Silent {
-		text, err := json.Marshal(map[string]any{"items": 1, "runs": factory.ProgramOf(prime), "turn": cloud.Turn{Host: 2, Release: prime}})
+		var err error
+		offer, err = offers.Write(offers.Offer{Items: 1, Runs: factory.ProgramOf(prime), Turn: &cloud.Turn{Host: 2, Release: prime}})
 		Must(w.T, err)
-		offer = text
 	}
 	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true, Offer: offer}, {ID: 2, Machine: "attic", This: true, Serves: true}})
 }

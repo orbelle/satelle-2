@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/work"
@@ -131,7 +132,7 @@ func TestASecretInACommandOrAPrintedLineIsHiddenInWhatIsSeen(t *testing.T) {
 		hosttest.Must(t, err)
 		handed, err := json.Marshal(p)
 		hosttest.Must(t, err)
-		for where, text := range map[string]string{"the file for the screen": hosttest.Read(t, w.Runtime(), work.DoingFile), "the offer": string(w.Offer(t.Context())), "the record for the next program": string(handed)} {
+		for where, text := range map[string]string{"the file for the screen": hosttest.Read(t, w.Runtime(), work.DoingFile), "the offer": offertest.Text(w.Offer(t.Context())), "the record for the next program": string(handed)} {
 			if !strings.Contains(text, "aaa") || strings.Contains(text, secret[:4]) {
 				t.Errorf("%s holds the secret, or not what is done: %s", where, text)
 			}
@@ -139,6 +140,11 @@ func TestASecretInACommandOrAPrintedLineIsHiddenInWhatIsSeen(t *testing.T) {
 	}
 	hosttest.Write(t, out, "it is "+secret+"\n")
 	seen("it is " + factory.Hidden)
+	const given = "s3cret-of-the-server-2718"
+	script.SignIn = t.TempDir()
+	hosttest.Write(t, filepath.Join(script.SignIn, "call-1", factory.GhToken), given)
+	hosttest.Write(t, out, "it is now "+given+"\n")
+	seen("it is now " + factory.Hidden)
 	hosttest.Write(t, out, "done\nit is "+secret[:12])
 	seen("done")
 	w.Share.Hands = w.Share.Hands[:1]

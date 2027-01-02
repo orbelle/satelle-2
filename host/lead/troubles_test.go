@@ -2,13 +2,16 @@ package lead_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -95,20 +98,15 @@ func TestAMachineShortOfMemoryIsOneLimitForTheOrchestratorUntilItTakesWorkAgain(
 	}
 }
 
+const sealed = "name = \"sealed\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+
 func TestAStoryThatJoinsWhatIsMissingIsNamedAndStillGetsItsWork(t *testing.T) {
 	testutil.Beside(t)
 	fl := hosttest.NewSite(t, cloudtest.Migrated(t)).Fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
-		map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen},
+		map[string]string{"small.toml": hosttest.TwoSteps, "sealed.toml": sealed, "rules.toml": hosttest.Seen},
 		map[string]string{"one": "echo the store is shut >&2\nexit 1\n", "hold": hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n"})
 	m := fl.Hosts[0]
-	missing := func() (found engine.Trouble) {
-		for _, t := range m.OpenTroubles() {
-			if strings.HasPrefix(t.Title, "secret ONE") {
-				found = t
-			}
-		}
-		return found
-	}
+	missing := m.WithoutONE
 	m.Until("the secret is missing", func() bool { return missing().ID != 0 })
 	id := missing().ID
 	m.RaiseAt("sto_1")
@@ -122,6 +120,49 @@ func TestAStoryThatJoinsWhatIsMissingIsNamedAndStillGetsItsWork(t *testing.T) {
 	if now := missing(); now.ID != id || now.Kind != engine.KindLimit {
 		t.Errorf("after the story it is %+v", now)
 	}
+}
+
+func TestAnActionAboutASecretFollowsTheRolesAndTheWorkflowsWhileServeRuns(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	fl := s.Fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+		map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen},
+		map[string]string{"one": "echo the store is shut >&2\nexit 1\n", "hold": hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	m := fl.Hosts[0]
+	s.OnlyWorks(m, 2, "nut")
+	lackIt := func() bool {
+		now, err := m.Status(t.Context())
+		hosttest.Must(t, err)
+		return len(now.Joined.Hosts) == 2 && !slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool {
+			return !slices.ContainsFunc(h.Lacks(), func(l cloud.Lack) bool { return l.What == factory.SecretOf("ONE") })
+		})
+	}
+	names := func(what string, machines ...string) {
+		t.Helper()
+		m.Until(what, func() bool { return slices.Equal(m.WithoutONE().Machines, machines) })
+		m.Until("status still lists the secret as what both machines lack", lackIt)
+	}
+	m.Until("both machines lack the secret", lackIt)
+	both := slices.Sorted(slices.Values([]string{m.Name(), "nut (host 2)"}))
+	hosttest.Must(t, m.Book.Troubled([]engine.Trouble{{Key: query.LackKey(factory.SecretOf("ONE")), Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: "secret ONE: missing",
+		Follows: "No machine has it, and no work waits for it now", Reason: "m1: the store is shut", Machines: both}}, func(engine.Trouble) bool { return true }, factory.Satelle))
+	m.Until("the action from before ends", func() bool {
+		return slices.ContainsFunc(m.Events0(), func(e ledger.Event) bool {
+			return e.Operation == engine.OpTroubleEnded && strings.Contains(e.Evidence, "secret ONE")
+		})
+	})
+	names("without a step that names the secret there is no action")
+
+	m.Put(map[string]string{"workflows/sealed.toml": sealed})
+	names("a step names the secret, and the action both machines", both...)
+	runs := func(machine, roles string) string {
+		return fmt.Sprintf("[machines.%q]\ncan_run = [%s]\n", machine, roles)
+	}
+	machines := hosttest.Read(t, m.Root, filepath.Join(factory.Folder, factory.MachinesFile)) + runs(m.FullName(), `"orchestrator", "builder"`)
+	m.Put(map[string]string{factory.MachinesFile: machines, "workflows/roles.toml": "[can_run.roles]\norchestrator = []\nbuilder = [\"small\"]\nsealer = [\"sealed\"]\n"})
+	names("the role of the prime has no such step", "nut (host 2)")
+	m.Put(map[string]string{factory.MachinesFile: machines + runs("nut", `"builder"`)})
+	names("the role of neither has such a step")
 }
 
 func TestNoTroubleEndsWhileNoMachineIsPrimeOrBeforeANewPrimeHasLooked(t *testing.T) {
@@ -163,4 +204,31 @@ func TestNoTroubleEndsWhileNoMachineIsPrimeOrBeforeANewPrimeHasLooked(t *testing
 	if raised := b.OfTrouble(engine.OpTroubleRaised); len(raised) != 1 || raised[0].Sequence != id {
 		t.Errorf("it was raised by %+v", raised)
 	}
+}
+
+func TestAHoldWithoutAnEndIsAnActionWithinAMinuteAndGoesWithTheHold(t *testing.T) {
+	testutil.Beside(t)
+	m := hosttest.Alone(t, nil)
+	lead := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	m.RaiseAt("sto_1")
+	hosttest.Must(t, m.Book.Pause("sto_1", "", time.Time{}, "no paper", lead))
+	m.ServeNow()
+	still := func() (found engine.Trouble) {
+		for _, t := range m.OpenTroubles() {
+			if slices.Equal(t.Items, []string{"sto_1"}) {
+				found = t
+			}
+		}
+		return found
+	}
+	m.Until("the hold is an action", func() bool { return still().ID != 0 })
+	found := still()
+	if found.For != engine.ForOrchestrator || found.Kind != engine.KindLimit || found.Title != "sto_1: nothing moves it" || !strings.Contains(found.Follows, "its hold has neither a time nor an item") {
+		t.Errorf("it is %+v", found)
+	}
+	if after := found.Since.Sub(m.ItemNow("sto_1").Paused.At); after > time.Minute {
+		t.Errorf("it came %s after the hold", after)
+	}
+	hosttest.Must(t, m.Book.Unpause("sto_1", "there is paper", lead))
+	m.Until("the action goes with the hold", func() bool { return still().ID == 0 })
 }

@@ -39,20 +39,6 @@ func (f *Factory) FromScriptWithin(ctx context.Context, item, act, about, file s
 	return f.passOn(ctx, item, act, o, limit)
 }
 
-func (f *Factory) AfterSupply(ctx context.Context, read func() error) error {
-	err := read()
-	if err == nil {
-		return nil
-	}
-	if f.Lacks(ctx) != nil {
-		source, _ := f.Source()
-		if err := f.HoldCommit(ctx, source); err != nil {
-			return factory.NotNow{Why: err}
-		}
-	}
-	return read()
-}
-
 func (f *Factory) RequestFromScript(ctx context.Context, item string, s factory.Story, code *cloud.Code, process bool) (id string, err error) {
 	return f.RequestWithin(ctx, item, s, code, process, outlast)
 }

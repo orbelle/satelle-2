@@ -9,16 +9,17 @@ import (
 )
 
 func (r Repository) ExportNewest(ctx context.Context, id, to string) error {
-	commit, err := r.newestCommit(ctx, "refs/satelle/talk/"+id)
+	remote, _ := r.Remote(ctx)
+	commit, err := r.newestCommit(ctx, remote, "refs/satelle/talk/"+id)
 	if err != nil {
 		return err
 	}
 	return r.Tree().Export(ctx, commit, to)
 }
 
-func (r Repository) newestCommit(ctx context.Context, ref string) (string, error) {
+func (r Repository) newestCommit(ctx context.Context, remote, ref string) (string, error) {
 	at := "refs/heads/" + r.Branch
-	if remote, alone := r.Remote(ctx); alone == nil {
+	if remote != "" {
 		at = ref
 		defer r.Tree().Git(context.WithoutCancel(ctx), "update-ref", "-d", at)
 		if err := r.Latest(ctx, remote, at); err != nil {

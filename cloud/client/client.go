@@ -16,6 +16,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -38,10 +39,32 @@ func transport() *http.Transport {
 	return t
 }
 
+var ways sync.Map
+
+func Through(origin string, by http.RoundTripper) (back func()) {
+	ways.Store(origin, by)
+	return func() { ways.Delete(origin) }
+}
+
+func reaches(to *url.URL) *http.Client {
+	by, other := ways.Load(to.Scheme + "://" + to.Host)
+	if !other {
+		return web
+	}
+	return &http.Client{Transport: by.(http.RoundTripper), Timeout: web.Timeout, CheckRedirect: web.CheckRedirect}
+}
+
 func Status(err error) int {
 	var f cloud.Fault
 	errors.As(err, &f)
 	return f.Status
+}
+
+func Away(err error) bool {
+	if status := Status(err); status != 0 {
+		return status >= http.StatusInternalServerError
+	}
+	return errors.As(err, new(*url.Error))
 }
 
 func Removed(err error) bool {
@@ -73,7 +96,7 @@ func ask(ctx context.Context, name, method, address, token string, body, into an
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	resp, err := web.Do(req)
+	resp, err := reaches(req.URL).Do(req)
 	if err != nil {
 		return fmt.Errorf("%s does not answer: %w", name, err)
 	}
@@ -296,7 +319,8 @@ func (s SignIn) Listen(ctx context.Context, factory string, opened, told func())
 	}
 	req.Header.Set("Accept", "text/event-stream")
 	req.Header.Set("Authorization", "Bearer "+s.Token)
-	stays := http.Client{Transport: web.Transport, CheckRedirect: web.CheckRedirect}
+	by := reaches(req.URL)
+	stays := http.Client{Transport: by.Transport, CheckRedirect: by.CheckRedirect}
 	resp, err := stays.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s gives no notices: %w", s.Hub, err)
@@ -372,7 +396,7 @@ func Answers(ctx context.Context, name, address string) error {
 	if err != nil {
 		return err
 	}
-	resp, err := web.Do(req)
+	resp, err := reaches(req.URL).Do(req)
 	if err != nil {
 		return fmt.Errorf("it does not answer: %w", err)
 	}

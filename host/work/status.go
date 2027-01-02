@@ -44,16 +44,17 @@ type Status struct {
 	Queues       []factory.Line
 	Load         []Load
 	Agents       []cloud.Agent
-	Machine      *cloud.Load         `json:",omitempty"`
-	Stories      *factory.Stories    `json:",omitempty"`
-	Type         string              `json:",omitempty"`
-	HeavyGates   int                 `json:",omitempty"`
-	Tags         []string            `json:",omitempty"`
-	CanRun       *factory.CanRun     `json:",omitempty"`
-	Offers       []string            `json:",omitempty"`
-	Intake       *engine.Intake      `json:",omitempty"`
-	Waiting      []engine.Waited     `json:",omitempty"`
-	Next         *engine.Next        `json:",omitempty"`
+	Machine      *cloud.Load      `json:",omitempty"`
+	Stories      *factory.Stories `json:",omitempty"`
+	Type         string           `json:",omitempty"`
+	HeavyGates   int              `json:",omitempty"`
+	Tags         []string         `json:",omitempty"`
+	CanRun       *factory.CanRun  `json:",omitempty"`
+	Offers       []string         `json:",omitempty"`
+	Intake       *engine.Intake   `json:",omitempty"`
+	Waiting      []engine.Waited  `json:",omitempty"`
+	Next         *engine.Next     `json:",omitempty"`
+	Progress     engine.Progress
 	Views        []engine.View       `json:",omitempty"`
 	Joined       *factory.Joined     `json:",omitempty"`
 	Shared       *Shared             `json:",omitempty"`
@@ -70,6 +71,8 @@ type Status struct {
 	Unbrought    []factory.Unbrought `json:",omitempty"`
 	Messages     []factory.Line      `json:",omitempty"`
 	Past         *Strayed            `json:",omitempty"`
+
+	EndedSettings []engine.EndedSettings `json:",omitempty"`
 
 	Wishes []engine.Unanswered `json:",omitempty"`
 
@@ -94,7 +97,9 @@ func (s *Status) Takes(of *query.Status) {
 	s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Load = of.Person, of.Orchestrator, of.OnHold, of.Queues, of.Load
 	s.Intake, s.Waiting, s.Next, s.Views, s.Others = of.Intake, of.Waiting, of.Next, of.Views, of.Others
 	s.Parallel, s.Unpassed, s.Settings, s.Unheard, s.Messages = of.Parallel, of.Unpassed, of.Settings, of.Unheard, of.Messages
+	s.EndedSettings = of.EndedSettings
 	s.Past, s.Wishes, s.Asks, s.KeptFrom, s.Schedules = of.Past, of.Wishes, of.Asks, of.KeptFrom, of.Schedules
+	s.Progress = of.Progress
 }
 
 func (f *Factory) Log(id string) ([]ledger.Event, error) {

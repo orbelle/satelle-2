@@ -48,7 +48,7 @@ func (f *Factory) holdsAlone(ctx context.Context, name string) (*os.File, error)
 		return nil, nil
 	}
 	for errors.Is(syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK) {
-		if Wait(ctx, Between); ctx.Err() != nil {
+		if Pauses(nil); ctx.Err() != nil {
 			file.Close()
 			return nil, ErrEnded
 		}

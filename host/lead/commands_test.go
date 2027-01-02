@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
@@ -32,149 +31,147 @@ func newNote(title string) cloud.Command {
 
 func TestACommandWithoutAnAnswerIsWithdrawnAndSaysWhatIsKnown(t *testing.T) {
 	testutil.Beside(t)
-	s, a, b := notes(t)
-	started, release := make(chan struct{}, 1), make(chan struct{})
-	waits := atomic.Bool{}
-	ran := a.Carries(func() {
-		if waits.Load() {
-			started <- struct{}{}
-			select {
-			case <-release:
-			case <-t.Context().Done():
+	hosttest.Virtually(t, func(t *testing.T) {
+		s := hosttest.MemorySite(t)
+		a, b := s.PairOf(hosttest.NewNotes(t))
+		started, release := make(chan struct{}, 1), make(chan struct{})
+		waits := atomic.Bool{}
+		ran := a.Carries(func() {
+			if waits.Load() {
+				started <- struct{}{}
+				select {
+				case <-release:
+				case <-t.Context().Done():
+				}
+			}
+		})
+		stoppedOnceStarted := func() context.Context {
+			ctx, stop := context.WithCancel(t.Context())
+			go func() {
+				defer stop()
+				select {
+				case <-started:
+				case <-ctx.Done():
+				}
+			}()
+			return ctx
+		}
+		says := func(err error, later bool, wants ...string) {
+			t.Helper()
+			if is := errors.As(err, new(factory.NotNow)); err == nil || is != later {
+				t.Fatalf("it ended with %v, and to be tried again is %v", err, is)
+			}
+			for _, want := range wants {
+				hosttest.Holds(t, err, want)
 			}
 		}
-	})
-	stoppedOnceStarted := func() context.Context {
+		cutsPrime := func() {
+			t.Helper()
+			a.Cut.Store(true)
+			a.Until("the prime asks nothing more", func() bool { return a.Under.Load() == 0 })
+			s.Memory.LeadEnds(func(now, _ time.Time) time.Time { return now.Add(time.Hour) })
+		}
+		const unknown = "whether it is carried out is not known"
+
+		_, err := b.CommandWithin(t.Context(), newNote("nobody"), time.Hour)
+		says(err, false, "no machine leads now", "was not carried out")
+
+		a.ServeNow()
+		a.Says("this machine is prime under number")
+		cutsPrime()
+		_, err = b.CommandWithin(t.Context(), newNote("early"), 12*time.Second)
+		says(err, true, "the prime did not answer within 12s", "withdrawn before the prime had it, and is never carried out")
+		a.Cut.Store(false)
+
+		waits.Store(true)
+		_, err = b.CommandWithin(stoppedOnceStarted(), newNote("slow"), time.Hour)
+		says(err, false, "it was stopped before the prime had answered", unknown)
+		release <- struct{}{}
+		a.Until("the prime has carried it out", func() bool { return ran.Load() == 1 })
+
+		beats := atomic.Int32{}
+		a.WhenAsking(func(r *http.Request) {
+			if r.URL.Path == cloud.PrimePath {
+				beats.Add(1)
+			}
+		})
+		var answer cloud.Answer
+		ended := make(chan error, 1)
 		ctx, stop := context.WithCancel(t.Context())
+		defer stop()
 		go func() {
-			defer stop()
-			select {
-			case <-started:
-			case <-ctx.Done():
-			}
+			var err error
+			answer, err = b.CommandWithin(ctx, newNote("just in time"), time.Hour)
+			ended <- err
 		}()
-		return ctx
-	}
-	says := func(err error, later bool, wants ...string) {
-		t.Helper()
-		if is := errors.As(err, new(factory.NotNow)); err == nil || is != later {
-			t.Fatalf("it ended with %v, and to be tried again is %v", err, is)
-		}
-		for _, want := range wants {
-			hosttest.Holds(t, err, want)
-		}
-	}
-	cutsPrime := func() {
-		t.Helper()
-		a.Cut.Store(true)
-		a.Until("the prime asks nothing more", func() bool { return a.Under.Load() == 0 })
-		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
-	}
-	const unknown = "whether it is carried out is not known"
-
-	_, err := b.CommandWithin(t.Context(), newNote("nobody"), time.Hour)
-	says(err, false, "no machine leads now", "was not carried out")
-
-	a.ServeNow()
-	a.Says("this machine is prime under number")
-	cutsPrime()
-	_, err = b.CommandWithin(t.Context(), newNote("early"), 12*time.Second)
-	says(err, true, "the prime did not answer within 12s", "withdrawn before the prime had it, and is never carried out")
-	a.Cut.Store(false)
-
-	waits.Store(true)
-	_, err = b.CommandWithin(stoppedOnceStarted(), newNote("slow"), time.Hour)
-	says(err, false, "it was stopped before the prime had answered", unknown)
-	release <- struct{}{}
-	a.Until("the prime has carried it out", func() bool { return ran.Load() == 1 })
-
-	beats := atomic.Int32{}
-	a.WhenAsking(func(r *http.Request) {
-		if r.URL.Path == cloud.PrimePath {
-			beats.Add(1)
-		}
-	})
-	var answer cloud.Answer
-	ended := make(chan error, 1)
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	go func() {
-		var err error
-		answer, err = b.CommandWithin(ctx, newNote("just in time"), time.Hour)
-		ended <- err
-	}()
-	a.Until("the prime carries it out", func() bool { return len(started) == 1 })
-	<-started
-	var withdrawals atomic.Int32
-	b.WhenAsking(func(r *http.Request) {
-		if r.URL.Path != cloud.CommandsPath {
-			return
-		}
-		if r.Method != http.MethodDelete {
-			panic(http.ErrAbortHandler)
-		}
-		withdrawals.Add(1)
-	})
-	b.Until("the other machine reads no answer", func() bool { return b.Under.Load() == 0 })
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
-	release <- struct{}{}
-	held := cloudtest.Connect(t, s.Owner)
-	defer held.Close(context.Background())
-	a.Until("the server has the answer", func() (has bool) {
-		hosttest.Must(t, held.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM cloud.orders WHERE answer IS NOT NULL AND NOT withdrawn)").Scan(&has))
-		return has
-	})
-	stop()
-	err = <-ended
-	if withdrawals.Load() == 0 {
-		t.Error("the command ended without a withdrawal")
-	}
-	if made := a.Titled("just in time"); err != nil || len(made) != 1 || string(answer.Out) != made[0]+"\n" {
-		t.Errorf("an answer that came with the withdrawal is %q %v, for %v", answer.Out, err, made)
-	}
-
-	waits.Store(false)
-	b.WhenAsking(func(r *http.Request) {
-		if r.Method == http.MethodPost && r.URL.Path == cloud.CommandsPath {
-			b.Cut.Store(true)
-		}
-	})
-	cutsPrime()
-	_, err = b.CommandWithin(t.Context(), newNote("cut off"), 12*time.Second)
-	says(err, false, "the server did not answer within 12s", unknown)
-
-	a.Cut.Store(false)
-	b.Cut.Store(false)
-	n := beats.Load()
-	a.Until("the prime leads on", func() bool {
-		hosttest.Hurry(a)
-		hosts, err := b.AskHosts(t.Context(), b.At().Server, b.At().Name)
-		return beats.Load() >= n+2 && err == nil && lead.Led(hosts)
-	})
-	cutsPrime()
-	var asks atomic.Bool
-	gone := make(chan struct{})
-	b.WhenAsking(func(r *http.Request) {
-		if r.URL.Path == cloud.HostsPath {
-			asks.Store(true)
-			select {
-			case <-gone:
-			case <-r.Context().Done():
+		a.Until("the prime carries it out", func() bool { return len(started) == 1 })
+		<-started
+		var withdrawals atomic.Int32
+		b.WhenAsking(func(r *http.Request) {
+			if r.URL.Path != cloud.CommandsPath {
+				return
 			}
+			if r.Method != http.MethodDelete {
+				panic(http.ErrAbortHandler)
+			}
+			withdrawals.Add(1)
+		})
+		b.Until("the other machine reads no answer", func() bool { return b.Under.Load() == 0 })
+		s.Memory.OrdersEnd(time.Now().Add(time.Hour))
+		release <- struct{}{}
+		a.Until("the server has the answer", s.Memory.Answered)
+		stop()
+		err = <-ended
+		if withdrawals.Load() == 0 {
+			t.Error("the command ended without a withdrawal")
+		}
+		if made := a.Titled("just in time"); err != nil || len(made) != 1 || string(answer.Out) != made[0]+"\n" {
+			t.Errorf("an answer that came with the withdrawal is %q %v, for %v", answer.Out, err, made)
+		}
+
+		waits.Store(false)
+		b.WhenAsking(func(r *http.Request) {
+			if r.Method == http.MethodPost && r.URL.Path == cloud.CommandsPath {
+				b.Cut.Store(true)
+			}
+		})
+		cutsPrime()
+		_, err = b.CommandWithin(t.Context(), newNote("cut off"), 12*time.Second)
+		says(err, false, "the server did not answer within 12s", unknown)
+
+		a.Cut.Store(false)
+		b.Cut.Store(false)
+		n := beats.Load()
+		a.Until("the prime leads on", func() bool {
+			hosttest.Hurry(a)
+			hosts, err := b.AskHosts(t.Context(), b.At().Server, b.At().Name)
+			return beats.Load() >= n+2 && err == nil && lead.Led(hosts)
+		})
+		cutsPrime()
+		var asks atomic.Bool
+		gone := make(chan struct{})
+		b.WhenAsking(func(r *http.Request) {
+			if r.URL.Path == cloud.HostsPath {
+				asks.Store(true)
+				select {
+				case <-gone:
+				case <-r.Context().Done():
+				}
+			}
+		})
+		go func() {
+			_, err := b.CommandWithin(t.Context(), newNote("left alone"), 12*time.Second)
+			ended <- err
+		}()
+		b.Until("the other machine asks who is prime", func() bool { return asks.Load() || len(ended) == 1 })
+		s.Memory.LeadEnds(func(now, _ time.Time) time.Time { return now })
+		close(gone)
+		says(<-ended, true, "no machine is prime now", "withdrawn before the prime had it, and is never carried out")
+
+		if made := slices.Concat(a.Titled("nobody"), a.Titled("early"), a.Titled("left alone")); len(made) != 0 {
+			t.Errorf("a command that is never carried out raised %v", made)
 		}
 	})
-	go func() {
-		_, err := b.CommandWithin(t.Context(), newNote("left alone"), 12*time.Second)
-		ended <- err
-	}()
-	b.Until("the other machine asks who is prime", func() bool { return asks.Load() || len(ended) == 1 })
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
-	close(gone)
-	says(<-ended, true, "no machine is prime now", "withdrawn before the prime had it, and is never carried out")
-
-	if made := slices.Concat(a.Titled("nobody"), a.Titled("early"), a.Titled("left alone")); len(made) != 0 {
-		t.Errorf("a command that is never carried out raised %v", made)
-	}
 }
 
 func TestAnApplyThatOutlastsItsCommandIsCarriedOutOnce(t *testing.T) {

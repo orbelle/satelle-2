@@ -213,7 +213,7 @@ func TestWorkWhoseAgentIsAtItsLimitWaitsForNoMachine(t *testing.T) {
 }
 
 func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *testing.T) {
-	testutil.Beside(t)
+	testutil.OnTheRealClock(t, "it needs a real process: the script of the pool is held while the lead gives out work")
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	h := s.Hires(3, "4s", "", "", "orchestrator")
 	s.OnlyWorks(h.A, 2, "builder-1")
@@ -338,8 +338,15 @@ func TestTheCommandRunsOnceAtATimeWhereItsSecretCanBeRead(t *testing.T) {
 	if got := h.Lines("calls"); len(got) != 0 {
 		t.Errorf("without the secret the command was asked to %q", got)
 	}
+	if found := a.WithoutONE(); found.ID == 0 || len(found.Machines) != 0 {
+		t.Errorf("while no machine reads the secret of the pool the action is %+v", found)
+	}
 	h.Has("holds-start", "")
 	b.Keeps("a-value-of-one-4806")
+	a.Until("the action ends once one machine reads it", func() bool { return a.WithoutONE().ID == 0 })
+	if !a.Able.Misses(factory.SecretOf("ONE")) {
+		t.Error("the prime reads the secret too, so nothing shows that one machine is enough")
+	}
 	h.Calls("start builder")
 	b.Until("the other machine shows the call too", func() bool { return h.Pool(b).Call == "start builder" })
 	hosttest.Must(t, a.Moves(cloud.NameOf(a.Role.Known(), 2), time.Minute))
@@ -805,8 +812,7 @@ func TestAMachineSaysWhenItHoldsSomethingThatWasNotSent(t *testing.T) {
 				return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Sent: last}
 			}))
 			want := does(w)
-			var o factory.Offer
-			hosttest.Must(t, json.Unmarshal(w.Offer(t.Context()), &o))
+			o := w.Offer(t.Context()).Said()
 			if (o.Unsent == "") != (want == "") || !strings.Contains(o.Unsent, want) {
 				t.Errorf("it says %q, and not %q", o.Unsent, want)
 			}

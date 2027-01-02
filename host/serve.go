@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/lead"
+	"github.com/orbelle/satelle/v2/host/placing"
 	"github.com/orbelle/satelle/v2/host/share"
 	"github.com/orbelle/satelle/v2/host/work"
 )
@@ -41,11 +43,13 @@ func (f *Factory) ServeAs(ctx context.Context, program, version string, tell fun
 	defer held.Close()
 	defer f.StartState.LetGo(false)
 	before, mine, unread := f.HandedOver()
+	defer f.KeepsGitToken(before, mine, tell)()
 	f.Recall(time.Now())
 	f.Able.Recalls(f.Lacking())
 	os.Remove(f.Runtime(factory.LacksFile))
 	os.Remove(f.Runtime(checkFile))
 	os.Remove(f.Runtime(share.WordsFile))
+	os.Remove(f.Runtime(work.ReasonsFile))
 	os.Remove(f.Runtime(share.PoolFile))
 	f.Able.From = time.Now()
 	f.Program.Starts(version)
@@ -75,13 +79,17 @@ func (f *Factory) ServeAs(ctx context.Context, program, version string, tell fun
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
 	}
+	if f.Git != nil {
+		files = append(files, f.Git.File)
+	}
 	f.DropFolders(files)
 	f.DropMarks(files)
 	f.DropCopies(attached)
 	f.DropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.Runtime("sessions", "*", "checkout"))
 	repositories, _ := filepath.Glob(f.Runtime("sessions", "*", "repositories"))
-	for _, dir := range append(checkouts, repositories...) {
+	starts, _ := filepath.Glob(f.Runtime("sessions", "*", factory.StartFolder))
+	for _, dir := range slices.Concat(checkouts, repositories, starts) {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
 			os.RemoveAll(dir)
 		}
@@ -304,8 +312,8 @@ func (f *Factory) Shift(ctx context.Context, program, version string, tell func(
 			f.NotesMachineless(ctx, a, who, why, full)
 			if p != nil && !a.NoPlace {
 				if of, is := asks[place]; wished {
-					asks[place] = share.PieceOf(a)
-				} else if !is || of == share.PieceOf(a) {
+					asks[place] = work.PieceOf(a)
+				} else if !is || of == work.PieceOf(a) {
 					delete(asks, place)
 					p.Passes(f.Root, place)
 				}
@@ -360,15 +368,19 @@ func (f *Factory) Shift(ctx context.Context, program, version string, tell func(
 		},
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.Author(ctx, a)
-			var waits engine.Waits
-			if errors.As(err, &waits) && f.Unoffered(a, f.Able.Offer(nil), true).Why != "" {
+			if err == nil {
 				return who, nil
 			}
-			if err != nil {
-				f.Crowd.Leaves(share.PieceOf(a))
-				f.Hiring.Notes(share.PieceOf(a), factory.Machineless{Visit: a.Visit})
+			var waits engine.Waits
+			c, unread := f.Config(ctx)
+			w := f.WorkFor(ctx, c, unread, a)
+			if errors.As(err, &waits) && placing.Of(w, placing.Words).Why != "" {
+				return who, nil
 			}
-			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.Keeps(a.Item) {
+			f.Reasons.Notes(f.Base(), a, cmp.Or(placing.Author(w).Why, err.Error()), false)
+			f.Crowd.Leaves(work.PieceOf(a))
+			f.Hiring.Notes(work.PieceOf(a), factory.Machineless{Visit: a.Visit})
+			if errors.As(err, &waits) || a.Kind == engine.KindAgent && f.Keeps(a.Item) {
 				if err := f.Meets(a.Item, err.Error(), false); err != nil {
 					tell(err.Error())
 				}

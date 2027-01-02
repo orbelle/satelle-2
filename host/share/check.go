@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -14,9 +13,10 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/placing"
 )
 
-const NoCheck = "its satelle does not know the machine check: run satelle update on it"
+const NoCheck = placing.NoCheck
 
 func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string, whole bool, command string, args ...string) (engine.Report, error) {
 	file, through, err := f.Registered(factory.OfScript, "")
@@ -24,7 +24,7 @@ func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string
 		return engine.Report{}, err
 	}
 	defer factory.EndLeft(file)
-	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: factory.Veil, Whole: whole, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: factory.HidesIn(factory.ValueIn(env, factory.GhSignIn)), Whole: whole, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -86,30 +86,5 @@ func (f *Factory) HostNamed(ctx context.Context, name string) (h cloud.Host, cal
 	if j != nil && len(j.Hosts) != 0 {
 		hosts = j.Hosts
 	}
-	found := c.Called(hosts, name)
-	var known []string
-	for _, h := range hosts {
-		known = append(known, cloud.NameOf(hosts, h.ID))
-	}
-	slices.Sort(known)
-	switch len(found) {
-	case 0:
-		return h, "", engine.Refusal(fmt.Sprintf("this factory has no machine %s: it has %s", name, strings.Join(known, ", ")))
-	case 1:
-		return found[0], cloud.NameOf(hosts, found[0].ID), nil
-	}
-	return h, "", engine.Refusal(fmt.Sprintf("more than one machine is called %s: name it as machine NUMBER, of %s", name, strings.Join(known, ", ")))
-}
-
-func Withheld(c *cloud.Check) (why string, is factory.Refusing, parts []string) {
-	if c == nil {
-		return "", perhaps, nil
-	}
-	if c.State != cloud.CheckFailed {
-		return c.Says(), perhaps, nil
-	}
-	for _, p := range c.Lacks() {
-		parts = append(parts, p.Name)
-	}
-	return c.Says(), Wanting, parts
+	return c.OneCalled(hosts, name)
 }

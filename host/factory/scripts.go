@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -17,10 +18,7 @@ type scripts struct {
 	seen map[uint64]engine.Script
 }
 
-type ScriptAt struct {
-	Event uint64 `json:"event"`
-	Ended bool   `json:"ended,omitempty"`
-}
+type ScriptAt = offers.ScriptAt
 
 func (s *scripts) Notes(event uint64, ended bool) {
 	if event == 0 {
@@ -38,7 +36,7 @@ func (s *scripts) List() (all []ScriptAt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, event := range slices.Sorted(maps.Keys(s.here)) {
-		all = append(all, ScriptAt{event, s.here[event]})
+		all = append(all, ScriptAt{Event: event, Ended: s.here[event]})
 	}
 	return all
 }
@@ -85,10 +83,11 @@ func (f *Factory) ScriptsOf(who string) []ScriptAt {
 		return nil
 	}
 	o, _ := Offered(hosts[i])
+	all := slices.Clone(o.Scripts)
 	for _, d := range o.Does {
-		o.Scripts = append(o.Scripts, ScriptAt{Event: d.Event})
+		all = append(all, ScriptAt{Event: d.Event})
 	}
-	return o.Scripts
+	return all
 }
 
 func (s *scripts) putsOff(event uint64, now time.Time) {

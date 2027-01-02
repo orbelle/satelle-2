@@ -69,7 +69,7 @@ func (f *Factory) MachineChanged(ctx context.Context, name, id, reason string, b
 	return called, f.Book.MachineChanged(id, called, strings.TrimSpace(factory.Veil(reason)), is, by)
 }
 
-func (f *Factory) givenBack(of Refusal, r engine.Report) {
+func (f *Factory) GivenBack(of Refusal, r engine.Report) {
 	if r.Lacks == "" {
 		f.GaveBack.Store(of, Back{time.Now().Add(unwelcome), r.Lost})
 	}

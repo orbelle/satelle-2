@@ -25,6 +25,10 @@ const (
 	unmarkedYet = "waits for the orchestrator"
 )
 
+const roleUnknown = "its role is not known yet"
+
+const wasRemoved = "removed from the factory, and satelle join brings it back"
+
 type detail struct {
 	text   string
 	marked bool
@@ -195,6 +199,7 @@ type shown struct {
 	Code      *engine.Handed    `json:",omitempty"`
 	Draft     *engine.CodeDraft `json:",omitempty"`
 	Unchecked []engine.Written  `json:",omitempty"`
+	Next      *engine.Still     `json:",omitempty"`
 	Ledger    []entry
 }
 
@@ -222,8 +227,11 @@ func (c call) storyShow(f *host.Factory) error {
 		return err
 	}
 	var criteria []engine.Judged
-	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), entries(events)}
+	var next *engine.Still
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		criteria, next = applied.Criteria(it), engine.ProgressOf(applied, state, time.Now()).Of(it.ID)
+	})
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), next, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -236,7 +244,7 @@ func (c call) storyShow(f *host.Factory) error {
 	if b := s.Branch; b != nil {
 		repository = append(repository, []string{"branch", b.Name + ": " + b.Reason})
 	}
-	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
+	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"next", movesNext(s.Next)}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
 		repository, [][]string{{"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")},
 			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}, alerted(s.Alerts), s.aboutProcess()))
 	switch {
@@ -294,6 +302,13 @@ func (c call) storyShow(f *host.Factory) error {
 	c.say("\nledger")
 	c.entries(s.Ledger, othersIn(s.Ledger, machinesOf(f.Joined())))
 	return nil
+}
+
+func movesNext(s *engine.Still) string {
+	if s == nil {
+		return ""
+	}
+	return s.Says
 }
 
 func alerted(a *engine.Alerts) [][]string {
@@ -427,7 +442,7 @@ func (c call) print(s work.Status) {
 		c.say("%s", line)
 	}
 	c.say("%s", brought(s))
-	for _, line := range strayed(s.Past) {
+	for _, line := range append(strayed(s.Past), endedSettings(s.EndedSettings)...) {
 		c.say("%s", line)
 	}
 	c.views(s)
@@ -653,6 +668,7 @@ func head(s work.Status) []string {
 	if s.Change != nil {
 		lines = append(lines, changes(s))
 	}
+	lines = append(lines, notDone(s.Progress))
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
 	}
@@ -667,11 +683,8 @@ func head(s work.Status) []string {
 	}
 	j := s.Joined
 	if j == nil {
-		can := factory.CanRun{}
-		if s.CanRun != nil {
-			can = *s.CanRun
-		}
-		lines = append(lines, "no server: this machine works alone", "this machine: "+roleOf(cloud.Host{This: true, Prime: true}, can))
+		h, can, _ := ownRole(s)
+		lines = append(lines, "no server: this machine works alone", "this machine: "+roleOf(h, can))
 		if s.CanRun != nil {
 			lines = append(lines, "this machine: "+can.String())
 		}
@@ -691,11 +704,10 @@ func head(s work.Status) []string {
 	if s.Unread != "" {
 		lines = append(lines, fmt.Sprintf("this program is %s, which cannot read %s, and %s", s.Version, s.Unread, cloud.PrimeRuns(j.Hosts)))
 	}
-	role, takes := "its role is not known yet", []string(nil)
-	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
-		can := j.CanRun[j.Hosts[i].ID]
-		role, takes = roleOf(j.Hosts[i], can)+", "+dutyOf(j.Hosts[i]), []string{"this machine: " + takesOf(can)}
-		at := j.Hosts[i].Compared(j.Hosts)
+	role, takes := roleUnknown, []string(nil)
+	if h, can, known := ownRole(s); known {
+		role, takes = roleOf(h, can)+", "+dutyOf(h), []string{"this machine: " + takesOf(can)}
+		at := h.Compared(j.Hosts)
 		if at.Differs {
 			lines = append(lines, fmt.Sprintf("serve on this machine runs %s, and %s", at.Program, cloud.PrimeRuns(j.Hosts)))
 		}
@@ -705,16 +717,39 @@ func head(s work.Status) []string {
 		if at.Waits {
 			lines = append(lines, "this machine: "+waitsForTurn(at))
 		}
-		if j.Hosts[i].Making() {
-			lines = append(lines, "this machine: "+makes(j.Hosts[i]))
+		if h.Making() {
+			lines = append(lines, "this machine: "+makes(h))
 		}
 	}
 	if j.Removed {
-		role, takes = "removed from the factory, and satelle join brings it back", nil
+		role, takes = wasRemoved, nil
 	}
 	lines = append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role)
 	return append(append(lines, takes...), "page "+j.Page)
+}
+
+func ownRole(s work.Status) (h cloud.Host, can factory.CanRun, known bool) {
+	if s.Joined == nil {
+		if s.CanRun != nil {
+			can = *s.CanRun
+		}
+		return cloud.Host{This: true, Prime: true}, can, true
+	}
+	for _, h := range s.Joined.Hosts {
+		if h.This {
+			return h, s.Joined.CanRun[h.ID], true
+		}
+	}
+	return h, can, false
+}
+
+func notDone(p engine.Progress) string {
+	said := fmt.Sprintf("not done: %d", p.Open)
+	if p.Longest != nil {
+		said += fmt.Sprintf(", longest without coming nearer to its end: %s, %s", p.Longest.ID, age(time.Since(p.Longest.Since)))
+	}
+	return said + fmt.Sprintf(", nothing moves: %d", p.Nothing)
 }
 
 func ownStories(s work.Status) (of factory.Stories, known bool) {
@@ -846,6 +881,21 @@ func strayed(p *work.Strayed) []string {
 		line += fmt.Sprintf(" (and %d older)", p.Older)
 	}
 	return []string{line, fmt.Sprintf("  satelle seen %d, or satelle explain %d --story ID REASON, or satelle explain %d --meant REASON", p.Event, p.Event, p.Event)}
+}
+
+func endedSettings(all []engine.EndedSettings) (lines []string) {
+	for _, e := range all {
+		lines = append(lines, fmt.Sprintf("commit %.12s ended these running settings at %s:", e.Commit, clock(e.At)))
+		for _, s := range e.Settings {
+			of := "for the factory"
+			if s.Machine != "" {
+				of = "on " + plain(s.Machine)
+			}
+			lines = append(lines, fmt.Sprintf("  %s %s, which was %s", s.Key, of, plain(s.Value)))
+		}
+		lines = append(lines, fmt.Sprintf("  satelle seen %d", e.Event))
+	}
+	return lines
 }
 
 func brought(s work.Status) string {
@@ -980,6 +1030,9 @@ func (c call) views(s work.Status) {
 				}
 			}
 			c.under(details(s, e)...)
+			if next := movesNext(s.Progress.Of(e.ID)); next != "" {
+				c.under(plainly("next: " + next)...)
+			}
 		}
 		lines = lines[len(v.Entries):]
 	}

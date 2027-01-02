@@ -120,7 +120,7 @@ func (f *Factory) reading(ctx context.Context, c factory.Config, id string, code
 	if alone != nil {
 		return r, nil
 	}
-	asked, cancel := context.WithTimeout(ctx, factory.Trying)
+	asked, cancel := context.WithTimeout(ctx, factory.GitLimit())
 	defer cancel()
 	if _, err := t.Git(asked, "push", "--quiet", remote, "+"+ref+":"+ref); err != nil {
 		return r, fmt.Errorf("commit %s cannot be shared with the other machines: %w", code.Commit, err)

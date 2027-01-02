@@ -3,30 +3,68 @@ package factory
 import (
 	"cmp"
 	"context"
-	"os"
+	"sync"
+	"time"
 )
 
-func (r Repository) LaidOut(ctx context.Context, ref, to string) string {
-	commit, err := r.newestCommit(ctx, ref)
-	stale := ""
-	if err != nil {
-		stale = "it could not be fetched: " + Indented(err.Error())
-		if commit = r.lastHeld(ctx); commit == "" {
-			return "no files, because this machine holds no commit of branch " + r.Branch + ": " + stale
-		}
-		stale = ", the last one that this machine holds: " + stale
-	}
-	if err := r.Tree().Export(ctx, commit, to); err != nil {
-		os.RemoveAll(to)
-		return "no files, because " + commit + " could not be laid out: " + Indented(err.Error()) + stale
-	}
-	return to + " at " + commit + stale
-}
-
-func (r Repository) lastHeld(ctx context.Context) string {
+func (r Repository) LastHeld(ctx context.Context) string {
 	held := ""
 	if remote, alone := r.Remote(ctx); alone == nil {
 		held = r.Tree().Commit(ctx, "refs/remotes/"+remote+"/"+r.Branch)
 	}
 	return cmp.Or(held, r.Tree().Commit(ctx, "refs/heads/"+r.Branch))
+}
+
+const StartFolder = "start"
+
+const gathers = time.Second
+
+type Fetch struct {
+	Done   chan struct{}
+	Commit string
+	Err    error
+}
+
+type gathering struct {
+	mu   sync.Mutex
+	open map[[2]string]*Fetch
+	ctx  context.Context
+	stop context.CancelFunc
+	all  sync.WaitGroup
+}
+
+func (s *gathering) Of(r Repository) *Fetch {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := [2]string{r.Path, r.Branch}
+	if o := s.open[key]; o != nil {
+		return o
+	}
+	if s.open == nil {
+		s.open = map[[2]string]*Fetch{}
+		s.ctx, s.stop = context.WithCancel(context.Background())
+	}
+	o := &Fetch{Done: make(chan struct{})}
+	s.open[key] = o
+	s.all.Go(func() {
+		defer close(o.Done)
+		remote, _ := r.Remote(s.ctx)
+		if remote != "" {
+			Wait(s.ctx, gathers)
+		}
+		s.mu.Lock()
+		delete(s.open, key)
+		s.mu.Unlock()
+		o.Commit, o.Err = r.newestCommit(s.ctx, remote, "refs/satelle/read/"+NewUUID())
+	})
+	return o
+}
+
+func (s *gathering) End() {
+	s.mu.Lock()
+	if s.stop != nil {
+		s.stop()
+	}
+	s.mu.Unlock()
+	s.all.Wait()
 }

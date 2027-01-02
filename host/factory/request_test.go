@@ -56,7 +56,7 @@ func TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret(t *testing.T)
 	}
 
 	got := judge("step")
-	if want := told("Judge whether the plan answers the story.", "plan-review", change("step")) + hosttest.ToldToAnswer; got != want {
+	if want := told("Judge whether the plan answers the story.", "plan-review", change("step")) + w.ToldToFind("step") + hosttest.ToldToAnswer; got != want {
 		t.Errorf("the review of a step was told\n%s\nand not\n%s", got, want)
 	}
 	if env := hosttest.Read(t, filepath.Dir(seen), "seen"); env != "" {
@@ -67,7 +67,7 @@ func TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret(t *testing.T)
 	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
 	got = judge("route")
 	if want := told("Judge whether the story should be dropped.", "cancel-review",
-		"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_2 does it\n  with [hidden]\n"+change("route")) + hosttest.ToldToAnswer; got != want {
+		"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_2 does it\n  with [hidden]\n"+change("route")) + w.ToldToFind("route") + hosttest.ToldToAnswer; got != want {
 		t.Errorf("the review of a route was told\n%s\nand not\n%s", got, want)
 	}
 	lines := strings.Split(strings.TrimSpace(hosttest.Read(t, filepath.Dir(seen), "seen")), "\n")
@@ -218,15 +218,15 @@ func TestAReviewIsGivenOnlyTheResultsThatItsGateNames(t *testing.T) {
 				change := filepath.Join(w.SessionDir(session), "change")
 				want := skill + "\n\n# a story\n\na text\n\n" + evidence + "# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: " + gate +
 					fmt.Sprintf("\n- attempt: %d\n- revision: %s\n- changed files: change.txt\n", a.Attempt, a.Revision.ID) + more +
-					"- the change: " + filepath.Join(change, "change.diff") + "\n" + w.ToldOthers(session) + hosttest.ToldToAnswer
+					"- the change: " + filepath.Join(change, "change.diff") + "\n" + w.ToldOthers(session) + w.ToldToFind(session) + hosttest.ToldToAnswer
 				if got := hosttest.Read(t, w.SessionDir(session), "prompt.md"); got != want {
 					t.Errorf("%s was told\n%s\nand not\n%s", gate, got, want)
 				}
 				if diff := hosttest.Read(t, change, "change.diff"); !strings.Contains(diff, "+++ b/change.txt") {
 					t.Errorf("%s was given the change %q", gate, diff)
 				}
-				if ran := session + " " + filepath.Join(w.SessionDir(session), "checkout") + "\n"; !strings.Contains(hosttest.Read(t, os.Getenv("STAGE"), "notes"), ran) {
-					t.Errorf("%s did not run in its checkout", gate)
+				if ran := session + " " + filepath.Join(w.SessionDir(session), "start") + "\n"; !strings.Contains(hosttest.Read(t, os.Getenv("STAGE"), "notes"), ran) {
+					t.Errorf("%s did not run in the empty folder of its run", gate)
 				}
 			}
 			judged("Judge whether the plan answers the story.", "plan-review", c.evidence, "")
@@ -306,13 +306,13 @@ func TestAnAgentIsGivenThePrinciplesOfItsStepOrGateAndNoOther(t *testing.T) {
 				}
 				return got, a, session
 			}
-			got, a, _ := told("plan/")
+			got, a, session := told("plan/")
 			want := "Say how the story will be built.\n\n" + c.planner + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
-				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n"
+				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n" + w.ToldOthers(session, "child")
 			if got != want {
 				t.Errorf("the agent of the step was told\n%s\nand not\n%s", got, want)
 			}
-			got, a, session := told("plan/plan-review")
+			got, a, session = told("plan/plan-review")
 			want = "Judge whether the plan answers the story.\n\n" + c.reviewer + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
 				": fine\n- step plan passed on revision " + a.Revision.ID + ": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: plan-review\n- attempt: 1\n- revision: " + a.Revision.ID +
 				"\n- the change: " + filepath.Join(w.SessionDir(session), "change", "change.diff") + "\n" + w.ToldOthers(session)

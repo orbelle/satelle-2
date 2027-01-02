@@ -50,7 +50,7 @@ func (f *Factory) waitsForTurn(c factory.Config) func(engine.Action) bool {
 	if f.Role.Many() {
 		return func(a engine.Action) bool { return f.TurnOf(a) != "" }
 	}
-	full := f.meetsNumber(c, engine.Action{Heavy: true})
+	full := f.TurnAt(f.InForce(c), cloud.Host{This: true}, engine.Action{Heavy: true}) != ""
 	return func(a engine.Action) bool { return a.Heavy && full }
 }
 
@@ -85,7 +85,7 @@ func (f *Factory) Paced(c factory.Config, a engine.Action) string {
 		stays := f.StaysOnPrime(a)
 		f.Crew(false, func(c query.Crew) { why += c.Resting(r, a, stays) })
 	}
-	return why + f.shortages(r, a)
+	return why + f.shortages(c, a)
 }
 
 func (f *Factory) Parallel(c factory.Config) engine.Parallel {

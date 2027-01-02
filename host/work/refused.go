@@ -69,19 +69,14 @@ func (f *Factory) noteRefused(r factory.RefusedAct, place string) error {
 
 func (f *Factory) NoteRefusals(hosts []cloud.Host) error {
 	for _, h := range hosts {
-		var said struct {
-			Refused []factory.RefusedAct `json:"refused"`
-		}
-		if json.Unmarshal(h.Offer, &said) != nil {
-			continue
-		}
+		refusals := h.Offer.Said().Refused
 		if h.This {
 			var err error
-			if said.Refused, err = f.Refusals(); err != nil {
+			if refusals, err = f.Refusals(); err != nil {
 				f.Say(factory.RefusalsUnread + err.Error())
 			}
 		}
-		for _, r := range said.Refused {
+		for _, r := range refusals {
 			if r.ID == "" || f.Book.Did(r.ID) {
 				continue
 			}

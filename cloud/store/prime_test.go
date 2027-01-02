@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -56,7 +56,7 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 		s := open(t)
 		beat := func(who store.Machine, leaves bool) cloud.Naming {
 			t.Helper()
-			return s.with(t, who, cloud.Beat{Leaves: leaves, Offer: json.RawMessage(c.offer)})
+			return s.with(t, who, cloud.Beat{Leaves: leaves, Offer: offertest.Of(c.offer)})
 		}
 		account, _ := s.ann(t)
 		device, better := s.joined(t, account, "device"), s.joined(t, account, first)
@@ -96,7 +96,7 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 	}
 }
 
-var onlyTests = json.RawMessage(`{"can_run":["tester"]}`)
+var onlyTests = offertest.Of(`{"can_run":["tester"]}`)
 
 func TestAMachineStartedWithoutOrchestratorLeadsOnlyWhileNoOtherCan(t *testing.T) {
 	t.Parallel()
@@ -185,7 +185,7 @@ func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
 		var terms []uint64
 		for i, who := range hosts {
 			hub := []*store.Hub{s.hub, copied}[i%2]
-			offer := []json.RawMessage{nil, shortNow}[(round+i/2)%2]
+			offer := []offertest.Received{{}, shortNow}[(round+i/2)%2]
 			all.Go(func() {
 				n, err := hub.Beat(t.Context(), who, "trial", cloud.Beat{Offer: offer})
 				mu.Lock()
@@ -348,7 +348,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 47 {
+	if at, err := server.Known(t.Context()); err != nil || at != 49 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -467,7 +467,7 @@ func TestAMachineThatAPersonSignedInStaysInTheListHoweverLongItIsOff(t *testing.
 	account, _ := s.ann(t)
 	prime := s.joined(t, account, cloud.ByPerson)
 	off := []store.Machine{s.joined(t, account, cloud.ByPerson), s.joined(t, account, cloud.ByKey), s.joined(t, account, cloud.ByDevice), s.joined(t, account, cloud.ByDevice)}
-	s.with(t, off[3], cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_old"}`)})
+	s.with(t, off[3], cloud.Beat{Offer: offertest.Of(`{"places":1,"remote":"rem_old"}`)})
 	s.unseen(t, 400*24*time.Hour, off...)
 	want := []int64{prime.Host}
 	for _, who := range off {
@@ -547,7 +547,7 @@ func TestAMachineThatLeftIsStillToldOfWhileItAloneKnowsWhenASessionWasLastHeard(
 	early, late := s.enters(t, s.withKey(t, key, "")), s.enters(t, s.withKey(t, key, ""))
 	hears := func(who store.Machine, at string) cloud.Naming {
 		t.Helper()
-		return s.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"session":"2026-12-25T` + at + `Z"}`)})
+		return s.with(t, who, cloud.Beat{Offer: offertest.Of(`{"session":"2026-12-25T` + at + `Z"}`)})
 	}
 	hears(early, "10:00:00")
 	hears(late, "10:00:00.5")
@@ -826,7 +826,7 @@ func TestMachinesThatLeftAddNoRowsToACall(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	left := func(who store.Machine) {
-		d.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"session":"2026-12-25T10:00:00Z"}`)})
+		d.with(t, who, cloud.Beat{Offer: offertest.Of(`{"session":"2026-12-25T10:00:00Z"}`)})
 		d.unseen(t, 11*time.Minute, who)
 	}
 	first := d.box(t, d.ann.ID)

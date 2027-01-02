@@ -152,6 +152,8 @@ func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) 
 		return &factory.Membership{Server: server, Name: "trial", Sent: 0}
 	}))
 	hosttest.Holds(t, other.Send(t.Context()), "not the first of this ledger")
+	_, err = other.Join(t.Context(), server, "")
+	hosttest.Holds(t, err, "another factory has joined as trial")
 }
 
 func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -568,7 +569,7 @@ func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
 	later("sto_cellar", func() { w.must(w.book.Move("sto_cellar", "cellar", "", "it is not its turn", patron)) })
 	at = at.Add(time.Hour)
 	nut := working(4, "nut")
-	nut.Offer = json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
+	nut.Offer = offertest.Of(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
 	w.source.hosts = []cloud.Host{nut}
 	next := groupOf(w.page(home), "Next")
 	for id, want := range map[string]string{
@@ -1404,7 +1405,7 @@ func TestAMenuThatCannotKnowOfAProcessRequestPutsItBelowWhatItShows(t *testing.T
 	t.Parallel()
 	w := hub(t, func(w *world, set *engine.Set) {
 		set.Requests, set.Applies = nil, nil
-		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", nil, patron)
+		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", patron)
 		w.must(err)
 	})
 	before := frameOf(w.asItIs(home))

@@ -10,8 +10,10 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
 )
 
 const (
@@ -29,7 +31,7 @@ type Unheard = query.Unheard
 
 const Nobody = query.Nobody
 
-type Refusing int
+type Refusing = placing.Refusing
 
 type Parcel struct {
 	Report engine.Report
@@ -262,74 +264,7 @@ func (f *Factory) Away(who string) (id int64, away bool) {
 	return h.ID, true
 }
 
-type Offer struct {
-	Items  int               `json:"items"`
-	Cannot string            `json:"cannot,omitempty"`
-	Full   string            `json:"full,omitempty"`
-	Room   *cloud.Room       `json:"room,omitempty"`
-	Ends   bool              `json:"ends,omitempty"`
-	Has    []string          `json:"has,omitempty"`
-	Lacks  map[string]string `json:"lacks,omitempty"`
-	Waits  map[string]string `json:"waits,omitempty"`
-	Load   *cloud.Load       `json:"load,omitempty"`
-
-	Places   []string            `json:"places,omitempty"`
-	PlacesAt map[string][]string `json:"places_at,omitzero"`
-
-	Drains  []string `json:"drains,omitempty"`
-	Nowhere []string `json:"nowhere,omitempty"`
-
-	Stops bool      `json:"stops,omitempty"`
-	Kept  []Unheard `json:"kept,omitempty"`
-
-	Unbrought []Unbrought `json:"unbrought,omitempty"`
-
-	Unsent string `json:"unsent,omitempty"`
-
-	Runs   *cloud.Program `json:"runs,omitempty"`
-	Making bool           `json:"making,omitempty"`
-	Turn   *cloud.Turn    `json:"turn,omitempty"`
-
-	Aside   *OfAside     `json:"aside,omitempty"`
-	Cut     []Cut        `json:"cut,omitempty"`
-	Refused []RefusedAct `json:"refused,omitempty"`
-	Notes   []GivenNote  `json:"notes,omitempty"`
-
-	Exceptions []KeptException `json:"exceptions,omitempty"`
-
-	Short string `json:"short,omitempty"`
-	Type  string `json:"type,omitempty"`
-
-	Tags []string `json:"tags,omitempty"`
-
-	CanRun []string `json:"can_run,omitempty"`
-
-	MaxStories int `json:"max_stories,omitempty"`
-
-	Heavy []string          `json:"heavy,omitempty"`
-	Turns map[string]string `json:"turns,omitempty"`
-
-	Missing []string `json:"missing,omitempty"`
-	Files   []string `json:"files,omitempty"`
-
-	Does []Doing `json:"does,omitempty"`
-
-	Scripts []ScriptAt `json:"scripts,omitempty"`
-
-	Session *time.Time `json:"session,omitempty"`
-
-	Check *cloud.Check `json:"check,omitempty"`
-	Asks  []Ask        `json:"asks,omitempty"`
-
-	Heard  []Lately `json:"heard,omitempty"`
-	Absent []string `json:"absent,omitempty"`
-
-	Pool *PoolOffer `json:"pool,omitempty"`
-
-	Still *StillSaid `json:"still,omitempty"`
-
-	Others *Besides `json:"others,omitempty"`
-}
+type Offer = offers.Offer
 
 type Obstacle struct {
 	Why   string
@@ -339,8 +274,8 @@ type Obstacle struct {
 }
 
 func Offered(h cloud.Host) (o Offer, ok bool) {
-	err := json.Unmarshal(h.Offer, &o)
-	return o, err == nil && o.Items != 0
+	o = h.Offer.Said()
+	return o, o.Items != 0 && len(h.Offer.Unsure()) == 0
 }
 
 type Piece struct {

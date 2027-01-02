@@ -788,3 +788,21 @@ func TestSettingsSaysWhichKeyNobodyConfirmed(t *testing.T) {
 		t.Errorf("a sign-in of the key that was revoked: %v", err)
 	}
 }
+
+func TestAKeySignsInForTheMainAddressOrAFormerOne(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Former = []string{old}
+	m := newMaker(t, s)
+	key, _ := m.key("ci", "")
+	f := front{t, m.server}
+	for _, at := range []string{m.server, old} {
+		for server, want := range map[string]int{m.server: http.StatusOK, old: http.StatusOK, old + ":443": http.StatusOK, "https://another.example": http.StatusForbidden} {
+			said := m.statement(key)
+			said.Server = server
+			if status, _, body := f.asks(asksWith(http.MethodPost, at+cloud.KeyTokenPath, encoded(t, signed(key, said)), "Content-Type", "application/json")); status != want {
+				t.Errorf("what was signed for %s is answered %d at %s: %s", server, status, at, body)
+			}
+		}
+	}
+}

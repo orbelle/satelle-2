@@ -131,36 +131,38 @@ func TestWorkIsKeptForTheWholeGraceAlsoWhenItsMachineHasLeftTheList(t *testing.T
 
 func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 	testutil.Beside(t)
-	s := hosttest.NewSite(t, cloudtest.Migrated(t))
-	fl := s.Fleet(3, "", map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen}, map[string]string{"hold": hosttest.PerHost, "look": "true\n"})
-	a, b, c := fl.Hosts[0], fl.Hosts[1], fl.Hosts[2]
-	fl.Ready()
-	fl.Works(a, "sto_1")
-	fl.Works(b, "sto_2")
-	fl.Works(c, "sto_3")
-	a.SentAll()
-	s.CutsOffPrime(a)
-	b.Stop()
-	c.CutOff()
-	a.Cut.Store(false)
-	a.Until("the prime is heard again", func() bool { return a.At().Away.IsZero() })
-	s.Silent(time.Minute, 2, 3)
-	a.Until("the work of the one that stopped is given up", func() bool { return len(a.Did("sto_2", engine.OpLapsed)) == 1 })
-	a.KeepsWorkOf(3, time.Minute)
-	if lapsed := a.Did("sto_3", engine.OpLapsed); len(lapsed) != 0 {
-		t.Errorf("the work of the one that is out of reach lapsed as %+v", lapsed)
-	}
-	if u := a.UnheardOf(2); !u.Since.IsZero() {
-		t.Errorf("status says that the one that stopped is waited for: %+v", u)
-	}
-	c.Cut.Store(false)
-	for _, m := range fl.Hosts {
-		for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-			m.Opens(id)
+	hosttest.Virtually(t, func(t *testing.T) {
+		s := hosttest.MemorySite(t)
+		fl := s.Fleet(3, "", map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen}, map[string]string{"hold": hosttest.PerHost, "look": "true\n"})
+		a, b, c := fl.Hosts[0], fl.Hosts[1], fl.Hosts[2]
+		fl.Ready()
+		fl.Works(a, "sto_1")
+		fl.Works(b, "sto_2")
+		fl.Works(c, "sto_3")
+		a.SentAll()
+		s.CutsOffPrime(a)
+		b.Stop()
+		c.CutOff()
+		a.Cut.Store(false)
+		a.Until("the prime is heard again", func() bool { return a.At().Away.IsZero() })
+		s.Silent(time.Minute, 2, 3)
+		a.Until("the work of the one that stopped is given up", func() bool { return len(a.Did("sto_2", engine.OpLapsed)) == 1 })
+		a.KeepsWorkOf(3, time.Minute)
+		if lapsed := a.Did("sto_3", engine.OpLapsed); len(lapsed) != 0 {
+			t.Errorf("the work of the one that is out of reach lapsed as %+v", lapsed)
 		}
-	}
-	a.Until("all end", func() bool { return a.Ended("sto_1") && a.Ended("sto_2") && a.Ended("sto_3") })
-	fl.Begins("sto_3", 1)
+		if u := a.UnheardOf(2); !u.Since.IsZero() {
+			t.Errorf("status says that the one that stopped is waited for: %+v", u)
+		}
+		c.Cut.Store(false)
+		for _, m := range fl.Hosts {
+			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+				m.Opens(id)
+			}
+		}
+		a.Until("all end", func() bool { return a.Ended("sto_1") && a.Ended("sto_2") && a.Ended("sto_3") })
+		fl.Begins("sto_3", 1)
+	})
 }
 
 func TestTheWorkOfARemovedMachineStartsAgainAtOnce(t *testing.T) {

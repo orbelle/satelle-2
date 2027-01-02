@@ -82,7 +82,7 @@ func (f *Factory) InForce(c Config) engine.Running {
 
 type said struct {
 	Kind    string
-	stories int
+	Stories int
 	tags    []string
 }
 
@@ -123,8 +123,8 @@ func (c Config) with(r engine.Running, machine string, says said) (Config, error
 	if r.TakesNothing(machine) {
 		places = r.With([]engine.RunningChange{{Key: engine.RunningMax, Machine: machine}}, "", time.Time{}, "")
 	}
-	most, _ := places.Stories(machine, says.stories)
-	c.Machine.Most, c.Machine.Dynamic = places.Most(machine, says.stories), most == engine.Dynamic
+	most, _ := places.Stories(machine, says.Stories)
+	c.Machine.Most, c.Machine.Dynamic = places.Most(machine, says.Stories), most == engine.Dynamic
 	c.Machine.Type, _ = r.Type(machine, says.Kind)
 	c.Machine.Limits = LimitsOf(c.Machine.Type)
 	c.Machine.Memory = cmp.Or(c.memory[machine], c.memory[""])
@@ -310,7 +310,7 @@ func ownStories(r engine.Running, says map[string]said) (all []Setting) {
 	names := slices.Concat(with, slices.Collect(maps.Keys(says)))
 	slices.Sort(names)
 	for _, name := range slices.Compact(names) {
-		if s := storiesOf(r, name, says[name].stories); slices.Contains(with, name) || name != "" && s.From == engine.FromAMachine {
+		if s := storiesOf(r, name, says[name].Stories); slices.Contains(with, name) || name != "" && s.From == engine.FromAMachine {
 			s.Machine = name
 			all = append(all, s)
 		}
@@ -383,7 +383,7 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			continue
 		}
 		if key == engine.RunningMax {
-			all = append(all, storiesOf(r, machine, says[machine].stories))
+			all = append(all, storiesOf(r, machine, says[machine].Stories))
 		} else if key == engine.RunningType {
 			all = append(all, typeOf(r, machine, says[machine].Kind))
 		} else if key == engine.RunningHeavy {

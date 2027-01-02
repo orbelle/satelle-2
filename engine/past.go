@@ -196,7 +196,15 @@ func (b *Book) Strayed(list []Past, by Actor) error {
 }
 
 func (b *Book) SawPast(event uint64, by Actor) error {
-	return b.record(by, RightChange, func() (entry, error) {
+	return b.judged(by, func() (string, error) {
+		if b.f.state.endedAt(event) >= 0 {
+			return b.f.applied.sets(by)
+		}
+		return b.f.applied.role(by, RightChange)
+	}, one(func() (entry, error) {
+		if i := b.f.state.endedAt(event); i >= 0 {
+			return entry{op: OpRunningSeen, payload: pastRuling{Event: event, Reason: fmt.Sprintf("the end of the running settings by commit %.12s was seen", b.f.state.unseen[i].Commit)}}, nil
+		}
 		i := b.f.state.stray(func(s Stray) bool { return s.Event == event && !s.Said })
 		if i < 0 {
 			return entry{}, refuse("event %d is nothing that waits to be seen", event)
@@ -205,7 +213,7 @@ func (b *Book) SawPast(event uint64, by Actor) error {
 			return entry{}, refuse("only a person says that they saw it, and %s is none", by.Name)
 		}
 		return entry{op: OpPastSeen, payload: pastRuling{Event: event, Reason: b.f.state.strays[i].name() + " was seen"}}, nil
-	})
+	}))
 }
 
 func (b *Book) Explain(event uint64, story, reason string, by Actor) error {

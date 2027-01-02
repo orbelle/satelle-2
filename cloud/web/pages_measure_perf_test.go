@@ -28,6 +28,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	hostfactory "github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/lead"
@@ -375,13 +376,13 @@ func (c *crowd) beat(m *station) (n cloud.Naming, err error) {
 	for _, name := range []string{"scribe", "grumbler", "reader"} {
 		b.Agents = append(b.Agents, cloud.Agent{Name: name, Program: "quill", Model: "goose", Effort: "high", State: cloud.Working, Checked: now})
 	}
-	offer := map[string]any{"items": 3, "type": "linux", "max_stories": 4, "load": cloud.Load{At: now, Number: 1, Most: 4, Why: "the load is low", Measures: []cloud.Measure{{Name: "processor", Value: 0.3}, {Name: "memory", Value: 0.5}}}}
+	offer := offers.Offer{Items: 3, Type: "linux", MaxStories: 4, Load: &cloud.Load{At: now, Number: 1, Most: 4, Why: "the load is low", Measures: []cloud.Measure{{Name: "processor", Value: 0.3}, {Name: "memory", Value: 0.5}}}}
 	has := []string{"agent scribe", "agent grumbler", "agent reader"}
 	for size := 300; size < sizeOfOffer; size += len(has[len(has)-1]) + 3 {
 		has = append(has, fmt.Sprintf("tool number-%03d", len(has)))
 	}
-	offer["has"] = has
-	if b.Offer, err = json.Marshal(offer); err != nil {
+	offer.Has = has
+	if b.Offer, err = offers.Write(offer); err != nil {
 		return n, err
 	}
 	for _, l := range m.leases {

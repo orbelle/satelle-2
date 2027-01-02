@@ -15,11 +15,9 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	OpChecked = "host.checked"
 	AskedFile = "agents.asked"
 )
 
@@ -303,47 +301,6 @@ func (f *Factory) Answers(ctx context.Context, name string, a factory.Agent, c f
 	return errors.Join(factory.Fault(r), err)
 }
 
-type Health struct {
-	ID      int64
-	Host    string
-	Agent   string
-	Program string
-	Model   string
-	State   string
-	Until   time.Time `json:",omitzero"`
-	Reason  string    `json:",omitempty"`
-}
-
-type spot struct {
-	id    int64
-	agent string
-}
-
-type Told struct {
-	last uint64
-	of   map[spot]Health
-	at   map[spot]time.Time
-}
-
-func (t *Told) read(events []ledger.Event) error {
-	if t.of == nil {
-		t.of, t.at = map[spot]Health{}, map[spot]time.Time{}
-	}
-	for _, e := range events {
-		if e.Operation == OpChecked {
-			var said Health
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			at := spot{said.ID, said.Agent}
-			t.of[at] = said
-			t.at[at], _ = time.Parse(time.RFC3339Nano, e.At)
-		}
-		t.last = e.Sequence
-	}
-	return nil
-}
-
 func recordedAs(h cloud.Host) string {
 	if h.ID == 0 {
 		return h.Machine
@@ -352,17 +309,24 @@ func recordedAs(h cloud.Host) string {
 }
 
 func (f *Factory) NoteAgents(ctx context.Context, hosts []cloud.Host, whole bool) error {
-	events, err := f.Store.Read(f.Told.last)
+	if f.Told.Of == nil {
+		said, err := f.ToldNow()
+		if err != nil {
+			return err
+		}
+		f.Told = said
+	}
+	events, err := f.Store.Read(f.Told.Last)
 	if err != nil {
 		return err
 	}
-	if err := f.Told.read(events); err != nil {
+	if err := f.Told.Read(events); err != nil {
 		return err
 	}
 	gone := map[int64]string{}
 	if whole {
-		for at, said := range f.Told.of {
-			gone[at.id] = said.Host
+		for at, said := range f.Told.Of {
+			gone[at.ID] = said.Host
 		}
 	}
 	for _, h := range hosts {
@@ -378,14 +342,14 @@ func (f *Factory) NoteAgents(ctx context.Context, hosts []cloud.Host, whole bool
 			}
 		}
 		for _, a := range h.Agents {
-			if err := f.NoteAgent(Health{h.ID, name, a.Name, a.Program, a.Model, a.State, a.Until, a.Reason}); err != nil {
+			if err := f.NoteAgent(factory.Health{ID: h.ID, Host: name, Agent: a.Name, Program: a.Program, Model: a.Model, State: a.State, Until: a.Until, Reason: a.Reason}); err != nil {
 				return err
 			}
 		}
 	}
-	for _, at := range slices.SortedFunc(maps.Keys(f.Told.of), func(a, b spot) int { return cmp.Or(cmp.Compare(a.id, b.id), cmp.Compare(a.agent, b.agent)) }) {
-		if name, ok := gone[at.id]; ok {
-			n := f.Told.of[at]
+	for _, at := range slices.SortedFunc(maps.Keys(f.Told.Of), func(a, b factory.Spot) int { return cmp.Or(cmp.Compare(a.ID, b.ID), cmp.Compare(a.Agent, b.Agent)) }) {
+		if name, ok := gone[at.ID]; ok {
+			n := f.Told.Of[at]
 			n.Host, n.State, n.Until, n.Reason = name, cloud.Unchecked, time.Time{}, "the machine is not seen any more"
 			if err := f.NoteAgent(n); err != nil {
 				return err
@@ -395,16 +359,16 @@ func (f *Factory) NoteAgents(ctx context.Context, hosts []cloud.Host, whole bool
 	return nil
 }
 
-func (f *Factory) NoteAgent(n Health) error {
-	at := spot{n.ID, n.Agent}
-	old, known := f.Told.of[at]
+func (f *Factory) NoteAgent(n factory.Health) error {
+	at := factory.Spot{ID: n.ID, Agent: n.Agent}
+	old, known := f.Told.Of[at]
 	if !known && n.State == cloud.Unchecked ||
 		known && old.Program == n.Program && old.Model == n.Model && old.State == n.State && old.Until.Equal(n.Until) {
 		return nil
 	}
-	if err := f.Book.Note(OpChecked, "", n, factory.Satelle); err != nil {
+	if err := f.Book.Note(factory.OpChecked, "", n, factory.Satelle); err != nil {
 		return err
 	}
-	f.Told.of[at], f.Told.at[at] = n, time.Now()
+	f.Told.Of[at], f.Told.At[at] = n, time.Now()
 	return nil
 }

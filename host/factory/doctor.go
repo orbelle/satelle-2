@@ -247,15 +247,15 @@ func (d *Examination) Substrate(ctx context.Context, commit string) {
 	if !d.Found(ConfigFile, err, edit) {
 		return
 	}
-	d.memory(ctx, f, c)
+	set, _, unloaded := f.Load(ctx, commit)
+	d.memory(ctx, f, c, set)
 	if d.inForce {
 		d.automodes(c.Permits)
 	}
 	agents, err := f.AgentsAt(ctx, commit)
 	d.Found(AgentsFile, err, edit)
 	d.tools(ctx, f, c, commit, edit)
-	_, _, err = f.Load(ctx, commit)
-	d.Found("workflows", err, edit)
+	d.Found("workflows", unloaded, edit)
 	kept, err := d.F.Results()
 	d.kept = Stand(kept, d.probes, func(h cloud.Head) bool {
 		return h.Sequence != 0 && h.Sequence <= uint64(len(d.events)) && d.events[h.Sequence-1].Hash == h.Hash
@@ -279,8 +279,8 @@ func (d *Examination) Substrate(ctx context.Context, commit string) {
 	}
 }
 
-func (d *Examination) memory(ctx context.Context, f *Factory, c Config) {
-	limit := f.RunMemory(c).Most
+func (d *Examination) memory(ctx context.Context, f *Factory, c Config, set *engine.Set) {
+	limit := f.MemoryToHold(c, set)
 	if limit == 0 {
 		return
 	}

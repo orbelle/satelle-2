@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -665,7 +666,7 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := hosttest.NewSmall(t)
 			w.Put(hosttest.SomeAgentWork("signed-out-of-all"))
-			w.Begun.CanRun = []string{"tester"}
+			w.Begun.CanRun = []string{"tester", "checker"}
 			c.change(t, w)
 			hosttest.Must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, hosttest.Ann))
 			hosttest.Must(t, w.Learn(t.Context()))
@@ -964,7 +965,7 @@ func TestAMachineThatCannotBeCheckedIsNamedAtOnce(t *testing.T) {
 	hosttest.Must(t, err)
 	defer held.Close()
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
-		return &factory.Membership{Hosts: []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}, {ID: 2, Machine: "attic"}, {ID: 3, Machine: "shed", Serves: true, Offer: json.RawMessage(`{"items":1}`)}}}
+		return &factory.Membership{Hosts: []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}, {ID: 2, Machine: "attic"}, {ID: 3, Machine: "shed", Serves: true, Offer: offertest.Of(`{"items":1}`)}}}
 	}))
 	refused("cellar", "this factory has no machine cellar: it has attic, nut, shed")
 	refused("attic", "attic is not checked: its serve does not run")

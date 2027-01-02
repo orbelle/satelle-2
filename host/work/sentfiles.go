@@ -32,8 +32,12 @@ func (f *Factory) FilesRemote(ctx context.Context) (string, error) {
 func (f *Factory) Carrying(ctx context.Context, p factory.Place) (ref string, free func()) {
 	ref = "refs/satelle/files/" + p.ID + "/" + factory.NewUUID()
 	return ref, func() {
+		ends, cancel := context.WithTimeout(context.WithoutCancel(ctx), factory.Bringing)
+		defer cancel()
 		for _, t := range []factory.Tree{f.Tree(), p.Tree} {
-			t.Git(context.WithoutCancel(ctx), "update-ref", "-d", ref)
+			if _, err := t.Git(ends, "-c", "core.packedRefsTimeout=-1", "update-ref", "-d", ref); err != nil {
+				f.Say(fmt.Sprintf("what carried the files of %s stays as %s: %v", p.ID, ref, err))
+			}
 		}
 	}
 }
@@ -164,7 +168,7 @@ func (f *Factory) tidyFiles(ctx context.Context, p factory.Place) error {
 	defer f.Making.Unlock()
 	defer f.Steady(p.ID)()
 	last, over := f.Ended(p.ID)
-	if !over || f.working(p.ID) {
+	if !over || f.Working(p.ID) {
 		return nil
 	}
 	mark, files, holdsGit, err := p.Folder()

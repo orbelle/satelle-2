@@ -13,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -85,6 +87,8 @@ type forge struct {
 	lineWatch
 	address string
 	holds   atomic.Pointer[holding]
+	calls   sync.Mutex
+	taken   []string
 }
 
 type holding struct {
@@ -119,6 +123,9 @@ refused git -C "$SATELLE_FACTORY" rev-parse --verify "$newest"
 awaits held
 for process in /proc/[0-9]*; do
 	cat "$process/environ" "$process/cmdline" 2> /dev/null || true
+	if { true 3< "$process/mem"; } 2> /dev/null; then
+		echo "opened: $(tr '\0' ' ' < "$process/cmdline")"
+	fi
 done > "$took/processes"
 touch "$took/looked"
 wait $!
@@ -143,6 +150,42 @@ func (f *forge) good(token string) bool {
 		<-h.ends
 	}
 	return true
+}
+
+func (f *forge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	token := strings.TrimPrefix(r.Header.Get("Authorization"), "token ")
+	at := strings.TrimPrefix(r.URL.Path, "/api/v3/repos/acme/child/")
+	right, does := "", ""
+	switch kind, _, _ := strings.Cut(at, "/"); r.Method + " " + kind {
+	case "POST pulls":
+		right, does = "pull_requests", "opens "+r.FormValue("head")
+	case "POST statuses":
+		right, does = "statuses", "says "+r.FormValue("state")
+	case "PUT pulls":
+		right, does = "contents", "merges "+strings.TrimSuffix(strings.TrimPrefix(at, "pulls/"), "/merge")
+	case "POST releases":
+		right, does = "contents", "releases "+r.FormValue("tag_name")
+	}
+	if _, permissions, ends := f.Given(token); right == "" || permissions[right] != "write" || !ends.After(time.Now()) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	f.looks(f.address, token)
+	f.calls.Lock()
+	defer f.calls.Unlock()
+	if head, merges := strings.CutPrefix(does, "merges "); merges && !slices.Contains(f.taken, "opens "+head) {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	f.taken = append(f.taken, does)
+	w.WriteHeader(http.StatusCreated)
+}
+
+func (f *forge) took() (all []string) {
+	f.calls.Lock()
+	defer f.calls.Unlock()
+	all, f.taken = f.taken, nil
+	return all
 }
 
 func (f *forge) tokens() (all []string) {
@@ -185,12 +228,12 @@ func (w *world) startsPlain(named ...string) *started {
 	return s
 }
 
-func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t *testing.T) {
+func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheServerIsAwayOrTheyEnd(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.github = githubtest.New(t)
 	f := &forge{GitHub: w.github}
-	host, api := gitHost(t, w.remotes, func(_, token string) bool { return f.good(token) }, nil), w.github.Listener.Addr().String()
+	host, api := gitHost(t, w.remotes, func(_, token string) bool { return f.good(token) }, f), w.github.Listener.Addr().String()
 	f.address = oneAddress(t, func() string { return host.Listener.Addr().String() }, func() string { return api })
 	w.github.URL = "http://" + f.address
 	w.github.Installs(7, "acme", []string{"ann-at-github"}, githubtest.Repository{ID: 71, Name: "acme/trial"}, githubtest.Repository{ID: 72, Name: "acme/child"})
@@ -201,18 +244,27 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	const checked, works = "test -n \"${SATELLE_ITEM-}\"", "test claude != claude"
 	program := strings.NewReplacer(checked, "! command -v step-satelle-runs > /dev/null || step-satelle-runs\n"+checked, works, strings.ReplaceAll(agentTakes, "ADDRESS", f.address)+works).
 		Replace(agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"))
-	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, program) }))
+	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, map[string]string{"/claude": program, "/gh": testutil.Gh}[r.URL.Path])
+	}))
 	t.Cleanup(tools.Close)
 	m := w.machine("laptop", w.newer)
 	m.makeChild()
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml":         "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
-		"agents.toml":          "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n",
-		"tools.toml":           fmt.Sprintf("[tools.claude]\nurl = \"%s/claude\"\nsha256 = \"%x\"\nversion = \"7.1\"\n", tools.URL, sha256.Sum256([]byte(program))),
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"https://" + f.address + "/child.git\"\n[secrets.OTHER]\ncommand = \"other\"\n[people]\nann = [\"owner\"]\n",
+		"agents.toml":  "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n",
+		"tools.toml": fmt.Sprintf("[tools.claude]\nurl = \"%s/claude\"\nsha256 = \"%x\"\nversion = \"7.1\"\n[tools.gh]\nurl = \"%s/gh\"\nsha256 = \"%x\"\nversion = \"2.108.0\"\n",
+			tools.URL, sha256.Sum256([]byte(program)), tools.URL, sha256.Sum256([]byte(testutil.Gh))),
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ncommands = [\"take\"]\npass = \"second\"\n[steps.second]\ncommand = \"push\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
-			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n",
+		"scripts/push": "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\ngit fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/before-$SATELLE_ITEM\"\n" +
+			"calls() { gh api --hostname " + f.address + " --method \"$@\" || true; }\n" +
+			"calls POST repos/acme/child/pulls -f \"head=$SATELLE_ITEM\" -f base=main\ncalls POST \"repos/acme/child/statuses/$(git rev-parse HEAD)\" -f state=success\ntouch \"$HOME/called-$SATELLE_ITEM\"\n" +
+			"while test ! -e \"$HOME/away-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
+			"{ git fetch --quiet origin main && git push --quiet origin \"HEAD:refs/heads/away-$SATELLE_ITEM\"; } || { touch \"$HOME/lost-$SATELLE_ITEM\"; exit 1; }\nwhile test ! -e \"$HOME/open-$SATELLE_ITEM\"; do sleep 0.1; done\n" +
+			"echo late > late\ngit add late\ngit commit --quiet -m late\ngit fetch --quiet origin main || git fetch --quiet origin main\ngit push --quiet origin \"HEAD:refs/heads/after-$SATELLE_ITEM\"\n" +
+			"calls PUT \"repos/acme/child/pulls/$SATELLE_ITEM/merge\" -f merge_method=squash\ncalls POST repos/acme/child/releases -f \"tag_name=$SATELLE_ITEM\"\n" +
+			"echo \"signed in with $(gh auth token --hostname " + f.address + ")\"\n",
 		"scripts/take":  strings.ReplaceAll(takes, "ADDRESS", f.address),
 		"scripts/other": "#!/bin/sh\necho a-secret-of-the-factory\n",
 	})
@@ -251,12 +303,13 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	var last *started
 	for _, c := range []struct {
 		where    string
+		does     []string
 		accepted []string
 		rights   map[string]string
 		starts   func(named ...string) *started
 	}{
-		{"in the image", []string{"contents", "pull_requests", "statuses"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "metadata": "read"}, func(named ...string) *started { return w.starts(image, named...) }},
-		{"on a plain machine", []string{"contents"}, map[string]string{"contents": "write", "metadata": "read"}, w.startsPlain},
+		{"in the image", []string{"opens", "says success", "merges", "releases"}, []string{"contents", "pull_requests", "statuses"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "metadata": "read"}, func(named ...string) *started { return w.starts(image, named...) }},
+		{"on a plain machine", []string{"releases"}, []string{"contents"}, map[string]string{"contents": "write", "metadata": "read"}, w.startsPlain},
 	} {
 		if last != nil {
 			w.stop(last.Program)
@@ -310,11 +363,41 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 		if !strings.Contains(processes, "SATELLE_ITEM="+id) {
 			t.Errorf("%s the script did not even read its own environment", c.where)
 		}
+		if opened := regexp.MustCompile(`(?m)opened: .*$`).FindAllString(processes, -1); len(opened) == 0 {
+			t.Errorf("%s the script did not even open its own memory", c.where)
+		} else if closed := regexp.MustCompile(` serve $|remote-https|git-credential`); testutil.LandlockLacks() == nil &&
+			(slices.ContainsFunc(opened, closed.MatchString) || strings.Contains(processes, "SATELLE_GIT_ASKS")) {
+			t.Errorf("%s an agent can read what keeps the token, or how it is asked for:\n%q", c.where, opened)
+		}
+		w.await("the script "+c.where+" has called gh", func() bool {
+			_, err := os.Stat(filepath.Join(last.home, "called-"+id))
+			return err == nil
+		})
+		pages := w.services[0]
+		pages.kill()
+		writeFile(t, filepath.Join(last.home, "away-"+id), "")
+		lost := false
+		w.await("the script "+c.where+" has pushed while the server is away", func() bool {
+			_, err := os.Stat(filepath.Join(last.home, "lost-"+id))
+			lost = err == nil
+			return lost || pushed("away")
+		})
+		if lost {
+			t.Fatalf("%s git got no token while the server was away\n%s", c.where, last.Said())
+		}
+		pages.start()
 		w.github.EndsTokens()
 		writeFile(t, filepath.Join(last.home, "open-"+id), "")
 		w.await("the story "+c.where+" is done", func() bool { return w.pageShows(id, "last") })
 		if !pushed("after") || !strings.Contains(git(t, bare, "ls-tree", "--name-only", "after-"+id), "made-"+id) {
 			t.Errorf("%s what was made is not at the remote", c.where)
+		}
+
+		if got := strings.ReplaceAll(strings.Join(f.took(), ", "), " "+id, ""); got != strings.Join(c.does, ", ") {
+			t.Errorf("%s gh does %q at GitHub, and not %q", c.where, got, c.does)
+		}
+		if said := last.satelle("log", "--json"); !strings.Contains(said, "signed in with [hidden]") {
+			t.Errorf("%s the log does not say that gh is signed in after the first token ended:\n%s", c.where, said)
 		}
 
 		tokens := f.tokens()
@@ -345,6 +428,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	}
 
 	w.github.Suspends(7, true)
+	w.github.EndsTokens()
 	raises("a story without a token")
 	says(last, "the App is suspended at GitHub")
 }

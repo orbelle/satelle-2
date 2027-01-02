@@ -201,27 +201,29 @@ func TestAStepIsDoneOnceWhenTheConnectionForNoticesIsLost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.Beside(t)
-			fl := hosttest.OutageOf(hosttest.NewSite(t, cloudtest.Migrated(t)), "")
-			a, b := fl.Hosts[0], fl.Hosts[1]
-			fl.Ready()
-			fl.Works(a, "sto_1")
-			a.Listens()
-			b.Listens()
-			do(fl, a, b)
-			a.Until("its result counts", func() bool { return a.Ended(id) })
-			fl.Begins(id, 1)
-			if started := a.Did(id, engine.OpStarted); len(started) == 0 || started[0].Step != "first" || started[0].Worker != "host 2" {
-				t.Errorf("the step was started as %+v", started)
-			}
-			if done, lapsed := a.Finished(id, "first"), a.Did(id, engine.OpLapsed); len(done) != 1 || done[0].Verdict != engine.Passed || len(lapsed) != 0 {
-				t.Errorf("the step was finished as %+v, and lapsed as %+v", done, lapsed)
-			}
-			a.Opens("sto_1")
-			a.Until("the other step ends", func() bool { return a.Ended("sto_1") })
+			hosttest.Virtually(t, func(t *testing.T) {
+				fl := hosttest.OutageOf(hosttest.MemorySite(t), "")
+				a, b := fl.Hosts[0], fl.Hosts[1]
+				fl.Ready()
+				fl.Works(a, "sto_1")
+				a.Listens()
+				b.Listens()
+				do(fl, a, b)
+				a.Until("its result counts", func() bool { return a.Ended(id) })
+				fl.Begins(id, 1)
+				if started := a.Did(id, engine.OpStarted); len(started) == 0 || started[0].Step != "first" || started[0].Worker != "host 2" {
+					t.Errorf("the step was started as %+v", started)
+				}
+				if done, lapsed := a.Finished(id, "first"), a.Did(id, engine.OpLapsed); len(done) != 1 || done[0].Verdict != engine.Passed || len(lapsed) != 0 {
+					t.Errorf("the step was finished as %+v, and lapsed as %+v", done, lapsed)
+				}
+				a.Opens("sto_1")
+				a.Until("the other step ends", func() bool { return a.Ended("sto_1") })
+			})
 		})
 	}
 	t.Run("an answer that a person gives meanwhile", func(t *testing.T) {
-		testutil.Beside(t)
+		testutil.OnTheRealClock(t, "it needs Postgres: the answer comes in through the server of the pages, which keeps it there")
 		d := hosttest.NewDesk(t)
 		d.A.ServeNow()
 		d.A.Listens()

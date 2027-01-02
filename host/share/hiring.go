@@ -16,6 +16,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/placing"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -196,7 +198,7 @@ func (f *Factory) NotesMachineless(ctx context.Context, a engine.Action, who, wh
 		f.Crew(false, func(c query.Crew) { w.Roles, _, _ = c.Applied.RolesWith(a.Workflow, a.Gate) })
 		w.May = f.mayAt(ctx, c, a)
 	}
-	f.Hiring.Notes(PieceOf(a), w)
+	f.Hiring.Notes(work.PieceOf(a), w)
 }
 
 func (f *Factory) waitsForMachine(ctx context.Context, c factory.Config, a engine.Action, why string, full []string) bool {
@@ -208,21 +210,27 @@ func (f *Factory) waitsForMachine(ctx context.Context, c factory.Config, a engin
 			return false
 		}
 		who, _, full := f.seat(ctx, c, a)
-		return who == "" && (len(full) != 0 || f.noneWithRole(c, a))
+		return who == "" && (len(full) != 0 || f.noneWithRole(ctx, c, a))
 	}
 	if len(full) != 0 {
 		return true
 	}
-	if !f.noneWithRole(c, a) {
+	if !f.noneWithRole(ctx, c, a) {
 		return false
 	}
 	_, said, _ := f.seat(ctx, c, a)
 	return said == why
 }
 
-func (f *Factory) noneWithRole(c factory.Config, a engine.Action) bool {
-	r := f.InForce(c)
-	may := func(h cloud.Host) bool { return f.Rests(r, h, a) == "" && f.LacksRole(a, h, false) == "" }
+func (f *Factory) mayTake(ctx context.Context, c factory.Config, a engine.Action) func(cloud.Host) bool {
+	w := f.WorkFor(ctx, c, nil, a)
+	return func(h cloud.Host) bool {
+		return placing.Says(w, f.MachineFor(ctx, c, w, h, factory.Offer{}, false, nil), placing.Rests, placing.Role).Why == ""
+	}
+}
+
+func (f *Factory) noneWithRole(ctx context.Context, c factory.Config, a engine.Action) bool {
+	may := f.mayTake(ctx, c, a)
 	var there []cloud.Host
 	f.Crew(true, func(c query.Crew) { there = c.There() })
 	return !slices.ContainsFunc(there, func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
@@ -234,13 +242,13 @@ func (f *Factory) mayAt(ctx context.Context, c factory.Config, a engine.Action) 
 	if err != nil {
 		return nil
 	}
-	may, has, r := map[string]factory.Refusing{}, f.Has(c), f.InForce(c)
+	may, has, takes := map[string]factory.Refusing{}, f.Has(c), f.mayTake(ctx, c, a)
 	for _, h := range f.Role.Known() {
 		if !Serves(h) {
 			continue
 		}
 		may[h.Worker()] = Crowded
-		if f.Rests(r, h, a) == "" && f.LacksRole(a, h, false) == "" {
+		if takes(h) {
 			_, may[h.Worker()] = f.Unfit(ctx, h, a, target, has[h.Worker()])
 		}
 	}
@@ -261,11 +269,11 @@ func (f *Factory) machinelessNow(l factory.PoolList, all []Hired) (needs []Need,
 			continue
 		}
 		works = true
-		w, ok := h.Waits[PieceOf(a)]
+		w, ok := h.Waits[work.PieceOf(a)]
 		if !ok || w.Visit != a.Visit {
 			continue
 		}
-		still[PieceOf(a)] = w
+		still[work.PieceOf(a)] = w
 		if !w.Waits || seen[a.Item] {
 			continue
 		}
@@ -749,7 +757,7 @@ func (f *Factory) LeadsPool(c factory.Config, now time.Time) (*factory.PoolAsk, 
 	switch {
 	case ask != nil || open != nil || h.List == nil && unknown != "" || cannot != "" || now.Before(h.Next) || f.poolRuns():
 	case h.List == nil || h.Stale || since >= relisted || due != nil && since >= fresh:
-		ask = &factory.PoolAsk{ID: factory.NewUUID(), Act: engine.PoolList, Object: "", Host: runner}
+		ask = &factory.PoolAsk{ID: factory.NewUUID(), Act: engine.PoolList, Host: runner}
 		h.Lists, h.Asked = ask, now
 	case due != nil && unknown == "":
 		due.ID, due.Host = factory.NewUUID(), cloud.Host{ID: runner}.Worker()
@@ -790,7 +798,7 @@ func (f *Factory) runsPool(ctx context.Context, c factory.Config, ask *factory.P
 	}
 	h.Runs = ask.ID
 	beside(func() {
-		r := f.callsPool(ctx, c, *ask)
+		r := f.CallsPool(ctx, c, *ask)
 		said := &factory.PoolSaid{ID: ask.ID, Verdict: r.Verdict, Text: cmp.Or(r.Reason, "it printed nothing")}
 		if ctx.Err() == nil {
 			if err := keeps(*said); err != nil {
@@ -809,7 +817,7 @@ func (f *Factory) runsPool(ctx context.Context, c factory.Config, ask *factory.P
 	})
 }
 
-func (f *Factory) callsPool(ctx context.Context, c factory.Config, a factory.PoolAsk) engine.Report {
+func (f *Factory) CallsPool(ctx context.Context, c factory.Config, a factory.PoolAsk) engine.Report {
 	return inTime(ctx, c.Pool.Limit(), c.Pool.Command, func(ctx context.Context) (engine.Report, error) {
 		value, err := f.ReadWithTools(ctx, c, c.Pool.Secret)
 		if err != nil {

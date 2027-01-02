@@ -138,11 +138,14 @@ type Bounds struct {
 	Idle    bool
 	Settled bool
 	Begun   int
+	fewer   int
 	Short   *cloud.Shortage
 	Back    []cloud.Shortage
 }
 
-func (b Bounds) Within(number int) int { return min(number, b.Highest(number)) }
+func (b Bounds) Within(number int) int {
+	return min(number, b.Highest(number), cmp.Or(b.fewer, number))
+}
 
 func (b Bounds) Highest(number int) int { return cmp.Or(b.Most, number) }
 
@@ -161,6 +164,28 @@ type Governor struct {
 	By      string
 	Began   string
 	Counted bool
+	Fewer   *cloud.Fewer
+}
+
+func (g *Governor) heeding(b Bounds, now time.Time) Bounds {
+	if less := g.Fewer.At(now); less != nil && b.Dynamic {
+		b.fewer = less.Most
+	}
+	return b
+}
+
+func (g *Governor) Bounds(c Config, holds int, now time.Time) Bounds {
+	return g.heeding(Bounds{Most: c.Machine.Most, Dynamic: c.Machine.Dynamic, Holds: holds}, now)
+}
+
+func (g *Governor) Lowered(to int) {
+	if g.Fewer != nil {
+		less := *g.Fewer
+		less.Was = max(less.Was, g.Number)
+		g.Fewer = &less
+	}
+	g.Number, g.Began, g.Counted = to, "", false
+	g.calm, g.full = time.Time{}, time.Time{}
 }
 
 func (g *Governor) change(by int) {
@@ -173,7 +198,7 @@ func (g *Governor) change(by int) {
 
 func (g *Governor) Turn(b Bounds, had int) {
 	if g.Past == nil {
-		*g = Governor{Number: g.Number, Wait: 1, Past: map[string]time.Time{}}
+		*g = Governor{Number: g.Number, Wait: 1, Past: map[string]time.Time{}, Fewer: g.Fewer}
 	}
 	g.Number = b.Within(min(cmp.Or(g.Number, had, max(1, b.Holds)), b.Holds+1))
 	g.Dynamic, g.calm, g.full = true, time.Time{}, time.Time{}
@@ -181,14 +206,19 @@ func (g *Governor) Turn(b Bounds, had int) {
 
 func (g *Governor) Next(now time.Time, limits Limits, b Bounds, measures []cloud.Measure) cloud.Load {
 	l := cloud.Load{At: now, Measures: measures, Number: b.Most, Most: b.Most, Dynamic: b.Dynamic, Short: b.Short, Held: b.Back}
+	g.Fewer = g.Fewer.At(now)
+	b = g.heeding(b, now)
 	if b.Dynamic && !g.Dynamic {
 		g.Turn(b, 0)
 	}
 	if g.Dynamic = b.Dynamic; g.Number == 0 {
-		*g = Governor{Number: b.Most, Wait: 1, Past: map[string]time.Time{}}
+		*g = Governor{Number: b.Most, Wait: 1, Past: map[string]time.Time{}, Fewer: g.Fewer}
 	}
 	if g.Number > b.Highest(g.Number) {
 		g.Number, g.Began, g.Counted = b.Most, "", false
+	}
+	if b.fewer != 0 && g.Number > b.fewer {
+		g.Lowered(b.fewer)
 	}
 	worst, by, since := "", "", now
 	for _, m := range measures {
@@ -255,6 +285,9 @@ func (g *Governor) calmed(now time.Time, up time.Duration, b Bounds) string {
 		g.Wait, g.rose = 1, false
 	}
 	switch {
+	case b.fewer != 0 && g.Number >= b.fewer:
+		g.full = time.Time{}
+		return why
 	case g.Number == b.Most:
 		return why
 	case b.Dynamic && !b.taken(b.Holds, g.Number):
@@ -289,6 +322,8 @@ type Gauge struct {
 	Governor  Governor
 	Strained  time.Time
 	Last      *cloud.Load
+	Bare      cloud.Load
+	Crests    Crests
 	Start     *Beginning
 	Held      map[Occupied]bool
 	Before    map[Occupied]bool

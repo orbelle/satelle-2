@@ -3,6 +3,7 @@ package factory
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -101,4 +102,45 @@ func (f *Factory) LacksAt(ctx context.Context, source string) error {
 		return s.Err
 	}
 	return f.missing(ctx, source, nil)
+}
+
+func AddressAt(ctx context.Context, root string) string {
+	branch, _ := Tree{Dir: root}.Line(ctx, "symbolic-ref", "--quiet", "--short", "HEAD")
+	r := Repository{Path: root, Branch: branch}
+	remote, err := r.Remote(ctx)
+	if err != nil {
+		return ""
+	}
+	url, err := r.Tree().Line(ctx, "remote", "get-url", remote)
+	if err != nil || Plain("the repository", url) != nil {
+		return ""
+	}
+	return url
+}
+
+func WebOf(address, commit string) string {
+	u, err := url.Parse(address)
+	if signIn, rest, found := strings.Cut(address, "@"); found && !strings.Contains(address, "://") {
+		host, path, _ := strings.Cut(rest, ":")
+		if strings.HasPrefix(path, "/") {
+			return ""
+		}
+		u, err = url.Parse("ssh://" + signIn + "@" + host + "/" + path)
+	}
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	path := strings.TrimSuffix(strings.TrimSuffix(u.EscapedPath(), "/"), ".git")
+	if strings.Trim(path, "/") == "" {
+		return ""
+	}
+	switch u.Scheme {
+	case "http", "https":
+		return u.Scheme + "://" + u.Host + path + "/commit/" + commit
+	case "ssh":
+		if u.User.Username() == "git" && strings.Contains(u.Hostname(), ".") {
+			return "https://" + u.Hostname() + path + "/commit/" + commit
+		}
+	}
+	return ""
 }

@@ -27,7 +27,6 @@ func newCounter(t *testing.T) *counter {
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
 	server := s.StartServer(cloudtest.Ann, hub).URL
-	withoutOldState(t, s.Owner)
 	return counterAt(t, s, server, hub)
 }
 

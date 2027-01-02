@@ -8,10 +8,11 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 func (f *Factory) WaitsForPlace(ctx context.Context, a engine.Action, who string, full []string, now time.Time) {
-	p := PieceOf(a)
+	p := work.PieceOf(a)
 	if who == "" && a.Look == nil && len(full) != 0 {
 		full = f.fullFor(ctx, a, full)
 	} else {
@@ -71,11 +72,11 @@ func (f *Factory) NoteRoom(ctx context.Context, now time.Time) {
 	items := map[string]bool{}
 	room := cloud.Room{Since: now}
 	for _, a := range due {
-		w, ok := f.Crowd.Waits[PieceOf(a)]
+		w, ok := f.Crowd.Waits[work.PieceOf(a)]
 		if !ok || !a.Works() || w.Visit != a.Visit {
 			continue
 		}
-		still[PieceOf(a)], items[a.Item] = w, true
+		still[work.PieceOf(a)], items[a.Item] = w, true
 		if w.Since.Before(room.Since) {
 			room.Since = w.Since
 		}

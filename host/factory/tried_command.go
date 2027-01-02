@@ -1,16 +1,12 @@
 package factory
 
 import (
-	"time"
-
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type RanCommand struct {
-	At  time.Time `json:"at"`
-	Why string    `json:"why,omitempty"`
-}
+type RanCommand = offers.RanCommand
 
 func CommandsOf(name string) string { return cloud.OfCommands + name }
 

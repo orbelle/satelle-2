@@ -19,8 +19,6 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 )
 
-const noProgram = 127
-
 type Runner func(context.Context, engine.Action) (engine.Report, error)
 
 func (f *Factory) Runner(do Runner) engine.Runner { return counted{f, do} }
@@ -128,6 +126,10 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		free = c.f.Occupy(a)
 	}
 	defer free()
+	defer c.f.CountsBeside(ctx, h, a)()
+	if h.At() == nil {
+		ctx = c.f.AsksOthers(ctx, a)
+	}
 	var err error
 	if a.Revision.ID == "" && h.At() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
@@ -291,15 +293,15 @@ func AlreadyQuick(a engine.Action, id string) string {
 	return fmt.Sprintf("it already runs %s, which needs no place, and does one of those at a time", id)
 }
 
-func (f *Factory) working(id string) bool {
+func (f *Factory) Working(id string) bool {
 	f.Mu.Lock()
 	defer f.Mu.Unlock()
 	return f.Live[id]+f.Checks[id] != 0
 }
 
 type Turn struct {
-	Work     sync.RWMutex
-	Files    sync.RWMutex
+	Work     factory.Doors
+	Files    factory.Doors
 	refs     sync.Mutex
 	mu       sync.Mutex
 	commands int
@@ -431,9 +433,15 @@ func (f *Factory) Signs(c factory.Config) (base, env []string, signIn string, er
 	switch {
 	case signIn != "":
 		base = factory.OwnHelper(factory.Without(base, factory.GhTokens))
-		env = []string{"GH_CONFIG_DIR=" + signIn, factory.GitSignIn + "=" + signIn}
+		env = []string{factory.GhConfig + "=" + signIn, factory.GitSignIn + "=" + signIn}
 	default:
 		base = factory.AsksServer(base)
+		if signIn, err = f.GhThroughServer(); err != nil {
+			return nil, nil, "", err
+		}
+		if signIn != "" {
+			env = []string{factory.GhSignIn + "=" + signIn, "PATH=" + filepath.Join(signIn, "bin") + string(os.PathListSeparator) + factory.ValueIn(base, "PATH")}
+		}
 	}
 	return base, env, signIn, nil
 }
@@ -484,6 +492,13 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *factory.Child
 		return nil, nil, false, err
 	}
 	s.Env = append(s.Env, "SATELLE_ATTACHMENTS="+list)
+	others, err := f.asks(ctx, a)
+	if err == nil {
+		err = others.waits(ctx)
+	}
+	if err != nil {
+		return nil, nil, false, err
+	}
 	h := factory.HandOf(ctx)
 	if !h.Goes(factory.BeingStarted) {
 		return nil, nil, false, factory.ErrHanded
@@ -500,7 +515,14 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *factory.Child
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: base, Env: append(s.Env, "TMPDIR="+filepath.Join(scratch, factory.OwnFiles)), Through: f.Limited(through, s.Config), Work: f.WorkDir, Hide: factory.Veil,
+	repositories, err := others.listed(ctx, scratch)
+	if err != nil {
+		factory.EndLeft(file)
+		f.Removes(file, scratch)
+		return nil, nil, false, err
+	}
+	s.Env = append(s.Env, "SATELLE_REPOSITORIES="+repositories)
+	commands := engine.Commands{Base: base, Env: append(s.Env, "TMPDIR="+filepath.Join(scratch, factory.OwnFiles)), Through: factory.Limited(through, f.MemoryFor(s.Config, a)), Work: f.WorkDir, Hide: factory.Veil,
 		Scripts: func(string) string { return filepath.Dir(factory.ScriptIn(s.Substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -564,15 +586,25 @@ func (f *Factory) RunCommand(ctx context.Context, a engine.Action) (engine.Repor
 		return engine.Report{Verdict: engine.Cannot, Reason: over, Overran: true}, nil
 	}
 	code, err := c.Outcome()
-	if code == noProgram {
+	if code == factory.NoProgram {
 		f.Able.ForgetTools()
 	}
 	a.Command = filepath.Base(a.Command)
 	if c.Spent != 0 {
-		return engine.Report{Verdict: engine.Cannot, Reason: f.OutOfMemory(a.Command, c.Spent), Barred: a.Kind == engine.KindCheck}, nil
+		script := a.Command
+		if f.ScriptMemory(a) != 0 {
+			script = WorkAt(a) + ": " + script
+		}
+		return engine.Report{Verdict: engine.Cannot, Reason: f.OutOfMemory(script, c.Spent), Barred: a.Kind == engine.KindCheck}, nil
 	}
-	r := engine.Commands{Hide: factory.Veil}.Read(a, c.Scratch, code, err)
+	hide := factory.HidesIn(c.SignIn)
+	r := engine.Commands{Hide: hide}.Read(a, c.Scratch, code, err)
 	if a.Raises != nil && r.Verdict == engine.Passed {
+		files, _ := filepath.Glob(filepath.Join(c.Scratch, raiseFolder, "*"))
+		for _, file := range append(files, filepath.Join(c.Scratch, joinFile)) {
+			text, _ := os.ReadFile(file)
+			hide(string(text))
+		}
 		if r.Stories, err = f.writtenStories(c.Scratch); err != nil {
 			r.Verdict, r.Reason = engine.Failed, err.Error()
 		}
@@ -839,10 +871,12 @@ func (f *Factory) Session(ctx context.Context, a engine.Action) (_ factory.Runni
 		})
 	}
 	if s.HasCommits() && !made.NoTools {
-		if made.Git, err = s.Shared(ctx); err != nil {
+		shared, err := s.Shared(ctx)
+		if err != nil {
 			return s, agent, made, err
 		}
 		if a.Kind == engine.KindAgent {
+			made.Git = shared
 			kept, err := s.KeptHere(ctx)
 			if err != nil {
 				return s, agent, made, err
@@ -856,6 +890,9 @@ func (f *Factory) Session(ctx context.Context, a engine.Action) (_ factory.Runni
 		}
 	}
 	if !made.NoTools {
+		if facts, err = f.tellsOthers(ctx, a, &made, facts); err != nil {
+			return s, agent, made, err
+		}
 		if facts, err = f.tellsDraft(a, s, &made, facts); err != nil {
 			return s, agent, made, err
 		}
@@ -872,11 +909,12 @@ func (f *Factory) Clean(ctx context.Context, a engine.Action, s factory.Running,
 	if made.NoTools {
 		return facts, os.MkdirAll(made.Dir, 0o700)
 	}
+	made.Reader = true
 	if err := s.Export(ctx, cmp.Or(a.Code, a.Revision.ID), made.Dir); err != nil {
 		return nil, err
 	}
 	if !s.HasCommits() || a.Look != nil || a.Backlog != nil || a.Gate == engine.ReviewGate {
-		return f.others(ctx, s.Config, made, facts)
+		return append(facts, factory.Fact{Name: "checkout", Value: made.Dir}), nil
 	}
 	diff, err := s.Diff(ctx, s.Base(), a.Revision.ID)
 	if err != nil {
@@ -890,7 +928,7 @@ func (f *Factory) Clean(ctx context.Context, a engine.Action, s factory.Running,
 	if err := factory.WriteFile(file, factory.Veil(diff)); err != nil {
 		return nil, err
 	}
-	return f.others(ctx, s.Config, made, append(facts, factory.Fact{Name: "the change", Value: file}))
+	return append(facts, factory.Fact{Name: "the change", Value: file}, factory.Fact{Name: "checkout", Value: made.Dir}), nil
 }
 
 func (f *Factory) Cold(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -908,7 +946,7 @@ func (f *Factory) Cold(ctx context.Context, a engine.Action) (engine.Report, err
 		}
 		agent, made, env = of, asked, s.Env
 	}
-	r := f.AskAgent(ctx, agent, made, env)
+	r := f.AnswerOf(ctx, agent, made, env)
 	if !factory.HandOf(ctx).Goes(After) {
 		return engine.Report{}, factory.ErrHanded
 	}
@@ -943,23 +981,24 @@ func (f *Factory) Perform(ctx context.Context, a engine.Action) (engine.Report, 
 			return engine.Report{}, err
 		}
 	} else {
-		if s, agent, made, err = f.Session(ctx, a); err != nil {
-			return engine.Report{}, err
+		if s, agent, made, err = f.Session(ctx, a); err == nil {
+			err = s.Unlock(ctx)
 		}
-		if err := s.Unlock(ctx); err != nil {
-			os.RemoveAll(made.Attached)
-			return engine.Report{}, err
+		if err == nil {
+			err = s.Begin(ctx, s.Start(a.Visit), a.Revision.ID)
 		}
-		if err := s.Begin(ctx, s.Start(a.Visit), a.Revision.ID); err != nil {
+		if err != nil {
 			os.RemoveAll(made.Attached)
+			f.dropRead(made.ID)
 			return engine.Report{}, err
 		}
 		env = s.Env
 	}
-	r := f.AskAgent(ctx, agent, made, env)
+	r := f.AnswerOf(ctx, agent, made, env)
 	if !factory.HandOf(ctx).Goes(After) {
 		return engine.Report{}, factory.ErrHanded
 	}
+	f.dropRead(made.ID)
 	if f.TrialOf(a.Item) == "" {
 		f.Worked(a.Agent, agent, r)
 	}

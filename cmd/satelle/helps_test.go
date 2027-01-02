@@ -59,6 +59,12 @@ func TestEachCommandPrintsItsOwnHelpAlsoOutsideOfAFactory(t *testing.T) {
 		}
 	}
 	whole, _, _ := run("help")
+	if first := strings.Index(whole, "satelle help factory"); first < 0 || first > strings.Index(whole, "\n  ") {
+		t.Errorf("the help does not name the page to read first before the commands:\n%s", whole)
+	}
+	if out, fault, code := run("help", "factory"); code != 0 || fault != "" || out != page(t, "docs/FACTORY.md") {
+		t.Errorf("satelle help factory ends with %d and prints %q %q, which is not docs/FACTORY.md", code, out, fault)
+	}
 	for _, line := range strings.Split(whole, "\n") {
 		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "  satelle without a command") && !slices.Contains(printed, line) {
 			t.Errorf("no command prints this line of its help: %q", line)
@@ -136,5 +142,43 @@ func TestHelpAnywhereAfterACommandCarriesNothingOut(t *testing.T) {
 	}
 	if out := w.ok("hold", id, "it lacks --help"); !strings.HasSuffix(out, "on hold until it is taken off: it lacks --help") {
 		t.Errorf("a reason that contains --help is not taken: %s", out)
+	}
+}
+
+func TestHelpStartPrintsThePageOfTheDocumentsWithoutAFactoryAndWithoutANetwork(t *testing.T) {
+	t.Parallel()
+	page, err := os.ReadFile("../../docs/START.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var asked atomic.Int32
+	network := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		asked.Add(1)
+		rw.WriteHeader(http.StatusBadGateway)
+	}))
+	defer network.Close()
+	home := t.TempDir()
+	prints := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command(program, args...)
+		cmd.Dir, cmd.Env = home, []string{"HOME=" + home, "PATH=/usr/bin:/bin", "HTTP_PROXY=" + network.URL, "HTTPS_PROXY=" + network.URL}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("satelle %v: %v", args, err)
+		}
+		return string(out)
+	}
+	if said := prints("help", "start"); said != string(page) {
+		t.Errorf("satelle help start prints another text than docs/START.md:\n%s", said)
+	}
+	if left, err := os.ReadDir(home); err != nil || len(left) != 0 || asked.Load() != 0 {
+		t.Errorf("satelle help start asked the network %d times and wrote %v, %v", asked.Load(), left, err)
+	}
+	if named, list := strings.Index(prints("help"), "satelle help start"), strings.Index(usage, "\n  init "); named < 0 || named > list {
+		t.Errorf("satelle help names the page at %d, and its list of commands begins at %d", named, list)
+	}
+	files := regexp.MustCompile(`(?ms)(<<'?EOF'?[^\n]*\n).*?^EOF$`)
+	if words := len(strings.Fields(files.ReplaceAllString(string(page), "$1"))); words > 2000 {
+		t.Errorf("without the text of files the page has %d words, and at most 2000 are allowed", words)
 	}
 }

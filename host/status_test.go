@@ -13,6 +13,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -106,15 +108,15 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 		t.Errorf("a machine alone can run %+v", s.CanRun)
 	}
 	w.Sets(name, "max_stories=0")
-	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {tester + "gate one; " + share.NothingNew}, "sto_two": {builder + "gate two; " + share.NothingNew},
-		"sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked; " + share.NothingNew}, "sto_plain": {share.NothingNew}})
+	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {share.NothingNew}, "sto_two": {share.NothingNew},
+		"sto_asked": {outside + ", and nobody looks for it: " + share.NothingNew}, "sto_plain": {share.NothingNew}})
 	w.Sets(name, "max_stories=")
 	among := func(prime bool, roles ...string) {
 		t.Helper()
 		why := map[string]string{"sto_one": "no place", "sto_two": "no place", "sto_asked": "no place", "sto_plain": "no place"}
-		waits, err := json.Marshal(factory.Offer{Items: 1, Waits: why, CanRun: []string{engine.Orchestrator}})
+		waits, err := offers.Write(factory.Offer{Items: 1, Waits: why, CanRun: []string{engine.Orchestrator}})
 		hosttest.Must(t, err)
-		can, err := json.Marshal(factory.Offer{Items: 1, CanRun: roles})
+		can, err := offers.Write(factory.Offer{Items: 1, CanRun: roles})
 		hosttest.Must(t, err)
 		hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 			return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true}, {ID: 2, Machine: "prime", Prime: prime, Serves: true, Offer: waits}, {ID: 3, Machine: "box", Serves: true, Offer: can}}}
@@ -169,7 +171,7 @@ func TestStatusNamesEachMachineThatStillSaidOrchestratorAtItsStart(t *testing.T)
 			if name == "worker" {
 				said = []string{name}
 			}
-			text, err := json.Marshal(factory.Offer{Items: 1, CanRun: said})
+			text, err := offers.Write(factory.Offer{Items: 1, CanRun: said})
 			hosttest.Must(t, err)
 			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
 		}
@@ -250,14 +252,14 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 
 	among := func(others ...cloud.Host) {
 		t.Helper()
-		prime, err := json.Marshal(factory.Offer{Items: 9, CanRun: []string{engine.Orchestrator}})
+		prime, err := offers.Write(factory.Offer{Items: 9, CanRun: []string{engine.Orchestrator}})
 		hosttest.Must(t, err)
 		hosts := append([]cloud.Host{{ID: 1, Machine: factory.Hostname(), This: true, Does: staff.Watch}, {ID: 2, Machine: "prime", Prime: true, Serves: true, Offer: prime}}, others...)
 		hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 			return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts}
 		}))
 	}
-	judge, err := json.Marshal(factory.Offer{Items: 9, CanRun: []string{"judge"}})
+	judge, err := offers.Write(factory.Offer{Items: 9, CanRun: []string{"judge"}})
 	hosttest.Must(t, err)
 	among()
 	says("beside a machine that lacks the role", waits)
@@ -305,15 +307,15 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 		t.Errorf("a machine alone runs %d heavy gates at once, and not 3", s.HeavyGates)
 	}
 	w.Sets("", "heavy_gates=")
-	offers := func(n int) json.RawMessage {
-		text, err := json.Marshal(factory.Offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
+	offers := func(n int) offertest.Received {
+		text, err := offers.Write(factory.Offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
 		hosttest.Must(t, err)
 		return text
 	}
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true},
 			{ID: 2, Machine: "attic", Serves: true, Offer: offers(3)}, {ID: 3, Machine: "work", Serves: true, Offer: offers(5)}, {ID: 4, Machine: "bare", Offer: offers(2)}, {ID: 5, Machine: "desk", Serves: true, Offer: offers(2)},
-			{ID: 6, Machine: "box", Serves: true, Offer: json.RawMessage(`{"items":2,"max_stories":3}`)}}}
+			{ID: 6, Machine: "box", Serves: true, Offer: offertest.Of(`{"items":2,"max_stories":3}`)}}}
 	}))
 	w.Sets("work", "max_stories=-1")
 	w.Sets("desk", "max_stories=2")
@@ -374,7 +376,7 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 	hosttest.Must(t, err)
 	w.Recorded(tasks[0])
 	w.Sets(factory.Hostname(), "max_stories=0")
-	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": share.NothingNew, "sto_agent": share.NothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + share.NothingNew})
+	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": share.NothingNew, "sto_agent": "agent writer is at its limit until ", "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + share.NothingNew})
 	w.Sets(factory.Hostname(), "max_stories=")
 	says("given work again", map[string]string{"sto_command": "is due, and serve is not running", "sto_agent": "agent writer is at its limit until "})
 }
@@ -397,11 +399,11 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	w.Sets("", "machine_type=balanced")
 	alone(engine.Balanced)
 	w.Sets("", "machine_type=")
-	said := json.RawMessage(`{"items":2,"type":"dedicated"}`)
+	said := offertest.Of(`{"items":2,"type":"dedicated"}`)
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: factory.Hostname(), This: true, Prime: true},
-			{ID: 2, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":2}`)}, {ID: 3, Machine: "work", Serves: true, Offer: said},
-			{ID: 4, Machine: "box", Serves: true, Offer: said}, {ID: 5, Machine: "desk", Serves: true, Offer: said}, {ID: 6, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+			{ID: 2, Machine: "attic", Serves: true, Offer: offertest.Of(`{"items":2}`)}, {ID: 3, Machine: "work", Serves: true, Offer: said},
+			{ID: 4, Machine: "box", Serves: true, Offer: said}, {ID: 5, Machine: "desk", Serves: true, Offer: said}, {ID: 6, Machine: "old", Serves: true, Offer: offertest.Of(`{"items":2}`)}}}
 	}))
 	w.Sets("desk", "machine_type=balanced")
 	s, err := w.Status(t.Context())
@@ -428,10 +430,10 @@ func TestStatusHasTheTagsOfEveryMachineThatHasSome(t *testing.T) {
 	alone("a", "b")
 	w.Sets(factory.Hostname(), "machine_tags=c")
 	alone("c")
-	said := json.RawMessage(`{"items":2,"tags":["machine:container","a"]}`)
+	said := offertest.Of(`{"items":2,"tags":["machine:container","a"]}`)
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: factory.Hostname(), This: true, Prime: true},
-			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: offertest.Of(`{"items":2}`)}}}
 	}))
 	w.Sets("work", "machine_tags=d")
 	s, err := w.Status(t.Context())
@@ -633,13 +635,13 @@ func TestStatusNamesWhoRunsAndWhere(t *testing.T) {
 	}
 	joins(cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("not listed", "desk", "")
-	joins(cloud.Host{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"desk"}`)})
+	joins(cloud.Host{ID: 2, Machine: "elsewhere", Offer: offertest.Of(`{"short":"desk"}`)})
 	says("not listed, with a name that another one has", name, "")
-	joins(cloud.Host{ID: 1, Machine: name, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	joins(cloud.Host{ID: 1, Machine: name, Offer: offertest.Of(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("not listed, with its full name on another one", name, "")
 	joins(cloud.Host{ID: 1, Machine: name}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("not listed, with its full name on another one that has sent no short name", name, "")
-	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: offertest.Of(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("listed", "desk", name+" (host 1)")
 	joins(cloud.Host{ID: 53, Machine: name, This: true}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("listed without an alias", "m53", name+" (host 53)")
@@ -1026,6 +1028,10 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			hosttest.Must(t, w.TakeSettings(t.Context()))
 			hosttest.Must(t, w.NotePace(t.Context()))
 			w.Sets(factory.Hostname(), "machine_type=dedicated", "machine_tags=b")
+			w.Sets("", "heavy_gates=2")
+			hosttest.Write(t, filepath.Join(at, factory.MachinesFile), "max_stories = 2\nheavy_gates = 1\n")
+			hosttest.Git(t, w.Root, "commit", "--quiet", "--all", "-m", "Heavy gates")
+			w.ApplyNow()
 
 			a, b := s.Member(w, false), s.Member(w.Clone(), false)
 			a.Begun.Tags = []string{"machine:container"}
@@ -1035,7 +1041,7 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			hosttest.Must(t, a.Send(t.Context()))
 			_, err = b.Join(t.Context(), b.Server, "")
 			hosttest.Must(t, err)
-			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings"}
+			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings", "progress", "ended_settings"}
 			b.AgreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
 
 			a.ServeNow()

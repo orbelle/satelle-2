@@ -15,3 +15,5 @@ type Running struct {
 	Config    Config
 	Draft     DraftText
 }
+
+const NoProgram = 127

@@ -152,7 +152,14 @@ func TestAStoryWhoseRolesNobodyHoldsIsTakenOnOrEndedFromAShell(t *testing.T) {
 	f.write(f.path("workflows/small.toml"), oneCommand)
 	f.write(f.path("satelle.toml"), settings("lead"))
 	f.commit(f.factory, "Take the step and the role out")
-	f.ok("apply")
+	applied := f.ok("apply")
+	for _, id := range []string{taken, ended} {
+		note := "note: " + id + " is stuck at process, which waits for admin: no route from process is open to anybody, so a person with the right answer can use " +
+			"satelle move " + id + " dropped REASON, or satelle move " + id + " STEP --adopt REASON, where STEP is first\n"
+		if strings.Count(applied, note) != 1 || strings.Count(applied, id+" is stuck") != 1 {
+			t.Errorf("the apply does not name %s once:\n%s", id, applied)
+		}
+	}
 	second := f.status().Applied
 
 	f.refused("is for admin, and "+u.Username+" is not one", "move", taken, "first", "go on")

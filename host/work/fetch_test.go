@@ -3,6 +3,7 @@ package work_test
 import (
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -12,12 +13,6 @@ import (
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/work"
 )
-
-func bareOf(t *testing.T, from, bare string) string {
-	t.Helper()
-	hosttest.Git(t, from, "clone", "--quiet", "--bare", from, bare)
-	return bare
-}
 
 func TestAFetchForAnAgentGoesOnlyToTheAddressOfItsStoryOrTheFactory(t *testing.T) {
 	g, at := hosttest.GivesTokens(t), t.TempDir()
@@ -35,7 +30,7 @@ func TestAFetchForAnAgentGoesOnlyToTheAddressOfItsStoryOrTheFactory(t *testing.T
 	hosttest.Git(t, w.Root, "commit", "--quiet", "-am", "Name the addresses")
 	quiet := filepath.Join(filepath.Dir(w.Child), "quiet")
 	hosttest.Git(t, w.Child, "clone", "--quiet", w.Child, quiet)
-	child, made, other := bareOf(t, w.Child, filepath.Join(at, "child.git")), bareOf(t, w.Root, filepath.Join(at, "factory.git")), bareOf(t, w.Child, filepath.Join(at, "other.git"))
+	child, made, other := hosttest.BareOf(t, w.Child, filepath.Join(at, "child.git")), hosttest.BareOf(t, w.Root, filepath.Join(at, "factory.git")), hosttest.BareOf(t, w.Child, filepath.Join(at, "other.git"))
 	w.ApplyNow()
 	w.Starts(factory.Begun{})
 	for id, repository := range map[string]string{"sto_1": "child", "sto_2": "quiet", "sto_3": "factory", "sto_4": ""} {
@@ -99,7 +94,7 @@ func TestAFetchWithoutATokenFailsWithTheReasonOfTheServer(t *testing.T) {
 	w := hosttest.NewTrial(t)
 	w.Edit(factory.ConfigFile, "path = \"../child\"\n", "path = \"../child\"\nurl = \""+host+"/child.git\"\n")
 	hosttest.Git(t, w.Root, "commit", "--quiet", "-am", "Name the address")
-	bare := bareOf(t, w.Child, filepath.Join(at, "child.git"))
+	bare := hosttest.BareOf(t, w.Child, filepath.Join(at, "child.git"))
 	hosttest.Git(t, w.Child, "remote", "add", "origin", bare)
 	w.ApplyNow()
 	w.Starts(factory.Begun{})
@@ -118,7 +113,7 @@ func TestAFetchWithoutATokenFailsWithTheReasonOfTheServer(t *testing.T) {
 	fails("satelle serve fetches for this, and it does not run")
 	stop := w.AnswersThem()
 	why := "the factory trial is not connected to GitHub"
-	g.Why.Store(&why)
+	g.Says(http.StatusConflict, why)
 	fails(why)
 	g.Why.Store(nil)
 	if said, err := w.FetchesAs(factory.OfAgent, "sto_1"); err != nil {
@@ -141,4 +136,11 @@ func TestOnAMachineThatWasNotStartedAFetchUsesItsOwnSignIn(t *testing.T) {
 			t.Errorf("%s finds %s, and not %s", kind, got, want)
 		}
 	}
+}
+
+func TestWhoAsksIsNotToldOfAProcessThatIsGone(t *testing.T) {
+	gone := exec.Command("true")
+	hosttest.Must(t, gone.Run())
+	err := (&work.Factory{Factory: &factory.Factory{Root: t.TempDir()}}).FetchesFor(t.Context(), filepath.Join(t.TempDir(), "into"), gone.Process.Pid, []byte("{}"))
+	hosttest.Holds(t, err, "who asks for this cannot be told")
 }

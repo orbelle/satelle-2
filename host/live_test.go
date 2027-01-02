@@ -1,7 +1,6 @@
 package host_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
@@ -30,10 +30,10 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	hosttest.Must(t, err)
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
-			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
-			{ID: 2, Machine: "elsewhere", Principal: "ann", Does: "lead", Manages: true, Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nut","items":3}`)},
+			{ID: 1, Machine: name, This: true, Offer: offertest.Of(`{"short":"desk"}`)},
+			{ID: 2, Machine: "elsewhere", Principal: "ann", Does: "lead", Manages: true, Serves: true, Prime: true, Version: "2.9.1", Offer: offertest.Of(`{"short":"nut","items":3}`)},
 			{ID: 3, Machine: "attic", Principal: "bo", Does: "own", Gone: true},
-			{ID: 4, Machine: "pad", Principal: "bo", Does: "watch", Serves: true, Offer: json.RawMessage(`{"items":2}`)},
+			{ID: 4, Machine: "pad", Principal: "bo", Does: "watch", Serves: true, Offer: offertest.Of(`{"items":2}`)},
 		}}
 	}))
 	w.Gated("sto_two", factory.Worker, 2)
@@ -157,8 +157,8 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 	hosttest.Must(t, err)
 	hosttest.Must(t, w.SetJoined(func(*factory.Membership) *factory.Membership {
 		return &factory.Membership{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
-			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
-			{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"nut"}`)},
+			{ID: 1, Machine: name, This: true, Offer: offertest.Of(`{"short":"desk"}`)},
+			{ID: 2, Machine: "elsewhere", Offer: offertest.Of(`{"short":"nut"}`)},
 		}}
 	}))
 	v := w.LiveView()
@@ -387,7 +387,7 @@ func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.
 		}
 	}
 	says("without a server", nil)
-	nut := cloud.Host{ID: 4, Machine: "nut", Prime: true, Offer: json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill","sto_outside":"no machine has a ruler"}}`)}
+	nut := cloud.Host{ID: 4, Machine: "nut", Prime: true, Offer: offertest.Of(`{"items":2,"waits":{"sto_told":"no machine has a quill","sto_outside":"no machine has a ruler"}}`)}
 	hosts(nut)
 	says("with a prime", map[string]string{"sto_told": "no machine has a quill", "sto_outside": "gate ruler waits for an answer from outside, and nobody looks for it: no machine has a ruler"})
 	nut.Prime = false

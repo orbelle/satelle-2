@@ -416,3 +416,38 @@ func TestStatusSaysWhetherASessionIsThereAndWhenItWasLastHeard(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusAndStoryShowSayWhatMovesEachItemAndHowManyStandStill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	held, after, due := w.story("Held", "a text"), w.story("After it", "a text"), w.story("Due", "a text")
+	w.ok("hold", held, "no", "money")
+	w.ok("hold", after, "--after", held, "the", "same", "files")
+	const nothing = "nothing moves it: its hold has neither a time nor an item"
+	waits := "it waits for " + held + ", which is on hold at backlog"
+	out := w.ok("status")
+	for _, want := range []string{`(?m)^not done: 3, longest without coming nearer to its end: ` + held + `, \d+[sm], nothing moves: 2$`,
+		held + ` .*\n(?:    .*\n)*    next: ` + nothing + `\n`, after + ` .*\n(?:    .*\n)*    next: ` + waits + `\n`, due + ` .*\n(?:    .*\n)*    next: gate story-shape waits for a revision to judge\n`} {
+		if !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("status does not say %q:\n%s", want, out)
+		}
+	}
+	p := w.status().Progress
+	if p.Open != 3 || p.Nothing != 2 || p.Longest == nil || p.Longest.ID != held || len(p.Items) != 3 {
+		t.Errorf("with --json it has %+v", p)
+	}
+	for id, want := range map[string]engine.MovedBy{held: {Says: nothing}, after: {By: engine.ByItem, Items: []string{held}, Says: waits},
+		due: {By: engine.ByPlace, Name: "story-shape", Says: "gate story-shape waits for a revision to judge"}} {
+		if s := p.Of(id); s == nil || fmt.Sprint(s.MovedBy) != fmt.Sprint(want) {
+			t.Errorf("status has %+v for %s, and not %+v", s, id, want)
+		}
+		var show struct{ Next *engine.Still }
+		w.json(&show, "story", "show", id)
+		if show.Next == nil || fmt.Sprint(show.Next.MovedBy) != fmt.Sprint(want) {
+			t.Errorf("story show has %+v for %s, and not %+v", show.Next, id, want)
+		}
+		if text := w.ok("story", "show", id); !regexp.MustCompile(`(?m)^  next +` + regexp.QuoteMeta(want.Says) + `$`).MatchString(text) {
+			t.Errorf("story show does not say %q:\n%s", want.Says, text)
+		}
+	}
+}

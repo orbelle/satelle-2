@@ -124,7 +124,7 @@ func TestTheDocsPageNamesOnlyWhatIsThereAC3(t *testing.T) {
 	_, server := public(t)
 	b := browsertest.New(t, nil)
 	page := b.Open(server + "/docs")
-	files, err := filepath.Glob("../../docs/*")
+	files, err := filepath.Glob("../../docs/*.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,9 +139,15 @@ func TestTheDocsPageNamesOnlyWhatIsThereAC3(t *testing.T) {
 		}
 		named = append(named, m[1])
 	}
+	if len(named) == 0 || named[0] != "FACTORY.md" {
+		t.Errorf("/docs does not list the page to read first before the others: %q", named)
+	}
 	slices.Sort(named)
 	if !slices.Equal(named, there) || !strings.Contains(page.Body, "<code>satelle help</code> lists every command") {
 		t.Errorf("AC3: /docs names %q, and docs holds %q:\n%s", named, there, page.Body)
+	}
+	if start, commands, long := strings.Index(page.Body, ">START.md<"), strings.Index(page.Body, "<code>satelle help</code>"), strings.Index(page.Body, ">RUN.md<"); start < 0 || start > commands || start > long {
+		t.Errorf("/docs names the page to start with at %d, the list of commands at %d and the first long page at %d", start, commands, long)
 	}
 	for _, path := range publicPaths {
 		for _, m := range regexp.MustCompile(regexp.QuoteMeta(root)+`([^"#]+)(?:#([^"]+))?"`).FindAllStringSubmatch(b.Open(server+path).Body, -1) {

@@ -103,7 +103,7 @@ These are no part of the check. The table says what follows when one is missing.
 | `user.name` and `user.email` of git | No work is kept away, but a script that commits or merges fails. `satelle doctor` names what is not set. The worker image has both. |
 | `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. Until the tool is there in another way the machine check fails. |
 | For [the service](RUN.md#the-service): systemd of the user or launchd, a login shell that says its PATH, and leave to start at boot | Without systemd or launchd the service cannot be set up, and `satelle serve` does all the work. Until the login shell says its PATH, the service works for no factory. Without the leave it starts only when the user signs in, and may end with the session. |
-| For [a limit of memory for one run](SUBSTRATE.md#how-much-memory-a-run-takes): Linux 5.7 or later with cgroup v2 and the accounting of swap, a systemd of the user that is given the memory controller, and `busctl` and `systemctl` on `PATH` | A run starts without the limit that is set. `satelle status` and `satelle doctor` say so with the reason. It is looked at again within a minute. A container has most often no systemd of the user: limit the memory of the whole container there. |
+| For [a limit of memory for one run](SUBSTRATE.md#how-much-memory-a-run-takes): Linux 5.7 or later with cgroup v2 and the accounting of swap, a systemd of the user that is given the memory controller, and `busctl` and `systemctl` on `PATH` | A run starts without the limit that is set, be it `run_memory` or the `memory` of a step or a gate. `satelle status` and `satelle doctor` say so with the reason. It is looked at again within a minute. A container has most often no systemd of the user: limit the memory of the whole container there. |
 | ssh to the machine without a password | Nothing. Only `satelle worker MACHINE` needs it, to set the machine up. |
 | The address of the releases: GitHub, or the one in `SATELLE_RELEASE_BASE` | Nothing, as long as its release can read the applied commit. Only the install, `satelle update` and `machine.follow_prime` need it. A machine whose release is too old for that commit gets no work until it has a newer one. |
 | A folder of the program `satelle` that the user can write, on a file system that takes hard links | The same as in the row above: `satelle update` and `machine.follow_prime` change nothing and say why. The install script needs no hard link. |
@@ -123,6 +123,17 @@ On Linux Satelle keeps what `satelle serve` and the scripts with a secret hold f
 Where Landlock and one of the other two are missing, an agent can read `satelle serve` like a script. Work goes on in any case. `satelle status` then lists
 the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at
 again within a minute.
+
+An action `agents kept from secrets: missing` says that no work stops, and what can be read on which machine:
+
+- When only Landlock is refused, it is raised only where the work of the machine names a secret that the machine can read. It
+  then says that an agent there can read the environment of a script, a step or a gate with a secret that runs beside it. In
+  a factory with one machine, a secret that was not tried yet counts as one that can be read.
+- When one of the other two is refused, it is raised whatever the work of the machine is. It says that a script there can read
+  `satelle serve`, or that an agent can where Landlock is refused too.
+
+An action `secret NAME: missing` is raised for a machine whose work names a secret that it cannot read. See
+[What holds the factory back](RUN.md#what-holds-the-factory-back) for both.
 
 Two more things are not looked at, and open `satelle serve` to a script, but not to an agent: that `satelle serve` runs as
 root, and that `/proc/sys/fs/suid_dumpable` is 1.
@@ -224,7 +235,8 @@ These are the places, looked at with claude 2.1.358, grok 2.0.25 and agy 1.6.4. 
 
 A checkout or a worktree of Satelle has a folder of its own in `projects` of claude, and in `sessions` and
 `agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
-when nobody else has a session or a prompt there. The files in `agent-host/projects` of grok name no session, so they stay
+when nobody else has a session or a prompt there. A reader on grok starts in a folder of its own, `start` in the folder of its
+run, which goes in the same way as a checkout. The files in `agent-host/projects` of grok name no session, so they stay
 for as long as the worktree does. In the folder of the factory and in a repository they always stay.
 
 **What stays because it cannot be told whose it is:**
@@ -349,7 +361,8 @@ Change one thing, and watch it for a day before the next.
 
    The same file can limit the memory of each run, with `run_memory = "8G"` above the table `load`. A run that goes above it
    ends alone, and the machine goes on. The factory can set it too, with `run_memory` in `machines.toml`, and the lower one
-   counts. Without either there is no limit. See
+   counts. A step or a gate that runs a script can have a lower limit of its own, with `memory` in the workflows. Without
+   any of them there is no limit. See
    [How much memory a run takes](SUBSTRATE.md#how-much-memory-a-run-takes).
 5. **What each machine can run.** A file of `.satelle/workflows` gives each role of the factory the list of its workflows,
    in `can_run.roles`:
@@ -392,7 +405,7 @@ Change one thing, and watch it for a day before the next.
 | Sign | Where to look first | It is busy and not broken when |
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
-| Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
+| Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. When other work ran beside it, a machine with `max_stories = -1` takes fewer items by itself for as long as that limit, and `satelle status` names the item and the check. With a number, lower `max_stories` there. See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes). |
 | Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure`, `swap`, `memory disk` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the machine says `short of memory`, takes no new work, and takes it again when what runs has ended. Or it says `held back: swap` or `held back: memory disk` and takes no further item, while those that it has go on. When that comes again and again, lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |

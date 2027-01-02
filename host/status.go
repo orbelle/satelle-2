@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -12,16 +11,17 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
-	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/placing"
 	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func Serves(root string) string {
-	f := around(&factory.Factory{Root: root})
+	f := Around(&factory.Factory{Root: root})
 	if now, err := f.Served(); err == nil && f.Serving() {
 		return now.Version
 	}
@@ -95,7 +95,7 @@ func (f *Factory) Status(ctx context.Context) (work.Status, error) {
 			switch {
 			case !h.This:
 			case lacks == nil && h.Cannot() != "":
-				joined.Hosts[i].Offer = nil
+				joined.Hosts[i].Offer = offers.Received{}
 			case lacks != nil && !strings.Contains(h.Cannot(), source):
 				joined.Hosts[i].Offer = f.Offer(ctx)
 			}
@@ -161,9 +161,13 @@ func (f *Factory) Status(ctx context.Context) (work.Status, error) {
 	}
 	var now *query.Status
 	sees(func() { now = of.Begin() })
+	at := position{c, lacks, said, serving, prime, s.Replaced != "", nil}
+	if serving {
+		at.reasons = f.KeptReasons()
+	}
 	turns := make([]query.Turn, len(due))
 	for i, a := range due {
-		if turns[i], err = f.standing(ctx, a, now, position{c, running, lacks, said, serving, prime, s.Replaced != ""}); err != nil {
+		if turns[i], err = f.standing(ctx, a, now, at); err != nil {
 			return work.Status{}, err
 		}
 	}
@@ -193,7 +197,7 @@ func (f *Factory) Status(ctx context.Context) (work.Status, error) {
 		s.Tags = running.Tags(f.FullName(), f.Begun.Tags)
 		s.HeavyGates, _, _ = running.HeavyGates(f.FullName())
 		if serving {
-			s.Offers = words.Words()
+			s.Offers = factory.WordsOf(words)
 		}
 	})
 	s.Takes(now)
@@ -230,12 +234,20 @@ func (f *Factory) Status(ctx context.Context) (work.Status, error) {
 
 type position struct {
 	config   factory.Config
-	running  engine.Running
 	lacks    error
 	said     query.Told
 	serving  bool
 	prime    bool
 	replaced bool
+	reasons  []work.Reason
+}
+
+func (f *Factory) waitsAlone(ctx context.Context, a engine.Action, at position) (why string, full bool) {
+	if i := slices.IndexFunc(at.reasons, func(r work.Reason) bool { return r.IsOf(a) }); i >= 0 {
+		return at.reasons[i].Why, at.reasons[i].Full
+	}
+	d, _ := placing.Decide(f.fromFiles(ctx, at.config, at.lacks, at.serving, a))
+	return d.Why, len(d.Full) != 0
 }
 
 func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status, at position) (t query.Turn, err error) {
@@ -248,21 +260,22 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 	if s.Told(a) {
 		return t, nil
 	}
-	many := f.Role.Many()
+	many, placed := f.Role.Many(), a.Works() || a.Kind == engine.KindCheck
 	switch {
-	case at.lacks != nil && !many:
-		t.Why = at.lacks.Error()
 	case !at.prime:
 		t.Why = query.Unled
-	case at.replaced && (a.Works() || a.Kind == engine.KindCheck):
-		t.Why, t.Looks = share.HeldBack, share.HeldBack
 	case many:
 		t.Why, t.Full = at.said.Of(a)
-	default:
-		this := cloud.Host{This: true}
-		t.Why, t.Full = f.obstacle(ctx, a)
-		if a.Kind == engine.KindCheck {
-			t.Looks = cmp.Or(f.Rests(at.running, this, a), f.LacksRole(a, this, true), f.checkHolds(), f.needHolds(ctx, at.config, a), f.LeavesTo(a, this), f.ShortHere(a))
+		if !placed {
+			break
+		}
+		if why := placing.Of(f.WorkFor(ctx, at.config, at.lacks, a), placing.Replaced).Why; why != "" {
+			t.Why, t.Full, t.Looks = why, false, why
+		}
+	case placed:
+		why, full := f.waitsAlone(ctx, a, at)
+		if t.Why, t.Full = why, full && a.Works(); a.Kind == engine.KindCheck {
+			t.Looks = why
 		}
 		if t.Why == "" && at.serving && a.Works() && a.Gate == "" {
 			if t.Why, err = f.Lapsed(a.Item); err != nil {
@@ -270,9 +283,9 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 			}
 		}
 	}
-	t.Rules = !at.replaced && at.prime && (at.lacks == nil || many)
-	t.Words = !at.replaced && at.prime && (at.serving || many)
-	if a.Works() || a.Kind == engine.KindCheck {
+	t.Rules = many && !at.replaced && at.prime
+	t.Words = t.Rules
+	if placed {
 		t.Stays = f.StaysOnPrime(a)
 	}
 	t.Left, t.Waits = f.Book.Left(a)
@@ -290,7 +303,7 @@ func (f *Factory) machines(c factory.Config, joined *factory.Joined) (hosts []cl
 	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name }) {
 		return hosts, name
 	}
-	said, _ := json.Marshal(factory.Offer{Short: c.Machines[name]})
+	said, _ := offers.Write(factory.Offer{Short: c.Machines[name]})
 	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
 	return hosts, cloud.Shorts(hosts)[0]
 }
@@ -304,74 +317,6 @@ func (f *Factory) waitsForServer(titles map[string]string) (lines []factory.Line
 		lines = append(lines, factory.Line{Item: k.ID, What: k.What() + " waits for the server, and is carried out when this machine leads again", Since: &k.At})
 	}
 	return lines, err
-}
-
-func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {
-	if !a.Works() {
-		return "", false
-	}
-	c, err := f.Config(ctx)
-	if err != nil {
-		return err.Error(), false
-	}
-	if why := f.Rests(f.InForce(c), cloud.Host{This: true}, a); why != "" {
-		return why, false
-	}
-	if a.Kind == engine.KindAgent || a.Kind == engine.KindCold {
-		who, err := f.Author(ctx, a)
-		var waits engine.Waits
-		if errors.As(err, &waits) {
-			return waits.Error(), false
-		}
-		a.Agent = who.Agent
-	}
-	if why := f.checkHolds(); why != "" {
-		return why, false
-	}
-	if why := f.KeptAway(a, f.Here()); why != "" {
-		return factory.Nobody + why, false
-	}
-	held := cmp.Or(f.LacksRole(a, cloud.Host{This: true}, true), f.needHolds(ctx, c, a), f.LeavesTo(a, cloud.Host{This: true}))
-	if held == "" {
-		if why := f.TurnAt(f.InForce(c), cloud.Host{This: true}, a); why != "" {
-			return why, false
-		}
-	}
-	if why := cmp.Or(f.KeptBack(cloud.Host{This: true}, a), f.Paced(c, a)); why != "" {
-		return why, true
-	}
-	if held != "" {
-		return held, false
-	}
-	name, why, _ := f.DoneAlone(ctx, a)
-	if why != "" {
-		return why, false
-	}
-	a.Agent = name
-	return f.Room(ctx, a)
-}
-
-func (f *Factory) needHolds(ctx context.Context, c factory.Config, a engine.Action) string {
-	if !f.Serving() {
-		return ""
-	}
-	o := factory.Offer{Lacks: map[string]string{}}
-	for _, l := range f.Lacking() {
-		o.Lacks[l.What] = l.Why
-	}
-	why, _ := f.WithoutNeed(ctx, c, a, o)
-	return why
-}
-
-func (f *Factory) checkHolds() string {
-	if !f.Serving() {
-		return ""
-	}
-	why, is, _ := share.Withheld(cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
-	if is == share.Wanting {
-		why = factory.Nobody + why
-	}
-	return why
 }
 
 func (f *Factory) Lapsed(id string) (why string, err error) {

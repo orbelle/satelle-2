@@ -3,6 +3,7 @@ package work_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
+	"github.com/orbelle/satelle/v2/host/work"
 )
 
 type pooled struct {
@@ -28,6 +30,7 @@ type pooled struct {
 	back map[string]string
 	said []string
 	ends map[string]map[string]time.Time
+	full map[string]int
 }
 
 func newPool(t *testing.T, own map[string]int) *pooled {
@@ -49,7 +52,7 @@ func (p *pooled) joined(roots ...string) *pooled {
 func (p *pooled) speak(root string) {
 	p.t.Helper()
 	hosttest.Must(p.t, p.Says(root, func() factory.AtHand {
-		return factory.AtHand{Busy: p.busy[root], Own: p.own[root], Most: p.own[root], Ends: p.ends[root], Short: p.low[root], Hold: p.back[root]}
+		return factory.AtHand{Busy: p.busy[root], Own: p.own[root], Most: p.own[root], Ends: p.ends[root], Short: p.low[root], Hold: p.back[root], Less: p.full[root] != 0, Full: p.full[root]}
 	}, p.now))
 }
 
@@ -500,6 +503,90 @@ func TestWorkThatRunsKeepsItsPlaceWhenTheNumberFallsOrAnotherWaits(t *testing.T)
 	holds("2", "3")
 }
 
+func TestWorkThatRanOutOfItsLimitBesideAnotherFactoryLowersTheWholeMachine(t *testing.T) {
+	hosttest.OwnFolder(t)
+	one, two := hosttest.NewSmall(t), hosttest.NewSmall(t)
+	now := time.Now()
+	for _, w := range []*hosttest.Trial{one, two} {
+		w.Stories(-1)
+		w.Parallel("", "")
+		w.LeftDynamic(5, nil, now)
+		w.Recall(now)
+	}
+	roots := []string{one.Root, two.Root, "fixed"}
+	fixed := map[string]bool{}
+	begins := func() *factory.Places {
+		t.Helper()
+		p := &factory.Places{}
+		hosttest.Must(t, p.Joins(roots, now))
+		for _, w := range []*hosttest.Trial{one, two} {
+			w.LentBy(p)
+			hosttest.Must(t, w.Speaks(w.ReadConfig(), false, now))
+		}
+		hosttest.Must(t, p.Says("fixed", func() factory.AtHand { return factory.AtHand{Busy: slices.Collect(maps.Keys(fixed)), Own: 2, Most: 2} }, now))
+		return p
+	}
+	p := begins()
+	takes := func(root, item string) bool {
+		t.Helper()
+		began, err := p.Begins(root, item, now, func() (bool, error) { return true, nil })
+		hosttest.Must(t, err)
+		return began
+	}
+	if !takes(one.Root, "sto_1") {
+		t.Fatal("the first item gets no place")
+	}
+	one.Count("sto_1", 1)
+	a := engine.Action{Item: "sto_1", Kind: engine.KindCommand, Step: "verify", Gate: "check"}
+	h := one.Enter(a, cloud.Lease{})
+	ends := one.CountsBeside(t.Context(), h, a)
+	for _, item := range []string{"sto_2", "sto_5"} {
+		if !takes(two.Root, item) {
+			t.Fatalf("the other factory gets no place for %s", item)
+		}
+		two.Count(item, 1)
+	}
+	hosttest.Must(t, one.RanOver(t.Context(), factory.OverAt{Hand: h, Of: work.WorkAt(a), Limit: engine.Duration(45 * time.Minute), At: now}))
+	ends()
+
+	const own, others = "sto_1 ran out of the limit of 45m0s of gate check at step verify", "an item of another factory ran out of a limit of 45m0s"
+	lowered := func(when string) {
+		t.Helper()
+		for w, want := range map[*hosttest.Trial]string{one: own, two: others} {
+			if n := w.Number(w.ReadConfig()); n != 2 {
+				t.Errorf("%s a factory has the number %d", when, n)
+			}
+			why, load := p.May(w.Root, "sto_new", now), w.Kept().Why
+			if !strings.Contains(why, want) || !strings.Contains(load, want) {
+				t.Errorf("%s it says %q and %q, and not %q", when, why, load, want)
+			}
+			if text := why + load; w == two && (strings.Contains(text, "sto_1") || strings.Contains(text, "check") || strings.Contains(text, "verify")) {
+				t.Errorf("%s the other factory reads what it was: %s", when, text)
+			}
+		}
+	}
+	lowered("after the limit")
+	if why := p.May(two.Root, "sto_2", now); why != "" {
+		t.Errorf("an item that has its place does not go on: %s", why)
+	}
+	for _, item := range []string{"sto_3", "sto_4"} {
+		if fixed[item] = takes("fixed", item); !fixed[item] {
+			t.Errorf("a factory with a number does not get its place for %s", item)
+		}
+	}
+	for _, w := range []*hosttest.Trial{one, two} {
+		w.Recall(now)
+	}
+	p = begins()
+	lowered("after a restart")
+
+	now = now.Add(45 * time.Minute)
+	hosttest.Must(t, p.Says("fixed", func() factory.AtHand { return factory.AtHand{Own: 2, Most: 2} }, now))
+	if why := p.May(two.Root, "sto_new", now); strings.Contains(why, "takes at most") {
+		t.Errorf("after the time of the limit it says %q", why)
+	}
+}
+
 func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 	hosttest.OwnFolder(t)
 	hosttest.Proc(t)
@@ -520,10 +607,9 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 		Held              bool
 	}
 	sees := func(w *hosttest.Trial) (s seen) {
-		var o factory.Offer
 		s.Number = w.Number(w.ReadConfig())
 		s.Room, s.Held = w.Room(t.Context(), engine.Action{Item: "sto_2", Step: "first"})
-		hosttest.Must(t, json.Unmarshal(w.Offer(t.Context()), &o))
+		o := w.Offer(t.Context()).Said()
 		s.Items, s.Full = o.Items, o.Full
 		if o.Load != nil {
 			s.Of, s.Why = o.Load.Number, o.Load.Why
@@ -681,6 +767,33 @@ func TestTheFirstRunThatEndsGivesItsPlaceToAFactoryThatHoldsNone(t *testing.T) {
 	p.busy["busy"] = nil
 	if !p.takes("busy", "5") {
 		t.Fatal("a machine with a free place gives none")
+	}
+}
+
+func TestATurnAfterALimitRanOutTakesNoMorePlacesThanThatAllows(t *testing.T) {
+	hosttest.OwnFolder(t)
+	p := newPool(t, map[string]int{"busy": 5, "other": 5, "small": 5})
+	p.full = maps.Clone(p.own)
+	p.joined("busy", "other", "small")
+	if !p.takes("busy", "1") || !p.takes("busy", "2") || !p.takes("other", "1") {
+		t.Fatal("the machine does not give three places")
+	}
+	hosttest.Must(t, p.Lowers("busy", cloud.Fewer{Most: 2, Until: p.now.Add(45 * time.Minute), For: []cloud.Overran{{Item: "1", Of: "step first", Limit: "45m0s"}}}, p.now))
+	p.refused("small", "a", "no time can be told, because more places are held than the machine takes now")
+	if p.runEnds("busy", "1") {
+		t.Error("a place passes on while more are held than the limit that ran out allows")
+	}
+	p.finishes("busy", "1")
+	p.refused("small", "a", "an item of another factory ran out of a limit of 45m0s")
+	if !p.runEnds("busy", "2") {
+		t.Fatal("a factory that holds none gets no turn within the number")
+	}
+	p.refused("busy", "2", "1 ran out of the limit of 45m0s of step first")
+	if !p.takes("small", "a") || p.takes("small", "b") {
+		t.Error("the factory with the turn gets no place, or more than one")
+	}
+	if p.count() != 2 {
+		t.Errorf("%d places are held", p.count())
 	}
 }
 

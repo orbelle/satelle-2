@@ -1,0 +1,40 @@
+name = "release"
+start = "merge"
+stuck = "blocked"
+
+[steps.merge]
+command = "merge"
+gates = ["test"]
+pass = "land"
+fail = "returned"
+
+[steps.land]
+command = "land"
+no_place = true
+pass = "done"
+fail = "merge"
+hold = { rounds = 3, to = "blocked" }
+
+[steps.done]
+end = true
+carried = "pass"
+
+[steps.returned]
+end = true
+carried = "fail"
+
+[steps.blocked]
+park = true
+for = "orchestrator"
+
+[steps.cancelled]
+end = true
+carried = "queue"
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"

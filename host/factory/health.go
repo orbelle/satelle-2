@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -11,7 +12,9 @@ import (
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -35,14 +38,7 @@ func Short(text string) string {
 	return text
 }
 
-type Lately struct {
-	cloud.Agent
-	Named    bool       `json:"named,omitempty"`
-	Head     cloud.Head `json:"head,omitzero"`
-	Answered bool       `json:"answered,omitempty"`
-
-	Ran *RanCommand `json:"ran,omitempty"`
-}
+type Lately = offers.Lately
 
 func (f *Factory) Results() (map[string]Lately, error) {
 	kept := map[string]Lately{}
@@ -108,3 +104,63 @@ func (f *Factory) OnlyAsker(name string) (done func()) {
 	found.(*sync.Mutex).Lock()
 	return found.(*sync.Mutex).Unlock
 }
+
+type Health struct {
+	ID      int64
+	Host    string
+	Agent   string
+	Program string
+	Model   string
+	State   string
+	Until   time.Time `json:",omitzero"`
+	Reason  string    `json:",omitempty"`
+}
+
+type Spot struct {
+	ID    int64
+	Agent string
+}
+
+type Told struct {
+	Last uint64
+	Of   map[Spot]Health
+	At   map[Spot]time.Time
+}
+
+func (t *Told) Read(events []ledger.Event) error {
+	if t.Of == nil {
+		t.Of, t.At = map[Spot]Health{}, map[Spot]time.Time{}
+	}
+	for _, e := range events {
+		if e.Operation == OpChecked {
+			var said Health
+			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+				return err
+			}
+			at := Spot{said.ID, said.Agent}
+			t.Of[at] = said
+			t.At[at], _ = time.Parse(time.RFC3339Nano, e.At)
+		}
+		t.Last = e.Sequence
+	}
+	return nil
+}
+
+func (f *Factory) ToldNow() (now Told, err error) {
+	if kept := f.SaidAt.Load(); kept != nil {
+		now = Told{kept.Last, maps.Clone(kept.Of), maps.Clone(kept.At)}
+	}
+	last, err := f.Store.Last()
+	if err != nil {
+		return Told{}, err
+	}
+	events, err := f.Store.did(OpChecked, now.Last)
+	if err != nil {
+		return Told{}, err
+	}
+	err = now.Read(events)
+	now.Last = last
+	return now, err
+}
+
+const OpChecked = "host.checked"

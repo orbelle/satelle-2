@@ -21,7 +21,7 @@ import (
 
 var (
 	nameWord     = regexp.MustCompile(`[A-Za-z0-9_:-]+`)
-	agentProgram = regexp.MustCompile(`(?i)claude|grok|\bagy\b|gemini`)
+	agentProgram = regexp.MustCompile(`(?i)claude|grok|\bagy\b|gemini|\bpi\b`)
 
 	ownNames = map[string][]string{
 		"host/factory/agy.go":    {"plan", "gemini"},
@@ -56,7 +56,7 @@ func factoryNamesIn(file, source string, names map[string]bool) ([]string, error
 }
 
 func agentProgramsIn(file, source string) []string {
-	if slices.Contains([]string{"claude.go", "grok.go", "agy.go"}, filepath.Base(file)) {
+	if slices.Contains([]string{"claude.go", "grok.go", "agy.go", "pi.go"}, filepath.Base(file)) {
 		return nil
 	}
 	var found []string

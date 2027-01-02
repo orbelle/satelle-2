@@ -5,7 +5,7 @@ as=$STAGE/as/$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
 test ! -f "$as" || exec "$as" "$@"
 prompt=$(cat)
 while test $# != 0; do
-	if test "$1" = --session-id; then id=$2; fi
+	case $1 in --session-id | --resume) id=$2 ;; esac
 	shift
 done
 say() {

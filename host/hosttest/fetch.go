@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"sync"
+	"testing"
 
 	"github.com/orbelle/satelle/v2/host/factory"
 )
@@ -36,4 +37,10 @@ func (w *Trial) AnswersThem() (stop func()) {
 	stop = sync.OnceFunc(func() { cancel(); all.Wait(); held.Close() })
 	w.T.Cleanup(stop)
 	return stop
+}
+
+func BareOf(t *testing.T, from, bare string) string {
+	t.Helper()
+	Git(t, from, "clone", "--quiet", "--bare", from, bare)
+	return bare
 }

@@ -3,17 +3,18 @@ package share
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/work"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const OpSeen = query.OpSeen
@@ -21,19 +22,17 @@ const OpSeen = query.OpSeen
 type SetAside = query.SetAside
 
 func ResultsOf(h cloud.Host, file string) []factory.Outcome {
-	var o struct {
-		Aside factory.OfAside `json:"aside"`
-	}
-	if json.Unmarshal(h.Offer, &o) != nil || o.Aside.File != file {
+	o := h.Offer.Said()
+	if o.Aside == nil || o.Aside.File != file {
 		return nil
 	}
 	return o.Aside.Results
 }
 
-func (f *Factory) Offering(ctx context.Context) (named []cloud.Aside, offer json.RawMessage, err error) {
+func (f *Factory) Offering(ctx context.Context) (named []cloud.Aside, offer offers.Received, err error) {
 	files, err := f.AsideFiles()
 	if err != nil {
-		return nil, nil, err
+		return nil, offer, err
 	}
 	for _, file := range files {
 		a, ready := f.Asides.Ready(file)
@@ -42,7 +41,7 @@ func (f *Factory) Offering(ctx context.Context) (named []cloud.Aside, offer json
 		}
 		known, err := f.Recorded(file)
 		if err != nil {
-			return nil, nil, err
+			return nil, offer, err
 		}
 		if known {
 			continue
@@ -283,6 +282,9 @@ func (f *Factory) Saw(event uint64, by engine.Actor) error {
 	}
 	if !slices.ContainsFunc(list, func(m Missed) bool { return m.At == event }) {
 		return f.Book.SawPast(event, by)
+	}
+	if by.Kind != ledger.KindPerson {
+		return fmt.Errorf("only a person says that they saw it, and %s is none", by.Name)
 	}
 	return f.Book.Act(engine.RightChange, OpSeen, "", query.SawIt{Event: event}, by)
 }

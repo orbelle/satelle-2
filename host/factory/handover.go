@@ -48,6 +48,9 @@ type Hand struct {
 	Long   bool
 	Free   func()
 	Done   func()
+	Within *Hand
+	gate   *Child
+	Had    int
 }
 
 type InHand struct{}
@@ -77,6 +80,9 @@ func (h *Hand) Works(c *Child) {
 	h.F.Share.Mu.Lock()
 	defer h.F.Share.Mu.Unlock()
 	h.Child, h.Phase = c, AtProcess
+	if h.Within != nil {
+		h.Within.gate = c
+	}
 }
 
 func (h *Hand) Sends(p *Parcel, since time.Time) {
@@ -229,9 +235,9 @@ func (h *Hand) ready() bool {
 
 func (c *Child) Keeps(taken bool) bool {
 	if c.Exited {
-		return taken && c.isOver()
+		return taken && c.IsOver()
 	}
-	return !c.killed
+	return !c.Killed
 }
 
 func (s *Share) Ready(jobs []engine.Action) bool {
@@ -369,6 +375,9 @@ type Process struct {
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
 	Activity *Activity `json:",omitempty"`
+
+	Again []int           `json:",omitempty"`
+	First json.RawMessage `json:",omitempty"`
 }
 
 func (c *Child) Recorded(f *Factory, l *Loans) (p *Process, err error) {
@@ -405,6 +414,22 @@ func (c *Child) Recorded(f *Factory, l *Loans) (p *Process, err error) {
 		}
 		p.Pipes, p.Rests = append(p.Pipes, fd), append(p.Rests, rest)
 	}
+	if c.First != nil {
+		first, err := json.Marshal(c.First)
+		if err != nil {
+			return nil, err
+		}
+		p.First = json.RawMessage(Veil(string(first)))
+	}
+	if c.Again != nil {
+		again, err := json.Marshal(c.Again)
+		if err != nil {
+			return nil, err
+		}
+		if p.Again, err = l.Text(again); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -428,6 +453,13 @@ func (p *Process) Child(f *Factory) (*Child, error) {
 	}
 	outs, rests := make([]*os.File, 2), make([][]byte, 2)
 	var faults []error
+	if len(p.Again) != 0 {
+		again, err := Poured(p.Again)
+		faults = append(faults, err, json.Unmarshal(again, &c.Again))
+	}
+	if len(p.First) != 0 {
+		faults = append(faults, json.Unmarshal(p.First, &c.First))
+	}
 	for i := range min(len(p.Pipes), len(p.Rests), 2) {
 		rest, err := Poured(p.Rests[i])
 		outs[i], rests[i] = inherited(p.Pipes[i]), rest
@@ -454,6 +486,7 @@ type Entry struct {
 	Process *Process     `json:",omitempty"`
 	Parcel  *Parcel      `json:",omitempty"`
 	Since   time.Time    `json:",omitzero"`
+	Most    int          `json:",omitempty"`
 	Long    bool         `json:",omitempty"`
 }
 
@@ -486,6 +519,8 @@ type Handover struct {
 	Parts     []string               `json:",omitempty"`
 	Passed    bool                   `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
+	GitAsked  int                    `json:",omitempty"`
+	GitKept   []int                  `json:",omitempty"`
 }
 
 func BeganAt(pid int) string {

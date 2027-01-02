@@ -2,9 +2,9 @@ package hosttest
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -54,6 +55,8 @@ func asksToAct() error {
 
 const fetches = "fetch"
 
+const tokenWaits = "SATELLE_TEST_TOKEN_WAIT"
+
 func asksToFetch(factory bool) error {
 	f, err := host.Open(os.Getenv("SATELLE_FACTORY"))
 	if err != nil {
@@ -64,6 +67,9 @@ func asksToFetch(factory bool) error {
 }
 
 func Main(m *testing.M) {
+	if factory.IsGh(os.Args[0]) {
+		os.Exit(factory.Gh(os.Args[1:]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == ActsHere {
 		if err := asksToAct(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -103,6 +109,9 @@ func Main(m *testing.M) {
 		os.Exit(0)
 	}
 	if len(os.Args) > 1 && os.Args[1] == factory.GivesGit {
+		if wait, err := time.ParseDuration(os.Getenv(tokenWaits)); err == nil {
+			factory.TokenWait = wait
+		}
 		if err := factory.GitCredential(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -140,6 +149,8 @@ func Main(m *testing.M) {
 	}
 	factory.ProcDir = filepath.Join(home, "proc")
 	factory.KeepsApart = func() error { return nil }
+	factory.Pauses = pausesForReal
+	http.DefaultTransport.(*http.Transport).DisableKeepAlives = true
 	config := filepath.Join(home, "gitconfig")
 	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
 	os.Setenv("GIT_CONFIG_GLOBAL", config)
@@ -255,11 +266,11 @@ func (w *Trial) CheckPasses() {
 	}
 }
 
-func OfferText(o factory.Offer) ([]byte, error) {
+func OfferText(o factory.Offer) (offers.Received, error) {
 	if o.Check == nil {
 		o.Check = &cloud.Check{State: cloud.CheckPassed}
 	}
-	return json.Marshal(o)
+	return offers.Write(o)
 }
 
 func Must(t *testing.T, err error) {

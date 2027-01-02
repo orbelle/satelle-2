@@ -3,18 +3,11 @@ package factory
 import (
 	"maps"
 	"slices"
-	"time"
+
+	"github.com/orbelle/satelle/v2/cloud/offers"
 )
 
-type Unbrought struct {
-	Event   uint64
-	Machine int64 `json:",omitempty"`
-	Item    string
-	Step    string
-	Commit  string
-	For     string
-	Until   time.Time
-}
+type Unbrought = offers.Unbrought
 
 func (s *Share) KeepsUnbrought(u Unbrought) {
 	s.Mu.Lock()

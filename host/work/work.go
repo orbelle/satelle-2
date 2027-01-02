@@ -270,7 +270,7 @@ func (f *Factory) Tidy(ctx context.Context, tell func(string)) {
 			}
 			continue
 		}
-		if _, over := f.Ended(id); !over || f.working(id) {
+		if _, over := f.Ended(id); !over || f.Working(id) {
 			continue
 		}
 		p, err := f.Place(ctx, id)

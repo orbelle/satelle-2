@@ -6,14 +6,11 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type StillSaid struct {
-	Term  uint64    `json:"term"`
-	Since time.Time `json:"since,omitzero"`
-	Led   []string  `json:"led,omitempty"`
-}
+type StillSaid = offers.Still
 
 type Seating struct {
 	Of PieceNow
@@ -137,7 +134,7 @@ func (s *Standstill) Sees(now time.Time, term uint64, me string, ready bool, las
 	} else if !slices.Contains(led, me) {
 		led = append(slices.Clone(led), me)
 	}
-	s.said, s.seen = StillSaid{term, began, led}, now
+	s.said, s.seen = StillSaid{Term: term, Since: began, Led: led}, now
 	if s.from.IsZero() && !s.cut {
 		s.from = now
 	}

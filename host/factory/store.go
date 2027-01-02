@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"modernc.org/sqlite"
-	"modernc.org/sqlite/lib"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -126,6 +126,10 @@ func (s *Store) About(id string) ([]ledger.Event, error) { return s.query(ofSubj
 
 func (s *Store) Told(id string, after uint64) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", id, engine.OpWishTold, int64(after))
+}
+
+func (s *Store) did(operation string, after uint64) ([]ledger.Event, error) {
+	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", operation, int64(after))
 }
 
 func (s *Store) Born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }

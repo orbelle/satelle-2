@@ -1,20 +1,13 @@
 package factory
 
 import (
-	"time"
-
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const GivensUnread = "that a note was given here is not told: "
 
-type GivenNote struct {
-	ID      string
-	Item    string
-	Message uint64
-	Session string
-	At      time.Time
-}
+type GivenNote = offers.GivenNote
 
 func (f *Factory) Givens() ([]GivenNote, error) {
 	return unnoted(f, "given", func(g GivenNote) bool {

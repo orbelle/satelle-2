@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -71,7 +72,7 @@ func TestAMachineOffersAWordWhileItsScriptPasses(t *testing.T) {
 				t.Helper()
 				hosttest.Must(t, m.Learn(t.Context()))
 				o := m.Able.Offer(nil)
-				if got := o.Words(); !slices.Equal(got, want) || !slices.Equal(m.OwnWords().Words(), want) || !strings.Contains(o.Lacks[hosttest.Scanner], "no scanner here") {
+				if got := factory.WordsOf(o); !slices.Equal(got, want) || !slices.Equal(factory.WordsOf(m.OwnWords()), want) || !strings.Contains(o.Lacks[hosttest.Scanner], "no scanner here") {
 					t.Errorf("it offers %q and not %q, and lacks %v", got, want, o.Lacks)
 				}
 				if c := m.CheckNow(); c.State != cloud.CheckPassed || slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return share.IsWord(p.Name) }) || len(m.Factory.Lacking()) != 0 {
@@ -106,7 +107,7 @@ func TestWorkGoesOnlyToAMachineThatOffersTheWordsOfItsStories(t *testing.T) {
 		if len(words) == 2 {
 			w.JoinedBy(map[string]factory.Offer{"attic": wordsOffered(words[0]), "barn": wordsOffered(words[1])})
 			w.GoesAs(what+" with a machine for each word", a, "", factory.Nobody+"m1: it has not got "+words[0])
-			if at, ok := w.Factory.Tried.Load(share.PieceOf(a)); !ok || !at.(factory.Tried).Nowhere || len(at.(factory.Tried).Missing) != 0 {
+			if at, ok := w.Factory.Tried.Load(work.PieceOf(a)); !ok || !at.(factory.Tried).Nowhere || len(at.(factory.Tried).Missing) != 0 {
 				t.Errorf("%s with a machine for each word is marked as %+v", what, at)
 			}
 		}

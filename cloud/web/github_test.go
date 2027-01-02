@@ -104,7 +104,6 @@ func TestWhoeverManagesConnectsAnInstallationAndConfirmsItsRepositories(t *testi
 	}
 
 	c := newForge(t)
-	withoutOldState(t, c.Owner)
 	seen := ""
 	reads := func(page *browsertest.Page) *browsertest.Page {
 		seen += page.Body
@@ -384,6 +383,9 @@ func TestAMachineGetsATokenWithTheRightsThatTheInstallationHasAccepted(t *testin
 		{[]string{"contents", "statuses"}, map[string]string{"contents": "write", "statuses": "write", "metadata": "read"}},
 		{[]string{"contents", "pull_requests"}, map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}},
 		{[]string{"contents"}, map[string]string{"contents": "write", "metadata": "read"}},
+		{[]string{"contents", "pull_requests", "statuses", "actions"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "actions": "write", "metadata": "read"}},
+		{[]string{"contents", "actions"}, map[string]string{"contents": "write", "actions": "write", "metadata": "read"}},
+		{[]string{"contents", "pull_requests", "statuses", "actions", "workflows"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "actions": "write", "metadata": "read"}},
 	} {
 		c.GitHub.Accepts(7, one.accepted...)
 		c.getsTokenWith(c.at, "north", one.rights, 71, 72)

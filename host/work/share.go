@@ -61,6 +61,14 @@ func Waits(hosts []cloud.Host) (o factory.Offer, prime bool) {
 	return o, true
 }
 
+func PieceOf(a engine.Action) factory.Piece {
+	return factory.Piece{Item: a.Item, Gate: a.Gate, Part: a.Part}
+}
+
+func NowOf(a engine.Action) factory.PieceNow {
+	return factory.PieceNow{Visit: a.Visit, Attempt: a.Attempt, Kind: a.Kind, Revision: a.Revision.ID}
+}
+
 func (f *Factory) Applies(a engine.Action) (is bool) {
 	f.Book.View(func(applied engine.Applied, _ engine.State) { is = query.Applies(applied, a) })
 	return is

@@ -177,7 +177,7 @@ func waitsFor(workflow string, roles []string) string {
 	return "waits for a machine that can run " + strings.Join(roles, " or ")
 }
 
-func (c Crew) withoutRole(a engine.Action, stays bool) string {
+func (c Crew) WithoutRole(a engine.Action, stays bool) string {
 	if !a.Works() && a.Kind != engine.KindCheck {
 		return ""
 	}
@@ -253,6 +253,47 @@ func (c Crew) staysOnPrime(a engine.Action) bool {
 		of := c.State.Items[carried.Item]
 		return of == nil || of.Repository != ""
 	})
+}
+
+func secretsOf(applied engine.Applied, can CanRun, prime bool) (names []string) {
+	set := applied.Sets[applied.Current]
+	if set == nil {
+		return nil
+	}
+	takes := func(workflow, gate string) bool {
+		roles, of, _ := applied.RolesWith(workflow, gate)
+		return can.lacksRoles(roles, of) == ""
+	}
+	add := func(secrets []string) {
+		for _, name := range secrets {
+			names = with(names, name)
+		}
+	}
+	for name, w := range set.Workflows {
+		var gates []string
+		for _, s := range w.Steps {
+			stays := s.Prime || Applies(applied, engine.Action{Workflow: name, Command: s.Command})
+			if stays && prime || !stays && takes(name, "") {
+				add(s.Secrets)
+				for _, gate := range s.BeforePush {
+					add(set.Gates[gate].Secrets)
+				}
+			}
+			gates = slices.Concat(gates, s.Needs, slices.Concat(s.Gates...))
+		}
+		for _, r := range w.Routes {
+			gates = slices.Concat(gates, slices.Concat(r.Gates...))
+		}
+		for _, gate := range gates {
+			if takes(name, gate) {
+				add(set.Gates[gate].Secrets)
+			}
+		}
+		if w.Look != nil && prime {
+			add(set.Gates[w.Look.Gate].Secrets)
+		}
+	}
+	return names
 }
 
 type WordNeed struct {

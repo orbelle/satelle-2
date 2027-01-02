@@ -35,7 +35,7 @@ func (f *Factory) Fill(r *factory.Handover, l *factory.Loans) error {
 	for _, h := range s.Hands {
 		a := h.Action
 		e := factory.Entry{Item: a.Item, Visit: a.Visit, Step: a.Step, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Kind: a.Kind, Session: a.Session,
-			Phase: h.Phase, Parcel: h.Parcel, Since: h.Since, Long: h.Long}
+			Phase: h.Phase, Parcel: h.Parcel, Since: h.Since, Long: h.Long, Most: f.Crests().Most(h)}
 		if h.Lease.ID != 0 {
 			e.Lease = &h.Lease
 		}
@@ -70,8 +70,10 @@ func (f *Factory) Fill(r *factory.Handover, l *factory.Loans) error {
 	if err != nil {
 		return err
 	}
-	r.Concealed, err = l.Text(values)
-	return err
+	if r.Concealed, err = l.Text(values); err != nil {
+		return err
+	}
+	return f.Git.Lends(r, l)
 }
 
 func (f *Factory) hand(jobs []engine.Action) (err error) {
@@ -104,6 +106,7 @@ func (f *Factory) hand(jobs []engine.Action) (err error) {
 	defer func() {
 		if err != nil {
 			lending.Close()
+			f.Git.Stays()
 			for _, c := range children {
 				c.Listen()
 			}
@@ -204,7 +207,7 @@ func (f *Factory) takeWork(e factory.Entry, open []engine.Action, mine bool) (wh
 		return "another serve started it"
 	}
 	i := slices.IndexFunc(open, func(a engine.Action) bool { return factory.SameWork(a, e.Work()) })
-	h := &factory.Hand{F: f.Base(), Phase: e.Phase, Taken: true, Known: true, Parcel: e.Parcel, Since: e.Since, Long: e.Long}
+	h := &factory.Hand{F: f.Base(), Phase: e.Phase, Taken: true, Known: true, Parcel: e.Parcel, Since: e.Since, Long: e.Long, Had: e.Most}
 	if p != nil {
 		var err error
 		if h.Child, err = p.Child(f.Base()); err != nil {

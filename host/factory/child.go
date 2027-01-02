@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const Drained = 2 * time.Second
@@ -43,9 +45,11 @@ type Child struct {
 	Agent    Agent
 	Session  string
 	Deadline time.Time
+	Again    *startedWith
+	First    *engine.Report
 
 	Mu     sync.Mutex
-	killed bool
+	Killed bool
 	Late   bool
 	Left   bool
 	Exited bool
@@ -143,16 +147,18 @@ func (c *Child) look() (goesOn bool) {
 	switch c.Reap(); {
 	case c.Exited:
 		return false
-	case !c.Deadline.IsZero() && !c.killed && !time.Now().Before(c.Deadline):
+	case !c.Deadline.IsZero() && !c.Killed && !time.Now().Before(c.Deadline):
 		c.Late = true
 		c.kill()
 	}
 	return true
 }
 
+var Pauses = func(*Child) { time.Sleep(Between) }
+
 func (c *Child) watch() {
 	for c.look() {
-		time.Sleep(Between)
+		Pauses(c)
 	}
 	c.Mu.Lock()
 	left := c.Left
@@ -174,14 +180,14 @@ func (c *Child) watch() {
 }
 
 func (c *Child) kill() {
-	c.killed = true
+	c.Killed = true
 	Group{ID: c.pid, kept: isKept(c.File)}.signal()
 }
 
 func (c *Child) stop() (left bool) {
 	c.Mu.Lock()
 	defer c.Mu.Unlock()
-	if !c.Left && !c.Exited && !c.killed {
+	if !c.Left && !c.Exited && !c.Killed {
 		c.kill()
 	}
 	return c.Left
@@ -218,7 +224,7 @@ func (c *Child) Wait(ctx context.Context) error {
 	return nil
 }
 
-func (c *Child) isOver() bool {
+func (c *Child) IsOver() bool {
 	select {
 	case <-c.Over:
 		return true

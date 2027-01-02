@@ -427,7 +427,7 @@ func TestStatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T) {
 	}
 }
 
-const heldOpen = "echo start $$ >> $stage/$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATELLE_ITEM ]; do sleep 0.1; done\n"
+var heldOpen = "echo start $$ >> $stage/$SATELLE_ITEM\n" + hosttest.Awaits("$stage/open-$SATELLE_ITEM")
 
 const endless = " ended without a result"
 
@@ -446,9 +446,7 @@ func TestWorkGoesOnWhereItRunsWhenTheLeadIsHandedBack(t *testing.T) {
 		"a gate":                          {flows: gated("command = \"judge\"\n"), scripts: map[string]string{"makes": made, "judge": heldOpen}},
 		"a look at a gate that was asked": {flows: gated("ask = \"send\"\nanswer = \"reply\"\n"), scripts: map[string]string{"makes": made, "send": "true\n", "reply": heldOpen + "echo it is so\n"}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			testutil.Beside(t)
-			s := hosttest.NewSite(t, cloudtest.Migrated(t))
+		do := func(t *testing.T, s *hosttest.Site) {
 			fl := s.Fleet(2, "", c.flows, c.scripts)
 			a := fl.Hosts[0]
 			fl.Ready()
@@ -501,6 +499,15 @@ func TestWorkGoesOnWhereItRunsWhenTheLeadIsHandedBack(t *testing.T) {
 				t.Errorf("the work was begun %d times, and what counts is %+v", len(begun()), taken)
 			}
 			a.Until("both hold one ledger", func() bool { return slices.Equal(a.Events0(), b.Events0()) })
+		}
+		t.Run(name, func(t *testing.T) {
+			if c.agent {
+				testutil.OnTheRealClock(t, "it needs a real process: an agent is held while the machines go on, and its output is a pipe")
+				do(t, hosttest.NewSite(t, cloudtest.Migrated(t)))
+				return
+			}
+			testutil.Beside(t)
+			hosttest.Virtually(t, func(t *testing.T) { do(t, hosttest.MemorySite(t)) })
 		})
 	}
 }

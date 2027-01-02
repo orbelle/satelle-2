@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -14,7 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
-	"github.com/orbelle/satelle/v2/host/share"
+	"github.com/orbelle/satelle/v2/host/placing"
 	"github.com/orbelle/satelle/v2/host/work"
 )
 
@@ -57,7 +56,7 @@ func (f *Factory) NoteStandstill(ctx context.Context, now time.Time, beside func
 	}
 	hosts := f.hostsNow()
 	c := s.Settings()
-	first, items, free := f.readyIn(c, due, hosts)
+	first, items, free := f.readyIn(ctx, c, due, hosts)
 	var last time.Time
 	if len(items) != 0 {
 		if last, err = f.Store.LastStart(); err != nil {
@@ -171,15 +170,15 @@ func (f *Factory) MayTakeLead(r engine.Running, h cloud.Host, led []string) bool
 		h.Cannot() == "" && f.ShortAt(h) == nil && !f.TakesNothing(r, h)
 }
 
-func (f *Factory) readyIn(c factory.Config, due []engine.Action, hosts []cloud.Host) (first engine.Action, items []string, free []int64) {
+func (f *Factory) readyIn(ctx context.Context, c factory.Config, due []engine.Action, hosts []cloud.Host) (first engine.Action, items []string, free []int64) {
 	known := f.Still.Found()
 	for _, a := range due {
 		if !a.Works() {
 			continue
 		}
-		o, ok := known[share.PieceOf(a)]
-		if !ok || o.Of != share.NowOf(a) {
-			o.At = f.openByOffer(c, a, hosts)
+		o, ok := known[work.PieceOf(a)]
+		if !ok || o.Of != work.NowOf(a) {
+			o.At = f.openByOffer(ctx, c, a, hosts)
 		}
 		if len(o.At) == 0 {
 			continue
@@ -194,17 +193,17 @@ func (f *Factory) readyIn(c factory.Config, due []engine.Action, hosts []cloud.H
 	return first, slices.Compact(items), slices.Compact(free)
 }
 
-func (f *Factory) openByOffer(c factory.Config, a engine.Action, hosts []cloud.Host) (at []int64) {
+func (f *Factory) openByOffer(ctx context.Context, c factory.Config, a engine.Action, hosts []cloud.Host) (at []int64) {
 	if why, short := f.PacedBy(c, a); why != "" && !short {
 		return nil
 	}
-	r, has := f.InForce(c), f.Has(c)
+	has, w := f.Has(c), f.WorkFor(ctx, c, nil, a)
 	for _, h := range hosts {
 		o, ok := factory.Offered(h)
 		if h.This && !ok {
 			o.Items = 1
 		}
-		if (h.This || h.Serves) && f.Rests(r, h, a) == "" && f.LacksRole(a, h, h.This) == "" && o.Full == "" && len(work.PlacesIn(has[f.WorkerAt(h)])) < o.Items {
+		if (h.This || h.Serves) && placing.Says(w, f.MachineFor(ctx, c, w, h, o, ok, nil), placing.Rests, placing.Role).Why == "" && o.Full == "" && len(work.PlacesIn(has[f.WorkerAt(h)])) < o.Items {
 			at = append(at, h.ID)
 		}
 	}
@@ -225,25 +224,26 @@ func (f *Factory) openWork(ctx context.Context) map[factory.Piece]factory.Seatin
 		return before
 	}
 	gone := err == nil && f.Replaced(ctx, c) != ""
-	own, hosts := f.Able.Offer(nil), f.hostsNow()
+	hosts := f.hostsNow()
 	for _, a := range due {
 		if !a.Works() {
 			continue
 		}
-		p, was := share.PieceOf(a), before[share.PieceOf(a)]
+		p, was := work.PieceOf(a), before[work.PieceOf(a)]
 		if gone {
-			open[p] = factory.Seating{Of: share.NowOf(a)}
-		} else if at, known := f.openFor(ctx, c, a, own, hosts); err == nil && known {
-			open[p] = factory.Seating{Of: share.NowOf(a), At: at}
-		} else if was.Of == share.NowOf(a) {
+			open[p] = factory.Seating{Of: work.NowOf(a)}
+		} else if at, known := f.openFor(ctx, c, a, hosts); err == nil && known {
+			open[p] = factory.Seating{Of: work.NowOf(a), At: at}
+		} else if was.Of == work.NowOf(a) {
 			open[p] = was
 		}
 	}
 	return open
 }
 
-func (f *Factory) openFor(ctx context.Context, c factory.Config, a engine.Action, own factory.Offer, hosts []cloud.Host) (at []int64, known bool) {
-	if why, short := f.PacedBy(c, a); why != "" && !short || f.Unoffered(a, own, true).Why != "" {
+func (f *Factory) openFor(ctx context.Context, c factory.Config, a engine.Action, hosts []cloud.Host) (at []int64, known bool) {
+	w := f.WorkFor(ctx, c, nil, a)
+	if why, short := f.PacedBy(c, a); why != "" && !short || placing.Of(w, placing.Words).Why != "" {
 		return nil, true
 	}
 	target, err := f.Target(a.Item)
@@ -260,26 +260,9 @@ func (f *Factory) openFor(ctx context.Context, c factory.Config, a engine.Action
 		}
 		a.Agent = cmp.Or(who.Agent, a.Agent)
 	}
-	r, busy, has := f.InForce(c), f.Busy(c), f.Has(c)
-	first := f.KeepsSecond(ctx, hosts, r, a, target)
-	for _, h := range hosts {
-		who := f.WorkerAt(h)
-		if first != "" && h.Worker() != first || cmp.Or(f.Rests(r, h, a), f.LacksRole(a, h, h.This), f.LeavesTo(a, h)) != "" {
-			continue
-		}
-		held := maps.Clone(has[who])
-		if _, ok := busy[who][a.Item]; !ok {
-			delete(held, a.Item)
-		}
-		o, ok := f.OfferOf(h)
-		does := a
-		var why string
-		if does.Agent, why, _ = f.Suits(ctx, h, o, ok, a, target); why != "" || cmp.Or(f.TurnAt(r, h, a), f.KeptBack(h, a)) != "" {
-			continue
-		}
-		if why, _ := f.FreeAt(ctx, h, o, does, held); why == "" {
-			at = append(at, h.ID)
-		}
+	w.Action, w.Repository = a, target
+	for _, m := range placing.Open(w, f.Several(ctx, c, w, hosts, true)) {
+		at = append(at, m.Host.ID)
 	}
 	return at, true
 }

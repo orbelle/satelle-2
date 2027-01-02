@@ -1,11 +1,13 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/host/work"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -67,6 +69,26 @@ func TestJoinAsksWhatTheMachineDoesAndChangesItLaterWithoutJoiningAgain(t *testi
 	does(staff.Watch)
 	w.tells(w.talks(join, later+"watch: ", "\n"), "this machine does watch: ")
 	does(staff.Watch)
+}
+
+func TestJoinSaysThatEventsWhichNeverReachedTheServerAreSetAside(t *testing.T) {
+	t.Parallel()
+	w, c := newWorld(t), newCloud(t)
+	w.ok("login", c.URL)
+	w.ok("join", "--as", "lead", "--no-service")
+	w.servesUntilAllIsSent()
+	w.story("one", "Do it")
+	var s work.Status
+	w.json(&s, "status")
+	n := s.Joined.Unsent
+	if n == 0 {
+		t.Fatal("the story was sent without serve")
+	}
+	c.mu.Lock()
+	c.events["trial"] = ledger.Append(c.events["trial"], ledger.Event{At: "2026-12-22T00:00:00Z", Actor: "ann", ActorKind: ledger.KindPerson, Operation: "noted", Evidence: "{}"})
+	c.mu.Unlock()
+	w.tells(w.ok("join", "--as", "lead", "--no-service"), "serve sends 0 events",
+		fmt.Sprintf("never reached the server before another machine was prime: %d; serve sets them aside", n))
 }
 
 func TestJoinSaysWhenTheServerKnowsNothingOfWhatAMachineDoes(t *testing.T) {

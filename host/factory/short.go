@@ -1,6 +1,5 @@
 package factory
 
-type Besides struct {
-	Places int  `json:"places,omitempty"`
-	Runs   bool `json:"runs,omitempty"`
-}
+import "github.com/orbelle/satelle/v2/cloud/offers"
+
+type Besides = offers.Others

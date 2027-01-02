@@ -13,7 +13,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
-	"github.com/orbelle/satelle/v2/host/share"
 	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -198,7 +197,7 @@ func TestAMachineAloneKeepsAStepWithCommandsFromAnAgentThatCannotRunThem(t *test
 				return
 			}
 			w.GoesAs("the step", runs, "", factory.Nobody)
-			if at, _ := w.Factory.Tried.Load(share.PieceOf(runs)); !slices.Equal(at.(factory.Tried).Missing, c.missing) || !strings.Contains(at.(factory.Tried).Why, unrun) {
+			if at, _ := w.Factory.Tried.Load(work.PieceOf(runs)); !slices.Equal(at.(factory.Tried).Missing, c.missing) || !strings.Contains(at.(factory.Tried).Why, unrun) {
 				t.Errorf("it waits for %+v", at)
 			}
 			if author, err := w.AuthorAt(t.Context(), runs, who, before); err == nil {

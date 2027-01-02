@@ -33,13 +33,13 @@ func (f *Factory) CommandNeed(ctx context.Context, a engine.Action) string {
 }
 
 func (f *Factory) MissingCommands(ctx context.Context, o factory.Offer, a engine.Action) (missing []string) {
-	missing = o.MissingOf([]string{f.CommandNeed(ctx, a)})
+	missing = factory.MissingIn(o, []string{f.CommandNeed(ctx, a)})
 	if len(a.Commands) == 0 || len(missing) == 0 && o.Lacks[f.NeedOf(ctx, a.Item, a.Agent)] == "" {
 		return missing
 	}
 	if agent, err := f.Agent(ctx, a.Item, a.Agent); err == nil && agent.Fallback != "" {
 		a.Agent = agent.Fallback
-		missing = append(missing, o.MissingOf([]string{f.CommandNeed(ctx, a)})...)
+		missing = append(missing, factory.MissingIn(o, []string{f.CommandNeed(ctx, a)})...)
 	}
 	return missing
 }

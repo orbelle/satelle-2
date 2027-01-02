@@ -53,6 +53,9 @@ type Member struct {
 
 type Site struct {
 	*cloudtest.Stage
+	Memory *cloudtest.Memory
+	hubs   http.Handler
+
 	T       *testing.T
 	Address string
 	Line    string
@@ -77,10 +80,21 @@ func (s *Site) Member(w *Trial, asDevice bool) *Member {
 	m := &Member{Trial: w, Line: s.Line, Stop: func() {}}
 	m.Cut.wire = &m.Wire
 	w.Left(9, time.Now())
+	if s.Memory != nil {
+		s.remembers(m, m.front(s.hubs), asDevice)
+		return m
+	}
 	to, err := url.Parse(s.Address)
 	Must(s.T, err)
-	forward := httputil.NewSingleHostReverseProxy(to)
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hub := httptest.NewServer(m.front(httputil.NewSingleHostReverseProxy(to)))
+	s.T.Cleanup(hub.Close)
+	m.Server = s.StartServer(cloudtest.Ann, hub.URL).URL
+	s.SignsIn(m, m.Server, asDevice)
+	return m
+}
+
+func (m *Member) front(forward http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == cloud.NoticesPath {
 			m.Wire.carry(w, r, &m.Cut, forward)
 			return
@@ -99,11 +113,7 @@ func (s *Site) Member(w *Trial, asDevice bool) *Member {
 			return
 		}
 		forward.ServeHTTP(w, r)
-	}))
-	s.T.Cleanup(hub.Close)
-	m.Server = s.StartServer(cloudtest.Ann, hub.URL).URL
-	s.SignsIn(m, m.Server, asDevice)
-	return m
+	})
 }
 
 func (s *Site) SignsIn(m *Member, pages string, asDevice bool) {
@@ -363,8 +373,8 @@ func (w *Trial) told(id int64) (states map[string][]string, all int) {
 	Must(w.T, err)
 	states = map[string][]string{}
 	for _, e := range events {
-		var said work.Health
-		if e.Operation != work.OpChecked {
+		var said factory.Health
+		if e.Operation != factory.OpChecked {
 			continue
 		}
 		Must(w.T, json.Unmarshal([]byte(e.Evidence), &said))
