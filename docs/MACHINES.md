@@ -244,7 +244,8 @@ for as long as the worktree does. In the folder of the factory and in a reposito
 - `agy`: the files `implicit/*.pb`, about 230 bytes each, whose name is not that of a session. And what a session left that
   was cut off before its first line of output, because its ID is not known.
 - `claude`: a file of `shell-snapshots` that a session left which was cut off. It names no session.
-- `grok`: a daemon log that names several sessions.
+- `grok`: a daemon log that names several sessions. And the log, the `remote-settings.json` and the trace of a daemon that
+  was cut off before its log named the session, because they name no session.
 - What the sessions of a program share: its databases, common logs and lists of folders.
 
 What cannot be removed stops no work. The log of `satelle serve` names it once, with the reason, and it is tried again every

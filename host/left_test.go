@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -127,6 +128,12 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 			m.answered("sto_talk", 2)
 			m.until("the story ends", func() bool { return m.ended("sto_left") })
 			m.until("its worktree is gone", func() bool { return !exists(m.runtime("work", "sto_left")) })
+			for _, name := range []string{"coder", "adviser", "judge"} {
+				m.until("the questions to "+name+" have ended", func() bool {
+					defer m.onlyAsker(name)()
+					return m.keptOf(name).State == cloud.Working
+				})
+			}
 			m.stop()
 			c, err := m.Config(t.Context())
 			must(t, err)
@@ -141,7 +148,13 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 				}
 			}
 			before := filesOf(t, home)
-			if said := m.dropsLeft(week - 10*time.Minute); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
+			first := time.Now()
+			for _, l := range m.recordsLeft() {
+				if l.Began.Before(first) {
+					first = l.Began
+				}
+			}
+			if said := m.dropsLeft(week - 10*time.Minute - time.Since(first)); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
 				t.Errorf("before the time something is removed: %q", said)
 			}
 			for _, id := range ids {
@@ -211,6 +224,34 @@ func TestWhatARunLeftInAHomeThatAPersonHasSetGoes(t *testing.T) {
 				t.Errorf("after the time there is %v", after)
 			}
 		})
+	}
+}
+
+func TestATraceOfGrokGoesWhenTheTimeOfItsLogIsASecondBehind(t *testing.T) {
+	home := leaving(t)
+	w := newSmall(t)
+	w.apply()
+	w.asksIn("grok", w.Root)
+	logs, err := filepath.Glob(filepath.Join(home, ".grok/agent-host/daemon-logs/*.log"))
+	must(t, err)
+	traces, err := filepath.Glob(filepath.Join(home, ".grok/memtrace/*.jsonl"))
+	must(t, err)
+	if len(logs) != 1 || len(traces) != 1 {
+		t.Fatalf("it left the logs %v and the traces %v", logs, traces)
+	}
+	info, err := os.Stat(logs[0])
+	must(t, err)
+	_, pid, _ := strings.Cut(filepath.Base(traces[0]), "-")
+	trace := func(after int64) string {
+		return fmt.Sprintf(".grok/memtrace/%d-%s", info.ModTime().Unix()+after, pid)
+	}
+	must(t, os.Rename(traces[0], filepath.Join(home, trace(1))))
+	write(t, filepath.Join(home, trace(2)), "later")
+	if said := w.dropsLeft(week); len(said) != 0 {
+		t.Errorf("%q", said)
+	}
+	if after := filesOf(t, home); !maps.Equal(after, map[string]string{trace(2): "later"}) {
+		t.Errorf("after the time there is %v", after)
 	}
 }
 
