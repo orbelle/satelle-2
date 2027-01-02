@@ -929,7 +929,9 @@ confirm. You need the right `manage`.
   `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
 - The stories and `satelle log` still name it, and the log says who removed it and when.
 - To bring it back, run `satelle join` in its checkout of the factory. It is listed
-  again and gets work.
+  again and gets work. Events that it had not sent when another machine became the
+  lead are kept there in a file `ledger-aside-*` of the runtime folder, and
+  `satelle log` names that file.
 - A worker in a container joins each time it starts. Stop the container before you
   remove it.
 
