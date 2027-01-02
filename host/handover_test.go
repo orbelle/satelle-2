@@ -248,8 +248,9 @@ func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	says := func(when string) {
 		t.Helper()
 		m.until("this machine says "+when+" since when the session runs", func() bool {
-			return slices.ContainsFunc(m.scripts.list(), func(at scriptAt) bool {
-				return !at.Ended && ago(at.Ago) > time.Since(worked)-time.Second && slices.ContainsFunc(m.Book.Begun(func(a engine.Action) bool { return a.Item == id }), func(a engine.Action) bool { return a.Event() == at.Event })
+			return slices.ContainsFunc(m.Book.Begun(func(a engine.Action) bool { return a.Item == id }), func(a engine.Action) bool {
+				at := m.scripts.at(a.Event())
+				return !at.Began.IsZero() && at.Ended.IsZero() && at.Began.Before(worked.Add(time.Second))
 			})
 		})
 	}

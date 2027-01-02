@@ -628,9 +628,9 @@ func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *t
 		t.Fatalf("AC1: the work is with %s, %s and %s", a.runs("sto_1"), a.runs("sto_2"), a.runs("sto_3"))
 	}
 	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
-	event, worked := map[string]uint64{"sto_2": fl.lastStart("sto_2"), "sto_3": fl.lastStart("sto_3")}, time.Now()
+	event := map[string]uint64{"sto_2": fl.lastStart("sto_2"), "sto_3": fl.lastStart("sto_3")}
 	a.stop()
-	led := time.Since(worked)
+	stopped := time.Now()
 	var prime *member
 	b.until("another is prime", func() bool {
 		for _, m := range []*member{b, c} {
@@ -641,7 +641,10 @@ func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *t
 		return prime != nil
 	})
 	for id, of := range event {
-		prime.until("the next lead knows how long "+id+" has run", func() bool { return prime.scripts.sees(of, nil, time.Now()).Ran > led })
+		prime.until("the next lead knows that "+id+" began before it led", func() bool {
+			at := prime.scripts.sees(of, nil, time.Now()).Began
+			return !at.IsZero() && at.Before(stopped)
+		})
 	}
 	for _, id := range ids {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
