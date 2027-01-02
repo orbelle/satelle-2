@@ -509,9 +509,17 @@ func TestCheckAndTheWordsOfASessionAskTheServerNothing(t *testing.T) {
 
 func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
+	w := newWorld(t, "satelle.toml", "[people]", `[roles]
+user = ["ask", "follow"]
+admin = ["ask", "follow", "see", "change", "answer", "manage"]
+
+[people]
+boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 	id := w.story("Part briefed", part("briefed", "2", "2")+"\nbehave brief")
+	w.refused("this needs the right see", "brief")
+	w.refused("this needs the right see", "brief", "--role")
 	w.serve()
+	w.env = append(slices.Clone(w.env), "CLAUDECODE=1")
 	w.at("done", id)
 	w.stop()
 	if said := w.read("briefed"); said != strings.Repeat("ended with 0\n", 6) {
