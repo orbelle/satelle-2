@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -179,8 +178,7 @@ func TestAnAgentSetsUpAFactoryWithTheCommandsOfThePageUntilARemoteMachineHasDone
 		case b.list && strings.Contains(b.text, "satelle join"):
 			lines := strings.Fields(string(said))
 			address := strings.TrimPrefix(lines[len(lines)-1], w.server)
-			offered := w.browser.Follow(w.browser.Click(w.browser.Open(w.server+address), "Choose an installation at GitHub"))
-			if done := w.browser.Follow(w.browser.Submit(offered, address, url.Values{"do": {"connect"}})); done.Status != http.StatusOK {
+			if done := w.browser.Follow(w.browser.Click(w.browser.Open(w.server+address), "Connect at GitHub")); done.Status != http.StatusOK || !strings.Contains(done.Body, "<h2>acme</h2>") {
 				t.Fatalf("the organisation is not connected: %d\n%s", done.Status, done.Body)
 			}
 			pages := w.services[0]

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -25,10 +26,15 @@ func (w *web) githubConnected(out http.ResponseWriter, r *http.Request, s sessio
 	q := r.URL.Query()
 	factory, ok := s.began(atGitHub, q.Get("state"))
 	if !ok {
-		return cloud.Refuse(http.StatusBadRequest, "This was not started in this browser. Open the page GitHub of the factory, and choose the installation there.")
+		return cloud.Refuse(http.StatusBadRequest, "This was not started in this browser. Open the page GitHub of the factory, and connect it there.")
 	}
 	if !s.In(factory).May(staff.Manage) {
 		return errNoPage
+	}
+	to := pages.GitHubAt(factory)
+	if q.Get("setup_action") == "request" {
+		http.Redirect(out, r, to+"?waits=1", http.StatusSeeOther)
+		return nil
 	}
 	if q.Get("code") == "" {
 		return cloud.Refuse(http.StatusBadRequest, "GitHub did not say who you are there, and nothing was changed.")
@@ -37,17 +43,43 @@ func (w *web) githubConnected(out http.ResponseWriter, r *http.Request, s sessio
 	if err != nil {
 		w.Log.Printf("no installation was offered: %v", err)
 		service.Fail(r.Context(), err)
-		return cloud.Refuse(http.StatusBadGateway, "GitHub did not say which installations you reach. Choose the installation again.")
+		return cloud.Refuse(http.StatusBadGateway, "GitHub did not say which installations you reach. Connect the factory again.")
 	}
-	if err := w.store.GitHub().Offer(r.Context(), s.ID, factory, s.secret, reached); err != nil {
+	picked := reached
+	if q.Has("installation_id") {
+		picked = slices.DeleteFunc(slices.Clone(reached), func(i cloud.GitHubInstallation) bool {
+			return strconv.FormatInt(i.ID, 10) != q.Get("installation_id")
+		})
+	}
+	if len(picked) == 1 {
+		names, err := w.pages.NamesAtGitHub(context.WithValue(r.Context(), sessionKey{}, &s), factory)
+		if err != nil {
+			return err
+		}
+		err = w.connects(r.Context(), &s, factory, picked, cloud.GitHubChange{Installation: picked[0].ID, Names: names})
+		if err != nil {
+			return err
+		}
+	} else if err := w.store.GitHub().Offer(r.Context(), s.ID, factory, s.secret, reached); err != nil {
 		return err
 	}
-	to := pages.GitHubAt(factory)
 	if len(reached) == 0 {
 		to += "?none=1"
 	}
 	http.Redirect(out, r, to, http.StatusSeeOther)
 	return nil
+}
+
+func (w *web) connects(ctx context.Context, s *session, factory string, reached []cloud.GitHubInstallation, c cloud.GitHubChange) error {
+	var named []cloud.GitHubRepository
+	now, err := w.GitHub.Look(ctx, c.Installation)
+	if err != nil {
+		w.Log.Printf("an installation was not read: %v", err)
+		service.Fail(ctx, err)
+	} else if !now.Gone && !now.Suspended {
+		named = slices.DeleteFunc(now.Repositories, func(r cloud.GitHubRepository) bool { return !r.NamedIn(c.Names) })
+	}
+	return w.store.GitHub().Connect(ctx, s.ID, factory, s.secret, reached, c.Installation, named)
 }
 
 func (w *web) issues(out http.ResponseWriter, r *http.Request) error {
@@ -331,7 +363,8 @@ func (o source) GitHub(ctx context.Context, factory string) (l cloud.GitHubLink,
 	if l, err = o.store.GitHub().Link(ctx, s.ID, factory, s.secret); err != nil {
 		return l, err
 	}
-	l.Choose, l.Install = o.github.SignIn(o.base+cloud.GitHubConnectedPath, stateFor(s, atGitHub, factory)), o.github.Install()
+	state := stateFor(s, atGitHub, factory)
+	l.Choose, l.Install = o.github.SignIn(o.base+cloud.GitHubConnectedPath, state), o.github.Install(state)
 	l.Hears = o.github.WebhookSecret != ""
 	if l.Installation == 0 {
 		return l, nil
@@ -388,7 +421,7 @@ func (o source) ChangeGitHub(ctx context.Context, factory string, c cloud.GitHub
 	s := sessionOf(ctx)
 	switch c.Do {
 	case pages.DoConnect:
-		return o.store.GitHub().Connect(ctx, s.ID, factory, s.secret, c.Installation)
+		return o.web.connects(ctx, s, factory, nil, c)
 	case pages.DoSave:
 		return o.chooses(ctx, s, factory, c.Repositories)
 	case pages.DoLabel:

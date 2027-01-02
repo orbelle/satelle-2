@@ -99,7 +99,9 @@ func (a *App) SignIn(redirect, state string) string {
 	return a.URL + "/login/oauth/authorize?" + url.Values{"client_id": {a.ClientID}, "redirect_uri": {redirect}, "state": {state}}.Encode()
 }
 
-func (a *App) Install() string { return a.URL + "/apps/" + a.Slug + "/installations/new" }
+func (a *App) Install(state string) string {
+	return a.URL + "/apps/" + a.Slug + "/installations/new?" + url.Values{"state": {state}}.Encode()
+}
 
 type account struct{ Login string }
 

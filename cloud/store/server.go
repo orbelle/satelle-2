@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -446,6 +447,19 @@ func (s *Server) Settings(ctx context.Context, account int64, factory string) (e
 		return e, false, nil
 	}
 	return e, err == nil, err
+}
+
+func (s *Server) Repositories(ctx context.Context, in Access) (*engine.Set, error) {
+	set := &engine.Set{}
+	if in.id == 0 {
+		return set, cloud.ErrNotFound
+	}
+	err := s.pool.QueryRow(ctx, `SELECT json_build_object('Repositories', s.set->'Repositories', 'Own', s.set->'Own', 'Applies', json_build_object('Repository', s.set->'Applies'->'Repository'))
+		FROM cloud.described d JOIN cloud.events e ON e.factory = d.factory AND e.sequence = d.sequence, LATERAL (SELECT cloud.told(cloud.told(e.event)->>'Evidence')->'Set' AS set) s WHERE d.factory = $1`, in.id).Scan(set)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return set, nil
+	}
+	return set, err
 }
 
 func (s *Server) Head(ctx context.Context, account int64, factory string) (cloud.Head, error) {

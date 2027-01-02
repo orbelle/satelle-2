@@ -294,8 +294,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheServer
 	w.stop(early.Program)
 
 	const page = "/f/trial/github"
-	offered := w.browser.Follow(w.browser.Click(w.browser.Open(w.server+page), "Choose an installation at GitHub"))
-	connected := w.browser.Follow(w.browser.Submit(offered, page, url.Values{"do": {"connect"}}))
+	connected := w.browser.Follow(w.browser.Click(w.browser.Open(w.server+page), "Connect at GitHub"))
 	if saved := w.browser.Follow(w.browser.Submit(connected, page, url.Values{"do": {"save"}, "repository": {"71", "72"}})); saved.Status != http.StatusOK || !strings.Contains(saved.Body, `value="72" checked`) {
 		t.Fatalf("the repositories are not confirmed: %d\n%s", saved.Status, saved.Body)
 	}

@@ -83,7 +83,7 @@
    51    992243  GET /f/{factory}/workflows
    51    992243  GET /f/{factory}/workflows/{key}
    50    991155  GET /f/{factory}/{$}
-    5      3365  GET /github/connected
+    7      3472  GET /github/connected
     1        23  GET /healthz
     3        48  POST /hooks/github
     4        53  POST /hooks/resend

@@ -95,6 +95,8 @@ type GitHub struct {
 	questions     int
 	issued        []string
 	fault         string
+	callback      string
+	installs      int64
 	shut          chan struct{}
 }
 
@@ -108,7 +110,7 @@ func New(t testing.TB) *GitHub {
 		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login/oauth/authorize", g.authorize)
-	mux.HandleFunc("GET /apps/"+Slug+"/installations/new", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "Install the App") })
+	mux.HandleFunc("GET /apps/"+Slug+"/installations/new", g.install)
 	mux.HandleFunc("POST /login/oauth/access_token", g.exchange)
 	mux.HandleFunc("GET /user/installations", g.reached)
 	mux.HandleFunc("GET /app/installations/{id}", g.look)
@@ -323,6 +325,25 @@ func (g *GitHub) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, q.Get("redirect_uri")+"?"+url.Values{"code": {g.newCode(q.Get("redirect_uri"))}, "state": {q.Get("state")}}.Encode(), http.StatusFound)
+}
+
+func (g *GitHub) ComesBack(callback string, installation int64) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.callback, g.installs = callback, installation
+}
+
+func (g *GitHub) install(w http.ResponseWriter, r *http.Request) {
+	if g.callback == "" {
+		io.WriteString(w, "Install the App")
+		return
+	}
+	back := url.Values{"code": {g.newCode(g.callback)}, "state": {r.URL.Query().Get("state")}, "setup_action": {"request"}}
+	if g.installs != 0 {
+		back.Set("setup_action", "install")
+		back.Set("installation_id", strconv.FormatInt(g.installs, 10))
+	}
+	http.Redirect(w, r, g.callback+"?"+back.Encode(), http.StatusFound)
 }
 
 func (g *GitHub) token(kind string, of grant) string {

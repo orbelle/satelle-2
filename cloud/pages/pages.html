@@ -325,14 +325,15 @@
 <label>Label <input name="label" value="{{.Label}}" maxlength="50" required></label>
 <button type="submit" name="do" value="label">Save the label</button></form></section>
 {{else}}{{if .Offers}}<section class="panel"><h2>Choose the installation</h2>
-<p>You reach these at GitHub. No repository belongs to the factory before you confirm it on the next page.</p>
+<p>You reach these at GitHub. The factory gets the repositories that it names, except those that belong to another factory.</p>
 {{range .Offers}}<form class="filters" method="post" action="{{$page.Content.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}"><input type="hidden" name="installation" value="{{.ID}}">
 <span>{{.Account}}</span> <button type="submit" name="do" value="connect" aria-label="Connect {{.Account}}">Connect</button></form>
 {{end}}</section>
 {{end}}<section class="panel"><p>Connect the factory to the App at GitHub, to say which repositories belong to it.</p>
 {{if .None}}<p><strong>You reach no installation of the App at GitHub.</strong> Install it first, or ask whoever owns the organisation there.</p>
-{{end}}<p><a href="{{.Choose}}">Choose an installation at GitHub</a></p>
-<p>Where the App is not installed yet: <a href="{{.Install}}">Install the App at GitHub</a>. Then come back to this page and choose it.</p></section>
+{{end}}{{if .Waits}}<p><strong>The installation waits for whoever owns the organisation at GitHub.</strong> The factory is not connected. Once they have agreed to it, connect here with step 2.</p>
+{{end}}<ol><li><a href="{{.Install}}">Install the App at GitHub</a>, where it is not installed yet.</li>
+<li><a href="{{.Choose}}">Connect at GitHub</a>, where the App is installed already, or when GitHub did not bring you back after the installation.</li></ol></section>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "sure"}}{{$page := .}}{{with .Content.Sure}}<section class="panel sure"><h2>{{.Title}} {{$page.Name}}?</h2>

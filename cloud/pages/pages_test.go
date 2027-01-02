@@ -148,6 +148,10 @@ func (s *source) GitHub(context.Context, string) (cloud.GitHubLink, error) {
 
 func (s *source) ChangeGitHub(context.Context, string, cloud.GitHubChange) error { return nil }
 
+func (s *source) Repositories(context.Context, string) (*engine.Set, error) {
+	return &engine.Set{}, nil
+}
+
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	s.listed++
 	s.others++

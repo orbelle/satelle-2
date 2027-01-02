@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/slack"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
@@ -68,6 +69,10 @@ func (o source) Stamps(ctx context.Context) ([]store.Stamp, error) {
 
 func (o source) Settings(ctx context.Context, factory string) (ledger.Event, bool, error) {
 	return o.store.Settings(ctx, sessionOf(ctx).ID, factory)
+}
+
+func (o source) Repositories(ctx context.Context, factory string) (*engine.Set, error) {
+	return o.store.Repositories(ctx, sessionOf(ctx).In(factory))
 }
 
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {

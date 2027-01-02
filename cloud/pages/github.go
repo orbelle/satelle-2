@@ -1,12 +1,14 @@
 package pages
 
 import (
+	"context"
 	"net/http"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -22,6 +24,7 @@ type githubPage struct {
 	At      string
 	Members string
 	None    bool
+	Waits   bool
 }
 
 func (c githubPage) here() string { return c.Members }
@@ -47,19 +50,16 @@ type offeredRepository struct {
 	Ticked bool
 }
 
-func (k *kept) names(repository string) bool {
-	_, name, _ := strings.Cut(repository, "/")
-	return slices.ContainsFunc(slices.Concat(k.homes(), k.rules().Repositories), func(known string) bool { return strings.EqualFold(known, name) })
-}
+func (k *kept) known() []string { return slices.Concat(k.homes(), k.rules().Repositories) }
 
 func (p page) Repositories() (all []offeredRepository) {
-	c := p.Content.(githubPage)
+	c, known := p.Content.(githubPage), p.kept.known()
 	confirmed := c.Confirmed()
 	for _, r := range c.GitHubLink.Repositories {
 		if r.Lost {
 			continue
 		}
-		o := offeredRepository{GitHubRepository: r, Named: p.kept.names(r.Name), Ticked: r.Connected}
+		o := offeredRepository{GitHubRepository: r, Named: r.NamedIn(known), Ticked: r.Connected}
 		if !confirmed {
 			o.Ticked = o.Named && !r.Elsewhere
 		}
@@ -83,8 +83,24 @@ func (h *Pages) github(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	h.shows(w, r, "github", "GitHub", githubPage{link, GitHubAt(factory), Address(factory) + atMembers, r.URL.Query().Has("none") && len(link.Offers) == 0})
+	asked := r.URL.Query()
+	h.shows(w, r, "github", "GitHub", githubPage{GitHubLink: link, At: GitHubAt(factory), Members: Address(factory) + atMembers,
+		None: asked.Has("none") && len(link.Offers) == 0, Waits: asked.Has("waits")})
 	return nil
+}
+
+func (h *Pages) NamesAtGitHub(ctx context.Context, factory string) ([]string, error) {
+	f, err := h.find(ctx, factory, engine.RightManage)
+	if err != nil {
+		return nil, err
+	}
+	set, err := h.source.Repositories(ctx, f.ID)
+	if err != nil {
+		return nil, err
+	}
+	k := newKept(f.ID, f.Name)
+	k.applied.Sets = map[string]*engine.Set{k.applied.Current: set}
+	return k.known(), nil
 }
 
 func (h *Pages) changeGitHub(w http.ResponseWriter, r *http.Request) error {
@@ -97,6 +113,13 @@ func (h *Pages) changeGitHub(w http.ResponseWriter, r *http.Request) error {
 			return cloud.Refuse(http.StatusBadRequest, "This form does not say which repository is meant. Open the page again.")
 		}
 		change.Repositories = append(change.Repositories, id)
+	}
+	if change.Do == DoConnect {
+		names, err := h.NamesAtGitHub(r.Context(), factory)
+		if err != nil {
+			return err
+		}
+		change.Names = names
 	}
 	if err := h.source.ChangeGitHub(r.Context(), factory, change); err != nil {
 		return err

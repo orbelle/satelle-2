@@ -488,7 +488,8 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 	formed("/clients", seeOther, "/clients", gives("client", fmt.Sprint(h.number("SELECT max(id) FROM cloud.clients"))))
 
 	add("GET /github/connected", seeOther, func(at string, _ *cloudtest.Stage) *http.Request {
-		q := url.Values{"state": {link("south/github", choose).Query().Get("state")}, "code": {h.GitHub.Code(at + cloud.GitHubConnectedPath)}}
+		h.GitHub.Installs(9, "guests", []string{"mo-at-github"}, githubtest.Repository{ID: 91, Name: "guests/south"})
+		q := url.Values{"state": {link("south/github", choose).Query().Get("state")}, "code": {h.GitHub.Code(at + cloud.GitHubConnectedPath)}, "installation_id": {"9"}}
 		return asksWith(http.MethodGet, at+cloud.GitHubConnectedPath+"?"+q.Encode(), "", "Cookie", session)
 	})
 	add("GET /slack/connected", seeOther, func(at string, _ *cloudtest.Stage) *http.Request {

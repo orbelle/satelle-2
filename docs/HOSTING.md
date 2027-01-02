@@ -909,6 +909,13 @@ In the settings of the App at GitHub:
 
 1. Under **Callback URL** add `SATELLE_SERVER_BASE_URL` + `/github/connected`. An App can have
    several, so leave those of version 1 in place.
+   - Tick **Request user authorization (OAuth) during installation**, and an installation and the
+     connection of the factory are one visit. Without it the two steps of the page stay: install the
+     App, then connect.
+   - After such an installation GitHub comes back to the first **Callback URL** of the list, so
+     this one must be the first. A sign-in that names no address of its own goes to the first one
+     too: check that of version 1 before you change the order.
+   - With it the App can have no **Setup URL**.
 2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
    names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
    **Contents**, **Pull requests**, **Commit statuses** and **Actions**, each read and write. Without

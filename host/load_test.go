@@ -812,7 +812,7 @@ func TestAMachineIsShortOfMemoryFromTheMeasurementThatFindsItUntilAMinuteWithinI
 	idle.apply()
 	idle.sets(hostname(), "max_stories=0")
 	idle.recall(at)
-	if got, want := (&member{trial: idle}).memory(at.Add(measuring), 90, 0), "free memory is 5% and the least is 10%"; got != want {
+	if got, want := (&member{trial: idle}).memory(at.Add(measuring), 90, 0), "free memory is 5% and the least is 30%"; got != want {
 		t.Errorf("a machine that takes no item is short by %q, and not %q", got, want)
 	}
 

@@ -826,7 +826,7 @@ func TestAPageOfAFactoryThatIsNotFilledComesByItself(t *testing.T) {
 	}{
 		{[]string{engine.RightSee}, home, "document.querySelector('#s-sto_1')"},
 		{[]string{engine.RightFollow}, home, "document.querySelector('#main').innerText.includes('Ode to rain')"},
-		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Choose an installation at GitHub')"},
+		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Connect at GitHub')"},
 	} {
 		w := filled(t)
 		w.page(home)

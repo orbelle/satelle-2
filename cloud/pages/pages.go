@@ -38,6 +38,7 @@ type Source interface {
 	HostsIn(l *store.Live) ([]cloud.Host, error)
 	Stamps(ctx context.Context) ([]store.Stamp, error)
 	Settings(ctx context.Context, factory string) (applied ledger.Event, found bool, err error)
+	Repositories(ctx context.Context, factory string) (*engine.Set, error)
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error

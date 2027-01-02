@@ -1298,9 +1298,15 @@ type GitHubRepository struct {
 	Lost      bool
 }
 
+func (r GitHubRepository) NamedIn(names []string) bool {
+	_, own, _ := strings.Cut(r.Name, "/")
+	return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(name, own) })
+}
+
 type GitHubChange struct {
 	Do           string
 	Installation int64
+	Names        []string
 	Repositories []int64
 	Label        string
 }

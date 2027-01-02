@@ -140,22 +140,36 @@ func (g GitHub) Offer(ctx context.Context, account int64, factory, browser strin
 	})
 }
 
-func (g GitHub) Connect(ctx context.Context, account int64, factory, browser string, installation int64) error {
+func (g GitHub) Connect(ctx context.Context, account int64, factory, browser string, reached []cloud.GitHubInstallation, installation int64, named []cloud.GitHubRepository) error {
 	return g.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		var owner string
-		err := tx.QueryRow(ctx, "SELECT owner FROM cloud.github_offers WHERE factory = $1 AND browser = $2 AND installation = $3 AND until > clock_timestamp()", by.id, hash(browser), installation).Scan(&owner)
-		if errors.Is(err, pgx.ErrNoRows) {
+		if _, err := tx.Exec(ctx, lockRepositories); err != nil {
+			return err
+		}
+		to := cloud.GitHubInstallation{ID: installation}
+		if i := slices.IndexFunc(reached, func(r cloud.GitHubInstallation) bool { return r.ID == installation }); i >= 0 {
+			to = reached[i]
+		} else if err := tx.QueryRow(ctx, "SELECT owner FROM cloud.github_offers WHERE factory = $1 AND browser = $2 AND installation = $3 AND until > clock_timestamp()", by.id, hash(browser), installation).Scan(&to.Account); errors.Is(err, pgx.ErrNoRows) {
 			return refused("GitHub has not named this installation in this browser in the last %d minutes. Open the page GitHub of the factory, and choose it at GitHub again.", int(GitHubOffer.Minutes()))
-		}
-		if err != nil {
+		} else if err != nil {
 			return err
 		}
-		if err := by.connects(ctx, tx, account, cloud.GitHubInstallation{ID: installation, Account: owner}); err != nil {
+		if err := by.connects(ctx, tx, account, to); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, "DELETE FROM cloud.github_offers WHERE factory = $1 AND browser = $2", by.id, hash(browser))
+		if err := by.adds(ctx, tx, account, named); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM cloud.github_offers WHERE factory = $1 AND browser = $2", by.id, hash(browser))
 		return err
 	})
+}
+
+func (a Access) adds(ctx context.Context, tx pgx.Tx, account int64, chosen []cloud.GitHubRepository) error {
+	added, _, err := a.claims(ctx, tx, chosen)
+	if err != nil || len(added) == 0 {
+		return err
+	}
+	return a.notes(ctx, tx, account, cloud.ActGitHub, GitHubAdded, listed(added))
 }
 
 func (a Access) connects(ctx context.Context, tx pgx.Tx, account int64, to cloud.GitHubInstallation) error {
@@ -213,11 +227,7 @@ func (g GitHub) Add(ctx context.Context, who Holder, factory string, to cloud.Gi
 		case held != to.ID:
 			return refused("The connection has changed meanwhile, and nothing was saved.")
 		}
-		added, _, err := by.claims(ctx, tx, chosen)
-		if err != nil || len(added) == 0 {
-			return err
-		}
-		return by.notes(ctx, tx, who.ID, cloud.ActGitHub, GitHubAdded, listed(added))
+		return by.adds(ctx, tx, who.ID, chosen)
 	})
 }
 
