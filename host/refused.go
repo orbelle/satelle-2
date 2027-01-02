@@ -22,16 +22,6 @@ const (
 	refusalsUnread = "a refusal that is kept here is not told: "
 )
 
-type refusedAct struct {
-	ID       string `json:",omitempty"`
-	By       string
-	Kind     string `json:",omitempty"`
-	Act      string
-	Item     string `json:",omitempty"`
-	Reason   string
-	SignedIn string `json:",omitempty"`
-}
-
 func (f *Factory) May(ctx context.Context, by Caller, act string) error {
 	err := MayAct(by, act)
 	if err != nil && by.Inside != "" && slices.Contains([]string{"trial", "adopt", "move", "apply"}, act) {
@@ -52,7 +42,7 @@ func (f *Factory) Refused(ctx context.Context, by Caller, act string, cause erro
 	if _, err := f.source(); err != nil {
 		return cause
 	}
-	r := refusedAct{newUUID(), by.Name, by.Kind, act, by.Item, short(cause.Error()), by.SignedIn}
+	r := refusedAct{ID: newUUID(), By: by.Name, Kind: by.Kind, Act: act, Item: by.Item, Reason: short(cause.Error()), SignedIn: by.SignedIn}
 	if by.SignedIn != "" {
 		r.ID = by.Act
 	}
@@ -121,19 +111,14 @@ func unnoted[T any](f *Factory, kind string, stands func(T) bool) (found []T, un
 
 func (f *Factory) noteRefusals(hosts []cloud.Host) error {
 	for _, h := range hosts {
-		var said struct {
-			Refused []refusedAct `json:"refused"`
-		}
-		if json.Unmarshal(h.Offer, &said) != nil {
-			continue
-		}
+		refusals := h.Offer.Said().Refused
 		if h.This {
 			var err error
-			if said.Refused, err = f.refusals(); err != nil {
+			if refusals, err = f.refusals(); err != nil {
 				f.tell(refusalsUnread + err.Error())
 			}
 		}
-		for _, r := range said.Refused {
+		for _, r := range refusals {
 			if r.ID == "" || f.Book.Did(r.ID) {
 				continue
 			}

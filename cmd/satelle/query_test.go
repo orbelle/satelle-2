@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -171,7 +172,6 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 	w := newWorld(t)
 	done := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	lack := w.lackIsListed()
 	w.at("done", done)
 	w.until("the release ends", func() bool {
 		return len(w.query(question(`"releases":{"where":{"ended":true}}`)).Parts["releases"].Rows) == 1
@@ -208,7 +208,7 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 			t.Errorf("no row of %s says %v: %+v", part, want, got.Parts[part])
 		}
 	}
-	if row := got.row("actions", "item", blocked); len(got.Parts["actions"].Rows) != 1+lack || fmt.Sprint(row["id"]) != action || len(row["options"].([]any)) != 2 {
+	if row := got.row("actions", "item", blocked); len(got.Parts["actions"].Rows) != 1 || fmt.Sprint(row["id"]) != action || len(row["options"].([]any)) != 2 {
 		t.Errorf("action %s is given as %v among %v", action, row, got.Parts["actions"].Rows)
 	}
 	if row := got.Parts["messages"].Rows[0]; fmt.Sprint(row["id"]) != message {
@@ -229,12 +229,73 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 	}
 }
 
+func TestEachQuestionThatTheHelpOfQueryShowsGetsAnAnswerAsItIsPrinted(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	done := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	w.at("done", done)
+	w.stop()
+	help := w.ok("query", "--help")
+	first := len(help)
+	for _, option := range []string{"--follow", "--wait", "--server", "--parts"} {
+		at := strings.Index(help, option)
+		if at < 0 {
+			t.Fatalf("the help does not name %s:\n%s", option, help)
+		}
+		first = min(first, at)
+	}
+	var shown []string
+	for _, line := range strings.Split(help[:first], "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "satelle query ") {
+			shown = append(shown, line)
+		}
+	}
+	if len(shown) != 3 || strings.Count(help, "satelle query ") != 3 {
+		t.Fatalf("before its options the help shows %q:\n%s", shown, help)
+	}
+	bin := t.TempDir()
+	w.must(os.Symlink(w.program, filepath.Join(bin, "satelle")))
+	rowsOf := func(line string) []map[string]any {
+		cmd := exec.Command("sh", "-c", line)
+		cmd.Dir, cmd.Env = w.factory, append(slices.Clone(w.env), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", line, err, out)
+		}
+		return w.answered(strings.TrimSpace(string(out))).Parts["events"].Rows
+	}
+	all := w.entries("", "")
+	span, newest, single := rowsOf(shown[0]), rowsOf(shown[1]), rowsOf(shown[2])
+	if want := min(20, len(all)); len(span) != want || span[0]["id"] != 1.0 || span[want-1]["id"] != float64(want) {
+		t.Errorf("the range gets %v", span)
+	}
+	if last := float64(len(all)); len(newest) != 5 || newest[0]["id"] != last || newest[4]["id"] != last-4 {
+		t.Errorf("of %d events the newest are %v", len(all), newest)
+	}
+	if len(single) == 0 {
+		t.Error("no result of a gate is given")
+	}
+	for _, row := range single {
+		evidence, _ := row["evidence"].(map[string]any)
+		want := map[string]any{"Verdict": "passed"}
+		if gate, has := evidence["Gate"]; has {
+			want["Gate"] = gate
+		}
+		if !reflect.DeepEqual(evidence, want) {
+			t.Errorf("the single fields of the evidence are %v", row)
+		}
+	}
+	if !slices.ContainsFunc(single, func(row map[string]any) bool { return row["evidence"].(map[string]any)["Gate"] != nil }) {
+		t.Errorf("no result names its gate: %v", single)
+	}
+}
+
 func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleaseAndASlowStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	done := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	lack := w.lackIsListed()
 	w.at("done", done)
 	blocked, slow, fresh := `"stories":{"where":{"parked":true},"give":["title","step","reason","since"],"order":["since"]}`,
 		`"runs":{"where":{"since":{"older":"2h"}},"give":["item","step","gate","agent","machine","since"]}`,
@@ -247,7 +308,7 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 		t.Errorf("the ended release is given as %v", released)
 	}
 	first, second, long, short := w.story("First", "a text"), w.story("Second", "a text"), w.story("Long", "a text"), w.story("Short", "a text")
-	if a := w.query(question(blocked + "," + waits)); len(a.Parts["stories"].Rows)+len(a.Parts["actions"].Rows)+len(a.Parts["messages"].Rows) != lack {
+	if a := w.query(question(blocked + "," + waits)); len(a.Parts["stories"].Rows)+len(a.Parts["actions"].Rows)+len(a.Parts["messages"].Rows) != 0 {
 		t.Fatalf("nothing is blocked or waits, and it says %+v", a.Parts)
 	}
 	w.ok("move", first, "blocked", "no", "word")
@@ -263,7 +324,7 @@ func TestAnOrchestratorLearnsOfABlockedStoryAWaitingActionOrMessageAnEndedReleas
 	if got := a.of("stories", "reason"); !reflect.DeepEqual(got, []any{"no word", "no money"}) {
 		t.Errorf("the blocked stories say %v", got)
 	}
-	if row := a.row("actions", "item", second); len(a.Parts["actions"].Rows) != 1+lack || row["for"] != "person" {
+	if row := a.row("actions", "item", second); len(a.Parts["actions"].Rows) != 1 || row["for"] != "person" {
 		t.Errorf("the actions are %+v", a.Parts["actions"].Rows)
 	}
 	if rows := a.Parts["messages"].Rows; len(rows) != 1 || fmt.Sprint(rows[0]["id"]) != open || rows[0]["text"] != "Hold it" {

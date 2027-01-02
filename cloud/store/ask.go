@@ -272,7 +272,7 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 	})
 	a = begins()
 	still, moves = a.items(q, own)
-	what, reads := wholeRow, rowItem
+	what, reads := storedFor(q.Give)
 	if listed {
 		what, reads = a.values(q.Give)
 	}
@@ -286,17 +286,24 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 	return found, err
 }
 
-var wholeRow = "i.id, i.title, i.flow, i.stands, i.version, i.category, i.tags, i.repository, i.ended, i.carrier, " + query.ItemState
-
-func rowItem(row pgx.CollectableRow) (any, error) {
-	var of engine.Item
-	var state []byte
-	if err := row.Scan(&of.ID, &of.Title, &of.Workflow, &of.Step, &of.Version, &of.Category, &of.Tags, &of.Repository, &of.Ended, &of.Task, &state); err != nil {
-		return nil, err
+func storedFor(give []string) (what string, reads func(row pgx.CollectableRow) (any, error)) {
+	var exprs []string
+	var all []query.Stored
+	for _, name := range give {
+		for _, p := range query.ItemStored[name] {
+			if !slices.Contains(exprs, p.Expr) {
+				exprs, all = append(exprs, p.Expr), append(all, p)
+			}
+		}
 	}
-	it, err := engine.ReadItem(state)
-	it.ID, it.Title, it.Workflow, it.Step, it.Version, it.Category, it.Tags, it.Repository, it.Ended, it.Task = of.ID, of.Title, of.Workflow, of.Step, of.Version, of.Category, of.Tags, of.Repository, of.Ended, of.Task
-	return &it, err
+	return strings.Join(exprs, ", "), func(row pgx.CollectableRow) (any, error) {
+		it := &engine.Item{}
+		var into []any
+		for _, p := range all {
+			into = append(into, p.Into(it))
+		}
+		return it, row.Scan(into...)
+	}
 }
 
 func (a *asker) values(give []string) (what string, reads func(row pgx.CollectableRow) (any, error)) {

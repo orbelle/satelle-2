@@ -91,7 +91,7 @@ func TestAFactoryOfItsMakerAndServicesGivesUpItsRolesAndTheServicesOnlyAsk(t *te
 	w.must(err)
 	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
 	shelf.puts(kept)
-	restored, err := Restore(w.store, shelf, "host-1", w.now)
+	restored, err := Restore(w.store, shelf, 0, "host-1", w.now)
 	w.must(err)
 	w.must(restored.MayBring(bare("two"), Brought{}, ann))
 	_, err = w.book.Apply(bare("two"), ann)

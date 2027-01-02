@@ -1,0 +1,12 @@
+[agents.coder]
+program = "claude"
+model = "opus"
+family = "claude"
+limit = "90m"
+
+[agents.reviewer]
+program = "agy"
+model = "gemini-helium"
+effort = "high"
+family = "gemini"
+limit = "20m"

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -69,8 +70,11 @@ func TestTheWorkOfAnAgentAtItsLimitIsDoneByItsFallback(t *testing.T) {
 	if len(coder) != 1 || len(stood) != 2 {
 		t.Fatalf("the agent was asked %d times and its fallback %d times", len(coder), len(stood))
 	}
-	same := strings.TrimSpace(strings.Replace(coder[0], "- attempt: 2\n", "- attempt: 3\n", 1))
-	if !slices.ContainsFunc(stood, func(prompt string) bool { return strings.HasPrefix(prompt, same+"\n") }) {
+	anySession := func(prompt string) string {
+		return regexp.MustCompile(`/sessions/[^/]+/`).ReplaceAllString(prompt, "/sessions/ID/")
+	}
+	same := anySession(strings.TrimSpace(strings.Replace(coder[0], "- attempt: 2\n", "- attempt: 3\n", 1)))
+	if !slices.ContainsFunc(stood, func(prompt string) bool { return strings.HasPrefix(anySession(prompt), same+"\n") }) {
 		t.Errorf("the fallback was not given the same work:\n%s\nbut\n%s", coder[0], strings.Join(stood, "\n"))
 	}
 	if n := len(w.entries("", "limited")); n != 1 {

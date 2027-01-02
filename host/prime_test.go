@@ -1428,6 +1428,55 @@ func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {
 	})
 }
 
+func TestARemovedMachineWithEventsThatWereNeverSentJoinsAgainAndSetsThemAside(t *testing.T) {
+	t.Parallel()
+	for does, unsent := range map[string]int{staff.Lead: 1, staff.Work: 200} {
+		t.Run(does, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			a, b := s.pair()
+			a.serve()
+			a.says("this machine is prime under number")
+			b.serve()
+			b.says("and this machine stands by")
+			a.until("both hold every event", func() bool {
+				j, err := a.Joined()
+				return err == nil && j.Unsent == 0 && slices.Contains(operations(a.events0(), ""), engine.OpRunningTaken) && slices.Equal(a.events0(), b.events0())
+			})
+			s.cutsOffPrime(a)
+			a.stop()
+			a.events(unsent)
+			alone := a.events0()
+			lost := len(alone) - len(b.events0())
+			s.namesAnother(b)
+			b.raise("sto_1")
+			b.until("the next prime works, and all is sent", func() bool {
+				j, err := b.Joined()
+				return err == nil && b.ended("sto_1") && j.Unsent == 0
+			})
+			s.removes(b, 1)
+			a.cut.Store(false)
+
+			j, err := a.Join(t.Context(), a.server, does)
+			must(t, err)
+			if j.Aside != lost || j.Unsent != 0 || thisOf(j.Hosts).Does != does {
+				t.Errorf("of %d events that were never sent the join says %d, and that %d are sent, as %+v", lost, j.Aside, j.Unsent, thisOf(j.Hosts))
+			}
+			if !slices.Equal(a.events0(), alone) {
+				t.Error("the join changed the ledger")
+			}
+			a.serve()
+			b.until("the ledger names what was set aside", func() bool { return len(b.asidesOf()) != 0 })
+			a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+			files, err := a.asideFiles()
+			must(t, err)
+			if said := b.asidesOf(); len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != lost {
+				t.Errorf("%d events were never sent, the files are %v, and the ledger says %+v", lost, files, said)
+			}
+		})
+	}
+}
+
 func (m *member) leadsNotFor(d time.Duration) {
 	m.t.Helper()
 	for over := time.Now().Add(d); time.Now().Before(over); time.Sleep(20 * time.Millisecond) {

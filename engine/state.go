@@ -297,6 +297,9 @@ type Item struct {
 	Last      Action
 	Past      bool
 	Again     bool
+	Nearer    time.Time
+	Quiet     time.Time
+	Been      []string
 	Fresh     Fresh
 	Look      *Looked
 	Leads     string
@@ -725,12 +728,10 @@ type folder struct {
 	called  map[string]*Item
 	at      time.Time
 	shelf   Shelf
-	read    func(data []byte, into any) error
 	small   map[string]bool
 	shades  map[string]bool
 	stock   Stock
 	absent  map[string]bool
-	changed map[string]bool
 	had     map[string]bool
 	live    *live
 	places  int
@@ -1009,8 +1010,7 @@ func (f *folder) worksIn(e ledger.Event) error {
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
-	f.changes(e.Subject)
-	if e.Operation == OpApplied && f.stock != nil && (f.live == nil || f.live.all) {
+	if e.Operation == OpApplied && f.live != nil && f.live.all {
 		if err := f.recent(); err != nil {
 			return err
 		}
@@ -1085,7 +1085,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.changed(e.Sequence, at)
 				return
 			}
-			f.leavesPark(it, at)
+			late := f.applied.late(it, at)
 			if v.Repository != it.Repository {
 				it.Revision, it.Branch, it.revisions, it.Draft = Revision{}, nil, nil, nil
 				it.Yes = nil
@@ -1096,6 +1096,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.dropsPermission()
 			it.settlesAnswer(it.ID+" was sent to "+e.Station, at)
 			it.enter(e.Station, e.Sequence, at)
+			f.nears(it, at, late)
 		})
 	case OpTagged:
 		return with(e, func(v tagged) {
@@ -1303,7 +1304,6 @@ func (f *folder) fold(e ledger.Event) error {
 			it.settlesAnswer(it.ID+" ended", at)
 		case OpAdopted:
 			f.leave(it, at)
-			f.leavesPark(it, at)
 			if v.To != v.Step {
 				it.settlesAnswer(it.ID+" was adopted at "+v.To, at)
 			}
@@ -1324,6 +1324,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Since, it.PassedOver = since, over
 			}
 			f.passes(it)
+			f.isAt(it)
 		case OpPaused:
 			f.leave(it, at)
 			it.resume(at)
@@ -1364,10 +1365,10 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.keeps(v.Revision)
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
+	f.nears(it, at, false)
 	f.state.Items[it.ID] = it
 	it.place = f.places
 	f.places++
-	f.changes(it.ID)
 	f.state.Order = append(f.state.Order, it.ID)
 	f.state.Live = append(f.state.Live, it.ID)
 	if from := f.item(v.From); from != nil {
@@ -1856,9 +1857,21 @@ func (f *folder) leave(it *Item, at time.Time) {
 	}
 }
 
-func (f *folder) leavesPark(it *Item, at time.Time) {
-	if f.step(it).Park && it.Trial == nil {
-		f.state.Moved[Spot{Workflow: it.Workflow, Step: it.Step}] = at
+func (f *folder) isAt(it *Item) (first bool) {
+	at := it.Workflow + " " + it.Step
+	if f.step(it).Park || slices.Contains(it.Been, at) {
+		return false
+	}
+	it.Been = append(slices.Clone(it.Been), at)
+	return true
+}
+
+func (f *folder) nears(it *Item, at time.Time, late bool) {
+	switch {
+	case f.isAt(it):
+		it.Nearer, it.Quiet = at, at
+	case late:
+		it.Quiet = at
 	}
 }
 
@@ -1897,8 +1910,7 @@ func (it *Item) above(was Step, cause string, at time.Time) *Above {
 
 func (f *folder) moved(it *Item, at time.Time, v Action) {
 	f.leave(it, at)
-	f.leavesPark(it, at)
-	was := f.step(it)
+	was, late := f.step(it), f.applied.late(it, at)
 	switch v.Cause {
 	case CauseFail, CauseHold:
 		it.Failures[v.Step]++
@@ -1916,12 +1928,14 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
 	if was.End {
+		it.Been = nil
 		it.Past, it.bound, it.First, it.Failures, it.Above = false, false, time.Time{}, map[string]int{}, nil
 		if it.Trial != nil {
 			it.ends("", "")
 		}
 		it.Fresh = f.fresh(it.Repository, v.seq, at)
 	}
+	f.nears(it, at, late)
 	if above != nil {
 		it.Above = above
 	}

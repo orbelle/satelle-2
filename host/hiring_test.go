@@ -495,8 +495,15 @@ func TestTheCommandRunsOnceAtATimeWhereItsSecretCanBeRead(t *testing.T) {
 	if got := h.lines("calls"); len(got) != 0 {
 		t.Errorf("without the secret the command was asked to %q", got)
 	}
+	if found := a.withoutONE(); found.ID == 0 || len(found.Machines) != 0 {
+		t.Errorf("while no machine reads the secret of the pool the action is %+v", found)
+	}
 	h.has("holds-start", "")
 	b.keeps("a-value-of-one-4806")
+	a.until("the action ends once one machine reads it", func() bool { return a.withoutONE().ID == 0 })
+	if !a.able.misses(secretOf("ONE")) {
+		t.Error("the prime reads the secret too, so nothing shows that one machine is enough")
+	}
 	h.calls("start builder")
 	b.until("the other machine shows the call too", func() bool { return h.pool(b).Call == "start builder" })
 	must(t, a.moves(cloud.NameOf(a.role.known(), 2), time.Minute))
@@ -566,7 +573,7 @@ func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 		case "said":
 			hears(poolOffer{Led: "the one before", Runs: "one"})
 			asks(now, c.act+" builder-1")
-			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{"one", engine.Passed, "stopped builder-1"}})
+			hears(poolOffer{Led: w.hiring.led, Said: &poolSaid{ID: "one", Verdict: engine.Passed, Text: "stopped builder-1"}})
 			asks(now, "list")
 		case "follows":
 			hears(poolOffer{Led: w.hiring.led})
@@ -1009,8 +1016,7 @@ func TestAMachineSaysWhenItHoldsSomethingThatWasNotSent(t *testing.T) {
 			must(t, err)
 			must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Sent: last} }))
 			want := does(w)
-			var o offer
-			must(t, json.Unmarshal(w.offer(t.Context()), &o))
+			o := w.offer(t.Context()).Said()
 			if (o.Unsent == "") != (want == "") || !strings.Contains(o.Unsent, want) {
 				t.Errorf("it says %q, and not %q", o.Unsent, want)
 			}

@@ -1,10 +1,10 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,13 +18,13 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
 	memoryKey = "run_memory"
 	ofMemory  = "--memory="
 	onlyTries = "-"
-	units     = "MGT"
 )
 
 type RunMemory struct {
@@ -36,7 +36,7 @@ type RunMemory struct {
 func (m RunMemory) String() string {
 	text := "memory of one run: no limit"
 	if m.Most != 0 {
-		text = fmt.Sprintf("memory of one run: at most %s, from %s", memorySaid(m.Most), m.From)
+		text = fmt.Sprintf("memory of one run: at most %s, from %s", engine.MemorySaid(m.Most), m.From)
 	}
 	if m.Fault != "" {
 		text += "; " + m.Fault + ", and it does not count"
@@ -114,27 +114,12 @@ type confined struct {
 }
 
 func memoryOf(value any) (int64, error) {
-	wrong := fmt.Errorf("%#v, and it is a whole number above 0 with M, G or T, such as \"8G\"", value)
 	text, _ := value.(string)
-	if text == "" {
-		return 0, wrong
+	n, is := engine.MemoryOf(text)
+	if !is {
+		return 0, fmt.Errorf("%#v, and it is a whole number above 0 with M, G or T, such as \"8G\"", value)
 	}
-	last := len(text) - 1
-	unit := strings.IndexByte(units, text[last])
-	n, err := strconv.ParseUint(text[:last], 10, 64)
-	if unit < 0 || err != nil || n == 0 || n > math.MaxInt64>>(20+10*unit) {
-		return 0, wrong
-	}
-	return int64(n) << (20 + 10*unit), nil
-}
-
-func memorySaid(n int64) string {
-	n >>= 20
-	unit := 0
-	for ; unit < len(units)-1 && n%1024 == 0; unit++ {
-		n /= 1024
-	}
-	return strconv.FormatInt(n, 10) + units[unit:unit+1]
+	return n, nil
 }
 
 func readRunMemory() (int64, error) {
@@ -179,8 +164,24 @@ func (f *Factory) runMemory(c Config) (m RunMemory) {
 	return m
 }
 
-func (f *Factory) limited(through []string, c Config) []string {
-	limit := f.runMemory(c).Most
+func (f *Factory) scriptMemory(a engine.Action) (own int64) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { own = applied.Sets[a.Version].Memory(a) })
+	return own
+}
+
+func (f *Factory) memoryFor(c Config, a engine.Action) int64 {
+	most, own := f.runMemory(c).Most, f.scriptMemory(a)
+	if most == 0 || own != 0 && own < most {
+		return own
+	}
+	return most
+}
+
+func (f *Factory) memoryToHold(c Config, set *engine.Set) int64 {
+	return cmp.Or(f.runMemory(c).Most, set.MostMemory())
+}
+
+func limited(through []string, limit int64) []string {
 	if limit == 0 {
 		return through
 	}
@@ -203,5 +204,5 @@ func (f *Factory) holdsMemory(ctx context.Context, c Config, limit int64) error 
 }
 
 func (f *Factory) outOfMemory(program string, limit int64) string {
-	return fmt.Sprintf("%s was ended: the limit of %s of memory for one run ended it on %s", program, memorySaid(limit), f.fullName())
+	return fmt.Sprintf("%s was ended: the limit of %s of memory for one run ended it on %s", program, engine.MemorySaid(limit), f.fullName())
 }

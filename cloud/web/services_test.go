@@ -395,7 +395,6 @@ func TestARepeatedAlertIsAnsweredWithItsOpenRequestWhileNoMachineIsPrime(t *test
 func TestAServiceReadsOnlyWhatBecameOfItsOwnRequests(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
-	withoutOldState(t, c.Owner)
 	key, other := c.service("monitor", "admin"), c.service("sensor", "user")
 	own, theirs, waits := c.posted(key, full), c.posted(other, full), ""
 	c.carriesOut()

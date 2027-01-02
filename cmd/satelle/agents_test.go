@@ -54,6 +54,13 @@ func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(
 		if files := w.git(w.child, "ls-tree", "-r", "--name-only", "satelle/"+ids[how]); strings.Contains(files, "locked") {
 			t.Errorf("the branch keeps what was written outside:\n%s", files)
 		}
+		asked := 0
+		if how == "silent" {
+			asked = 1
+		}
+		if n := strings.Count(w.read("notes"), "again claude "+ids[how]+" "); n != asked {
+			t.Errorf("the session of %s was asked again %d times", how, n)
+		}
 	}
 	w.stop()
 }
@@ -75,6 +82,15 @@ func TestAReviewerThatEndsWithoutAVerdictIsAskedAgainBeforeTheStoryStops(t *test
 		if len(all) != 2 || all[0].Verdict != engine.Cannot || all[0].Reason != reason || all[1].Verdict != second ||
 			all[0].Session == "" || all[1].Session == "" || all[0].Session == all[1].Session || all[0].Revision != all[1].Revision {
 			t.Errorf("the log holds the reviews %+v", all)
+		}
+		for _, r := range all {
+			want := 0
+			if r.Verdict == engine.Cannot {
+				want = 1
+			}
+			if n := strings.Count(w.read("notes"), "again grok "+id+" "+r.Session+"\n"); n != want {
+				t.Errorf("session %s was asked again %d times", r.Session, n)
+			}
 		}
 	}
 	w.write(filepath.Join(w.stage, "verdicts-plan-review"), "unsure all good\n")
@@ -132,8 +148,8 @@ func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *te
 		t.Errorf("the reviewer listed the checkout with the command it was told, and got\n%s", listed)
 	}
 	args := w.read(reviewer + ".args")
-	if !strings.Contains(args, "read_file("+w.child+"/.git)") {
-		t.Errorf("the reviewer was started with\n%s", args)
+	if strings.Contains(args, w.child) || !regexp.MustCompile(`"read_file\([^)"]*/runtime/sessions/[^/)"]+\)"`).MatchString(args) {
+		t.Errorf("the reviewer may read the repository of the machine, or not the folder of its run:\n%s", args)
 	}
 	logs, err := filepath.Glob(w.path("runtime/sessions/*/output.log"))
 	w.must(err)
@@ -372,8 +388,8 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 		t.Fatalf("%d prompts, and none tells the coder why the story came back", len(prompts))
 	}
 	for _, line := range strings.Split(w.read("notes"), "\n") {
-		if strings.HasPrefix(line, "session grok") && !strings.HasSuffix(line, "/checkout") {
-			t.Errorf("a reviewer did not work in a clean checkout: %s", line)
+		if strings.HasPrefix(line, "session grok") && !strings.HasSuffix(line, "/start") {
+			t.Errorf("a reviewer did not work in the empty folder of its run: %s", line)
 		}
 		if strings.HasPrefix(line, "session claude") && !strings.HasSuffix(line, "/work/"+id) {
 			t.Errorf("the coder did not work in the worktree: %s", line)

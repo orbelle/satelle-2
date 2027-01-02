@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -1049,7 +1050,7 @@ func TestAMachineThatCannotBeCheckedIsNamedAtOnce(t *testing.T) {
 	must(t, err)
 	defer held.Close()
 	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Hosts: []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}, {ID: 2, Machine: "attic"}, {ID: 3, Machine: "shed", Serves: true, Offer: json.RawMessage(`{"items":1}`)}}}
+		return &joined{Hosts: []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}, {ID: 2, Machine: "attic"}, {ID: 3, Machine: "shed", Serves: true, Offer: offertest.Of(`{"items":1}`)}}}
 	}))
 	refused("cellar", "this factory has no machine cellar: it has attic, nut, shed")
 	refused("attic", "attic is not checked: its serve does not run")

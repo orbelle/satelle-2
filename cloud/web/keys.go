@@ -138,7 +138,7 @@ func (w *web) redeemKey(out http.ResponseWriter, r *http.Request) error {
 	if json.Unmarshal([]byte(asked.Statement), &said) != nil || !shown(said.Host) {
 		return refused("what was signed cannot be read")
 	}
-	if said.Server != w.Base {
+	if !w.own(said.Server) {
 		return refused("it was signed for another server")
 	}
 	if time.Since(said.At).Abs() > store.ChallengeLife {

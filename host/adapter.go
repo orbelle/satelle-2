@@ -19,7 +19,10 @@ import (
 type adapter struct {
 	args     func(session) []string
 	stdin    func(session) string
+	goesOn   func(args []string, id, file, prompt string) (again []string, stdin string)
 	inWords  bool
+	apart    bool
+	told     func(session) string
 	out      func([]byte, *answer)
 	limit    func(said string, now time.Time) (until time.Time, reached bool)
 	markers  []string
@@ -53,6 +56,8 @@ type session struct {
 	model        string
 	effort       string
 	dir          string
+	reader       bool
+	checkout     string
 	facts        string
 	attached     string
 	repositories string
@@ -370,6 +375,15 @@ func (s session) mode(reads, edits, runs string) string {
 		return edits
 	}
 	return reads
+}
+
+func (s session) folders() (all []string) {
+	for _, folder := range []string{filepath.Dir(s.file), s.checkout, s.dir, s.facts, s.repositories, s.attached} {
+		if folder != "" && !slices.ContainsFunc(all, func(in string) bool { return folder == in || strings.HasPrefix(folder, in+"/") }) {
+			all = append(all, folder)
+		}
+	}
+	return all
 }
 
 func (s session) option(flag, value string) []string {

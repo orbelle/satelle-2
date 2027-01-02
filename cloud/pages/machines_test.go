@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -115,8 +116,8 @@ func listsRoles(set *engine.Set) {
 	set.CanRun = &engine.CanRun{Roles: []string{"orchestrator", "worker", "tester"}, Workflows: map[string][]string{"worker": slices.Sorted(maps.Keys(set.Workflows))}, Gates: map[string][]string{"tester": {"critic"}}}
 }
 
-func running(roles string) json.RawMessage {
-	return json.RawMessage(`{"items":1,"can_run":[` + roles + `]}`)
+func running(roles string) offertest.Received {
+	return offertest.Of(`{"items":1,"can_run":[` + roles + `]}`)
 }
 
 var aState = regexp.MustCompile(`<span class="chip kv-state [^>]*>.*?</span>`)
@@ -130,25 +131,26 @@ func TestMachinesAndStatusSayInTagsWhichMachineLeadsAndWhatEachTakes(t *testing.
 	})
 	both, tests := running(`"orchestrator","worker"`), running(`"tester"`)
 	const all, writes, judges, everything = "role :worker workflow :all", "role :worker workflow :essay workflow :press", "role :worker workflow :none gate :critic", "role :worker workflow :essay workflow :press gate :critic"
+	none := offertest.Received{}
 	type shown struct{ roles, active, does string }
 	for _, first := range []struct {
 		does  string
-		offer json.RawMessage
+		offer offertest.Received
 		roles string
-	}{{staff.Lead, nil, "role :lead workflow :all"}, {staff.Own, both, "role :lead workflow :essay workflow :press"}} {
+	}{{staff.Lead, none, "role :lead workflow :all"}, {staff.Own, both, "role :lead workflow :essay workflow :press"}} {
 		want := map[string]shown{}
 		w.source.hosts = nil
 		for i, c := range []struct {
 			name, does string
-			offer      json.RawMessage
+			offer      offertest.Received
 			shown      shown
 		}{
 			{"home", first.does, first.offer, shown{roles: first.roles, active: "lead :active"}},
 			{"spare", staff.Lead, both, shown{roles: writes}}, {"waits", staff.Lead, running(`"orchestrator"`), shown{roles: "role :lead workflow :none"}},
-			{"leads", staff.Lead, nil, shown{roles: all}}, {"works", staff.Work, nil, shown{roles: all}}, {"silent", "", nil, shown{roles: all}},
-			{"filed", staff.Work, nil, shown{roles: judges}}, {"started", staff.Work, tests, shown{roles: judges}}, {"both", staff.Work, tests, shown{roles: everything}},
-			{"owns", staff.Own, nil, shown{roles: all, does: "does :own"}}, {"watches", staff.Watch, nil, shown{roles: all, does: "does :watch"}},
-			{"rests", staff.Nothing, nil, shown{roles: all, does: "does :nothing"}}, {"judges", staff.Own, tests, shown{roles: judges, does: "does :own"}},
+			{"leads", staff.Lead, none, shown{roles: all}}, {"works", staff.Work, none, shown{roles: all}}, {"silent", "", none, shown{roles: all}},
+			{"filed", staff.Work, none, shown{roles: judges}}, {"started", staff.Work, tests, shown{roles: judges}}, {"both", staff.Work, tests, shown{roles: everything}},
+			{"owns", staff.Own, none, shown{roles: all, does: "does :own"}}, {"watches", staff.Watch, none, shown{roles: all, does: "does :watch"}},
+			{"rests", staff.Nothing, none, shown{roles: all, does: "does :nothing"}}, {"judges", staff.Own, tests, shown{roles: judges, does: "does :own"}},
 		} {
 			id := int64(i + 1)
 			w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: c.name, Does: c.does, Prime: i == 0, Serves: true, Seen: beaten, Offer: c.offer})
@@ -174,24 +176,25 @@ func TestTheViewOfAMachineSaysWhatItCanRunAndWhereThatComesFrom(t *testing.T) {
 		set.MachinesRun = map[string][]string{"filed": {"worker", "tester"}}
 	})
 	const open = "all: neither machines.toml nor its start names a role"
+	none := offertest.Received{}
 	for _, c := range []struct {
 		name, does string
-		offer      json.RawMessage
+		offer      offertest.Received
 		want       string
 		role       string
 		takes      string
 	}{
-		{"filed", staff.Lead, nil, "worker, tester, from machines.toml", "worker", "workflows essay, press; gate critic"},
+		{"filed", staff.Lead, none, "worker, tester, from machines.toml", "worker", "workflows essay, press; gate critic"},
 		{"filed", staff.Lead, running(`"orchestrator"`), "worker, tester, from machines.toml", "worker", "workflows essay, press; gate critic"},
 		{"attic", staff.Lead, running(`"orchestrator"`), "lead, from its start", "lead", "no workflow"},
 		{"attic", staff.Lead, running(`"orchestrator","worker"`), "lead, worker, from its start", "worker", "workflows essay, press"},
 		{"attic", staff.Lead, running(`"tester"`), "tester, from its start", "worker", "gate critic"},
-		{"attic", staff.Lead, nil, open, "worker", "every workflow"},
-		{"attic", staff.Watch, nil, open, "worker", "every workflow"},
+		{"attic", staff.Lead, none, open, "worker", "every workflow"},
+		{"attic", staff.Watch, none, open, "worker", "every workflow"},
 		{"attic", staff.Lead, running(`"tester","testr"`), "tester, testr, from its start. It gets no work: the workflows do not list testr", "worker", "no workflow"},
 	} {
 		w.source.hosts = []cloud.Host{{ID: 7, Machine: c.name, Does: c.does, Serves: true, Offer: c.offer}}
-		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %s with %s", c.name, c.offer)
+		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %s with %s", c.name, offertest.Text(c.offer))
 		w.showsField(what, view, "Role", c.role)
 		w.showsField(what, view, "Can run", c.want)
 		w.showsField(what, view, "Takes", c.takes)
@@ -297,7 +300,7 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 		return h
 	}
 	older, silent := reports(cloud.CheckPassed), reports(cloud.CheckPassed)
-	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), nil
+	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), offertest.Received{}
 	want := map[string]string{}
 	for i, c := range []struct {
 		host cloud.Host

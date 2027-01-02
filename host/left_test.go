@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const week = 7 * 24 * time.Hour
@@ -240,6 +241,33 @@ func TestWhatACutOffRunLeftGoesAfterTheNextStart(t *testing.T) {
 			m.until("what it left goes", func() bool { return len(namedIn(filesOf(t, home), first)) == 0 })
 			m.until("the story ends", func() bool { return m.ended(id) })
 		})
+	}
+}
+
+func TestWhatASessionThatWasAskedOnceMoreLeftGoes(t *testing.T) {
+	home := leaving(t)
+	w := newSmall(t)
+	w.apply()
+	item := "left_" + newUUID()
+	goOn := w.paused("again-" + item)
+	s := session{id: newUUID(), item: item, dir: w.Root, prompt: "behave silent\nagain passed it is done\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
+	ended := make(chan engine.Report, 1)
+	go func() {
+		ended <- w.answerOf(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, s, nil)
+	}()
+	testutil.Until(t, 20*time.Millisecond, "the session is asked", func() bool {
+		return strings.Contains(read(t, os.Getenv("STAGE"), "notes"), "again claude "+item+" ")
+	}, func() string { return "" })
+	before := filesOf(t, home)
+	if said := w.dropsLeft(week); len(said) != 0 || len(namedIn(before, s.id)) < 4 || !maps.Equal(before, filesOf(t, home)) {
+		t.Errorf("while it is asked something is removed: %q", said)
+	}
+	goOn()
+	if r := <-ended; r.Verdict != engine.Passed || r.Session != s.id {
+		t.Fatalf("%+v", r)
+	}
+	if said := w.dropsLeft(week); len(said) != 0 || len(filesOf(t, home)) != 0 || len(w.recordsLeft()) != 0 {
+		t.Errorf("after the time there is still %v: %q", slices.Sorted(maps.Keys(filesOf(t, home))), said)
 	}
 }
 

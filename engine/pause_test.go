@@ -563,3 +563,21 @@ func TestAStoryStaysOnHoldAsItWasWhenAGateRefusesItsEnd(t *testing.T) {
 		}
 	}
 }
+
+func TestAHoldNeedsAnEndWhereAllItemsHaveATime(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, nil))
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.poem(id, "")
+	}
+	w.pause("sto_1")
+	w.unpause("sto_1")
+	_, err := w.book.Apply(poems(t, after("", time.Hour)), owner)
+	w.must(err)
+	w.refused(w.book.Pause("sto_1", "", time.Time{}, "not now", keeper), "a hold needs an end: give it a time with --until, or the story that it waits for")
+	w.holdOn("sto_1", "sto_3", time.Time{})
+	w.holdOn("sto_2", "", w.now().Add(time.Hour))
+	if one, two := w.item("sto_1").Paused, w.item("sto_2").Paused; one == nil || two == nil {
+		t.Errorf("with an end they are held as %+v and %+v", one, two)
+	}
+}

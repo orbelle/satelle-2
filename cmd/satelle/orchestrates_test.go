@@ -233,7 +233,7 @@ mv "$STAGE/part" "$STAGE/steered.beside"
 	w.session.ok("begin", w.two)
 	w.contains(w.session.ok("begin"), "begun by claude at ")
 	w.session.ok("leave", w.two)
-	w.session.ok("hold", w.one, "not", "now")
+	w.session.ok("hold", w.one, "--until", "2090-01-01T10:00", "not", "now")
 	byAgent := "writer as orchestrator for " + task
 	log := w.ok("log", w.one)
 	var held []string
@@ -305,7 +305,6 @@ func TestASatelleThatServesStartsARunForWhatWaitsAndSaysWhy(t *testing.T) {
 	w.ok("apply")
 	w.ok("schedule", "hold", "steer", "wait")
 	w.serve()
-	w.lackIsListed()
 	ended := func(id string) func() bool {
 		return func() bool { last := w.status().Schedules[0].Last; return last != nil && last.Item == id }
 	}

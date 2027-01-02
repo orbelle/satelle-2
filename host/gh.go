@@ -1,18 +1,33 @@
 package host
 
 import (
+	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
+	"syscall"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 const (
 	sharedMemory = "/dev/shm"
 	hostsFile    = "hosts.yml"
+	ghSettings   = "config.yml"
+	ghToken      = "token"
+	ghProgram    = "gh"
+	ghConfig     = "GH_CONFIG_DIR"
+	ghSignIn     = "SATELLE_GH_SIGNIN"
+
+	plainSettings = "version: \"1\"\n"
 )
 
 type signedIn struct {
@@ -35,6 +50,17 @@ func (f *Factory) signsGhIn() (dir string, err error) {
 	if err != nil {
 		return "", err
 	}
+	if dir, err = f.ghFolder(); err != nil {
+		return "", err
+	}
+	if err = errors.Join(os.WriteFile(filepath.Join(dir, hostsFile), hosts, 0o600), os.WriteFile(filepath.Join(dir, ghSettings), []byte(plainSettings), 0o600)); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+func (f *Factory) ghFolder() (dir string, err error) {
 	in := sharedMemory
 	if os.Getenv(isApart) != "" {
 		in = ""
@@ -42,14 +68,172 @@ func (f *Factory) signsGhIn() (dir string, err error) {
 	if dir, err = os.MkdirTemp(in, f.ghFolders()); err != nil {
 		dir, err = os.MkdirTemp("", f.ghFolders())
 	}
+	return dir, err
+}
+
+func (f *Factory) ghThroughServer() (dir string, err error) {
+	if !f.role.started || !fromServer() {
+		return "", nil
+	}
+	if _, err := f.finds(ghProgram); err != nil {
+		return "", nil
+	}
+	program, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	if err = errors.Join(os.WriteFile(filepath.Join(dir, hostsFile), hosts, 0o600), os.WriteFile(filepath.Join(dir, "config.yml"), []byte("version: \"1\"\n"), 0o600)); err != nil {
+	if dir, err = f.ghFolder(); err != nil {
+		return "", err
+	}
+	bin := filepath.Join(dir, "bin")
+	if err = os.Mkdir(bin, 0o700); err == nil {
+		err = os.Symlink(program, filepath.Join(bin, ghProgram))
+	}
+	if err != nil {
 		os.RemoveAll(dir)
 		return "", err
 	}
 	return dir, nil
+}
+
+func hidesIn(signIn string) func(string) string {
+	return func(text string) string {
+		if signIn != "" {
+			files, _ := filepath.Glob(filepath.Join(signIn, "*", ghToken))
+			for _, file := range files {
+				if token, err := os.ReadFile(file); err == nil && len(token) != 0 && strings.Contains(text, string(token)) {
+					conceal(string(token))
+				}
+			}
+		}
+		return veil(text)
+	}
+}
+
+func IsGh(program string) bool { return filepath.Base(program) == ghProgram }
+
+func Gh(args []string) int {
+	program, env, err := realGh(os.Environ())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return noProgram
+	}
+	if dir := os.Getenv(ghSignIn); dir != "" && !managesSignIns(args) && refusesAgent() == nil && fromServer() && startedHere() {
+		signed, err := signsCallIn(context.Background(), program, env, dir)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "satelle: gh is not signed in:", Veiled(err))
+		} else if signed != "" {
+			env = append(without(env, []string{ghConfig}), ghConfig+"="+signed)
+		}
+	}
+	fmt.Fprintln(os.Stderr, "satelle: gh cannot be started:", syscall.Exec(program, append([]string{program}, args...), env))
+	return noProgram
+}
+
+func realGh(env []string) (program string, rest []string, err error) {
+	own, err := os.Executable()
+	if err != nil {
+		return "", nil, err
+	}
+	self, err := os.Stat(own)
+	if err != nil {
+		return "", nil, err
+	}
+	var path []string
+	for _, dir := range filepath.SplitList(valueIn(env, "PATH")) {
+		at, err := exec.LookPath(filepath.Join(cmp.Or(dir, "."), ghProgram))
+		if err == nil {
+			if about, err := os.Stat(at); err == nil && os.SameFile(self, about) {
+				continue
+			}
+			program = cmp.Or(program, at)
+		}
+		path = append(path, dir)
+	}
+	if program == "" {
+		return "", nil, errors.New("satelle: gh" + offPath)
+	}
+	return program, append(without(env, []string{"PATH"}), "PATH="+strings.Join(path, string(os.PathListSeparator))), nil
+}
+
+func managesSignIns(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "config", "alias":
+		return true
+	case "auth":
+		return len(args) == 1 || !slices.Contains([]string{"token", "status", GivesGit}, args[1])
+	}
+	return false
+}
+
+func signsCallIn(ctx context.Context, program string, env []string, in string) (dir string, err error) {
+	has := func(address string) bool {
+		cmd := exec.CommandContext(ctx, program, "auth", "token", "--hostname", address)
+		cmd.Env = env
+		return cmd.Run() == nil
+	}
+	address := ""
+	if web, err := url.Parse(webOf(os.Getenv("SATELLE_FACTORY_URL"), "")); err == nil {
+		address = strings.ToLower(web.Host)
+	}
+	if address != "" && has(address) {
+		return "", nil
+	}
+	given, err := tokenOfServer(ctx)
+	if err != nil {
+		return "", err
+	}
+	if given.Host != address && has(given.Host) {
+		return "", nil
+	}
+	hosts, settings, err := settingsWith(given, env)
+	if err != nil {
+		return "", err
+	}
+	if dir, err = os.MkdirTemp(in, "call-"); err != nil {
+		return "", err
+	}
+	for name, text := range map[string]string{ghToken: given.Token, hostsFile: hosts, ghSettings: settings} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+	}
+	return dir, nil
+}
+
+func settingsWith(given cloud.GitToken, env []string) (hosts, settings string, err error) {
+	own, err := json.Marshal(signedIn{Token: given.Token, User: asToken})
+	if err != nil {
+		return "", "", err
+	}
+	from := valueIn(env, ghConfig)
+	if from == "" {
+		from = filepath.Join(cmp.Or(valueIn(env, "XDG_CONFIG_HOME"), filepath.Join(valueIn(env, "HOME"), ".config")), ghProgram)
+	}
+	settings = plainSettings
+	if text, err := os.ReadFile(filepath.Join(from, ghSettings)); err == nil {
+		settings = string(text)
+	}
+	if text, err := os.ReadFile(filepath.Join(from, hostsFile)); err == nil {
+		hosts = strings.TrimSpace(string(text)) + "\n"
+	}
+	if strings.HasPrefix(hosts, "{") || namesHost(hosts, given.Host) {
+		hosts = ""
+	}
+	return hosts + fmt.Sprintf("%q: %s\n", given.Host, own), settings, nil
+}
+
+func namesHost(hosts, address string) bool {
+	for line := range strings.Lines(hosts) {
+		if strings.Trim(strings.TrimSuffix(strings.TrimSpace(line), ":"), `"'`) == address {
+			return true
+		}
+	}
+	return false
 }
 
 func (f *Factory) dropSignIns(spared []string) {

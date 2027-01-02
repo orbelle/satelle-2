@@ -109,6 +109,32 @@ func TestMembersListsPeopleAndOpenInvitationsWithWhatTheirRolesMayDo(t *testing.
 	w.shows(membersAt, "role :keeper may :"+keeps, "role :mute may :nothing", "role :reader may :"+reads)
 	w.source.crew.Rights["reader"] = []string{"ask", "follow", "see", "contribute"}
 	w.shows(membersAt, "role :keeper may :"+keeps, "role :reader may :"+reads+", change the stories they contribute to")
+
+	if row, view := words(w.line(membersAt, "invitation-7")), w.openedAt(membersAt, "invitation-7"); strings.Contains(row, "mail :") || strings.Contains(view, "Send again") {
+		t.Errorf("without mail an invitation says %q and %q", row, view)
+	}
+	invite := url.Values{"do": {pages.DoInvite}, "name": {"eve"}, "role": {"reader"}, "address": {"eve@example.com"}}
+	w.has("the link without mail", words(w.post(offered{action: membersAt, fields: invite}).Body.String()), "Give this link to eve yourself, as no mail is sent.")
+	w.source.crew.Mail = true
+	for _, c := range []struct{ state, why, want string }{
+		{"", "", "not mailed"},
+		{"waits", "", "waits: it is about to be sent"},
+		{"waits", "the factory sent 50 mails within a day", "waits: the factory sent 50 mails within a day"},
+		{"sent", "", "sent"},
+		{"delayed", "its server does not take it", "delayed: its server does not take it"},
+		{"delivered", "", "delivered"},
+		{"bounced", "no such box", "came back: no such box"},
+		{"refused as spam", "its reader marked it", "refused as spam: its reader marked it"},
+		{"failed", "Resend refused it", "failed: Resend refused it"},
+	} {
+		w.source.crew.Invitations[0].State, w.source.crew.Invitations[0].Why = c.state, c.why
+		if row := words(w.line(membersAt, "invitation-7")); !strings.Contains(row, "UTC mail :"+c.want+" —") {
+			t.Errorf("the row of an invitation that is %q says %q, and not %q", c.state, row, c.want)
+		}
+		w.has("the view of an invitation", w.openedAt(membersAt, "invitation-7"), "Mail "+c.want+" Last here", "Send again", "Take back")
+	}
+	w.has("the link with mail", words(w.post(offered{action: membersAt, fields: url.Values{"do": {pages.DoInvite}, "name": {"fay"}, "role": {"reader"}, "address": {"fay@example.com"}}}).Body.String()), "It is mailed to fay@example.com. You can also pass on this link yourself. It is shown only now")
+	w.has("the link after Send again", words(w.post(offered{action: membersAt, fields: url.Values{"do": {pages.DoAgain}, "invitation": {"7"}}}).Body.String()), "It is mailed to dee@example.com.", "until 2031-02-03 04:05 UTC", "http://satelle.example/invitation/a-new-word")
 }
 
 func TestTheLastWhoManagesIsToldWhyTheyStay(t *testing.T) {

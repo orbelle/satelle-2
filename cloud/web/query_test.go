@@ -303,6 +303,7 @@ func storied(t *testing.T) (events []ledger.Event, first string) {
 		_, err = f.book.ReceiveMessage("sto_plain", engine.Message{From: "zoe", To: "ann", Way: "mail", WayID: text, Text: text}, machine)
 		f.must(err)
 	}
+	f.must(f.book.Pause("sto_plain", "", time.Time{}, "it drips", engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}))
 	next := *set
 	next.Source = "c0ffee"
 	next.Commit = engine.Commit{Title: "More ways", Date: time.Now().UTC().Truncate(time.Second)}
@@ -458,6 +459,25 @@ func TestAMachineGetsWhatAWholeLedgerWorksOut(t *testing.T) {
 					}
 					if row := got[part].Rows[i]; !reflect.DeepEqual(row, spare(want)) {
 						t.Errorf("%s gets of the %s\n%v\nand the ledger says\n%v", who, part, row, want)
+					}
+				}
+			}
+		}
+		for part, text := range map[string]json.RawMessage{"stories": line.Parts["stories"].Rows[0], "releases": line.Parts["releases"].Rows[0]} {
+			var fields map[string]any
+			if err := json.Unmarshal(text, &fields); err != nil {
+				t.Fatal(err)
+			}
+			for name := range fields {
+				got := a.told(fmt.Sprintf(`%q:{"give":["id",%q],"order":["id"]}`, part, name))[part].Rows
+				for i, text := range line.Parts[part].Rows {
+					var all object
+					if err := json.Unmarshal(text, &all); err != nil {
+						t.Fatal(err)
+					}
+					want := spare(object{"id": all["id"], name: all[name]})
+					if i >= len(got) || !reflect.DeepEqual(got[i], want) {
+						t.Errorf("asked only for %s of the %s a machine gets %v, and the ledger says %v", name, part, got, want)
 					}
 				}
 			}

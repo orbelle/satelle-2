@@ -356,13 +356,9 @@ func (p page) tagsOf(m machine) (all []chip) {
 }
 
 func (m machine) canRun(applied engine.Applied) (roles, unknown []string, from string) {
-	if roles, unknown = applied.CanRun(m.Host.Machine, nil); len(roles) != 0 {
-		return roles, unknown, engine.MachinesFile
-	}
-	if roles, unknown = applied.CanRun(m.Host.Machine, m.Host.CanRun()); len(roles) != 0 {
-		return roles, unknown, "its start"
-	}
-	return nil, nil, ""
+	said := m.Host.CanRun()
+	roles, unknown = applied.CanRun(m.Host.Machine, said)
+	return roles, unknown, applied.RolesFrom(m.Host.Machine, said)
 }
 
 func canRunSaid(roles, unknown []string, from string) string {

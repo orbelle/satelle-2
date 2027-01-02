@@ -255,6 +255,56 @@ with each release, after the server.
   [keys for work without a confirmation](RUN.md#keys-for-work-without-a-confirmation): an older one does not note that
   it saw a machine of such a key, and does not refuse a key that has ended.
 
+## Another address
+
+`satelle-server` can get another address while machines and links that know the former one go on. Two settings say it:
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_BASE_URL` | The main address, which the server gives to people, to machines and to other services. |
+| `SATELLE_SERVER_FORMER_URLS` | The addresses that it had before, with a space or a comma between them. Each is an https address. Without the setting the server has one address. |
+
+With a former address that is no https address, or that is the main one, the server does not start and names the setting.
+
+Before the move, with `https://old.satelle.example` as the address of today and `https://satelle.example` as the next one:
+
+1. Let the DNS of both names lead to the server, and give the proxy a certificate for each. The proxy must pass on unchanged
+   the name that was asked for. Without it pages are not redirected.
+2. Add the new redirect addresses and keep the old ones: `/auth/callback` at [the sign-in service](#the-sign-in-service),
+   `/slack/connected` at [Slack](#slack), and `/github/connected` at [GitHub](#github).
+
+The move:
+
+1. Set both, and start every copy of the server:
+
+   ```sh
+   SATELLE_SERVER_BASE_URL=https://satelle.example
+   SATELLE_SERVER_FORMER_URLS=https://old.satelle.example
+   ```
+
+2. Change the address of the webhooks at Resend, GitHub and Slack when it suits. Until then they are taken at the former one.
+
+What goes on at the former address:
+
+- Everything under `/v1/`, and `/healthz`, is answered there as at the main address, without a redirect. A machine goes on with
+  the sign-in that it has. When the server has no hub, it tells machines its main address, and they go there with the same sign-in.
+- A new machine that has the former address in its configuration signs in there with its key, and so does a check.
+- Signed calls to `/hooks/resend`, `/hooks/github` and `/slack/events` are taken.
+- A link to a page leads to the same page at the main address, by a temporary redirect (`307`).
+
+What does not:
+
+- The sessions of browsers. Each person signs in once at the main address, and loads a page anew that was open at the move.
+  A check or a reader opens pages only at the main address, so give it that one.
+- The grants of AI clients. A grant names the address of `/mcp`, so each person adds the new one to their client once.
+
+To go back, set the two the other way round and start every copy: the old address as `SATELLE_SERVER_BASE_URL`, and the newer
+one as `SATELLE_SERVER_FORMER_URLS`. It works at once, because no browser keeps a temporary redirect. People sign in again,
+and AI clients need the address that then holds.
+
+Keep the domain of a former address for as long as it is in the setting, and take it out of the setting before you give the domain up.
+Whoever holds the domain could pass on what a machine signs for it, and so sign in as that machine.
+
 ## The live rows
 
 Every page of a factory, and every answer to a machine, an AI client or a service, is read from live rows: tables of columns and `jsonb`
@@ -292,8 +342,6 @@ anybody starting it. Only its own pages say meanwhile that it is being read, and
 **While copies of the release before run.** They store events without what this release adds. The next event that a copy of this release stores,
 or the next load of a page of the factory or of the list of factories, or the next question of an AI client, works in what is missing first, up to 500
 events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
-The copies of the release before keep their own tables, `cloud.states`, `cloud.forms` and `cloud.state_*`, up to date for themselves. This release
-neither reads nor writes them, and a later one drops them.
 
 **Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
 the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
@@ -344,6 +392,8 @@ ledger. Nothing else does that for a
 factory that is filled: no start of a program, no release and no page.
 
 - *When it is of use.* When rows are wrong by a fault that wrote them, and the running release no longer has that fault.
+  Also once after the update to the first release whose `satelle status` has the line `not done:`: rows from before do not hold when an
+  item last came nearer to its end, and `progress` of the part `status` is wrong until then. `satelle status` of a machine is right without it.
   It is not for a story that is stopped at an event which the running program cannot work in: it stops there again. Nor is it for
   a factory whose first filling has not ended, and the page offers none there. Let all copies of `satelle-server` and `satelle-hub`
   be of one release first, because a program writes only the columns and keys that it knows.
@@ -471,7 +521,8 @@ it can be removed.
 A factory can have an address, and a mail to it becomes a request
 ([Ask by mail](RUN.md#ask-by-mail)). [Resend](https://resend.com) receives the mail, and the
 server takes it over. What the factory [answers](RUN.md#write-with-whoever-asked) goes out through
-Resend too, from the same address. The server has mail only with all three of these settings.
+Resend too, from the same address. [Invitations](RUN.md#invite-people-to-a-factory) go out from
+`no-reply@` and the domain of `SATELLE_SERVER_MAIL_DOMAIN`, also for a factory without an address. The server has mail only with all three of these settings.
 Without any it says nothing about mail, and with some of them its log names those that are missing.
 In both cases there is no page for the mail, and the address of the webhook answers
 as one that does not exist.
@@ -602,9 +653,10 @@ The server has these settings for the hub:
 While `satelle-server` is away:
 
 - There are no pages, and AI clients, mail, Slack and GitHub get no answer.
-- No machine signs in anew, and none gets a new key or git token. A git token that a machine has is good
-  until it ends. The finished work of a step that cannot be pushed without one
-  [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
+- No machine signs in anew, and none gets a new key or git token. A machine goes on with the
+  git token that it has until that ends. Without a good one it asks again for 2 minutes before the call of git
+  fails, see [Without a git token](RUN.md#without-a-git-token). The finished work of a step that cannot be pushed
+  without one [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
 - Machines that use the hub go on: the prime stays, leases are renewed, events are
   taken and files are given. The pages show what came meanwhile soon after the server is back.
 
@@ -696,7 +748,7 @@ until it is updated or signs in again.
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, the redirects from [a former address](#another-address), and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that

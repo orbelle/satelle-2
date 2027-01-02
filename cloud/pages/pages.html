@@ -228,7 +228,7 @@
 <h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
 {{with .Content}}{{if .Mail}}<p><a href="{{.MailPage}}">Mail to {{$page.Name}}</a></p>
 {{end}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
-<p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
+<p>{{if .Mail}}It is mailed to {{.Made.Address}}. You can also pass on this link yourself.{{else}}Give this link to {{.Made.Name}} yourself, as no mail is sent.{{end}} It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
 <p>Give this key to whoever uses it now. It is not shown again. A key that {{.Of}} had before is not good any more.</p>
@@ -342,7 +342,7 @@
 {{end}}{{end}}
 
 {{define "member"}}{{template "follows" .}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
-<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
+{{if .Mail}}<button type="submit" name="do" value="again" aria-label="Send the invitation of {{.Name}} again">Send again</button> {{end}}<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
 {{if .Person.Roles}}{{$has := .Person.Role}}<label>Role <select name="role">{{range .Person.Roles}}<option{{if eq . $has}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{if and .Person.Service (not .Person.Address)}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}{{end}}</form>
 {{with .Person.Stays}}<p class="quiet">{{.}}</p>

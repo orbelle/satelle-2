@@ -77,12 +77,14 @@ func (l *letterbox) carries() {
 
 func (l *letterbox) later(by string) {
 	l.t.Helper()
-	cloudtest.Exec(l.t, l.Owner, "UPDATE cloud.outgoing SET next = next - interval '"+by+"', unsure = unsure - interval '"+by+"', posted = posted - interval '"+by+"'")
+	for _, table := range []string{"outgoing", "invitations"} {
+		cloudtest.Exec(l.t, l.Owner, "UPDATE cloud."+table+" SET next = next - interval '"+by+"', unsure = unsure - interval '"+by+"', posted = posted - interval '"+by+"'")
+	}
 }
 
 func (l *letterbox) looksAgain() {
 	l.t.Helper()
-	cloudtest.Exec(l.t, l.Owner, "UPDATE cloud.outgoing SET next = clock_timestamp()")
+	cloudtest.Exec(l.t, l.Owner, "UPDATE cloud.outgoing SET next = clock_timestamp()", "UPDATE cloud.invitations SET next = clock_timestamp()")
 	l.carries()
 }
 
@@ -218,5 +220,60 @@ func TestMailAboveTheLimitsOfADayAndOfAnExchangeWaits(t *testing.T) {
 	l.is("the 51st a day later", above, staff.Sent, "")
 	if n := count(t, connect(t, l.Owner), "SELECT count(*) FROM cloud.outgoing WHERE posted IS NOT NULL"); n != 51 {
 		t.Errorf("%d mails went out, and not 51", n)
+	}
+}
+
+func TestInvitationsAndAnswersShareTheMailsOfADay(t *testing.T) {
+	t.Parallel()
+	l := newLetterbox(t)
+	l.joins("bo", "user")
+	_, err := l.server.Invite(t.Context(), l.ann.ID, "trial", addressOf("cy"), "cy", "user", true)
+	must(t, err)
+	invitation := func() cloud.Invitation {
+		t.Helper()
+		crew, err := l.server.Members(t.Context(), l.ann.ID, "trial")
+		if err != nil || len(crew.Invitations) != 1 {
+			t.Fatalf("the open invitations are %+v %v", crew.Invitations, err)
+		}
+		return crew.Invitations[0]
+	}
+	again := func() {
+		t.Helper()
+		_, err := l.server.Again(t.Context(), l.ann.ID, "trial", invitation().ID)
+		must(t, err)
+	}
+	l.carries()
+	for range 24 {
+		again()
+		p := l.next()
+		if p == nil {
+			t.Fatalf("a mail within the limit does not go out: %+v", invitation())
+		}
+		must(t, l.server.Posted(t.Context(), *p, store.Outcome{State: staff.Sent}))
+	}
+	last := 0
+	for item := range 5 {
+		l.asks(addressOf("bo"), fmt.Sprint("sto_", item))
+		for range 5 {
+			last = l.writes(fmt.Sprint("sto_", item))
+		}
+	}
+	l.carries()
+	l.is("the 50th of a day", last, staff.Sent, "")
+
+	const day = "the factory sent 50 mails within a day"
+	l.asks(addressOf("bo"), "sto_more")
+	above := l.writes("sto_more")
+	again()
+	l.carries()
+	l.is("an answer above the limit", above, staff.Waits, day)
+	if i := invitation(); i.State != staff.Waits || i.Why != day {
+		t.Errorf("an invitation above the limit is %q for %q", i.State, i.Why)
+	}
+	l.later("25 hours")
+	l.carries()
+	l.is("the answer a day later", above, staff.Sent, "")
+	if i := invitation(); i.State != staff.Sent || i.Why != "" {
+		t.Errorf("the invitation a day later is %q for %q", i.State, i.Why)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -138,8 +139,8 @@ func (w *world) has(what, text string, want ...string) {
 	}
 }
 
-func offers(version, commit string, number, most int, more string) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"items":%d,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":%d,"most":%d,"why":"cpu use is 93.5%% and the most is 80%%","by":"cpu use"},"runs":{"version":%q,"commit":%q,"build":"release"}%s}`,
+func offers(version, commit string, number, most int, more string) offertest.Received {
+	return offertest.Of(fmt.Sprintf(`{"items":%d,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":%d,"most":%d,"why":"cpu use is 93.5%% and the most is 80%%","by":"cpu use"},"runs":{"version":%q,"commit":%q,"build":"release"}%s}`,
 		number, number, most, version, commit, more))
 }
 
@@ -263,7 +264,7 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 3, 6, `,"full":"this machine is under pressure","pressed":"io","lacks":{"secret ONE":"it is gone"}`)
 	w.source.hosts[1].HandedBack = true
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "shed", Signed: cloud.ByDevice}, cloud.Host{ID: 11, Machine: "cellar", Gone: true, Serves: true, Seen: beaten},
-		cloud.Host{ID: 12, Machine: "loft", Serves: true, Offer: json.RawMessage(`{"items":3}`)},
+		cloud.Host{ID: 12, Machine: "loft", Serves: true, Offer: offertest.Of(`{"items":3}`)},
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
@@ -328,9 +329,9 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 		"held back by a memory disk":  {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: []cloud.Measure{{Name: "memory disk", Value: 85, Of: "/tmp"}, {Name: "load", Value: 13, Of: "4"}}, Held: []cloud.Shortage{{Measure: "memory disk /tmp", Why: "memory disk /tmp is 85% and the most is 80%"}}}, "", "memory disk /tmp 85%, load 13 for each of 4 processors; held back: memory disk /tmp is 85% and the most is 80%"},
 		"without a load that it says": {nil, "", "not reported"},
 	} {
-		offer, err := json.Marshal(map[string]any{"items": 4, "load": c.load, "full": c.full})
+		text, err := json.Marshal(map[string]any{"items": 4, "load": c.load, "full": c.full})
 		w.must(err)
-		w.source.hosts[1].Offer = offer
+		w.source.hosts[1].Offer = offertest.Of(string(text))
 		open := w.opened("machine-7")
 		if got := strings.TrimSpace(between(open, " Load ", " Works on ")); got != c.want {
 			t.Errorf("%s: the line Load says %q, and not %q", name, got, c.want)
@@ -348,20 +349,20 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 	throttled := offers("2.3.32", "0123abcd", 2, 6, "")
 	for _, c := range []struct {
 		serves, gone bool
-		offer        json.RawMessage
+		offer        offertest.Received
 		closed, load string
 	}{
 		{true, false, throttled, "m7 attic version :2.3.32 check :unchecked role :worker workflow :all ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
 		{false, false, throttled, "m7 attic state :not serving version :2.3.32 check :unchecked role :worker workflow :all — 3h 4m", "Load not reported"},
 		{true, true, throttled, "m7 attic state :no answer version :2.3.32 check :gone role :worker workflow :all — 3h 4m", "Load not reported"},
 		{false, true, throttled, "m7 attic state :no answer version :2.3.32 check :gone role :worker workflow :all — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "m7 attic state :not serving check :unchecked role :worker workflow :all — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "m7 attic state :no answer check :gone role :worker workflow :all — 3h 4m", "Load not reported"},
+		{false, false, offertest.Of(`{"items":3}`), "m7 attic state :not serving check :unchecked role :worker workflow :all — 3h 4m", "Load not reported"},
+		{true, true, offertest.Of(`{"items":3}`), "m7 attic state :no answer check :gone role :worker workflow :all — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
 		if got := w.closed("machine-7"); got != c.closed {
-			t.Errorf("AC2: serves %t, gone %t, offer %s: the closed row says %q, and not %q", c.serves, c.gone, c.offer, got, c.closed)
+			t.Errorf("AC2: serves %t, gone %t, offer %s: the closed row says %q, and not %q", c.serves, c.gone, offertest.Text(c.offer), got, c.closed)
 		}
 		w.has("AC2: the open row", w.opened("machine-7"), c.load)
 	}
@@ -370,7 +371,7 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
+	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, offertest.Of(`{"items":0,"cannot":"the commit is away"}`)
 	if got, want := w.closed("machine-7"), "m7 attic state :cannot work check :unchecked role :worker workflow :all — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
@@ -385,10 +386,10 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 func TestAnOpenMachineNamesWhatItLacksAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	offer := func(more string) json.RawMessage {
-		return json.RawMessage(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}` + more + `}`)
+	offer := func(more string) offertest.Received {
+		return offertest.Of(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}` + more + `}`)
 	}
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Serves: true, Seen: beaten, Offer: offer("")}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten, Offer: json.RawMessage(`{"items":2}`)},
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Serves: true, Seen: beaten, Offer: offer("")}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten, Offer: offertest.Of(`{"items":2}`)},
 		{ID: 9, Machine: "shed", Seen: beaten, Gone: true, Offer: offer("")}, {ID: 11, Machine: "loft", Seen: beaten, Offer: offer("")}, {ID: 12, Machine: "barn", Serves: true, Seen: beaten, Offer: offer(`,"cannot":"the commit is away"`)}}
 	const lacks = "it has not got a git remote of repository trial: it takes no push it has not got tool quill: no <ink> Last seen"
 	for key, want := range map[string]string{
@@ -425,7 +426,7 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 			t.Errorf("AC3: with %+v the open row says %s", c, open)
 		}
 	}
-	w.source.hosts[1].Offer = json.RawMessage(`{"items":2,"runs":{"version":"2.3.31","commit":"fedc3210","build":"release","unread":"the applied commit 0123","stays":"the disk is full"}}`)
+	w.source.hosts[1].Offer = offertest.Of(`{"items":2,"runs":{"version":"2.3.31","commit":"fedc3210","build":"release","unread":"the applied commit 0123","stays":"the disk is full"}}`)
 	w.has("AC3: the open row", w.opened("machine-7"), "it does not follow the lead: the disk is full", "Takes less it runs satelle 2.3.31 commit fedc3210 release, which cannot read the applied commit 0123")
 }
 
@@ -476,7 +477,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 		{never, full, "not checked yet", "m1 not checked yet"},
 	} {
 		set(true, c.able, c.unable)
-		w.source.hosts[1].Offer = json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
+		w.source.hosts[1].Offer = offertest.Of(`{"items":0,"cannot":"the commit is away"}`)
 		if got := w.ageless("AC4", w.line(where("agent-scribe"), "agent-scribe")); got != "scribe state :"+c.want+" machine :m1 machine :m2 program :quill model :goose" {
 			t.Errorf("AC4: beside a serving machine that cannot work, %+v is told as %q, and not %s", c.able, got, c.want)
 		}
@@ -903,7 +904,7 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nut"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
 	}
-	w.source.hosts[0].Machine, w.source.hosts[0].Offer = "nut", json.RawMessage(`{"short":"nut"}`)
+	w.source.hosts[0].Machine, w.source.hosts[0].Offer = "nut", offertest.Of(`{"short":"nut"}`)
 	if text := w.opened("machine-4"); strings.Contains(text, "Name") {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}
@@ -940,7 +941,7 @@ func stocked(t *testing.T, changes ...func(*engine.Set)) *world {
 		t.Fatalf("the answer is answered %d: %s", got.Code, got.Body)
 	}
 	w.source.crew = staffed()
-	w.source.crew.Slack = true
+	w.source.crew.Slack, w.source.crew.Mail = true, true
 	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "reader", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true})
 	w.source.slack = &cloud.SlackLink{Connect: "https://slack.example/in", Workspace: "Acme", Channels: []cloud.SlackChannel{{ID: "C1", Name: "wishes"}}}
 	return w
@@ -1009,6 +1010,7 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 		{membersAt, "member-bo", "Take out", "They can open nothing here"},
 		{membersAt, "member-monitor", "Take out", "What it sends is not taken"},
 		{membersAt, "member-monitor", "Replace the key", "the new one is shown once"},
+		{membersAt, "invitation-7", "Send again", "A new link that holds for 7 days is mailed"},
 		{membersAt, "invitation-7", "Take back", "The link lets nobody in"},
 		{home + "slack", "channel-C1", "Stop listening", "raises no request"},
 	} {

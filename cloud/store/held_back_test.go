@@ -1,13 +1,13 @@
 package store_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -15,7 +15,7 @@ import (
 
 const forWork = "key for work"
 
-var shortNow = json.RawMessage(`{"load":{"short":{"measure":"free memory","why":"free memory is 9% and the least is 10%","since":"2027-01-01T08:05:45Z"}}}`)
+var shortNow = offertest.Of(`{"load":{"short":{"measure":"free memory","why":"free memory is 9% and the least is 10%","since":"2027-01-01T08:05:45Z"}}}`)
 
 type yard struct {
 	stage
@@ -24,7 +24,7 @@ type yard struct {
 	kept    *heldLedger
 	book    *engine.Book
 	sent    int
-	offers  map[int64]json.RawMessage
+	offers  map[int64]offertest.Received
 	names   map[int64]string
 	prime   store.Machine
 	term    uint64
@@ -32,7 +32,7 @@ type yard struct {
 
 func newYard(t *testing.T, s stage) *yard {
 	t.Helper()
-	y := &yard{stage: s, t: t, kept: &heldLedger{}, offers: map[int64]json.RawMessage{}, names: map[int64]string{}}
+	y := &yard{stage: s, t: t, kept: &heldLedger{}, offers: map[int64]offertest.Received{}, names: map[int64]string{}}
 	y.account, _ = s.ann(t)
 	var err error
 	y.book, err = engine.Open(y.kept, "nut", func() time.Time { return lifeFrom })
@@ -148,7 +148,7 @@ func (y *yard) within(steps int, prime, waiting store.Machine) {
 
 var holdings = map[string]func(y *yard, who store.Machine, back bool){
 	"short of memory": func(y *yard, who store.Machine, back bool) {
-		y.offers[who.Host] = nil
+		y.offers[who.Host] = offertest.Received{}
 		if back {
 			y.offers[who.Host] = shortNow
 		}

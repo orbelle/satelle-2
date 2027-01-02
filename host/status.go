@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -62,22 +63,23 @@ type Status struct {
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
-	Views        []engine.View   `json:",omitempty"`
-	Joined       *Joined         `json:",omitempty"`
-	Shared       *Shared         `json:",omitempty"`
-	RunMemory    *RunMemory      `json:",omitempty"`
-	Service      *Service        `json:",omitempty"`
-	Unread       string          `json:",omitempty"`
-	Replaced     string          `json:",omitempty"`
-	Others       []Line          `json:",omitempty"`
-	Lacks        []cloud.Lack    `json:",omitempty"`
-	Parallel     *Parallel       `json:",omitempty"`
-	Unpassed     []Unpassed      `json:",omitempty"`
-	Settings     []Setting       `json:",omitempty"`
-	Unheard      []Unheard       `json:",omitempty"`
-	Unbrought    []Unbrought     `json:",omitempty"`
-	Messages     []Line          `json:",omitempty"`
-	Past         *Strayed        `json:",omitempty"`
+	Progress     engine.Progress
+	Views        []engine.View `json:",omitempty"`
+	Joined       *Joined       `json:",omitempty"`
+	Shared       *Shared       `json:",omitempty"`
+	RunMemory    *RunMemory    `json:",omitempty"`
+	Service      *Service      `json:",omitempty"`
+	Unread       string        `json:",omitempty"`
+	Replaced     string        `json:",omitempty"`
+	Others       []Line        `json:",omitempty"`
+	Lacks        []cloud.Lack  `json:",omitempty"`
+	Parallel     *Parallel     `json:",omitempty"`
+	Unpassed     []Unpassed    `json:",omitempty"`
+	Settings     []Setting     `json:",omitempty"`
+	Unheard      []Unheard     `json:",omitempty"`
+	Unbrought    []Unbrought   `json:",omitempty"`
+	Messages     []Line        `json:",omitempty"`
+	Past         *Strayed      `json:",omitempty"`
 
 	Wishes []engine.Unanswered `json:",omitempty"`
 
@@ -171,7 +173,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			switch {
 			case !h.This:
 			case lacks == nil && h.Cannot() != "":
-				joined.Hosts[i].Offer = nil
+				joined.Hosts[i].Offer = offers.Received{}
 			case lacks != nil && !strings.Contains(h.Cannot(), source):
 				joined.Hosts[i].Offer = f.offer(ctx)
 			}
@@ -269,7 +271,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
 		s.HeavyGates, _, _ = running.HeavyGates(f.fullName())
 		if serving {
-			s.Offers = words.words()
+			s.Offers = wordsOf(words)
 		}
 	})
 	s.takes(now)
@@ -311,6 +313,7 @@ func (s *Status) takes(of *query.Status) {
 	s.Intake, s.Waiting, s.Next, s.Views, s.Others = of.Intake, of.Waiting, of.Next, of.Views, of.Others
 	s.Parallel, s.Unpassed, s.Settings, s.Unheard, s.Messages = of.Parallel, of.Unpassed, of.Settings, of.Unheard, of.Messages
 	s.Past, s.Wishes, s.Asks, s.KeptFrom, s.Schedules = of.Past, of.Wishes, of.Asks, of.KeptFrom, of.Schedules
+	s.Progress = of.Progress
 }
 
 type position struct {
@@ -397,7 +400,7 @@ func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here s
 	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name }) {
 		return hosts, name
 	}
-	said, _ := json.Marshal(offer{Short: c.Machines[name]})
+	said, _ := offers.Write(offer{Short: c.Machines[name]})
 	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
 	return hosts, cloud.Shorts(hosts)[0]
 }

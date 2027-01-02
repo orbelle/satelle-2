@@ -21,14 +21,6 @@ type notLeading struct{ error }
 
 func (n notLeading) Unwrap() error { return n.error }
 
-type cut struct {
-	Item   string `json:"item"`
-	Event  uint64 `json:"event"`
-	Reason string `json:"reason"`
-}
-
-func (c cut) of(a engine.Action) bool { return a.Prime && a.Item == c.Item && a.Event() == c.Event }
-
 func (f *Factory) markOf(run string) string { return f.runtime(cutFolder, filepath.Base(run)) }
 
 func (f *Factory) marks(by Caller, refused error) error {
@@ -59,7 +51,7 @@ func (f *Factory) cutOff(h *hand, a engine.Action, r engine.Report) (engine.Repo
 		return r, false
 	}
 	why := fmt.Sprintf("the lead moved away from %s while the step ran: %s", cloud.Short(f.me(), f.role.known()), refused)
-	data, err := json.Marshal(cut{a.Item, a.Event(), why})
+	data, err := json.Marshal(cut{Item: a.Item, Event: a.Event(), Reason: why})
 	if err == nil {
 		err = writeSynced(f.runtime(cutFolder, fmt.Sprint(a.Event())+ofNote), data)
 	}
@@ -81,12 +73,12 @@ func (f *Factory) cuts() (list []cut) {
 }
 
 func (f *Factory) isCut(a engine.Action) bool {
-	return slices.ContainsFunc(f.cuts(), func(c cut) bool { return c.of(a) })
+	return slices.ContainsFunc(f.cuts(), func(c cut) bool { return c.Of(a) })
 }
 
 func cutOn(h cloud.Host, a engine.Action) string {
 	o, _ := offered(h)
-	if i := slices.IndexFunc(o.Cut, func(c cut) bool { return a.Worker == h.Worker() && c.of(a) }); i >= 0 {
+	if i := slices.IndexFunc(o.Cut, func(c cut) bool { return a.Worker == h.Worker() && c.Of(a) }); i >= 0 {
 		return o.Cut[i].Reason
 	}
 	return ""
@@ -102,7 +94,7 @@ func (f *Factory) dropCuts(j *joined) error {
 		return err
 	}
 	for _, c := range list {
-		if !slices.ContainsFunc(open, c.of) {
+		if !slices.ContainsFunc(open, c.Of) {
 			os.Remove(f.runtime(cutFolder, fmt.Sprint(c.Event)+ofNote))
 		}
 	}
@@ -111,12 +103,12 @@ func (f *Factory) dropCuts(j *joined) error {
 
 func (f *Factory) endsCut() error {
 	for _, c := range f.cuts() {
-		for _, a := range f.Book.Begun(c.of) {
+		for _, a := range f.Book.Begun(c.Of) {
 			if _, away := f.away(a.Worker); away {
 				continue
 			}
 			var refused engine.Refusal
-			if err := f.Book.LapseBut(a.Item, a.Worker, c.Reason, satelle, func(o engine.Action) bool { return !c.of(o) }); err != nil && !errors.As(err, &refused) {
+			if err := f.Book.LapseBut(a.Item, a.Worker, c.Reason, satelle, func(o engine.Action) bool { return !c.Of(o) }); err != nil && !errors.As(err, &refused) {
 				return err
 			}
 		}

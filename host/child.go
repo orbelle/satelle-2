@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const drained = 2 * time.Second
@@ -43,6 +45,8 @@ type child struct {
 	agent    Agent
 	session  string
 	deadline time.Time
+	again    *startedWith
+	first    *engine.Report
 
 	mu     sync.Mutex
 	killed bool

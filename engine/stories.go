@@ -164,7 +164,11 @@ func (v view) awaitsStories() string { return "waits for its stories: " + said(v
 
 func (v view) gathers() []Action {
 	if len(v.open()) != 0 {
-		return v.wait("%s", v.awaitsStories())
+		var on []string
+		for _, l := range v.open() {
+			on = append(on, l.ID)
+		}
+		return v.wait(v.forItems(on...), "%s", v.awaitsStories())
 	}
 	all := v.state.Linked(v.it.Stories)
 	reason := "its stories have ended: " + said(all)

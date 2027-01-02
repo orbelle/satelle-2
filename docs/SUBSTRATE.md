@@ -13,8 +13,9 @@ A factory's substrate is the `.satelle` folder of its repository:
 
 `satelle check` judges the folder as it is. In a factory, or in the worktree of one of its stories, it also names each
 open item that would lose an agent or a repository it still needs, and fails. `satelle apply` puts the committed folder
-in force, and checks this again. Both refuse a key that is not on this page. A length of time is written `90s`, `15m`,
-`2h` or `5d`. NAME stands for a name the factory chooses.
+in force, and checks this again. It also prints a note for each open item that the change leaves
+[stuck](RUN.md#act-on-a-story), and applies the commit all the same. Both commands refuse a key that is not on this page.
+A length of time is written `90s`, `15m`, `2h` or `5d`. NAME stands for a name the factory chooses.
 
 How much a machine and the factory take now are running settings: see "Running settings". `max_stories` in
 `machines.toml` says how far that of a machine may go.
@@ -623,20 +624,25 @@ up = "3m"
 
 A run is one session of an agent, or one script of a step, a gate or a question. Without a limit it takes what it can get.
 A limit is an amount such as `"8G"`: a whole number above 0 with `M`, `G` or `T`, each 1024 times the one before. It is
-set in two places:
+set in three places:
 
 - The factory sets `run_memory` in `machines.toml`, for all machines, or `machines.NAME.run_memory` for one, which goes
   first. An amount that is none is refused by `satelle check`.
 - The user of a machine sets `run_memory` in `~/.config/satelle/machine.toml`, for the runs of each factory there. An amount
   that is none does not count, and `satelle status` names the fault. The limit of the factory still counts.
+- The factory sets `memory` at a step with `command`, or at a gate with `command` or `ask`, in a file of the workflows, for
+  the scripts of that step or gate alone. So a short script is ended long before it takes as much as a run of the tests may.
+  An amount that is none, and the key where no script runs, are refused by `satelle check`. An item goes by the version
+  of the workflows that it is under.
 
-Where both are set, the lower one counts. `satelle status` shows it with the file that it is from. A change counts for each
-run that starts after it.
+Where more than one is set, the lowest one counts. `satelle status` shows that of `run_memory` with the file that it is from,
+and not those of single steps and gates. A change of `run_memory` counts for each run that starts after it.
 
 The limit is for all processes of the run together, also for one that left its group of processes. When they go above it,
 all of them are ended at once. Satelle and the other runs go on. The ledger then says that the limit of memory ended the
 run, with the limit and the machine, and the verdict of the run is `cannot`: the item goes where it goes when the limit
-of time ends such a run.
+of time ends such a run. For a script with a `memory` of its own it names the step or the gate too, as in
+`gate turn at step first: look was ended: the limit of 512M of memory for one run ended it on MACHINE`.
 
 - A run with a limit gets no swap. Its files in a file system in memory, such as `/tmp` on many machines, count too.
 - What a run asks another service to start is outside the run and its limit: a container of Docker, a unit of `systemd-run`,
@@ -644,6 +650,7 @@ of time ends such a run.
 - The scripts of `machine.check` and of `checks`, the commands of `secrets.NAME.command` and the install of a tool have no such limit.
 - A machine that cannot hold the limit starts the run without it. `satelle status` then lists the machine under
   "machines lack" with "limit of memory of a run" and the reason, and `satelle doctor` gives the reason at "memory of a run".
+  Both do so for `memory` in the workflows in force as well, also without `run_memory`.
   See [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 
 ### How many stories a factory runs
@@ -883,11 +890,11 @@ steps = { release = ["print"] }
 
 | Key | What it says |
 |---|---|
-| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. A session on `grok` also reads files that git ignores, whatever the person has set in grok: Satelle sets this for its own sessions only, and leaves the settings of the person as they are. In the same way the commands of a session on `grok` get the `PATH` that Satelle gives, and grok does not read the login profile for them. An agent gets no MCP server on any of the three programs, whether the settings of the person or the repository name it: a session on `claude` or `agy` cannot use one, and on `grok` every call of a tool of one is refused, also when the settings of the person allow it. The settings of the person stay as they are, and a program that the person starts has its servers as before. |
+| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. What a reader can open on each is under "What a reader can open". A session on `grok` also reads files that git ignores, whatever the person has set in grok: Satelle sets this for its own sessions only, and leaves the settings of the person as they are. In the same way the commands of a session on `grok` get the `PATH` that Satelle gives, and grok does not read the login profile for them. An agent gets no MCP server on any of the three programs, whether the settings of the person or the repository name it: a session on `claude` or `agy` cannot use one, and on `grok` every call of a tool of one is refused, also when the settings of the person allow it. The settings of the person stay as they are, and a program that the person starts has its servers as before. |
 | `agents.NAME.model` | The model it is started with. |
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
-| `agents.NAME.limit` | How long one session may take. |
+| `agents.NAME.limit` | How long one session may take. The time in which a session of a step or a gate is asked once more for its answer counts in it. |
 | `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent fails for any reason, such as not signed in or not installed, and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine gets work of this agent only while no machine where the agent itself works may take it and has a free place, see "Which machine a step goes to". Where neither works, the machine gets no work of this agent and all other work. The fallback also takes over the steps with `commands` on a machine where this agent cannot run a command of a step and the fallback can. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
 | `agents.NAME.again` | How long after the agent last said that it is at its limit, or was last asked at it, it is asked the short question again, also when the program named an end. Without it, as long as `limit`. One machine of the factory asks each time, and it is one where the agent is installed and signed in. When the agent answers, its limit ends for all machines at once, and the next work for it goes to it and not to its fallback. What the fallback has begun by then goes on to its end, and its result counts. When the agent does not answer, the limit stands. A limit for which the program names no end is over after this time. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. An agent that did not answer in time on a machine under load is asked once more after one minute, whatever this says: see [Check a machine](RUN.md#check-a-machine). Each agent is also asked when `serve` starts. While an agent is at its limit, `again` counts in place of `check`. A machine where it was then found not to be signed in is chosen for that question again after `satelle machine check`, or when the limit is over. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
@@ -1187,6 +1194,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
 | `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. For a step with `command` and `no_place` it is the most that the script may run, from its start to its end, and 2 minutes without this key. What comes before the script and after it does not count, nor do the `needs` and `gates` of the step, which have their own limits. What ends such work when its script does not start is at `steps.NAME.no_place`. |
+| `steps.NAME.memory` | The most memory that the script of this step and all its processes may take together: a whole number above 0 with `M`, `G` or `T`, as in `"512M"`. Above it they are ended, and the work could not be done. Where the machine has a `run_memory` too, the lower one counts. Without this key only `run_memory` holds. Only for a step with `command`. See "How much memory a run takes". Releases up to 2.3.505 cannot read this key and refuse the file. The first one that can is the first whose `satelle check` takes it; an older one says `unknown key`. Set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates`, or the one that reviews its action, is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |
@@ -1199,11 +1207,11 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.criteria` | With `true`, the agent of this step judges each criterion of the text. See "A verdict for each criterion". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active and the screen have those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. Whom they wait for then follows from the routes: `orchestrator` when a route onward names it in `by` or has no `by`, and `operator` when only a person may take one. With `for = "person"` it is always `operator`, whatever the routes say. `satelle check` names each parked step without `for`, with its workflow and file, and still passes. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. Nothing moves such an item, so each is an action for the orchestrator, see "How long an item may stand still". `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active and the screen have those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. Whom they wait for then follows from the routes: `orchestrator` when a route onward names it in `by` or has no `by`, and `operator` when only a person may take one. With `for = "person"` it is always `operator`, whatever the routes say. `satelle check` names each parked step without `for`, with its workflow and file, and still passes. |
 | `steps.NAME.answers.title` | The words of a button with which a person answers an item that waits at this step for a person, as in `[[steps.asked.answers]]`. See "The answers at a step that waits for a person". |
 | `steps.NAME.answers.follows` | What follows from this answer, on one line. |
 | `steps.NAME.answers.to` | Where the answer takes the item: the `to` of a route that leaves this step, also `@prior`. |
-| `steps.NAME.issue_after` | How long nothing may leave this parked step, while items wait there, before that is a limit under Actions, as in `2d`. It counts from the later of two times: when an item last left the step, by any move, and when the longest waiting of those there came. A newcomer does not start the time anew. Items on hold and trials do not count. It is read from the applied version, also for items that wait already, and it moves nothing. Without it, or with `0s`, nothing is listed. Only with `park`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.issue_after` | How long an item may be at this step, parked or not, without coming nearer to its end, before that is an action for the orchestrator, as in `2d`. It goes before the time of the queue and before `items.issue_after`. See "How long an item may stand still". Not on an end. An older program takes it only with `park`: set it on another step only once every machine and the server run a release that knows this. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -1234,7 +1242,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.criteria` | With `true`, each reader judges each criterion of the text. See "A verdict for each criterion". Only for a gate with `review`, and not for one with `room` nor for the one that `look.gate` names. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, or of another one that the person of the machine may read, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from the two of `agy` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. An agent with `no_tools` gets none of these commands. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.satelle` | With `true`, each reader may run `satelle story show ID` and `satelle log ID` for any item of the factory, or of another one that the person of the machine may read, and `satelle finding new found TEXT` and `satelle finding new unchecked TEXT` for the item that it judges. It may run no other command, apart from those of `agy` and `grok` that find files. The facts of its session name all four. The reader can then see results that `evidence` leaves out. An agent with `no_tools` gets none of these commands. Only for a gate with `review`, and without the key the reader gets no such command. With `claude` it needs version 2.1.295 of that program or later. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.no_tools` | With `true`, the readers of this gate get no tool, whichever agents read. Without it the tools stay. See "A reader without tools". Only for a gate with `review`, not together with `satelle`, and not when one of its agents, or the fallback of one, is on `grok` or `agy`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
@@ -1248,6 +1256,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
 | `gates.NAME.room` | The gate judges whether there is room for one more story at the step that `waits` names. It is told which stories finished within this length of time, up to now. See "A gate that judges the room". |
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. For a gate with `command` and `no_place` it is the most that the script may run, from its start to its end, and 2 minutes without this key. Such a gate could also not be done when its script has not started 10 minutes after it was asked, or when no result is there 10 minutes after the script ended. For a gate with `ask` the script `ask` has 2 minutes without this key, counted from when it was asked, and the wait for the answer has no end. |
+| `gates.NAME.memory` | The same as `steps.NAME.memory`, for the script of this gate. For a gate with `ask` it holds for `ask` and for `answer`, for each run by itself. Above it the gate could not be done. Only for a gate with `command` or `ask`. See "How much memory a run takes". Releases up to 2.3.505 cannot read this key and refuse the file. The first one that can is the first whose `satelle check` takes it; an older one says `unknown key`. Set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. For a gate with `review`, a machine where the agent itself works goes before that. `false` is the same as leaving it out. Not for a gate with `person` or `no_place`, nor for the one that `look.gate` names. Without effect at a gate with `ask`, which needs no place. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
@@ -1260,7 +1269,16 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.when.repository` | The same for the repository of the item. |
 | `gates.NAME.when.paths` | The same for the changed files. |
 
-When a reader ends with no verdict that can be read, the same gate asks it once more on the same revision, in a new
+When a session of a step or of a gate ends with no verdict that can be read, the same session is asked once for that
+answer alone, in the form that it was asked for at first. This is done with `claude`, `grok` and `agy`, which can all go
+on with a session that has ended. The session has the same tools, folders and commands as before, and what is left of
+`agents.NAME.limit`. An answer that can then be read is the result of the step or the gate, and no new session is begun.
+A session is not asked in this way at the limit of the account, after the program refused what the agent asked to do,
+when it had not started, or when its time is over. Nor are the short question that checks an agent and the answer to a
+member in a talk.
+
+When that brings nothing, a step could not be done, and the item goes where the workflow says. It never counts as passed.
+A reader is then asked once more by the same gate on the same revision, in a new
 session, and the item stays at its step meanwhile. When that also ends so, the gate could not be done. An end after the
 program refused what the reader asked to do, or at the limit of the account, is not asked again in this way. The ledger
 holds both tries, and the result of the first says `Again`. When an answer in text counts as unreadable is in
@@ -1293,29 +1311,99 @@ Of the reply of an agent, at a step or a gate, the next step gets the reason. Te
 answer is not given on. The reason of a failed one therefore holds each finding in full, with the file and the line
 where it has one. Satelle says this to each agent where it asks for the verdict.
 
-### What a reader is given of the repositories
+### What work is given of the other repositories
 
-Beside the checkout of what is judged, every cold reader is given the files of each repository of `satelle.toml`, except
-one without tools: see "A reader without tools". That holds for the reader of a gate, of a look, of
-the room of a backlog and of the review of an action. The files are at the newest commit of the branch that
-`satelle.toml` names, which is fetched from the git remote for this run. Without a git remote it is the commit of the
-local branch. What landed while `satelle serve` runs is found by the next reader.
+The agent and the script of a step, the script of a gate and every cold reader are given the files of the other
+repositories of `satelle.toml`: all but the one that the item is of. An item with no repository gets them all. A cold
+reader, be it of a gate, of a look, of the room of a backlog or of the review of an action, also gets the one that the
+item is of, beside the checkout of what is judged. A reader without tools is given none of them: see "A reader without
+tools".
 
-The facts of the reader name each repository, the folder of its files and their commit:
+The files are at the newest commit of the branch that `satelle.toml` names, which is fetched from the git remote as the
+work starts. Without a git remote it is the commit of the local branch. What landed while `satelle serve` runs is found
+by the next step, script and reader.
+
+The facts of an agent and of a reader name each repository, the folder of its files and their commit:
 
     - repository NAME: FOLDER at COMMIT
 
-The reader may read these folders and not write to them, and they are removed when it has ended. The checkouts of the
-repositories and of the factory stay as they are, with their local branches and their remote-tracking branches.
+A script finds the same in the file that `SATELLE_REPOSITORIES` names, as JSON. `Fault` is empty when all went well:
 
-When a repository cannot be fetched, the gate runs all the same, and the fact says why and what the reader finds:
+```json
+[
+  {
+    "Name": "shop",
+    "Folder": "/tmp/satelle-1a2b3c4d/repositories/shop",
+    "Commit": "5f0c1d6f0f3b0c9a4f0b7f7f0d7a1c2e3b4a5968",
+    "Fault": ""
+  }
+]
+```
+
+```sh
+shop=$(jq -r '.[] | select(.Name == "shop") | .Folder' "$SATELLE_REPOSITORIES")
+```
+
+Each run has folders of its own, which are removed when it has ended. A cold reader may read them and not write to them.
+What is written there reaches no repository. The checkouts of the repositories and of the factory stay as they are, with
+their local branches and their remote-tracking branches.
+
+Work that starts within the same second on one machine shares one fetch of each repository. For that the fetch begins 1
+second after it was first asked for, and work that starts later has the next one. A repository without a git remote is
+read at once.
+
+When a repository cannot be fetched, the work starts all the same. The fact then says why, and what is found instead:
 
     - repository NAME: FOLDER at COMMIT, the last one that this machine holds: it could not be fetched: WHY
     - repository NAME: no files, because this machine holds no commit of branch BRANCH: it could not be fetched: WHY
 
 The last one held is that of the remote-tracking branch, or else of the local branch. When the files of a commit cannot
-be written, the fact says that there are none, and why. All repositories are fetched at the same time, and a remote
-that does not answer holds the reader up for at most 2 minutes.
+be written, the fact says that there are none, and why. A script is told the same: `Fault` says why, `Commit` is the
+one that was found or empty, and `Folder` is empty when there are no files.
+
+All repositories are handled at the same time, and the start of the work waits at most 30 seconds in all for them. 15 of
+these are for the answers of the git remotes. After that WHY is `there was no answer within 15s`. Such a fetch goes on for
+up to 2 minutes, and for up to 4 on a machine that gets its git token from `satelle-server`, so that what it brings need
+not be fetched again.
+
+### What a reader can open
+
+What a reader reads can be written by somebody else. A reader without tools can open nothing at all: see "A reader without
+tools". Every other reader of a gate, of a look, of the room of a backlog and of the review of an action can read, list and
+search only these folders:
+
+- the folder of its run in `.satelle/runtime/sessions`, with its prompt, the checkout of what is judged, the change and the
+  files of the repositories. The fact `checkout` names the folder of the checkout.
+- the folder with the attachments of its item.
+
+Every other path of the machine is refused, also by a link in one of these folders that leads out of them, and by a path
+with `..`. Among them are the checkouts and git folders of the machine, the runs of other sessions, and the home of the user
+with the sign-in of the agent program. Who refuses depends on the program:
+
+| Program | What it is given | Who refuses |
+|---|---|---|
+| `claude` | `Read`, `Glob` and `Grep`, and the folders with `--add-dir`. | The program itself. |
+| `agy` | A rule that allows a read in each folder, and one command of Satelle that lists and searches. | The program for a read, Satelle for a listing and a search. |
+| `grok` | No tool for files. One command of Satelle lists, searches and reads. | Satelle. The rules given to the program refuse every other command. |
+
+A reader on `agy` or `grok` starts in an empty folder of its run and not in the checkout, so that no hook that a change
+brings runs in the reader that judges it. A gate with `satelle = true` keeps its commands for the ledger. They read the
+ledger and no files.
+
+What cannot be done:
+
+- **Every program**: the program itself reads its own sign-in and settings, or it could not start. Its reader cannot open them.
+- **`agy`**: the program ends the session at a read that it refuses. The gate then could not be done, and the reason names
+  the path.
+- **`grok`**: an expression to search for, and the name of a file or folder, cannot hold any of `' ; & | < > $ " = { } !`, a
+  backtick or a word that begins with `-`. The reader is told to write `.` for such a sign in an expression.
+- **A machine where the path of the program `satelle` holds more than letters, digits and `_ . / -`**: no reader on `agy` or
+  `grok` starts there. The gate could not be done, and the reason names the path. A reader on `claude` starts.
+
+The limit needs no Landlock, so it is the same on a Linux machine without it. It was tried on Linux with claude 2.1.358,
+agy 1.6.7 and grok 2.0.31. It was not tried on macOS, nor with another version of these programs.
+
+An agent of a step and an agent to talk with are no readers, and this limit does not hold for them.
 
 ### A reader without tools
 
@@ -1696,11 +1784,18 @@ its roles once, in one file of `.satelle/workflows`:
 lead = ["request"]
 builder = ["delivery", "infra"]
 tester = ["measure", "infra", { gate = "unit" }]
+
+[can_run.about]
+builder = "Builds what a story asks for, and needs a compiler."
 ```
 
 | Key | What it says |
 |---|---|
 | `can_run.roles` | A table that gives each role of the factory the list of its workflows, and of single gates, each written `{ gate = "NAME" }`. A text is always a workflow and a table always a gate, also when both have the same name. A role is one word without a comma. Satelle knows only `lead`, the one that hands out the work. All others are names that the factory chooses. An empty list is a role without workflows. Needed in the table `can_run`. |
+| `can_run.about.NAME` | NAME is a role of `can_run.roles`, and this is one line of text on what it is for. `satelle role` shows it, for `lead` beside the text of Satelle. A role can be without a line. `satelle check` refuses a line for a role that is not in `can_run.roles`, a text of more than one line, and lines for both `lead` and `orchestrator`. A release from before this key cannot read it and refuses the file: set it only when every machine and the server run a release that knows it, which is one whose `satelle help` lists `role`. |
+
+A role says which work a machine is given. What a machine joined for with `satelle join --as` is something else, also where
+both are called `lead`: see [Ask what the roles are](RUN.md#ask-what-the-roles-are).
 
 The machine that hands out the work has the role `lead`, and every other machine is a worker. `orchestrator` is something
 else: the agent or the person that decides for the factory. It keeps that name in `for`, `by`, `first` and `start` of the
@@ -1868,7 +1963,8 @@ nothing is set:
   what is waited for and until when.
 - After that time the step begins again without that work. `satelle log` of the story names the machine and the commit that
   stayed there.
-- A git server that does not answer at all is tried for 2 minutes.
+- A git server that does not answer at all is tried for 2 minutes, and for 4 minutes on a machine that gets its
+  [git tokens from the server](RUN.md#without-a-git-token).
 
 An agent at a step with `commands` also says in `missed` when its cause for `cannot` is that it called a command of the step
 by a wrong path or name: it gives that call as it was written. When a session ends without this field after a refusal,
@@ -2062,7 +2158,7 @@ The labels in the old workflow of a story under way count for nothing, as a `rol
 | `queues.NAME.max` | The most that one task starts with. |
 | `queues.NAME.at_once` | How many of its tasks may be open, those of all repositories and branches together. When there is room, the repository and branch that is ready and has the longest waiting story goes first. |
 | `queues.NAME.wait` | How long to wait for more items. |
-| `queues.NAME.issue_after` | How long nothing may leave the queue, while items wait in it, before that is a limit under Actions, as in `4h`. It counts from the later of two times: when a task last took items from the queue, and when the longest waiting of those there came. A newcomer does not start the time anew. It starts no task. Without it, or with `0s`, nothing is listed. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `queues.NAME.issue_after` | How long an item may be at a step that names this queue without coming nearer to its end, before that is an action for the orchestrator, as in `4h`. `steps.NAME.issue_after` of the step goes before it, and it goes before `items.issue_after`. It starts no task. See "How long an item may stand still". |
 
 A task of an earlier release that carries stories of several repositories and has not begun is ended by itself. Its
 stories wait in their queue again, and the ledger says why. A machine or server of an earlier release does not know that
@@ -2573,6 +2669,36 @@ fi
 
 A review can cost one session for each story in the line each time the facts change. A script costs none.
 
+### How long an item may stand still
+
+```toml
+[items]
+issue_after = "3d"
+```
+
+| Key | What it holds |
+|---|---|
+| `items.issue_after` | How long an item may go without coming nearer to its end, before that is an action for the orchestrator, as in `3d`. It is for every item that has not ended, wherever it is, and is written once, in any file of the workflows. A program from before this key cannot read the file: set it only once every machine and the server run a release that knows it. |
+
+An item comes nearer to its end when it gets to a step at which it had not been before and that is not parked. A hold, the
+end of a hold, a move to a parked step, a return to an earlier step and a change to a newer version of its workflow do not
+count. An item that ended and goes on again begins anew.
+
+- The time of the step goes first, as `steps.NAME.issue_after`, then that of the queue which the step names, as
+  `queues.NAME.issue_after`, then `items.issue_after`. `0s` is as if the key were not there. Without any of them no
+  item is late.
+- The time runs on while the item is on hold, in the backlog, in a queue, at a parked step, or waits for another item, for
+  its stories or for a person. A second hold does not start it anew.
+- After a move that brought the item no nearer, the time starts once more if it was over at that move, and else runs on.
+- It is read from the applied version, also for items that wait already and for holds that are there already. It moves
+  nothing. Trials are left out.
+- With `items.issue_after`, `satelle hold` needs `--until` or `--after`.
+- The new key, and `steps.NAME.issue_after` on a step that is not parked, are set only once every machine and the server
+  run a release that knows them. The key on parked steps and on queues alone stays as it was.
+
+What the orchestrator is told, also without any of these keys, is in
+[What holds the factory back](RUN.md#what-holds-the-factory-back).
+
 ### Another repository for a story
 
 `satelle story revise` can give a story another repository while the story is still at its first step, or, with
@@ -3074,6 +3200,7 @@ These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_BASE` | The name of the branch that the story started from: the one of the repository, or the one that was chosen for the story. Land on it, publish it, and open a pull request against it. The local branch of that name may be behind the remote. |
 | `SATELLE_BASE_COMMIT` | The commit to compare with, as in `git diff "$SATELLE_BASE_COMMIT...HEAD"`. For a gate it is the base of the story. For the work of a step it is the newest commit of the branch, which is also the one to take in. Without a remote it is a commit of the local branch. |
 | `SATELLE_BRANCH` | The branch of the story. |
+| `SATELLE_REPOSITORIES` | A file that names each other repository of `satelle.toml`, with its newest commit and the folder of its files, as JSON. Empty when there is no other. See "What work is given of the other repositories". |
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
@@ -3105,15 +3232,17 @@ These variables are set, and those that do not apply are empty or missing:
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |
-| `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. |
+| `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. Without `SATELLE_GIT_TOKEN`, `SATELLE_GH_SIGNIN` is such a folder for gh, and as much for Satelle itself. |
+| `SATELLE_GIT_ASKS` | On a machine that was started with `satelle worker --start` and gets its [git tokens from the server](RUN.md#without-a-git-token): how git asks `satelle serve` for the token that it keeps. It is for Satelle itself: a script calls git as usual, and neither uses nor prints it. |
 
 Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
 `GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
-On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git in the script of a
-step, a gate or a word of `offers.scripts` gets the token of the server, whether or not the factory names secrets or
-the step lists one. It is no secret of the factory and is in no variable. What git on that machine is signed in with
+On a machine that was started with `satelle worker --start` and without `SATELLE_GIT_TOKEN`, git and gh in the script of a
+step, a gate or a word of `offers.scripts` get the token of the server, whether or not the factory names secrets or
+the step lists one. It is no secret of the factory and is in no variable: git asks `satelle serve` for it, and gh asks the
+server at each call. What git or gh on that machine is signed in with
 otherwise is used first. See [Without a git token](RUN.md#without-a-git-token). An agent gets none: see
 [How a command of an agent fetches](#how-a-command-of-an-agent-fetches).
 
@@ -3476,7 +3605,7 @@ refusals = 2
 - The reviewer is a cold reader, with a clean checkout of the revision that the item is at. It is given the skill, the
   text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
   operator has dealt with, each with its title, options, answer and note, and for an `allow` with its act, target and command. What was sent back is among them. No other
-  agent is given what it said. "What a reader is given of the repositories" says what it finds of the others. A reviewer
+  agent is given what it said. "What work is given of the other repositories" says what it finds of them. A reviewer
   whose agent has `no_tools` gets no checkout and none of these files.
 - The settings of the review, the agent and the skill are those of the commit that the item is on.
 - `passed` hands the action to the operator, when there is room under `actions.at_once`. Until then `satelle status`

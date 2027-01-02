@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -215,8 +216,7 @@ func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 			m.serve()
 			m.raise("sto_1")
 			m.waits("sto_1", unended)
-			var o offer
-			must(t, json.Unmarshal(m.offer(t.Context()), &o))
+			o := m.offer(t.Context()).Said()
 			if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
 				t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
 			}
@@ -681,6 +681,14 @@ func TestTheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
 		if !strings.Contains(said, program+" trusted "+m.Root+"\n") || strings.Count(said, program+" trusted ") < 2 {
 			t.Errorf("AC4: %s was not seen in the factory and in the folder of the story:\n%s", program, said)
 		}
+	}
+	for _, program := range []string{"grok", "agy"} {
+		if !regexp.MustCompile(`(?m)^` + program + ` trusted .*/sessions/[^/]+/start$`).MatchString(said) {
+			t.Errorf("the reader on %s did not start in an empty folder of its run:\n%s", program, said)
+		}
+	}
+	if strings.Contains(said, "/checkout\n") {
+		t.Errorf("a reader started in the files of the change, whose hooks it then runs:\n%s", said)
 	}
 }
 
