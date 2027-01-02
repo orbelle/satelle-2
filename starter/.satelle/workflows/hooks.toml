@@ -1,0 +1,41 @@
+name = "hooks"
+start = "install"
+stuck = "blocked"
+
+[steps.install]
+command = "hooks"
+writes = ["**"]
+no_place = true
+pass = "judge"
+fail = "blocked"
+
+[steps.judge]
+when = { paths = ["**"] }
+gates = ["validate", "review"]
+pass = "land"
+fail = "blocked"
+
+[steps.land]
+command = "land"
+no_place = true
+pass = "done"
+fail = "install"
+hold = { rounds = 3, to = "blocked" }
+
+[steps.done]
+end = true
+
+[steps.blocked]
+park = true
+for = "orchestrator"
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"

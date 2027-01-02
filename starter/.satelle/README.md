@@ -8,6 +8,7 @@ A request goes in, a change comes out: built and tested by one agent, reviewed b
 - **delivery** builds a story, tests it and has it reviewed. Then the story waits for a release.
 - **release** takes one story at a time, merges it into the branch, tests the result and lands it. When that fails, the story goes back to be built again.
 - **substrate** does the same for a change of `.satelle`, which is the process itself, and puts it in force. The gate `scope` keeps such a change out of delivery.
+- **hooks** installs the hooks of Satelle with a command and commits what that wrote. The change is validated and reviewed, and lands without a release. When all hooks are there, the story ends without a commit. When the installer fails, or git ignores a file that it writes, the story waits at `blocked` with the reason.
 - **upkeep** looks at the disk of each machine and says when it is nearly full.
 
 A story that fails too often, or cannot go on, waits at `blocked` for the orchestrator, who is a person or their agent session.
@@ -26,8 +27,22 @@ A machine without a role does everything, so one machine is enough. Roles matter
 
 ## The hooks
 
-- The brief tells an agent session that you open here what waits. `satelle init` has put it in `.claude/settings.json`. Commit that file.
-- The hook `owns` keeps a session from commands that belong to another repository. It is of use once there is an `owns.toml`: `satelle claude install owns`.
+A hook is a command that an agent program runs by itself in a session that you open here. There are two:
+
+- The brief tells the session what waits.
+- `owns` keeps the session from commands that belong to another repository. It is of use once there is an `owns.toml`.
+
+`satelle init` has written them all:
+
+| File | Program | Hooks |
+|---|---|---|
+| `.claude/settings.json` | `claude` | the brief and `owns` |
+| `.grok/hooks/satelle.json` | `grok` | `owns` |
+| `.agents/hooks.json` | `agy` | the brief and `owns` |
+| `.pi/extensions/satelle-brief.js` | `pi` | the brief |
+| `.pi/extensions/satelle-owns.ts` | `pi` | `owns` |
+
+Commit them with `.satelle` at the start. A later change of them, such as after an update of Satelle, lands by a story of the category `hooks`. Ask for it with `satelle request`, or raise it with `satelle story new`. No agent writes these files by hand.
 
 ## What to change first
 
@@ -36,7 +51,7 @@ A machine without a role does everything, so one machine is enough. Roles matter
 3. Put the name of your repository from `satelle.toml` in place of `fill-in`, in `workflows/factory.toml` and `skills/request.md`.
 4. Write in `scripts/test` how the repository is tested. Until then nothing lands.
 5. Name in `agents.toml` the programs and models that you have. The two agents stay of different families, or the review is refused.
-6. Commit and push. Run `satelle check`, and then, yourself at a terminal, `satelle apply --first "a new factory"`. Later changes of `.satelle` are stories of the category `substrate`.
+6. Commit `.satelle` and the files of hooks, and push. Run `satelle check`, and then, yourself at a terminal, `satelle apply --first "a new factory"`. Later changes of `.satelle` are stories of the category `substrate`, and later changes of the hooks are stories of the category `hooks`.
 7. With a second machine, give each its `can_run` and `machine_type` in `machines.toml`, or start a worker with `SATELLE_CAN_RUN` and `SATELLE_MACHINE_TYPE`.
 8. Before mail or a service may send requests, add a step to `request` that asks a person.
 9. If something is to be published, add a step for it to `release`, after `land`.
@@ -52,7 +67,7 @@ Both were seen at a factory at work. They show what it costs to do without the c
 
 None of these was measured:
 
-- 3 rounds before a story is blocked, or a release that cannot land
+- 3 rounds before a story is blocked, or a release or a change of the hooks that cannot land
 - the limits: 90 minutes for the coder, 20 for a review, 60 for the tests
 - at most 5 stories from one request
 - one story in a release, and one release at a time

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+git reset --quiet --hard "$SATELLE_BASE_COMMIT" || exit 75
+git clean --quiet -d --force || exit 75
+said=$("$SATELLE" install hooks 2>&1) || { printf '%s\n' "$said"; exit 1; }
+if ignored=$(printf '%s\n' "$said" | grep -A 1 '^git ignores '); then
+	printf '%s\n' "$ignored"
+	exit 1
+fi
+git add --all
+if git diff --cached --quiet; then
+	echo "all hooks of Satelle are there already"
+	exit 0
+fi
+git commit --quiet -m "Install the hooks of Satelle"
+echo "satelle install hooks wrote: $(git diff --name-only HEAD~ | tr '\n' ' ')"

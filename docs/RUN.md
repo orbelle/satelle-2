@@ -4002,7 +4002,7 @@ satelle install hooks
   that Satelle has such a hook for. Today `claude`, `agy` and `pi` have both, and `grok` has the second. The files are in
   the table there, and `pi` has the first in a file of its own, `.pi/extensions/satelle-brief.js`.
 - Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
-  on which you ran it.
+  on which you ran it. A factory made by the starter [lands them by a story](#land-the-hooks-by-a-story) instead.
 - Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
   this program does not have. What others wrote in the file stays. When all is there, no file is changed.
 - When git ignores such a file and does not track it, the command prints the ignore file, the number of the line and its
@@ -4015,6 +4015,49 @@ satelle install hooks
 A hook is a help and no wall. Whoever has the files can take it out, and a session that is opened elsewhere does not have
 it. A rule that has to hold is held by a gate of the workflow: see
 [The workflow files](SUBSTRATE.md#the-workflow-files).
+
+### Land the hooks by a story
+
+In a factory made by [the starter](#start-from-a-factory-that-works), a story of the category `hooks` runs
+`satelle install hooks` and lands what it wrote. Ask for it in plain words with
+`satelle request "Bring the hooks of Satelle up to date."`, or raise it with `satelle story new hooks.toml`:
+
+```toml
+title = "Bring the hooks of Satelle up to date"
+text = "- AC1: The files of hooks hold what satelle install hooks writes, and nothing else changes."
+repository = "NAME"
+category = "hooks"
+```
+
+- A command does the work, and no agent. It starts from the newest commit of the branch, and its commit holds only what
+  the installer wrote.
+- The gates `validate` and `review` judge the commit before it lands.
+- When all hooks are there already, the story ends as done without a commit.
+- When the installer ends with an error, or git ignores a file that it writes, nothing lands. The story waits at
+  `blocked`, and the reason names the file and what the installer said of it. Mend that on the branch, and run
+  the step again with `satelle move ID @prior "the file is mended"`.
+
+A factory that was made before takes this over first, by a story of its own process. In one made by the starter that is a
+story of the category `substrate`. These are the files:
+
+- `.satelle/workflows/hooks.toml` and `.satelle/scripts/hooks`, which are new
+- `.satelle/workflows/factory.toml`: the rule for the category `hooks`, and `hooks` in `can_run.roles.worker`
+- `.satelle/workflows/request.toml`: `hooks` in `raises.workflows`
+- `.satelle/skills/request.md`, `.satelle/skills/review.md` and `.satelle/README.md`
+
+How they are taken over depends on the source that `satelle.toml` names:
+
+- **It is the starter.** `satelle newer --revision vX.Y.Z` lists the files, with the tag of the release that
+  `satelle version` names, and `satelle newer --revision vX.Y.Z FILE | git apply` takes one over: see
+  [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). `factory.toml` and `skills/request.md`
+  are listed as `changed here too`, because the name of your repository was filled in there. In `skills/request.md`
+  that name is beside the changed lines, so `git apply` refuses it: change those lines by hand.
+- **It is another one, or there is none.** Copy the two new files by hand from the folder `starter` of this repository at
+  that tag, and make the same changes in the files of your factory that do the work of the others. `.satelle/scripts/hooks`
+  has to be executable. In `hooks.toml`, name the gates and the script for landing that your factory has, and give the
+  workflow `hooks` to a role that works on stories, where there are roles.
+
+Once that story is applied, a story of the category `hooks` follows and lands the files of hooks.
 
 ## Tell a session what waits
 
@@ -5225,6 +5268,7 @@ holds one test for each of these paths and no other:
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
 40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
+41. A person asks for the hooks of Satelle in a factory started from the small one. A command installs them, they land reviewed, a second story changes nothing, and one whose file cannot be changed or is ignored by git waits with the reason.
 
 Anything smaller is a unit test, beside the code.
 

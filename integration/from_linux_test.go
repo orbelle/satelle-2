@@ -126,6 +126,115 @@ func TestAFactoryStartedFromTheSmallOneLandsWhatIsAskedOnlyTestedAndReviewedByAn
 	}
 }
 
+func TestAFactoryStartedFromTheSmallOneLandsTheHooksThatSatelleWritesByAStory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	m := w.machine("laptop", w.newer)
+	m.startsFromTheSmallOne()
+	const file = ".grok/hooks/satelle.json"
+	wanted := strings.TrimSpace(readIf(t, filepath.Join(m.factory, file)))
+	remote, desk := filepath.Join(w.remotes, "trial.git"), filepath.Join(m.home, "desk")
+	git(t, m.home, "clone", "-q", remote, desk)
+	tip := func() string {
+		t.Helper()
+		return git(t, remote, "rev-parse", "main")
+	}
+	pushes := func(change func()) (commit string) {
+		t.Helper()
+		git(t, desk, "pull", "-q", "--ff-only", "origin", "main")
+		change()
+		git(t, desk, "add", "--all")
+		git(t, desk, "commit", "-q", "-m", "By hand")
+		git(t, desk, "push", "-q", "origin", "main")
+		return tip()
+	}
+	started := func(id string, want ...string) {
+		t.Helper()
+		did := m.doers(id)
+		for i, work := range did {
+			did[i], _, _ = strings.Cut(work, " on ")
+		}
+		for round := range slices.Chunk(did, 4) {
+			if len(round) == 4 {
+				slices.Sort(round[1:3])
+			}
+		}
+		if !slices.Equal(did, want) {
+			t.Errorf("of %s these were started: %q, and not %q", id, did, want)
+		}
+	}
+	asks := func() (id string) {
+		t.Helper()
+		return m.raise("The hooks of Satelle", "The files of hooks hold what the command writes.", `category = "hooks"`)
+	}
+	waits := func(id, main string, says ...string) {
+		t.Helper()
+		var reason string
+		w.await("the story waits with its reason", func() bool {
+			log := m.log()
+			at := slices.IndexFunc(log, func(e entry) bool { return e.Item == id && e.Did == "moved" && e.Evidence.To == "blocked" })
+			if at >= 0 {
+				reason = log[at].Evidence.Reason
+			}
+			return at >= 0
+		})
+		for _, part := range says {
+			if !strings.Contains(reason, part) {
+				t.Errorf("the reason does not say %q:\n%s", part, reason)
+			}
+		}
+		started(id, "install")
+		if now := tip(); now != main {
+			t.Errorf("the branch went from %s to %s", main, now)
+		}
+	}
+
+	pushes(func() { git(t, desk, "rm", "-q", "-r", ".grok") })
+	m.serve()
+	m.sendsTheLetter(m.asksForALetter())
+	if there := git(t, remote, "ls-tree", "-r", "--name-only", "main", file); there != "" {
+		t.Errorf("a story that does not ask for the hooks landed %s", there)
+	}
+
+	goOn, before := w.pauses("judgereview"), tip()
+	request := strings.Fields(m.ok("request", "Bring the hooks of Satelle up to date.\n"+
+		`gives-read "stories":[{"title":"The hooks","text":"The files of hooks hold what the command writes.","repository":"trial","category":"hooks"}]`))[0]
+	w.await("the hooks are reviewed", func() bool {
+		return slices.ContainsFunc(m.log(), func(e entry) bool {
+			return e.Did == "started" && e.Step == "judge" && e.Evidence.Gate == "review"
+		})
+	})
+	if now := tip(); now != before {
+		t.Errorf("the branch went from %s to %s before the review had passed", before, now)
+	}
+	before = pushes(func() { writeFile(t, filepath.Join(desk, "other"), "kept\n") })
+	goOn()
+	round := []string{"install", "judge review", "judge validate", "land"}
+	started(m.endsWithItsStory(request, "hooks"), append(round, round...)...)
+	if changed := git(t, remote, "diff", "--name-only", before, "main"); changed != file {
+		t.Errorf("the story changed %q, and not %s alone", changed, file)
+	}
+	if got := git(t, remote, "show", "main:"+file); got != wanted {
+		t.Errorf("%s holds\n%s\nand not\n%s", file, got, wanted)
+	}
+
+	before = tip()
+	again := asks()
+	w.await("the second story ends", func() bool { return m.ended(again) })
+	started(again, "install", "land")
+	if now := tip(); now != before {
+		t.Errorf("with all hooks there the branch went from %s to %s", before, now)
+	}
+
+	before = pushes(func() { writeFile(t, filepath.Join(desk, file), "{") })
+	waits(asks(), before, file, "is not plain JSON")
+	before = pushes(func() {
+		git(t, desk, "rm", "-q", "-r", ".grok")
+		writeFile(t, filepath.Join(desk, ".gitignore"), ".grok/\n")
+	})
+	waits(asks(), before, "git ignores", file, "line 1 of", ".gitignore is .grok/")
+}
+
 func TestALeadAndAWorkerOfAFactoryStartedFromTheSmallOneTakeARequestToItsEnd(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
