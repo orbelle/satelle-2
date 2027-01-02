@@ -843,9 +843,12 @@ In the settings of the App at GitHub:
    several, so leave those of version 1 in place.
 2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
    names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
-   **Contents**, **Pull requests** and **Commit statuses**, each read and write. Without Contents the
-   page works, and no machine gets a token. Without one of the other two the tokens lack that right,
-   and git works with them all the same. For the issues it needs **Issues**, read-only, without which
+   **Contents**, **Pull requests**, **Commit statuses** and **Actions**, each read and write. Without
+   Contents the page works, and no machine gets a token. Without one of the other three the tokens lack
+   that right, and git works with them all the same. Actions is for the scripts of a factory that start
+   workflows at GitHub and read their runs, as when a release is published. Without it all works but
+   that. The App does not need **Workflows**, which changes the files under `.github/workflows`: the
+   server never asks for it. For the issues it needs **Issues**, read-only, without which
    GitHub does not send their events. When a permission is added later, each organisation that
    installed the App must accept it at GitHub. It needs no permission of an organisation or an
    account. Leave those that the App has already as they are.

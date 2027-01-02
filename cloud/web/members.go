@@ -29,40 +29,43 @@ func (o source) HeldSender(ctx context.Context, factory string, mail int64) (str
 	return o.store.HeldSender(ctx, sessionOf(ctx).ID, factory, mail)
 }
 
-func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error) {
-	account := sessionOf(ctx).ID
+func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (string, error) {
+	return o.web.changesCrew(ctx, sessionOf(ctx).ID, factory, c)
+}
+
+func (w *web) changesCrew(ctx context.Context, account int64, factory string, c cloud.CrewChange) (secret string, err error) {
 	switch c.Do {
 	case pages.DoInvite:
-		secret, err := o.store.Invite(ctx, account, factory, c.Address, c.Name, c.Role, o.mail != nil)
+		secret, err := w.store.Invite(ctx, account, factory, c.Address, c.Name, c.Role, w.Mail != nil)
 		if err != nil {
 			return "", err
 		}
-		return o.base + cloud.InvitationPath + secret, nil
+		return w.Base + cloud.InvitationPath + secret, nil
 	case pages.DoAgain:
-		if o.mail == nil {
+		if w.Mail == nil {
 			return "", cloud.Refuse(http.StatusConflict, "This server sends no mail. Give the link to the person yourself, or take the invitation back and make a new one.")
 		}
-		secret, err := o.mail.Again(ctx, account, factory, c.Invitation)
+		secret, err := w.Mail.Again(ctx, account, factory, c.Invitation)
 		if err != nil {
 			return "", err
 		}
-		return o.base + cloud.InvitationPath + secret, nil
+		return w.Base + cloud.InvitationPath + secret, nil
 	case pages.DoService:
-		return o.store.AddService(ctx, account, factory, c.Name, c.Role)
+		return w.store.AddService(ctx, account, factory, c.Name, c.Role)
 	case pages.DoReader:
-		return o.store.AddReader(ctx, account, factory, c.Name)
+		return w.store.AddReader(ctx, account, factory, c.Name)
 	case pages.DoRegister:
-		return "", o.store.Register(ctx, account, factory, c.Address, c.Name, c.Role)
+		return "", w.store.Register(ctx, account, factory, c.Address, c.Name, c.Role)
 	case pages.DoRekey:
-		return o.store.Rekey(ctx, account, factory, c.Name)
+		return w.store.Rekey(ctx, account, factory, c.Name)
 	case pages.DoWithdraw:
-		return "", o.store.Withdraw(ctx, account, factory, c.Invitation)
+		return "", w.store.Withdraw(ctx, account, factory, c.Invitation)
 	case pages.DoRole:
-		return "", o.store.SetRole(ctx, account, factory, c.Name, c.Role)
+		return "", w.store.SetRole(ctx, account, factory, c.Name, c.Role)
 	case pages.DoOut:
-		return "", o.store.TakeOut(ctx, account, factory, c.Name)
+		return "", w.store.TakeOut(ctx, account, factory, c.Name)
 	case pages.DoKeysOn, pages.DoKeysOff:
-		return "", o.store.AllowKeys(ctx, account, factory, c.Do == pages.DoKeysOn)
+		return "", w.store.AllowKeys(ctx, account, factory, c.Do == pages.DoKeysOn)
 	}
 	return "", cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked. Open the page again.")
 }

@@ -59,6 +59,7 @@ const (
 	ItemsPath     = "/v1/items/"
 	HookPath      = "/hooks/resend"
 
+	InvitationsPath = "/v1/invitations"
 	AttachmentsPath = "/v1/attachments/"
 	AttachmentsMost = 10
 	AttachmentMost  = 10 << 20
@@ -1231,6 +1232,48 @@ type Invitation struct {
 	State   string
 	Why     string
 	Stood   *time.Time
+}
+
+func (i Invitation) Mailed() string {
+	switch i.State {
+	case "":
+		return "not mailed"
+	case staff.Bounced:
+		return "came back"
+	}
+	return i.State
+}
+
+const (
+	InvitationInvite   = "invite"
+	InvitationAgain    = "again"
+	InvitationWithdraw = "withdraw"
+)
+
+type AskInvitations struct {
+	Factory    string `json:"factory"`
+	Do         string `json:"do,omitempty"`
+	Address    string `json:"address,omitempty"`
+	Name       string `json:"name,omitempty"`
+	Role       string `json:"role,omitempty"`
+	Sure       bool   `json:"sure,omitempty"`
+	Invitation int64  `json:"invitation,omitempty"`
+}
+
+type InvitationsTold struct {
+	Link        string           `json:"link,omitempty"`
+	Invitations []InvitationTold `json:"invitations,omitzero"`
+}
+
+type InvitationTold struct {
+	ID      int64     `json:"id"`
+	Address string    `json:"address"`
+	Name    string    `json:"name"`
+	Role    string    `json:"role"`
+	By      string    `json:"by"`
+	Expires time.Time `json:"expires"`
+	Mail    string    `json:"mail"`
+	Why     string    `json:"why,omitempty"`
 }
 
 type Crew struct {

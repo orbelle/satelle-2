@@ -2,6 +2,9 @@
 
 ## One machine
 
+[From nothing to the first finished story](START.md) leads an agent through the whole set-up with commands, on one
+machine and then on a remote one. `satelle help start` prints it. This page is the reference for it.
+
 Satelle needs git 2.39 or later. [What a machine needs](MACHINES.md#what-a-machine-needs) has the whole list.
 
 `make build` builds the program, `bin/satelle`. In the root of a Git
@@ -2531,6 +2534,21 @@ changes waiting on the server, where they hold already, until it is updated.
 `satelle log` shows them, and `satelle check` names each member who has less than `people`
 says.
 
+A machine does the same without a browser, with `POST /v1/invitations` and its sign-in. The request holds `factory` and:
+
+- nothing more, to list the open invitations. The answer has `invitations`, each with its `id`, `address`, `name`, `role`,
+  `by`, which is who invited, `expires`, and `mail` with the words of the table above, and `why` where there is a reason.
+  It never has a link.
+- `"do": "invite"`, with `address`, `name` and `role`. The answer has the `link`, only then. A role with the right `manage`
+  is refused, unless the request also holds `"sure": true`.
+- `"do": "again"`, with the `id` as `invitation`, which does what "Send again" does on the page. The answer has the new
+  `link`. The invitation has a new `id` from then on, which the list gives.
+- `"do": "withdraw"`, with the `id` as `invitation`, which does what "Take back" does on the page.
+
+What the page refuses is refused here with the same reason. Whoever may only `see` the factory is told that the right
+`manage` is missing. A key for one factory reaches only the invitations of that factory. A machine that is signed in only
+for work lists them, when its person has the right `manage`, and changes nothing.
+
 ## Connect a factory to GitHub
 
 When the server has [the GitHub App](HOSTING.md#github), whoever has the right `manage` says which
@@ -2560,9 +2578,11 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
 - A machine that may [lead or work](#sign-a-machine-in) in the factory can ask the server for a git token,
   with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
   writes the contents, the pull requests and the commit statuses of the repositories that belong to
-  the factory and that the installation still reaches, reads their metadata, and has no other right.
-  Where the installation has not accepted write on pull requests or on commit statuses, the token
-  lacks that right, and git works with it all the same. Without write on contents there is no token.
+  the factory and that the installation still reaches, and reads their metadata. Where the organisation
+  has accepted read and write on Actions, it can also start their workflows and read the runs. It has
+  no other right. Where the installation has not accepted write on pull requests, on commit statuses
+  or on Actions, the token lacks that right, and git works with it all the same. Without write on
+  contents there is no token.
   The answer holds `token`, `ends`, which is one hour later, and `host`, the only address that the
   token is for.
   - Without a token the answer says why: the factory is not connected, the App was uninstalled or
@@ -2570,7 +2590,9 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - The server keeps no token. One that was given stays good until its end, also after the sign-in
     was revoked or the factory disconnected. To end access at once, suspend or uninstall the App at
     GitHub.
-  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
+  - With Actions GitHub also lets the token cancel, repeat and delete runs, and switch a workflow off or on.
+  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them. The server
+    does not ask for it, also when the installation has it.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
   - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself when
     git or gh needs a sign-in. Git uses the token until 10 minutes before its end, and then the worker asks for the next
@@ -3598,6 +3620,9 @@ under `.github/workflows`. A token from the server signs `gh` in too, anew at ea
 and only for its own address. A secret of the step or gate that signs `gh` in and a sign-in that `gh` has on
 the machine go before it, and with `SATELLE_GIT_TOKEN` on the worker that token is used. One call of `gh` that
 itself runs past the end of its token does not get another.
+
+Where the organisation has accepted Actions, the token of the server also starts workflows and reads their runs, so
+a script does that with `gh` without another sign-in. It cannot change the files under `.github/workflows`.
 
 How long a token is used, and what happens when the server is away:
 
@@ -5174,6 +5199,7 @@ holds one test for each of these paths and no other:
 37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
+40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
 
 Anything smaller is a unit test, beside the code.
 
