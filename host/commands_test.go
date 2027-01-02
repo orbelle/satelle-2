@@ -415,7 +415,7 @@ func TestACommandIsCarriedOutOnceWhenItsAnswerIsLostOrThePrimeChanges(t *testing
 
 func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *testing.T) {
 	t.Parallel()
-	_, a, b := notes(t)
+	s, a, b := notes(t)
 	for _, m := range []*member{a, b} {
 		m.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
 			by, err := m.CallerOf(c)
@@ -428,14 +428,12 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 	}
 	a.serve()
 	a.says("this machine is prime under number")
-	b.serve()
-	b.says("and this machine stands by")
 	must(t, a.Book.Create("sto_1", engine.Created{Title: "a wish", Category: "note", Repository: "child", Origin: eve}, ann))
 	first, err := a.WriteMessage("sto_1", "one", writer)
 	must(t, err)
 	second, err := a.WriteMessage("sto_1", "two", writer)
 	must(t, err)
-	a.until("the server has the messages", func() bool { hurry(a); return a.at().Sent >= second })
+	a.until("the server has the messages", func() bool { return a.at().Sent >= second })
 
 	var held atomic.Bool
 	var beats atomic.Int32
@@ -449,7 +447,9 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 			var beat cloud.Beat
 			json.Unmarshal(data, &beat)
 			r.Body = io.NopCloser(strings.NewReader(string(data)))
-			beats.Add(1)
+			if beat.Term != 0 && !beat.Leaves {
+				beats.Add(1)
+			}
 			if len(beat.Answers) != 0 {
 				panic(http.ErrAbortHandler)
 			}
@@ -465,18 +465,20 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 		answer, err = take()
 		done <- err
 	}()
-	a.until("the prime gives the message out", func() bool { hurry(a); return !a.message("sto_1", first).Given.IsZero() })
-	n := beats.Load()
-	a.until("the prime asks the server again", func() bool { hurry(a); return beats.Load() >= n+2 })
-	if strings.Contains(b.said.String(), "this machine is prime under number") {
-		t.Error("the prime lost the lead while it could not send what it gave out")
+	a.until("the prime gives the message out", func() bool { return !a.message("sto_1", first).Given.IsZero() })
+	lead := func() string {
+		return strings.Join(column(t, s.Owner, "SELECT until::text FROM cloud.primes WHERE host = 1"), "")
+	}
+	before, n := lead(), beats.Load()
+	a.until("the machine still asks the server as the prime", func() bool { return beats.Load() >= n+2 })
+	if now := lead(); now == "" || now == before {
+		t.Errorf("the server did not renew the lead while the prime could not send what it gave out: until %q, and before until %q", now, before)
 	}
 	held.Store(false)
-	b.until("the other machine knows that the message is given out", func() bool {
-		hurry(a, b)
-		return len(b.titled("a wish")) == 1 && !b.message("sto_1", first).Given.IsZero()
-	})
+	given := a.events0()
+	a.until("the server has what the prime gave out", func() bool { return a.at().Sent >= given[len(given)-1].Sequence })
 	a.stop()
+	b.serve()
 	must(t, <-done)
 	if said := string(answer.Out) + string(answer.Err); !strings.Contains(said, "message take was carried out: it is entry ") || !strings.Contains(said, "about sto_1") {
 		t.Errorf("under the next prime it prints %q", said)

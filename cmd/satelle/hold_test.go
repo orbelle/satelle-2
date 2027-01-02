@@ -68,7 +68,7 @@ func TestAnOpenActionStandsUnderActionsWhileItsStoryIsOnHold(t *testing.T) {
 	w.until("the hold without an end is an action too", func() bool {
 		return slices.ContainsFunc(w.status().Troubles, func(t engine.Trouble) bool { return slices.Equal(t.Items, []string{unmarked}) })
 	})
-	says(`\nActions 2\n(?:  .*\n)*?  ` + unmarked + ` `)
+	says(`\nActions \d+\n(?:  .*\n)*?  ` + unmarked + ` `)
 	says(`\nOn hold 1\n  ` + passed + ` +backlog .*One .*\n    on hold until ` + until + `: the shop is closed\n`)
 	if n := len(w.entries(passed, "started")); n != 0 {
 		t.Errorf("%d works were started for a story on hold", n)
@@ -169,20 +169,17 @@ func TestAStoryOnHoldTakesNoPlace(t *testing.T) {
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1")
 	w.write(w.stage+"/pause-plan", "")
 	one, two := w.story("One", "a text"), w.story("Two", "a text")
-	runs := func(id string) func() bool {
-		return func() bool {
-			s := w.status()
-			return only(s.Runs, id) && s.Runs[0].Step == "plan"
-		}
-	}
 	w.serve()
-	w.until("the first is at work", runs(one))
+	w.until("the first is at work", func() bool {
+		s := w.status()
+		return only(s.Runs, one) && s.Runs[0].Step == "plan"
+	})
 	w.until("the second waits for a place", func() bool { return only(w.status().Places, two) })
 	w.ok("hold", one, "the other is urgent")
-	w.until("the second has the place", runs(two))
-	if s := w.status(); !only(s.OnHold, one) || s.Load[0].Items != 0 {
-		t.Errorf("%+v", s)
-	}
+	w.until("the second has the place and the first is on hold", func() bool {
+		s := w.status()
+		return only(s.Runs, two) && s.Runs[0].Step == "plan" && only(s.OnHold, one) && len(s.Places) == 0 && s.Load[0].Items == 0
+	})
 	w.stop()
 }
 

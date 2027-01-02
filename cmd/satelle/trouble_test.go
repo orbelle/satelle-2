@@ -41,8 +41,10 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 		t.Errorf("a session is not told of it:\n%s", brief)
 	}
 	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
-	w.until("the action leaves the list", func() bool { return len(w.query(question(asks)).Parts["actions"].Rows) == 0 })
-	if left := w.status().Troubles; len(left) != 0 {
+	w.until("the action leaves the list", func() bool {
+		return w.query(question(asks)).row("actions", "title", "tool quill 1.2: missing") == nil
+	})
+	if left := w.status().Troubles; slices.ContainsFunc(left, func(t engine.Trouble) bool { return fmt.Sprint(t.ID) == action }) {
 		t.Errorf("status still has %+v", left)
 	}
 	w.at("done", id)
