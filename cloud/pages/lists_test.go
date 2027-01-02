@@ -530,7 +530,11 @@ func TestEveryListSaysInOneShortFormSinceWhenAnItemIsThere(t *testing.T) {
 				}
 			}
 		}
-		w := laid(t, nil)
+		w := laid(t, func(set *engine.Set) {
+			monday := set.Queues["monday"]
+			monday.Max = 1
+			set.Queues["monday"] = monday
+		})
 		limit, silent := working(4, "home"), working(5, "nut")
 		limit.Agents = limited("", time.Now().Add(48*time.Hour))
 		silent.Gone, silent.Seen = true, time.Now().Add(-9*time.Hour)
@@ -541,6 +545,7 @@ func TestEveryListSaysInOneShortFormSinceWhenAnItemIsThere(t *testing.T) {
 		w.queued("sto_first")
 		time.Sleep(time.Hour)
 		w.queued("sto_second")
+		w.must(w.book.Order([]string{"sto_second"}, conductor))
 		w.asks("sto_asks", errand)
 		time.Sleep(3 * time.Hour)
 		at(w, home, map[string]string{w.rowAt(noServe): "4h 0m", w.rowAt(atLimit): "4h 0m"})

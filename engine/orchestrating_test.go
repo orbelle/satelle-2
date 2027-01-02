@@ -161,7 +161,7 @@ func TestAnItemThatLacksItsFilesCanBeBegunOn(t *testing.T) {
 
 func TestAnOfferedQueueWaitsSinceItCouldBeStarted(t *testing.T) {
 	t.Parallel()
-	w := newSteered(t, "factory.toml", `start = "auto"`, `start = "orchestrator"`, "factory.toml", "min = 1", "min = 2", "delivery.toml", `start = "backlog"`, `start = "approved"`,
+	w := newSteered(t, "factory.toml", `start = "auto"`, `start = "orchestrator"`, "factory.toml", "min = 1", "min = 2", "factory.toml", "max = 5", "max = 2", "delivery.toml", `start = "backlog"`, `start = "approved"`,
 		"delivery.toml", `needs = ["unit", "review"]`, "")
 	since := func() (at time.Time) {
 		t.Helper()
@@ -187,6 +187,10 @@ func TestAnOfferedQueueWaitsSinceItCouldBeStarted(t *testing.T) {
 	queues("sto_3")
 	if at := since(); !at.Equal(second) {
 		t.Fatalf("the queue waits since %s, and could be started since %s", at, second)
+	}
+	w.must(w.book.Order([]string{"sto_3"}, orchestrator))
+	if at := since(); !at.Equal(second) {
+		t.Fatalf("with the third story first in the order the queue waits since %s, and could be started since %s", at, second)
 	}
 	w.pass(2 * time.Hour)
 	by := w.steward(true)

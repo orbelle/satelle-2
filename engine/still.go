@@ -86,9 +86,8 @@ func ProgressOf(applied Applied, state State, now time.Time) (p Progress) {
 		}
 	}
 	for name, waiting := range queues {
-		slices.SortStableFunc(waiting, func(a, b *Item) int { return a.Since.Compare(b.Since) })
 		several := ofSeveral(waiting)
-		for _, group := range byPlace(waiting) {
+		for _, group := range d.byPlace(waiting) {
 			by := d.group(name, group, several).moved
 			for _, it := range group {
 				if i, is := at[it.ID]; is {

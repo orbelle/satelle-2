@@ -256,11 +256,11 @@ func (d decider) asked(e Entry, due []Action) (all []Matter) {
 
 func (d decider) offered(queue string, due []Action) (since time.Time) {
 	i := slices.IndexFunc(due, func(a Action) bool { return a.Kind == KindOffer && a.Queue == queue })
-	if i < 0 || len(due[i].Carries) == 0 {
+	if i < 0 || len(due[i].waited) == 0 {
 		return d.now
 	}
-	q, carries := d.applied.set(due[i].Version).Queues[queue], due[i].Carries
-	since = d.state.Items[carries[min(max(q.Min, 1), len(carries))-1].Item].Since
+	q, waited := d.applied.set(due[i].Version).Queues[queue], due[i].waited
+	since = waited[min(max(q.Min, 1), len(waited))-1]
 	later := func(at time.Time) {
 		if at.After(since) {
 			since = at

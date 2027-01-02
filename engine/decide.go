@@ -113,6 +113,7 @@ type Action struct {
 	seq         uint64
 	crowded     string
 	moved       MovedBy
+	waited      []time.Time
 
 	orchestrates bool
 }
@@ -137,6 +138,13 @@ func overrun(limit Duration, open ...Attempt) *Overrun {
 }
 
 func (a Action) Event() uint64 { return a.seq }
+
+func (a Action) WaitsSince() (since time.Time) {
+	if len(a.waited) != 0 {
+		since = a.waited[0]
+	}
+	return since
+}
 
 func (a Action) Where() string { return cmp.Or(a.Machine, a.Worker) }
 
@@ -976,7 +984,6 @@ func (d decider) due() (items, queues []Action) {
 		items = append(items, r.next...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(waiting)) {
-		slices.SortStableFunc(waiting[name], func(a, b *Item) int { return a.Since.Compare(b.Since) })
 		queues = append(queues, d.queue(name, waiting[name]))
 	}
 	return items, queues
@@ -984,7 +991,7 @@ func (d decider) due() (items, queues []Action) {
 
 func (d decider) queue(name string, waiting []*Item) (first Action) {
 	several := ofSeveral(waiting)
-	for i, group := range byPlace(waiting) {
+	for i, group := range d.byPlace(waiting) {
 		a := d.group(name, group, several)
 		if others := len(waiting) - len(group); others != 0 {
 			a.Reason += fmt.Sprintf("; %d more of another repository or branch wait for a task of their own", others)
@@ -1003,7 +1010,10 @@ func ofSeveral(waiting []*Item) bool {
 	return slices.ContainsFunc(waiting, func(it *Item) bool { return it.Repository != waiting[0].Repository })
 }
 
-func byPlace(waiting []*Item) (groups [][]*Item) {
+func (d decider) byPlace(waiting []*Item) (groups [][]*Item) {
+	slices.SortStableFunc(waiting, func(a, b *Item) int {
+		return cmp.Or(earlier(d.state.orders(a), d.state.orders(b)), a.Since.Compare(b.Since))
+	})
 	at := map[[2]string]int{}
 	for _, it := range waiting {
 		place := [2]string{it.Repository}
@@ -1021,13 +1031,18 @@ func byPlace(waiting []*Item) (groups [][]*Item) {
 }
 
 func (d decider) group(name string, waiting []*Item, several bool) Action {
+	longest := slices.Clone(waiting)
+	slices.SortStableFunc(longest, func(a, b *Item) int { return a.Since.Compare(b.Since) })
 	version := d.applied.Current
 	if _, ok := d.applied.set(version).Queues[name]; !ok {
-		version = waiting[0].Version
+		version = longest[0].Version
 	}
 	set := d.applied.set(version)
 	q := set.Queues[name]
 	a := Action{Kind: KindWait, Queue: name, Workflow: q.Workflow, Version: version, Source: set.Source, Step: set.Workflows[q.Workflow].Start}
+	for _, it := range longest {
+		a.waited = append(a.waited, it.Since)
+	}
 	running := 0
 	for _, id := range d.state.Live {
 		if d.state.Items[id].Queue == name {
@@ -1064,10 +1079,10 @@ func (d decider) group(name string, waiting []*Item, several bool) Action {
 		a.Person = q.Start
 		a.Reason = holds + "waits to be started by " + q.Start
 		a.moved = d.startedBy(a, q)
-	case !full && !d.over(q.Wait, waiting[0].Since) && q.Wait != 0:
+	case !full && !d.over(q.Wait, longest[0].Since) && q.Wait != 0:
 		a.Kind = KindEarly
 		a.Reason = holds + fmt.Sprintf("waits up to %s for more", q.Wait)
-		a.moved = untilTime(waiting[0].Since.Add(time.Duration(q.Wait)))
+		a.moved = untilTime(longest[0].Since.Add(time.Duration(q.Wait)))
 	default:
 		a.Kind = KindTask
 		a.Reason = holds + "is ready"

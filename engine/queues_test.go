@@ -285,3 +285,111 @@ func TestATaskHasThePlaceOfTheStoryItCarries(t *testing.T) {
 	w.must(w.book.Move("sto_1", "blocked", "", "stop", owner))
 	w.refused(w.book.Order(tasks[:1], orchestrator), tasks[0]+" is a task that carries no story, and only stories are put in order: leave it out")
 }
+
+func (w *world) takesNext(queue string, kind Kind, want string) Action {
+	w.t.Helper()
+	all, err := w.book.Due()
+	w.must(err)
+	i := slices.IndexFunc(all, func(a Action) bool { return a.Item == "" && a.Queue == queue })
+	if i < 0 {
+		w.t.Fatalf("queue %s is not due: %+v", queue, all)
+	}
+	var carries []string
+	for _, c := range all[i].Carries {
+		carries = append(carries, c.Item)
+	}
+	if got := strings.Join(carries, " "); got != want || all[i].Kind != kind {
+		w.t.Fatalf("queue %s is due as %s with %q, and not as %s with %q", queue, all[i].Kind, got, kind, want)
+	}
+	a := all[i]
+	a.Item, _ = w.newID()
+	return a
+}
+
+func (w *world) orders(ids ...string) {
+	w.t.Helper()
+	w.must(w.book.Order(ids, orchestrator))
+}
+
+func TestAQueueTakesTheStoriesInTheOrderFirstAndThenThoseThatWaitLongest(t *testing.T) {
+	t.Parallel()
+	for most, want := range map[int][2]string{
+		3: {"sto_2 sto_4 sto_1", "sto_3 sto_1 sto_2"},
+		5: {"sto_2 sto_4 sto_1 sto_3", "sto_3 sto_1 sto_2 sto_4"},
+	} {
+		w := newWorld(t, poems(t, onQueue(func(q *Queue) { q.Max = most })))
+		for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+			w.poem(id, "")
+		}
+		for _, id := range []string{"sto_2", "sto_4", "sto_1", "sto_3"} {
+			w.pass(time.Minute)
+			w.goes(id, "line")
+		}
+		w.takesNext("press", KindTask, want[0])
+		w.orders("sto_3", "sto_1")
+		w.must(w.book.Start(w.takesNext("press", KindTask, want[1]), satelle))
+		w.began(want[1])
+	}
+}
+
+func TestATaskThatWaitsInAQueueHasThePlaceOfTheStoryItCarries(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, func(s *Set) {
+		onQueue(func(q *Queue) { q.Max, q.AtOnce = 1, 2 })(s)
+		s.Workflows["print"].Steps["set"] = Step{Queue: "bindery", Pass: "out"}
+		s.Workflows["bind"] = Workflow{Name: "bind", Start: "sew", Steps: map[string]Step{"sew": {Command: "vet", Pass: "out"}, "out": {End: true, Carried: "pass"}}}
+		s.Queues["bindery"] = Queue{Workflow: "bind", Start: "auto", Min: 1, Max: 1, AtOnce: 1}
+	}))
+	var tasks []string
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.pass(time.Minute)
+		w.poem(id, "line")
+		a := w.takesNext("press", KindTask, id)
+		w.must(w.book.Start(a, satelle))
+		tasks = append(tasks, a.Item)
+	}
+	w.takesNext("bindery", KindTask, tasks[0])
+	w.orders("sto_2")
+	w.takesNext("bindery", KindTask, tasks[1])
+}
+
+func TestTheRepositoryWithTheFirstStoryInTheOrderThatIsReadyGetsTheNextTask(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, onQueue(func(q *Queue) { q.Min = 2 })))
+	for i, repository := range []string{"child", "child", "site", "site", "yard"} {
+		id := "sto_" + string(rune('1'+i))
+		w.pass(time.Minute)
+		w.create(id, Created{Title: id, Repository: repository, Revision: Revision{ID: "r1"}})
+		w.goes(id, "line")
+	}
+	w.takesNext("press", KindTask, "sto_1 sto_2")
+	w.orders("sto_5", "sto_4", "sto_2")
+	w.takesNext("press", KindTask, "sto_4 sto_3")
+}
+
+func TestTheOrderStartsNoTaskEarlyAndTheWaitCountsFromTheStoryThatWaitedLongest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, onQueue(func(q *Queue) { q.Min, q.Wait = 2, Duration(time.Hour) })))
+	w.poem("sto_1", "line")
+	ready := w.now().Add(time.Hour)
+	w.orders("sto_1")
+	w.pass(50 * time.Minute)
+	w.takesNext("press", KindEarly, "sto_1")
+	w.poem("sto_2", "line")
+	w.orders("sto_2")
+	w.takesNext("press", KindEarly, "sto_2 sto_1")
+	for _, id := range []string{"sto_1", "sto_2"} {
+		if s := w.progress().Of(id); s.By != ByTime || !s.Until.Equal(ready) {
+			t.Errorf("%s is moved by %+v, and not by the time %s", id, *s, ready)
+		}
+	}
+	w.pass(10 * time.Minute)
+	task := w.takesNext("press", KindTask, "sto_2 sto_1")
+	w.must(w.book.Start(task, satelle))
+	w.poem("sto_3", "line")
+	w.orders("sto_3")
+	w.takesNext("press", KindWait, "sto_3")
+	if c := w.item(task.Item).Carries; len(c) != 2 || c[0].Item != "sto_2" || c[1].Item != "sto_1" {
+		t.Errorf("the task that was there carries %v", c)
+	}
+}

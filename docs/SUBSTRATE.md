@@ -2156,9 +2156,9 @@ The labels in the old workflow of a story under way count for nothing, as a `rol
 | `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
 | `queues.NAME.by` | With `start = "auto"`, the people and roles that may start it with `satelle start` before `min` or `wait` is reached. Without it anybody may. |
 | `queues.NAME.min` | How many items must wait. |
-| `queues.NAME.max` | The most that one task starts with. |
-| `queues.NAME.at_once` | How many of its tasks may be open, those of all repositories and branches together. When there is room, the repository and branch that is ready and has the longest waiting story goes first. |
-| `queues.NAME.wait` | How long to wait for more items. |
+| `queues.NAME.max` | The most that one task starts with. When more wait, the task takes those in the order of `satelle order` first, by their places, and then the longest waiting. It lists them in that order also when all fit. See "Which item is next". |
+| `queues.NAME.at_once` | How many of its tasks may be open, those of all repositories and branches together. When there is room, the repository and branch goes first that is ready and has the first story by the same rule as for `queues.NAME.max`. |
+| `queues.NAME.wait` | How long to wait for more items. It counts from the story of that repository and branch that has waited longest, wherever that one is in the order of `satelle order`. |
 | `queues.NAME.issue_after` | How long an item may be at a step that names this queue without coming nearer to its end, before that is an action for the orchestrator, as in `4h`. `steps.NAME.issue_after` of the step goes before it, and it goes before `items.issue_after`. It starts no task. See "How long an item may stand still". |
 
 A task of an earlier release that carries stories of several repositories and has not begun is ended by itself. Its
@@ -2524,7 +2524,10 @@ A story keeps its place through all its steps, until it ends or a new order take
 goes before `urgent`, because it is what somebody said last about just these stories. It says only who is next: nothing
 that runs is stopped for it, and it lifts no gate, hold, dependency, role or limit. A place that no story in it can use
 goes to other work at once. A new story in it starts also while many begun ones wait, when `parallel` lets fewer others start. Of
-several stories that are due to be looked at again, those in the order go first, by their places. When somebody without
+several stories that are due to be looked at again, those in the order go first, by their places. A queue takes the
+stories in the order first, by their places, and then the longest waiting. A task that waits in a queue has the place of
+the story that it carries. The order starts no task before `min` or `wait` of its queue is reached, and adds nothing to
+a task that is there already. When somebody without
 the right `manage` gives a new order, the stories that they may not lead keep the places that they have in the last one,
 and one that is not in it gets none.
 

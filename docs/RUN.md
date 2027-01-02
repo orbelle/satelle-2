@@ -1655,8 +1655,7 @@ machine has a place, a queue starts, another item ends or it gets its turn. That
 queue that a person starts, a task that no machine has taken yet, an item at a parked step with `for = "hold"`, and
 an item whose answer waits for the machine that is prime. What is on hold is not in it, nor what
 waits for somebody or has a message without an answer: that is under Actions. A trial that cannot go on is not in it either: its story says so. What a machine can take stands first, in the order in
-which it is taken. The rest follows, with what has waited longest first, so the first of a queue
-stands before the others of that queue. The page of the item says for what it waits, such as
+which it is taken. The rest follows, with what has waited longest first. The page of the item says for what it waits, such as
 `waits for a machine: step code`. An item in Next is also in one of the views of the page Stories.
 
 The page Stories lists the items that only wait for their stories too, and says how many there are, as in
@@ -3529,6 +3528,8 @@ satelle order sto_3 sto_1
   that is ready and that the machine may take, before all other work, urgent work too.
 - The first of them that is approved also gets the next room at the step where stories
   wait. The others follow, the oldest first.
+- The next task of a queue takes the stories in the order first, by their places, and then
+  the longest waiting. It starts no earlier for that, and a task that is there already gets nothing more.
 - The order stops no work that has begun. It lifts no gate, hold, dependency, role or limit,
   and a place that no story in it can use goes to other work at once.
 - A story keeps its place through its steps, until it ends or a new order takes the

@@ -136,10 +136,7 @@ func (k *kept) entered(e placed) (at time.Time) {
 		}
 	}
 	if e.it == nil {
-		for _, c := range e.carries() {
-			first(k.small(c.Item).Since)
-		}
-		return at
+		return e.lines[0].due.WaitsSince()
 	}
 	lines := e.runs()
 	if len(lines) == 0 {
