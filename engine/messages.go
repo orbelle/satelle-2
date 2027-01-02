@@ -365,6 +365,9 @@ func (it *Item) message(id uint64) *Message {
 }
 
 func (f *folder) messages(e ledger.Event) error {
+	if e.Operation == OpMessageToMachines {
+		return f.toMachines(e)
+	}
 	it := f.item(e.Subject)
 	if it == nil {
 		return refuse("there is no item %s", e.Subject)

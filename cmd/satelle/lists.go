@@ -2064,6 +2064,16 @@ func wordsOf(e entry, o *others) words {
 		what = append(what, plain(fmt.Sprintf("%q of %d", said.Name, said.Event)))
 	case engine.OpWishTold, engine.OpWishAnswered:
 		said.Reason = plain(said.Text)
+	case engine.OpMessageToMachines:
+		var m struct {
+			Recipient engine.Recipient
+			Until     time.Time
+			Sender    engine.Sender
+			Text      string
+		}
+		json.Unmarshal(e.Evidence, &m)
+		m.Recipient.Machine, m.Sender.Machine = o.called(m.Recipient.Machine), o.called(m.Sender.Machine)
+		what, said.Reason = []string{"left a message for", toWhom(m.Recipient), "until", clock(m.Until), "from", cameFrom(m.Sender)}, plain(m.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
 	case engine.OpPoolCalled, engine.OpPoolAnswered:

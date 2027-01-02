@@ -9,7 +9,7 @@ import (
 
 const asksHelp = "--help"
 
-var takeJSON = []string{"story ls", "story show", "process ls", "status", "role", "github", "services", "log", "doctor"}
+var takeJSON = []string{"story ls", "story show", "process ls", "status", "role", "github", "services", "log", "message fetch", "doctor"}
 
 func jsonUsage(names []string) string {
 	last := len(names) - 1

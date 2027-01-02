@@ -164,6 +164,12 @@ Then satelle help start prints the page that leads an agent from nothing to the 
                                     with one argument or standard input as the words; it prints the number of the message
                                     and changes nothing else; what the orchestrator leaves is a note for the agent that
                                     works on the item, and waits for no answer
+  message tell --all|--role NAME|--machine MACHINE --until TIME [TEXT]
+                                    for a person of the factory or the orchestrator: leave a message for every machine,
+                                    for those of one role or for one machine, until TIME, such as 2026-12-24T15:00;
+                                    lead is the machine that leads, and worker every other one; it prints the number
+  message fetch                     print what was left for this machine and has not ended, the oldest first, or nothing;
+                                    it changes nothing, so a script can run it again and tell by the number what is new
   message answer NUMBER [TEXT]      for the orchestrator: answer that message
   message decline NUMBER --affects WHAT REASON
                                     for the orchestrator: decline it; WHAT is one line that names what else would be
@@ -676,7 +682,7 @@ var outside = map[string]func(call, string) error{
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch", "github"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch", "github", "message fetch"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -716,7 +722,8 @@ var commands = map[string]command{
 	"action pass":       {2, -1, call.actionPass},
 	"action withdraw":   {2, -1, call.actionWithdraw},
 	"action resolve":    {2, -1, call.actionResolve},
-	"message tell":      {1, 2, call.messageTell},
+	"message tell":      {1, 7, call.messageTell},
+	"message fetch":     {0, 0, call.messageFetch},
 	"message answer":    {1, 2, call.messageAnswer},
 	"message decline":   {4, -1, call.messageDecline},
 	"message write":     {1, 2, call.messageWrite},

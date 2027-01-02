@@ -222,6 +222,8 @@ type State struct {
 	Questions map[Posed]string
 	Asks      []Asked
 
+	ForMachines []ToMachines
+
 	Exceptions []Exception
 
 	Orchestrating []Begun

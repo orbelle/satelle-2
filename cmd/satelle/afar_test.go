@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -122,6 +123,12 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 		{0, "", []string{"story", "revise", "ID", "STAGE/revised.toml"}},
 		{0, "", []string{"ask", "ID", "STAGE/action.toml"}},
 		{0, "", []string{"message", "tell", "ID", "Look at it"}},
+		{0, "", []string{"message", "tell", "--all", "--until", "2099-01-01T15:00", "Bring ink"}},
+		{1, "", []string{"message", "tell", "--all", "Bring ink"}},
+		{1, "", []string{"message", "tell", "--all", "--until", "2001-01-01T15:00", "Bring ink"}},
+		{1, "", []string{"message", "tell", "--role", "smyth", "--until", "2099-01-01T15:00", "Bring ink"}},
+		{1, "", []string{"message", "tell", "--machine", "nowhere", "--until", "2099-01-01T15:00", "Bring ink"}},
+		{1, "", []string{"message", "tell", "--all", "--role", "lead", "--until", "2099-01-01T15:00", "Bring ink"}},
 		{0, "", []string{"message", "take", "mail"}},
 		{0, "", []string{"exception", "begin", "child", "--for", "1h", "the press is down"}},
 		{1, "", []string{"exception", "begin", "child", "--for", "1h", "again"}},
@@ -153,7 +160,7 @@ func TestACommandFromAnotherMachinePrintsAndEndsAsOnThePrime(t *testing.T) {
 		}
 	}
 	until := regexp.MustCompile(`"Until":"[^"]+"`)
-	on, from := here.entries(raised[here], ""), prime.entries(raised[afar], "")
+	on, from := append(here.entries(raised[here], ""), here.entries("", engine.OpMessageToMachines)...), append(prime.entries(raised[afar], ""), prime.entries("", engine.OpMessageToMachines)...)
 	if len(on) == 0 || len(on) != len(from) {
 		t.Fatalf("the ledger has %d entries, and of the same commands from another machine %d", len(on), len(from))
 	}
@@ -405,6 +412,13 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 	}
 	if said := gives(staff.Own, "bo", "story new", file, "one.toml", "--commit", "HEAD"); !strings.Contains(said, machine+" does own, and trial is not given from there") {
 		t.Errorf("a trial from a machine that does own ends with %q", said)
+	}
+	toAll := []string{"--all", "--until", "2099-01-01T15:00", "Look"}
+	if said := gives(staff.Own, "bo", "message tell", nil, toAll...); !strings.Contains(said, machine+" does own, and message tell is not given from there") {
+		t.Errorf("a message to all machines from one that does own ends with %q", said)
+	}
+	if said := gives(staff.Watch, "bo", "message tell", nil, toAll...); !strings.Contains(said, machine+" changes nothing: it does watch") {
+		t.Errorf("a message to all machines from one that does watch ends with %q", said)
 	}
 	for act, args := range map[string][]string{"story tag": {theirs, other, "--add", "more"}, "hold": {theirs, "--after", other, "why"}} {
 		if said := gives(staff.Own, "bo", act, nil, args...); !strings.Contains(said, only) {

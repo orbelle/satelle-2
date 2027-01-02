@@ -75,6 +75,7 @@ func TestOnlyWhatTheSessionItselfCanMoveRemainsForIt(t *testing.T) {
 			w.goes("sto_2", "stage")
 			_, err = w.book.Ask("sto_2", *toDo(), first)
 			w.must(err)
+			w.tellsMachines(Recipient{All: true}, time.Hour, "look at it", first)
 		}, nil},
 		"what another took": {func(w *world) {
 			w.poem("sto_1", "")

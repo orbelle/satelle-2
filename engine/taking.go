@@ -35,7 +35,7 @@ type Remaining struct {
 
 func (by Actor) onlyAsks(op string) bool {
 	return by.Wish == 0 && (isRaise(op) || strings.HasPrefix(op, "question.") ||
-		slices.Contains([]string{OpTried, OpAsked, OpTroubleAsked, OpWishTold}, op))
+		slices.Contains([]string{OpTried, OpAsked, OpTroubleAsked, OpWishTold, OpMessageToMachines}, op))
 }
 
 func (it *Item) takenBy(session string) bool {

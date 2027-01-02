@@ -321,6 +321,8 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(err)
 	wish, err := w.book.Tell("let_2", "hurry", cy)
 	w.must(err)
+	w.tellsMachines(Recipient{All: true}, time.Second, "soon over", orchestrator)
+	w.tellsMachines(Recipient{Role: "worker"}, 1000*time.Hour, "bring ink", ann)
 	question := w.asksOther("north", "which lamp", orchestrator)
 	w.must(w.book.AskStands(question, Stance{Request: "sto_9", State: "open"}, satelle))
 	w.must(w.book.HearAnswers(question, []Heard{{Text: "the red one", At: w.now()}, {Text: "or the blue one", At: w.now()}}, satelle))

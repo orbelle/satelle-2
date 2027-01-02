@@ -345,6 +345,44 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
 - Update every machine and the server before the first message. A program from before this cannot read a ledger that
   holds one.
 
+## Leave a message for the machines
+
+A message can also be for the machines of the factory and about no item. Each machine fetches what is for it with one
+command:
+
+```sh
+satelle message tell --all --until 2026-12-24T15:00 "The price list is out: bring your clone up to date"
+satelle message tell --role worker --until 2026-12-24T15:00 "Keep 20 GB free until the release is over"
+satelle message tell --machine nut --until 2026-12-24T15:00 "Your disk is changed at three"
+satelle message fetch
+```
+
+- **Update every machine and the server before you leave the first such message.** A program from before this refuses a
+  ledger that holds a record that it does not know.
+- **No secret belongs in a message.** Every machine and the server keep it. The values of secrets that Satelle knows are
+  taken out before it is recorded, and it cannot know every one.
+- A message is words. It gives no permission, answers no action, moves no item, holds nothing and starts no work.
+  `satelle message fetch` says so once above what it prints.
+- `tell` takes exactly one of `--all`, `--role` and `--machine`, and prints the number of the message. The words are one
+  argument or standard input.
+- `--role lead` is for the machine that leads at the moment of the fetch, and `--role worker` for every other one, whatever
+  their `can_run` says. `orchestrator` is read as `lead`. Any other role is one of `can_run.roles`, and the message is for
+  each machine that [has it](#ask-what-the-roles-are) at that moment.
+- `--machine` takes any name by which `satelle status` calls the machine.
+- `--until` is needed, and is a time that is still to come. Once it has come nobody is given the message any more, also no
+  machine that was away until then. The ledger keeps it.
+- A person of the factory with the right `change` and the orchestrator can leave one, on
+  [any joined machine](#give-a-command-on-any-machine) whose commands the prime carries out. An AI client, the agent of a
+  step and a script of a step cannot.
+- `fetch` prints each message with its number, its time, its end, for whom it is, and the factory, machine, role, agent
+  program and writer that it came from. Without a message it prints nothing and ends with 0. `satelle message fetch --json`
+  gives the same as JSON, and also nothing when there is none.
+- `fetch` changes nothing and keeps no note of what was fetched. A script or a hook can run it as often as it likes, and
+  tells by the number what it has seen. It needs no agent program and no session, only the right to see the factory.
+- It reads the ledger of the machine on which it runs, which `satelle serve` keeps up to date. Where `serve` does not run,
+  a message that was left since is missing.
+- `satelle log` shows each message with who wrote it, for whom it is and its end.
+
 ## Answer what a review could not check
 
 A reviewer may leave an entry of what it could not check: see `finding new` in
