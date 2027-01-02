@@ -38,20 +38,26 @@ func main() {
 type measured struct {
 	pkg, dir, name, program string
 	seconds                 string
-	covers                  map[string]bool
+	covers                  []int32
 }
 
 func (m *measured) id() string { return m.pkg + "." + m.name }
 
 func (m *measured) isPath() bool { return m.pkg == pathsIn }
 
+type block struct {
+	name string
+	size int
+}
+
 type measuring struct {
 	ctx            context.Context
 	root, tmp, to  string
 	module         string
 	env            []string
-	size           map[string]int
 	mu             sync.Mutex
+	number         map[string]int32
+	blocks         []block
 	progress       io.Writer
 	done, expected int
 	failed         []string
@@ -78,7 +84,7 @@ func overlap(ctx context.Context, root string, args []string, out, progress io.W
 			return err
 		}
 	}
-	m := &measuring{ctx: ctx, root: root, tmp: tmp, to: *to, size: map[string]int{}, progress: progress}
+	m := &measuring{ctx: ctx, root: root, tmp: tmp, to: *to, number: map[string]int32{}, progress: progress}
 	for _, kv := range os.Environ() {
 		name, _, _ := strings.Cut(kv, "=")
 		if !slices.Contains(agentMarks, name) && (!strings.HasPrefix(name, "SATELLE_") || strings.HasPrefix(name, "SATELLE_TEST_")) {
@@ -210,7 +216,11 @@ func (m *measuring) run(t *measured) (string, error) {
 	if err != nil {
 		return said.text.String(), err
 	}
-	sources := []string{profile}
+	inside, err := os.ReadFile(profile)
+	if err != nil {
+		return "", err
+	}
+	profiles := []string{string(inside)}
 	wrote, err := os.ReadDir(counters)
 	if err != nil {
 		return "", err
@@ -219,9 +229,13 @@ func (m *measuring) run(t *measured) (string, error) {
 		if _, err := m.tool("go", "tool", "covdata", "textfmt", "-i="+counters, "-o="+started); err != nil {
 			return "", err
 		}
-		sources = append(sources, started)
+		others, err := os.ReadFile(started)
+		if err != nil {
+			return "", err
+		}
+		profiles = append(profiles, string(others))
 	}
-	return "", m.join(t, sources)
+	return "", m.join(t, profiles)
 }
 
 type clock struct {
@@ -241,82 +255,77 @@ func (c *clock) Write(said []byte) (int, error) {
 	return len(said), nil
 }
 
-func (m *measuring) join(t *measured, sources []string) error {
-	blocks := map[string]bool{}
-	for _, source := range sources {
-		data, err := os.ReadFile(source)
-		if err != nil {
-			return err
-		}
-		for line := range strings.Lines(string(data)) {
-			if block, count, _ := strings.Cut(line, " "); block != "mode:" {
+func (m *measuring) join(t *measured, profiles []string) error {
+	hits := map[int32]bool{}
+	for _, profile := range profiles {
+		for line := range strings.Lines(profile) {
+			if name, count, _ := strings.Cut(line, " "); name != "mode:" {
 				size, times, _ := strings.Cut(strings.TrimSpace(count), " ")
 				n, err := strconv.Atoi(size)
 				if err != nil {
 					return fmt.Errorf("a line of the profile cannot be read: %q", line)
 				}
-				m.mu.Lock()
-				m.size[block] = n
-				m.mu.Unlock()
-				blocks[block] = blocks[block] || times != "0"
+				at := m.numberOf(name, n)
+				hits[at] = hits[at] || times != "0"
 			}
 		}
 	}
-	t.covers = map[string]bool{}
-	var merged []string
-	for block, hit := range blocks {
-		times := 0
+	covers := []int32{}
+	for at, hit := range hits {
 		if hit {
-			t.covers[block] = true
-			times = 1
+			covers = append(covers, at)
 		}
-		merged = append(merged, fmt.Sprintf("%s %d %d\n", block, m.sizeOf(block), times))
 	}
+	t.covers = slices.Clone(covers)
 	if m.to == "" {
 		return nil
+	}
+	m.mu.Lock()
+	blocks := m.blocks
+	m.mu.Unlock()
+	var merged []string
+	for at, hit := range hits {
+		times := 0
+		if hit {
+			times = 1
+		}
+		merged = append(merged, fmt.Sprintf("%s %d %d\n", blocks[at].name, blocks[at].size, times))
 	}
 	slices.Sort(merged)
 	name := strings.ReplaceAll(t.id(), "/", "_") + ".cover"
 	return os.WriteFile(filepath.Join(m.to, name), []byte("mode: set\n"+strings.Join(merged, "")), 0o644)
 }
 
-func (m *measuring) sizeOf(block string) int {
+func (m *measuring) numberOf(name string, size int) int32 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.size[block]
+	at, known := m.number[name]
+	if !known {
+		at, name = int32(len(m.blocks)), strings.Clone(name)
+		m.number[name], m.blocks = at, append(m.blocks, block{name, size})
+	}
+	return at
 }
 
 func (m *measuring) table(out io.Writer, tests []*measured) {
-	number, sizes, times := map[string]int{}, []int{}, []int{}
-	total, hits := make([]int, len(tests)), make([][]int, len(tests))
+	total, times := make([]int, len(tests)), make([]int, len(m.blocks))
 	for i, t := range tests {
-		for block := range t.covers {
-			at, known := number[block]
-			if !known {
-				at = len(sizes)
-				number[block], sizes, times = at, append(sizes, m.size[block]), append(times, 0)
-			}
-			total[i] += sizes[at]
+		for _, at := range t.covers {
+			total[i] += m.blocks[at].size
 			times[at]++
-			hits[i] = append(hits[i], at)
-		}
-	}
-	covered := make([][]bool, len(tests))
-	for i := range tests {
-		covered[i] = make([]bool, len(sizes))
-		for _, at := range hits[i] {
-			covered[i][at] = true
 		}
 	}
 	fmt.Fprintln(out, strings.Join([]string{"package", "test", "seconds", "statements", "only here", "covers", "covered by", "paths"}, "\t"))
 	for i, t := range tests {
 		alone, per := 0, map[string]int{}
-		for block := range t.covers {
-			if times[number[block]] == 1 {
-				alone += m.size[block]
+		covered := make([]bool, len(m.blocks))
+		for _, at := range t.covers {
+			covered[at] = true
+			if times[at] == 1 {
+				alone += m.blocks[at].size
 			}
-			file, _, _ := strings.Cut(block, ":")
-			per[strings.TrimPrefix(path.Dir(file), m.module+"/")] += m.size[block]
+			file, _, _ := strings.Cut(m.blocks[at].name, ":")
+			per[strings.TrimPrefix(path.Dir(file), m.module+"/")] += m.blocks[at].size
 		}
 		var covers, by, through []string
 		for pkg, n := range per {
@@ -331,9 +340,9 @@ func (m *measuring) table(out io.Writer, tests []*measured) {
 				continue
 			}
 			common := 0
-			for _, at := range hits[i] {
-				if covered[j][at] {
-					common += sizes[at]
+			for _, at := range other.covers {
+				if covered[at] {
+					common += m.blocks[at].size
 				}
 			}
 			switch share := float64(common) / float64(total[i]); {

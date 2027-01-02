@@ -4,10 +4,13 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"unsafe"
+	"weak"
 )
 
 var tiny = map[string]string{
@@ -138,5 +141,29 @@ func TestATestThatFailsAloneIsNamedAndTheCommandFails(t *testing.T) {
 	}
 	if rows["TestThatFails"] != nil || rows["TestHalf"] == nil {
 		t.Errorf("the table holds the test that fails, or lacks one that passes: %v", rows)
+	}
+}
+
+func TestTheProfileOfATestIsLetGoOnceTheTestIsMeasured(t *testing.T) {
+	t.Parallel()
+	m := &measuring{number: map[string]int32{}}
+	var tests []*measured
+	for _, name := range []string{"TestFirst", "TestSecond"} {
+		profile := strings.Clone("mode: set\nexample.com/tiny/part/part.go:3.20,4.11 1 1\nexample.com/tiny/part/" + name + ".go:1.1,2.2 2 1\n")
+		held := weak.Make(unsafe.StringData(profile))
+		one := &measured{pkg: "part", name: name}
+		if err := m.join(one, []string{profile}); err != nil {
+			t.Fatal(err)
+		}
+		tests = append(tests, one)
+		runtime.GC()
+		if held.Value() != nil {
+			t.Errorf("the text of the profile of %s is still held", name)
+		}
+	}
+	var out strings.Builder
+	m.table(&out, tests)
+	if !strings.Contains(out.String(), "part\tTestSecond\t\t3\t2\t") {
+		t.Errorf("the table lacks what was kept of a test:\n%s", out.String())
 	}
 }
