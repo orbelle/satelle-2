@@ -60,6 +60,11 @@ func (q *Question) pieces(asked map[string]json.RawMessage, parts []part, most i
 		return err
 	}
 	for _, a := range q.asks {
+		for _, path := range a.inner {
+			if len(path) != 0 {
+				return unknown("give of "+a.part.name, a.part.opens+"."+strings.Join(path, "."), a.part.names())
+			}
+		}
 		if a.most > most {
 			return fmt.Errorf("most of %s is at most %d here: the answer gives under next the skip that goes on", a.part.name, most)
 		}

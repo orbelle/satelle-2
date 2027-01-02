@@ -56,6 +56,7 @@ type ask struct {
 	part   *part
 	where  []condition
 	give   []int
+	inner  [][]string
 	chosen bool
 	order  []sorting
 	most   int
@@ -245,9 +246,13 @@ func (p *part) asked(data json.RawMessage, keys ...string) (a ask, err error) {
 	}
 	a.give = []int{0}
 	for _, name := range give {
-		i := slices.Index(names, name)
-		if i < 0 {
+		path := strings.Split(name, ".")
+		i := slices.Index(names, path[0])
+		if i < 0 || len(path) > 1 && (path[0] != p.opens || slices.Contains(path, "")) {
 			return a, unknown("give of "+p.name, name, names)
+		}
+		if path[0] == p.opens {
+			a.inner = append(a.inner, path[1:])
 		}
 		if !slices.Contains(a.give, i) {
 			a.give = append(a.give, i)
@@ -664,14 +669,45 @@ func (a ask) text(r row) (string, error) {
 		if i != 0 {
 			text.WriteByte(',')
 		}
-		value, err := encoded(r.plain(field))
+		name, v := a.part.fields[field].name, r.plain(field)
+		if name == a.part.opens && !namesWhole(a.inner) {
+			v = within(v, a.inner)
+		}
+		value, err := encoded(v)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&text, "%q:%s", a.part.fields[field].name, bytes.TrimSpace(value))
+		fmt.Fprintf(&text, "%q:%s", name, bytes.TrimSpace(value))
 	}
 	text.WriteByte('}')
 	return text.String(), nil
+}
+
+func namesWhole(paths [][]string) bool {
+	return slices.ContainsFunc(paths, func(path []string) bool { return len(path) == 0 })
+}
+
+func within(v any, paths [][]string) map[string]any {
+	var all map[string]json.RawMessage
+	if text, ok := v.(json.RawMessage); !ok || json.Unmarshal(text, &all) != nil {
+		return map[string]any{}
+	}
+	below, some := map[string][][]string{}, map[string]any{}
+	for _, path := range paths {
+		below[path[0]] = append(below[path[0]], path[1:])
+	}
+	for name, paths := range below {
+		value, has := all[name]
+		if !has {
+			continue
+		}
+		if namesWhole(paths) {
+			some[name] = value
+		} else if inner := within(value, paths); len(inner) != 0 {
+			some[name] = inner
+		}
+	}
+	return some
 }
 
 func (r row) plain(field int) any {

@@ -3301,6 +3301,16 @@ satelle query '{"version":1,"parts":{"events":{"where":{"did":["moved","paused"]
 `min` includes the number that it names, so the events after 412 begin at 413. A script goes on with the number after
 the `id` of the last event that it read. `id` is always given, also when `give` does not name it.
 
+The gate and the verdict of the last five results, which are single fields of `evidence`:
+
+```sh
+satelle query '{"version":1,"parts":{"events":{"where":{"did":"finished"},"give":["item","evidence.Gate","evidence.Verdict"],"order":["-id"],"most":5}}}'
+```
+
+They come under `evidence`, at the same place as in the whole of it. A name can go deeper, such as
+`evidence.Revision.ID`, and a field that an event does not have is left out of its row. Ask for the whole `evidence`
+only when you need all of it: it can be long. `satelle query --server` and the AI clients take no such name.
+
 The work that has run for more than two hours:
 
 ```sh
