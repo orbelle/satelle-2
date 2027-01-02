@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,8 +23,10 @@ const (
 	findsChildren = "SATELLE_TEST_FINDS_CHILDREN"
 	listsNone     = "SATELLE_TEST_LISTS_NO_CHILDREN"
 	sharesIt      = "shares-memory"
-	sharesBelow   = 288 << 20
+	sharesBelow   = 400 << 20
 )
+
+var listsOfKernel = childLists
 
 func init() {
 	if os.Getenv(listsNone) != "" {
@@ -160,7 +163,7 @@ func keeperLooks(times int) error {
 }
 
 func sharesMemory(pids string, then []string) error {
-	const shared, own = 64 << 20, 160 << 20
+	const shared, own = 64 << 20, 224 << 20
 	if pids == "" {
 		if _, err := unix.Mmap(3, 0, shared, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED|unix.MAP_POPULATE); err != nil {
 			return err
@@ -176,7 +179,7 @@ func sharesMemory(pids string, then []string) error {
 		return err
 	}
 	long := slices.Repeat([]string{strings.Repeat("x", 100000)}, 15)
-	ends := make(chan error, 4)
+	ends := make(chan error, 5)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	for range 4 {
@@ -189,11 +192,17 @@ func sharesMemory(pids string, then []string) error {
 		}()
 	}
 	go func() {
-		for ctx.Err() == nil {
-			unix.Mmap(-1, 0, os.Getpagesize(), unix.PROT_NONE, unix.MAP_PRIVATE|unix.MAP_ANON)
+		var err error
+		for grown := 0; err == nil && ctx.Err() == nil; grown++ {
+			if grown < 1<<20 {
+				_, err = unix.MmapPtr(-1, 0, nil, uintptr(os.Getpagesize()), unix.PROT_NONE, unix.MAP_PRIVATE|unix.MAP_ANON)
+			}
 			time.Sleep(50 * time.Microsecond)
 		}
+		ends <- err
 	}()
+	lists := childLists
+	childLists = listsOfKernel
 	for seen := 0; seen < 50 && len(ends) == 0; {
 		seems, _, err := seemsAbove()
 		if err != nil {
@@ -203,12 +212,14 @@ func sharesMemory(pids string, then []string) error {
 			seen++
 		}
 	}
+	childLists = lists
 	cancel()
-	for range 4 {
+	for range 5 {
 		if err := <-ends; err != nil {
 			return err
 		}
 	}
+	debug.FreeOSMemory()
 	fd, err := unix.MemfdCreate("shared", unix.MFD_CLOEXEC)
 	if err != nil {
 		return err
