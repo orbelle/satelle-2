@@ -2,6 +2,9 @@
 
 ## One machine
 
+[From nothing to the first finished story](START.md) leads an agent through the whole set-up with commands, on one
+machine and then on a remote one. `satelle help start` prints it. This page is the reference for it.
+
 Satelle needs git 2.39 or later. [What a machine needs](MACHINES.md#what-a-machine-needs) has the whole list.
 
 `make build` builds the program, `bin/satelle`. In the root of a Git
@@ -5196,6 +5199,7 @@ holds one test for each of these paths and no other:
 37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
+40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
 
 Anything smaller is a unit test, beside the code.
 
