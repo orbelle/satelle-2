@@ -5573,6 +5573,55 @@ In another run of "after", the median of each group of 20 steps stayed between 6
 69 ms from the first step to the last of 520. The repositories of the test are small
 and its remotes are folders, so a real fetch takes longer than this.
 
+### How soon a lead on a small machine hands work out
+
+`TestALeadOnASmallMachineHandsOutWorkWithinSecondsInALargeFactory`
+(`cmd/satelle/lead_perf_linux_test.go`) makes a factory with 400 open items, a ledger of
+at least 1.2 GB and nine machines, with a real hub on Postgres. Half of the items wait for
+a place or are at work, and the other half rest. The lead and one worker are `satelle serve`
+with a ledger each. The other seven machines only call the hub once a second, take
+their leases and give results back. The lead alone is held to one thread of 2.8 GHz: with
+`taskset`, and on a faster processor also with a `CPUQuota` of `systemd-run --user`. It fails when
+
+- a machine gets a piece of work more than 5 seconds after the lead has written started.
+  For the worker this is the time at which its script begins,
+- a script that prints one line, on the lead or on the worker, is finished more than 15 seconds
+  after started,
+- the ten minutes have fewer than 361 events or 49 moves, or fewer than 135 pieces of work
+  wait for a place at any time in them, or
+- the machine cannot hold the lead to that speed.
+
+It takes about 14 minutes, about 5 GB of free memory and some GB of disk:
+
+```sh
+go run ./cmd/with-postgres go test -tags perf -count=1 -timeout 60m -v -run TestALeadOnASmallMachineHandsOutWorkWithinSecondsInALargeFactory ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead of the one
+that the test builds.
+
+Measured on 2027-01-02 on a machine with 4 processors (Intel Xeon Platinum 8370C at
+2.80 GHz, Linux 6.12) and no other heavy work, one run of each. The lead had all of one
+processor. "Before" is revision dc19b6c1, which also wrote a processor profile and the
+time of each round, and "after" is the change that brought this section. Each
+cell has the median and the longest time:
+
+| | Before | After |
+|---|---|---|
+| until one of the seven machines has the work | 0.88 s, 1.66 s | 0.56 s, 0.79 s |
+| until the script begins on the worker | 0.75 s, 1.61 s | 0.52 s, 0.91 s |
+| from started to finished of one line, on the lead | 106.8 s, 125.7 s | 0.42 s, 0.63 s |
+| from started to finished of one line, on the worker | 117.5 s, 124.6 s | 1.34 s, 2.01 s |
+| events and moves in ten minutes | 264, 85 | 720, 240 |
+
+Before, the time did not go between started and the machine. A round of the lead took 1.9
+seconds at the median and 5.2 at the longest when it chose machines, and the loop took one
+result after such rounds, so 19 results waited at the median and 27 at most. Now all
+results that are there are recorded before the next round, and work that is alike is decided
+once in a round. `TestChoosingMachinesReadsNoMoreThanTwiceForTwiceTheItemsAndMachines` and
+`TestResultsThatComeTogetherAreAllRecordedBeforeTheNextChoice` hold that without the tag and
+without a clock. In a factory with `[parallel]` each piece of work is still decided alone.
+
 ### What a machine does when it becomes prime
 
 `TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead`

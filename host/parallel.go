@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -95,18 +96,33 @@ func (f *Factory) keeps(id string) bool {
 
 func needsNoPlace(a engine.Action) bool { return a.NoPlace }
 
-func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
-	busy := f.held()
-	for _, items := range busy {
+func placedOf(held map[string]map[string][]engine.Action) map[string]map[string][]engine.Action {
+	busy := map[string]map[string][]engine.Action{}
+	for who, items := range held {
+		busy[who] = map[string][]engine.Action{}
 		for id, open := range items {
-			if items[id] = slices.DeleteFunc(open, needsNoPlace); len(items[id]) == 0 {
-				delete(items, id)
+			if open = slices.DeleteFunc(slices.Clone(open), needsNoPlace); len(open) != 0 {
+				busy[who][id] = open
 			}
 		}
 	}
+	return busy
+}
+
+func apartFrom(busy map[string]map[string][]engine.Action) map[string]map[string][]engine.Action {
+	apart := make(map[string]map[string][]engine.Action, len(busy))
+	for who, items := range busy {
+		apart[who] = maps.Clone(items)
+	}
+	return apart
+}
+
+func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
+	_, busy := f.heldNow()
 	if c.Parallel == nil {
 		return busy
 	}
+	busy = apartFrom(busy)
 	for id, who := range f.placed() {
 		if busy[who] == nil {
 			busy[who] = map[string][]engine.Action{}
@@ -117,7 +133,7 @@ func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 }
 
 func (f *Factory) has(c Config) map[string]map[string][]engine.Action {
-	has, held := f.busy(c), f.held()
+	has, held := apartFrom(f.busy(c)), f.held()
 	add := func(who, id string) {
 		if has[who] == nil {
 			has[who] = map[string][]engine.Action{}

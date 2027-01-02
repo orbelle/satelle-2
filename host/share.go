@@ -797,12 +797,38 @@ func (f *Factory) goes(a engine.Action) bool {
 	return away || a.Worker != "" && f.share.carries(a.Event()) || f.share.inHand(a, false)
 }
 
+type begunWork struct {
+	mu       sync.Mutex
+	sequence uint64
+	hash, me string
+	held     map[string]map[string][]engine.Action
+	busy     map[string]map[string][]engine.Action
+}
+
 func (f *Factory) held() map[string]map[string][]engine.Action {
+	held, _ := f.heldNow()
+	return held
+}
+
+func (f *Factory) heldNow() (held, busy map[string]map[string][]engine.Action) {
+	w := &f.holding
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	sequence, hash := f.Book.Head()
+	if me := f.me(); w.held == nil || w.sequence != sequence || w.hash != hash || w.me != me {
+		w.sequence, w.hash, w.me, w.held = sequence, hash, me, f.readHeld(me)
+		w.busy = placedOf(w.held)
+	}
+	return w.held, w.busy
+}
+
+func (f *Factory) readHeld(me string) map[string]map[string][]engine.Action {
+	f.Book.View(func(_ engine.Applied, state engine.State) { f.counted.Add(uint64(len(state.Live))) })
 	held := map[string]map[string][]engine.Action{}
 	for _, a := range f.Book.Begun(func(a engine.Action) bool { return a.Worker != "" }) {
 		who := a.Worker
 		if who == worker {
-			who = f.me()
+			who = me
 		}
 		if held[who] == nil {
 			held[who] = map[string][]engine.Action{}
@@ -861,7 +887,11 @@ func waits(hosts []cloud.Host) (o offer, prime bool) {
 }
 
 func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string, full []string) {
-	d := f.chooses(ctx, a)
+	return f.assigns(ctx, a, nil)
+}
+
+func (f *Factory) assigns(ctx context.Context, a engine.Action, s *alike) (who, why string, full []string) {
+	d := f.chooses(ctx, a, s)
 	who, why, full = d.Who, d.Why, d.Full
 	f.reasons.notes(f, a, why, len(full) != 0)
 	if who == "" {
@@ -877,21 +907,27 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	return who, why, full
 }
 
-func (f *Factory) chooses(ctx context.Context, a engine.Action) placing.Decision {
-	c, err := f.Config(ctx)
-	w, machines := f.known(ctx, c, err, a)
-	d, asked := placing.Decide(w, machines)
-	if asked != nil {
-		f.noteTried(a, *asked)
+func (f *Factory) chooses(ctx context.Context, a engine.Action, s *alike) placing.Decision {
+	got := onceFor(ctx, f, a, s.decision(), func(ctx context.Context) chosen {
+		c, err := f.Config(ctx)
+		d, asked := placing.Decide(f.known(ctx, c, err, a))
+		return chosen{d, asked}
+	})
+	if got.asked != nil {
+		f.noteTried(a, *got.asked)
 	}
-	return d
+	return got.Decision
 }
 
 func (f *Factory) seat(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
-	w, machines := f.known(ctx, c, nil, a)
-	d := placing.Seat(w, machines())
+	d := f.seated(ctx, c, a)
 	f.noteTried(a, d)
 	return d.Who, d.Why, d.Full
+}
+
+func (f *Factory) seated(ctx context.Context, c Config, a engine.Action) placing.Decision {
+	w, machines := f.known(ctx, c, nil, a)
+	return placing.Seat(w, machines())
 }
 
 func (f *Factory) noteTried(a engine.Action, d placing.Decision) {

@@ -320,37 +320,50 @@ func (f *Factory) getsReady(c Config, h cloud.Host) bool {
 }
 
 func (f *Factory) notesMachineless(ctx context.Context, a engine.Action, who, why string, full []string) {
+	f.notesLack(ctx, a, who, why, full, nil)
+}
+
+func (f *Factory) notesLack(ctx context.Context, a engine.Action, who, why string, full []string, s *alike) {
 	c, err := f.Config(ctx)
 	if err != nil || c.Pool == nil || !a.Works() {
 		return
 	}
-	w := machineless{visit: a.Visit, waits: who == "" && f.waitsForMachine(ctx, c, a, why, full)}
-	if w.waits {
-		f.crew(false, func(c query.Crew) { w.roles, _, _ = c.Applied.RolesWith(a.Workflow, a.Gate) })
-		w.may = f.mayAt(ctx, c, a)
+	got := onceFor(ctx, f, a, s.lack(), func(ctx context.Context) (l lack) {
+		if who != "" {
+			return l
+		}
+		if l.waits, l.sat = f.waitsForMachine(ctx, c, a, why, full); l.waits {
+			f.crew(false, func(c query.Crew) { l.roles, _, _ = c.Applied.RolesWith(a.Workflow, a.Gate) })
+			l.may = f.mayAt(ctx, c, a)
+		}
+		return l
+	})
+	if got.sat != nil {
+		f.noteTried(a, *got.sat)
 	}
-	f.hiring.notes(pieceOf(a), w)
+	got.visit = a.Visit
+	f.hiring.notes(pieceOf(a), got.machineless)
 }
 
-func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action, why string, full []string) bool {
+func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action, why string, full []string) (waits bool, sat *placing.Decision) {
 	if run := f.runOf(a.Item); a.Look != nil || f.staysOnPrime(a) || run != nil && run.Machine != "" {
-		return false
+		return false, nil
 	}
 	if paced, short := f.pacedBy(c, a); paced != "" {
 		if !short {
-			return false
+			return false, nil
 		}
-		who, _, full := f.seat(ctx, c, a)
-		return who == "" && (len(full) != 0 || f.noneWithRole(ctx, c, a))
+		d := f.seated(ctx, c, a)
+		return d.Who == "" && (len(d.Full) != 0 || f.noneWithRole(ctx, c, a)), &d
 	}
 	if len(full) != 0 {
-		return true
+		return true, nil
 	}
 	if !f.noneWithRole(ctx, c, a) {
-		return false
+		return false, nil
 	}
-	_, said, _ := f.seat(ctx, c, a)
-	return said == why
+	d := f.seated(ctx, c, a)
+	return d.Why == why, &d
 }
 
 func (f *Factory) mayTake(ctx context.Context, c Config, a engine.Action) func(cloud.Host) bool {

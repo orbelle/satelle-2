@@ -244,6 +244,8 @@ type Factory struct {
 	ends     atomic.Bool
 	stops    atomic.Bool
 	share    share
+	holding  begunWork
+	counted  atomic.Uint64
 	hearing  noticeLine
 	able     able
 	crowd    crowd

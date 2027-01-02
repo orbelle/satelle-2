@@ -87,7 +87,8 @@ func (f *Factory) atLimit(ctx context.Context, a engine.Action) placing.Answer {
 }
 
 func (f *Factory) several(ctx context.Context, c Config, w placing.Work, hosts []cloud.Host, byOffer bool) (machines []placing.Machine) {
-	a, r, busy, has := w.Action, f.inForce(c), f.busy(c), f.has(c)
+	a, r, busy, has, shorts := w.Action, f.inForce(c), f.busy(c), f.has(c), cloud.Shorts(hosts)
+	f.counted.Add(uint64(len(hosts)))
 	for _, h := range hosts {
 		who := f.workerAt(h)
 		held := maps.Clone(has[who])
@@ -99,7 +100,9 @@ func (f *Factory) several(ctx context.Context, c Config, w placing.Work, hosts [
 		if byOffer {
 			m.Knows = f.roomByOffer(ctx, m, held)
 		}
-		m.Name = cloud.Short(who, hosts)
+		if m.Name = shorts[h.ID]; m.Name == "" || who != h.Worker() {
+			m.Name = cloud.Short(who, hosts)
+		}
 		m.Server, m.Used, m.Further = f.typeAt(r, h) == engine.Server, len(placesIn(held)), placeFor(a, held[a.Item]) != a.Item
 		_, m.Has = held[a.Item]
 		if s := a.Second; s != nil {
@@ -115,6 +118,7 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 	who := f.workerAt(h)
 	m := placing.Machine{Host: h, Offer: o, Said: said, Worker: who}
 	m.Needs = func(a engine.Action) placing.Needed {
+		f.counted.Add(1)
 		return placing.Needed{Said: f.needsAt(ctx, h, a, w.Repository)}
 	}
 	m.Missing = func() []string {
@@ -124,6 +128,7 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 		return append(slices.DeleteFunc(missingIn(o, f.needsAt(ctx, h, w.Action, w.Repository)), isWord), f.missingCommands(ctx, o, w.Action)...)
 	}
 	m.Knows = func(r placing.Rule, a engine.Action) (k placing.Answer) {
+		f.counted.Add(1)
 		switch r {
 		case placing.Rests:
 			k.Why = f.rests(f.inForce(c), h, a)
@@ -160,6 +165,7 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 		case placing.Room:
 			if h.This {
 				k.Why, k.Is = crowdedOr(f.room(ctx, a))
+				notesRoom(ctx, k)
 			} else {
 				k.Why, k.Is = f.freeAt(ctx, h, o, a, held)
 			}

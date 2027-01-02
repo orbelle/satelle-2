@@ -248,6 +248,7 @@ type Loop struct {
 	Every     time.Duration
 	May       func() bool
 	Ends      func() bool
+	Looks     func()
 	Take      func(Action) (worker string, full []string)
 	Starts    func(a Action, worker string, begin func() (bool, error)) (bool, error)
 	Goes      func(Action) bool
@@ -335,6 +336,9 @@ func (l *Loop) Settle(ctx context.Context) error {
 	again := time.NewTicker(l.Every)
 	defer again.Stop()
 	for {
+		if err := s.finished(ctx); err != nil {
+			return err
+		}
 		if err := s.observe(ctx); err != nil {
 			return err
 		}
@@ -604,6 +608,9 @@ func (s *session) overstays(a Action) (bool, error) {
 }
 
 func (s *session) places(ctx context.Context, works []Action) (changed bool, err error) {
+	if s.Looks != nil {
+		s.Looks()
+	}
 	blocked := map[string]bool{}
 	var behind []string
 	for _, a := range works {
@@ -766,6 +773,19 @@ func (s *session) start(ctx context.Context, a Action) {
 		}
 		s.done <- j
 	}()
+}
+
+func (s *session) finished(ctx context.Context) error {
+	for {
+		select {
+		case d := <-s.done:
+			if err := s.finish(ctx, d); err != nil {
+				return err
+			}
+		default:
+			return nil
+		}
+	}
 }
 
 func (s *session) finish(ctx context.Context, d job) error {

@@ -368,6 +368,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	asks := map[string]piece{}
+	var seen sight
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named, Tags: f.tagsAt, Seeks: seeks, Overdue: f.overdue, Overstays: f.overstays,
 		Presence: func() engine.Presence {
@@ -377,15 +378,16 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			}
 			return p
 		},
-		May:  func() bool { _, may := f.role.may(); return may },
-		Ends: func() bool { return f.ends.Load() || f.role.draining() },
+		May:   func() bool { _, may := f.role.may(); return may },
+		Ends:  func() bool { return f.ends.Load() || f.role.draining() },
+		Looks: func() { seen = sight{} },
 		Take: func(a engine.Action) (string, []string) {
-			began := time.Now()
-			who, why, full := f.assign(ctx, a)
+			began, as := time.Now(), seen.alike(ctx, f, a)
+			who, why, full := f.assigns(ctx, a, as)
 			p, place := f.pool(), placeFor(a, f.held()[f.me()][a.Item])
 			wished := p != nil && p.wished(f.Root, place, began)
 			f.waitsForPlace(ctx, a, who, full, time.Now())
-			f.notesMachineless(ctx, a, who, why, full)
+			f.notesLack(ctx, a, who, why, full, as)
 			if p != nil && !a.NoPlace {
 				if of, is := asks[place]; wished {
 					asks[place] = pieceOf(a)
