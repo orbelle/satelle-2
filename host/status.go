@@ -553,7 +553,8 @@ func (f *Factory) EachOf(id string) (each func(see func(ledger.Event) error) err
 			return nil, err
 		}
 	}
-	last, err := f.store.last()
+	log := f.log()
+	last, err := log.last()
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +564,7 @@ func (f *Factory) EachOf(id string) (each func(see func(ledger.Event) error) err
 	}
 	var made []ledger.Event
 	for _, story := range born.Stories {
-		e, err := f.store.born(story)
+		e, err := log.born(story)
 		if err != nil {
 			return nil, err
 		}
@@ -587,7 +588,7 @@ func (f *Factory) EachOf(id string) (each func(see func(ledger.Event) error) err
 			}
 			return nil
 		}
-		err := f.store.through(func(e ledger.Event) error {
+		err := log.through(func(e ledger.Event) error {
 			if err := upTo(e.Sequence); err != nil {
 				return err
 			}

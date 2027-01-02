@@ -73,20 +73,26 @@ func replace(path, text string) error {
 }
 
 func identity(root string) (string, error) {
-	path := (&Factory{Root: root}).runtime("ledger.db")
-	if !exists(path) {
-		return "", nil
+	f := &Factory{Root: root}
+	path, hash := f.runtime("ledger.db"), ""
+	if exists(path) {
+		store, err := openStore(path, "ro")
+		if err != nil {
+			return "", err
+		}
+		defer store.Close()
+		if hash, err = store.first(); err != nil {
+			return "", fmt.Errorf("%s: %w", path, err)
+		}
 	}
-	store, err := openStore(path, "ro")
+	if hash != "" {
+		return hash, nil
+	}
+	kept, err := readStock(f.runtime(stockFile))
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%s: %w", f.runtime(stockFile), err)
 	}
-	defer store.Close()
-	hash, err := store.first()
-	if err != nil {
-		return "", fmt.Errorf("%s: %w", path, err)
-	}
-	return hash, nil
+	return kept.First.Hash, nil
 }
 
 func elsewhere(id, root string, roots []string) (other string) {

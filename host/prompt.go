@@ -199,26 +199,37 @@ func indented(text string) string {
 	return strings.ReplaceAll(strings.TrimSpace(veil(text)), "\n", "\n  ")
 }
 
+func carriedIn(e ledger.Event) (ids []string, err error) {
+	if e.Operation != engine.OpCreated && e.Operation != engine.OpFinished {
+		return nil, nil
+	}
+	var said struct {
+		Carries []engine.Carried
+		Along   []engine.Along
+	}
+	if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+		return nil, err
+	}
+	for _, carried := range said.Carries {
+		ids = append(ids, carried.Item)
+	}
+	for _, along := range said.Along {
+		if along.Refused == "" {
+			ids = append(ids, along.Item)
+		}
+	}
+	return ids, nil
+}
+
 func named(reason, untold string, state engine.State, events []ledger.Event) ([]fact, error) {
 	tasks := map[string]string{}
 	for _, e := range events {
-		if e.Operation != engine.OpCreated && e.Operation != engine.OpFinished {
-			continue
-		}
-		var said struct {
-			Carries []engine.Carried
-			Along   []engine.Along
-		}
-		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+		carries, err := carriedIn(e)
+		if err != nil {
 			return nil, err
 		}
-		for _, carried := range said.Carries {
-			tasks[carried.Item] = e.Subject
-		}
-		for _, along := range said.Along {
-			if along.Refused == "" {
-				tasks[along.Item] = e.Subject
-			}
+		for _, id := range carries {
+			tasks[id] = e.Subject
 		}
 	}
 	var facts []fact

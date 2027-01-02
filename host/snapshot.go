@@ -100,7 +100,21 @@ func Record(root string, by *Opener) (*Factory, error) {
 }
 
 func ToServe(root string, by *Opener) (*Factory, error) {
-	return open(root, goesOnOrReads(by))
+	reads := goesOnOrReads(by)
+	return newFactory(root).storesIn(func(f *Factory, host string) error {
+		err := f.lacksPart()
+		if err == nil {
+			return reads(f, host)
+		}
+		if !errors.As(err, new(NotWhole)) {
+			return err
+		}
+		f.start.by = by
+		if err := f.opensStock(host); err != nil {
+			return err
+		}
+		return f.suppliesStock(by.Ends)
+	})
 }
 
 func goesOnOrReads(by *Opener) func(f *Factory, host string) error {
@@ -177,6 +191,10 @@ func (f *Factory) looksAtStart() (making bool) {
 	}
 	last, err := f.store.last()
 	if err != nil {
+		return s.making
+	}
+	if whole, err := f.store.whole(); !whole {
+		s.making = err != nil && s.making
 		return s.making
 	}
 	shelf, why := openShelf(f.runtime(stateFile))
@@ -592,6 +610,9 @@ func (f *Factory) Close() error {
 		if s := f.reads.shelf; s != nil {
 			s.close()
 		}
+	}
+	for _, l := range f.logs {
+		l.Close()
 	}
 	return f.store.Close()
 }

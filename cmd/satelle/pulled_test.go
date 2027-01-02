@@ -125,11 +125,11 @@ func TestACommandThatNeedsTheWholeLedgerIsRefusedWithoutIt(t *testing.T) {
 	const question = `{"version":1,"parts":{"stories":{}}}`
 	for _, args := range [][]string{
 		{"query", question, "--follow"}, {"query", question, "--wait", "1s"}, {"query", `{"version":1,"parts":{"stories":{}},"after":{"event":1}}`},
-		{"serve"}, {"brief"}, {"attachment", "1", "a", filepath.Join(w.stage, "a")}, {"begin"}, {"setting"},
+		{"brief"}, {"attachment", "1", "a", filepath.Join(w.stage, "a")}, {"begin"}, {"setting"},
 		{"process", "ls"}, {"machine", "check", id}, {"machine", "tools"}, {"hand-back"}, {"fetch"}, {"github"}, {"role", "--machine"},
 	} {
 		p := w.prints("", args...)
-		if p.code != 1 || p.out != "" || !strings.Contains(p.err, "needs the whole ledger of the factory trial, which this machine does not hold, and nothing was changed") {
+		if p.code != 1 || p.out != "" || !strings.Contains(p.err, "needs the whole ledger of the factory trial, which this machine does not hold, and nothing was changed") || !strings.Contains(p.err, "satelle join --as lead fetches it") {
 			t.Errorf("%q ends with %+v", args, p)
 		}
 		w.holdsNoLedger()
@@ -178,4 +178,24 @@ func TestAMachineWithTheLedgerAsksNoQuestionOfTheServer(t *testing.T) {
 	if shown.Title != "Part one" {
 		t.Errorf("without a network the story is %+v", shown)
 	}
+}
+
+func TestStatusSaysWhetherTheMachineHoldsTheWholeLedger(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.story("Part one", "a text")
+	w.isSentTo(standsBy(t, w))
+	const holds, lacks = "this machine: it holds the whole ledger\n", "this machine: it does not hold the whole ledger, and asks the server for what its work needs; satelle join --as lead fetches the whole ledger\n"
+	if said := w.ok("status"); !strings.Contains(said, holds) || strings.Contains(said, lacks) {
+		t.Errorf("with the ledger it says\n%s", said)
+	}
+	w.losesTheLedger()
+	if said := w.ok("status"); !strings.Contains(said, lacks) || strings.Contains(said, holds) {
+		t.Errorf("without the ledger it says\n%s", said)
+	}
+	said, _ := w.run("doctor")
+	if !strings.Contains(said, "ok     ledger: this machine does not hold the whole ledger") || strings.Contains(said, "nothing is applied") {
+		t.Errorf("without the ledger doctor says\n%s", said)
+	}
+	w.holdsNoLedger()
 }

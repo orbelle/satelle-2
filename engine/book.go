@@ -50,6 +50,7 @@ type Book struct {
 	later []ledger.Event
 	short *folder
 	lost  func(why error) (done func(), err error)
+	given bool
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -58,6 +59,9 @@ func Open(store Store, host string, now func() time.Time) (*Book, error) {
 }
 
 func (b *Book) sync() error {
+	if b.given {
+		return nil
+	}
 	if err := b.load(); err != nil {
 		return err
 	}
@@ -99,7 +103,13 @@ func (b *Book) Replace(take func() error) error {
 	if err := take(); err != nil {
 		return err
 	}
-	return b.anew(nil)
+	was, given := b.f, b.given
+	b.given = false
+	err := b.anew(nil)
+	if err != nil && given {
+		b.f, b.given = was, true
+	}
+	return err
 }
 
 func (b *Book) Note(op, item string, payload any, by Actor) error {
@@ -202,6 +212,9 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		}
 		if err != nil || len(events) == 0 {
 			return err
+		}
+		if b.given {
+			return errPulled
 		}
 		err = b.store.Append(events)
 		if errors.Is(err, ErrMoved) {

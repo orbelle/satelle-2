@@ -93,7 +93,7 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	hub := httptest.NewServer(m.front(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c := m.changes.Load(); c != nil {
 			one := httputil.NewSingleHostReverseProxy(to)
-			one.Transport, c.then = c, http.DefaultTransport
+			one.Transport = c
 			one.ServeHTTP(w, r)
 			return
 		}
@@ -278,7 +278,7 @@ func (s *site) pairOf(w *trial) (a, b *member) {
 	w.apply()
 	a, b = s.member(w, false), s.member(w.clone(), false)
 	for _, m := range []*member{a, b} {
-		_, err := m.Join(s.t.Context(), m.server, "")
+		_, err := m.Join(s.t.Context(), m.server, staff.Lead)
 		must(s.t, err)
 	}
 	return a, b
@@ -296,7 +296,7 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	must(t, a.send(t.Context()))
 
 	b := s.member(w.clone(), false)
-	j, err := b.Join(t.Context(), b.server, "")
+	j, err := b.Join(t.Context(), b.server, staff.Lead)
 	if err != nil || j.Unsent != 0 || len(j.Hosts) != 2 || !slices.Equal(b.events0(), a.events0()) {
 		t.Fatalf("AC1: %+v %v, and %d events of %d", j, err, len(b.events0()), len(a.events0()))
 	}
@@ -314,7 +314,7 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	refused := func(m *member, want string) {
 		t.Helper()
 		before := m.events0()
-		_, err := m.Join(t.Context(), m.server, "")
+		_, err := m.Join(t.Context(), m.server, staff.Lead)
 		holds(t, err, want)
 		if j, err := m.Joined(); j != nil || err != nil || !slices.Equal(m.events0(), before) {
 			t.Errorf("AC1: a host that was refused was changed: %+v %v", j, err)
@@ -324,12 +324,16 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 		}
 	}
 	refused(other, "another factory has joined as trial")
-	_, err = short.Join(t.Context(), short.server, "")
+	_, err = short.Join(t.Context(), short.server, staff.Lead)
 	if err != nil || !slices.Equal(short.events0(), a.events0()) {
 		t.Errorf("AC1: a host with the first events of the ledger: %v", err)
 	}
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.events SET event = replace(event, '\"noted\"', '\"altered\"') WHERE sequence = 900")
-	refused(altered, "hash does not match its content")
+	_, err = altered.Join(t.Context(), altered.server, staff.Lead)
+	holds(t, err, "hash does not match its content")
+	if altered.holdsAll() || len(altered.events0()) >= 900 {
+		t.Errorf("AC1: a host holds %d events of a ledger that does not hold together", len(altered.events0()))
+	}
 }
 
 func (s *site) lacking() (a, b *member) {
@@ -346,7 +350,7 @@ func (s *site) lacking() (a, b *member) {
 	must(s.t, err)
 	must(s.t, a.send(s.t.Context()))
 	b = s.member(w.clone(), false)
-	_, err = b.Join(s.t.Context(), b.server, "")
+	_, err = b.Join(s.t.Context(), b.server, staff.Lead)
 	must(s.t, err)
 	return a, b
 }
@@ -446,7 +450,7 @@ func (s *site) movable(w *trial, named string) (m *member, deploy func(hub strin
 	}
 	m.server = front.URL
 	s.signsIn(m, deploy(cmp.Or(named, m.server)), false)
-	_, err := m.Join(s.t.Context(), m.server, "")
+	_, err := m.Join(s.t.Context(), m.server, staff.Lead)
 	must(s.t, err)
 	return m, deploy
 }
@@ -893,7 +897,7 @@ func TestWhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.T) 
 	}
 
 	late := s.member(a.clone(), false)
-	_, err = late.Join(t.Context(), late.server, "")
+	_, err = late.Join(t.Context(), late.server, staff.Lead)
 	must(t, err)
 	a.raise("sto_2")
 	must(t, late.store.Append(a.events0()[len(late.events0()):]))

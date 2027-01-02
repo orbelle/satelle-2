@@ -533,16 +533,19 @@ func (f *Factory) returns(ctx context.Context, p place, to engine.Revision) erro
 	return p.rebase(ctx, to.Base)
 }
 
+func (f *Factory) knownOf(id string) ([]ledger.Event, error) {
+	if st := f.stock.Load(); st != nil {
+		return st.log.about(id)
+	}
+	return f.store.newest(1)
+}
+
 func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool) error {
-	last, err := f.store.last()
+	known, err := f.knownOf(p.id)
 	if err != nil {
 		return err
 	}
-	events, err := f.store.Read(max(last, 1) - 1)
-	if err != nil {
-		return err
-	}
-	sequence, hash := ledger.Head(events)
+	sequence, hash := ledger.Head(known)
 	if !free || p.hasCommits() && p.commit(ctx, "HEAD") != now.revision {
 		now.settled, sequence, hash = -1, 0, ""
 	}
@@ -573,7 +576,7 @@ func (f *Factory) elsewhere(p place, at string) (bool, error) {
 	var hash string
 	fmt.Sscan(string(data), &known, &hash)
 	if known != 0 {
-		last, err := f.store.one(known - 1)
+		last, err := f.log().one(known - 1)
 		if err != nil {
 			return false, err
 		}
@@ -581,7 +584,7 @@ func (f *Factory) elsewhere(p place, at string) (bool, error) {
 			known = 0
 		}
 	}
-	events, err := f.store.about(p.id)
+	events, err := f.log().about(p.id)
 	if err != nil {
 		return false, err
 	}

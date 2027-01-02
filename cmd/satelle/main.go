@@ -238,7 +238,8 @@ Then satelle help start prints the page that leads an agent from nothing to the 
                                     the service that works for it; --no-service only registers it. --as says what this
                                     machine does, and a terminal asks for it: lead can be prime and works, work takes
                                     any step, own only steps of stories that you contribute to, and watch none. Run
-                                    again, it changes that
+                                    again, it changes that. Only lead reads the whole ledger, and a machine that
+                                    does not hold it asks the server for what its work needs
   hand-back                         be prime only when no other machine can be, until join is run again
   lead MACHINE                      make that machine of the factory the prime, and wait up to two minutes until it is;
                                     for somebody with the right manage or the orchestrator

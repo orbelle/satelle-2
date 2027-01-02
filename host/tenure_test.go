@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const pastTheLease = cloud.LeaseLife + 6*time.Second
@@ -33,9 +34,16 @@ func (s *site) stillLeads(was string, m *member) {
 	}
 }
 
-func (s *site) takingOver() (a, b *member, lead string, goesOn func(breaks bool)) {
+func (s *site) takingOver(as string) (a, b *member, lead string, goesOn func(breaks bool)) {
 	s.t.Helper()
-	a, b = s.pair()
+	w := newSmall(s.t)
+	w.apply()
+	a, b = s.member(w, false), s.member(w.clone(), false)
+	_, err := a.Join(s.t.Context(), a.server, "")
+	must(s.t, err)
+	must(s.t, a.send(s.t.Context()))
+	_, err = b.Join(s.t.Context(), b.server, as)
+	must(s.t, err)
 	a.serve()
 	a.says("this machine is prime under number")
 	a.raise("sto_1")
@@ -91,7 +99,7 @@ func (m *member) actsAtNoTimeFor(d time.Duration) {
 func TestAMachineThatTakesOverForLongerThanTheLeaseIsPrimeUnderTheSameNumber(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	_, b, lead, goesOn := s.takingOver()
+	_, b, lead, goesOn := s.takingOver(staff.Lead)
 	b.actsAtNoTimeFor(pastTheLease)
 	s.stillLeads(lead, b)
 	goesOn(false)
@@ -143,7 +151,7 @@ func TestAMachineThatCannotTakeOverDoesNotKeepTheLeadByRenewing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s := newSite(t, cloudtest.Migrated(t))
-			a, b, lead, goesOn := s.takingOver()
+			a, b, lead, goesOn := s.takingOver(staff.Lead)
 			term := b.at().Term
 			b.actsAtNoTimeFor(pastTheLease)
 			s.stillLeads(lead, b)

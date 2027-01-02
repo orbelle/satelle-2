@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -27,6 +28,7 @@ type asker struct {
 	s    client.SignIn
 	name string
 	head uint64
+	hash string
 }
 
 type askedFor struct {
@@ -62,6 +64,14 @@ func (a *asker) lost(what string, why error) error {
 		return why
 	}
 	return notGot{what, a.s.Server, why}
+}
+
+func lacksQuestions(ctx context.Context, s client.SignIn, name string, err error) bool {
+	if status := client.Status(err); status != http.StatusBadRequest && status != http.StatusNotFound || client.Removed(err) {
+		return false
+	}
+	_, err = s.Head(ctx, name)
+	return err == nil
 }
 
 func (a *asker) page(what, part string, w askedFor) (p page, err error) {
@@ -103,7 +113,7 @@ func (a *asker) page(what, part string, w askedFor) (p page, err error) {
 		}
 		p.sum = said.Last.Rest
 		if a.head == 0 {
-			a.head = said.Last.Event
+			a.head, a.hash = said.Last.Event, said.Last.Hash
 		}
 		return p, nil
 	}

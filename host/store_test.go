@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -201,4 +202,33 @@ func TestACopyOfALedgerIsReadAndNothingIsWrittenBesideIt(t *testing.T) {
 	write(t, path+"-wal", "events that the copy lacks")
 	_, err = ReadCopy(path)
 	holds(t, err, ".backup")
+}
+
+func TestAPartOfALedgerIsNotTakenForTheWhole(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	m := s.member(newSmall(t), false)
+	m.apply()
+	_, err := m.Join(t.Context(), m.server, "")
+	must(t, err)
+	must(t, m.send(t.Context()))
+	events, err := m.store.Read(0)
+	must(t, err)
+	for _, file := range []string{"ledger.db", "ledger.db-wal", "ledger.db-shm", stateFile} {
+		must(t, os.RemoveAll(m.runtime(file)))
+	}
+	part, err := OpenStore(m.runtime("ledger.db"))
+	must(t, err)
+	defer part.Close()
+	half := len(events) / 2
+	for _, some := range [][]ledger.Event{events[:half], events[half:]} {
+		must(t, part.appendsPart(some))
+		if _, err := Open(m.Root); !errors.As(err, new(NotWhole)) {
+			t.Errorf("before the reading has ended the factory opens with %v", err)
+		}
+	}
+	must(t, part.isWhole())
+	f, err := Open(m.Root)
+	must(t, err)
+	must(t, f.Close())
 }

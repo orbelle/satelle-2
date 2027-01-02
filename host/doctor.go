@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -32,12 +33,13 @@ type doctor struct {
 	findings []Finding
 	limits   map[engine.Account]engine.Limit
 	probes   map[engine.Account]engine.Probe
-	events   []ledger.Event
+	holds    func(cloud.Head) bool
 	kept     map[string]cloud.Agent
 	rule     *engine.Applies
 	brought  engine.Brought
 	running  engine.Running
 	inForce  bool
+	untold   bool
 }
 
 func (d *doctor) found(what string, err error, fix string) bool {
@@ -73,6 +75,9 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 	head := d.f.tree().commit(ctx, "HEAD")
 	if head == "" {
 		d.found("factory", errors.New("the factory repository has no commit"), "git add "+folder+" && git commit")
+		return d.findings
+	}
+	if d.untold {
 		return d.findings
 	}
 	if source == "" {
@@ -166,44 +171,97 @@ func (d *doctor) git(ctx context.Context) bool {
 func (d *doctor) ledger(ctx context.Context) string {
 	path := d.f.runtime("ledger.db")
 	if !exists(path) {
-		if err := d.f.lacksLedger(); err != nil {
-			d.found("ledger", err, "satelle join")
-		}
-		return ""
+		return d.inPart(ctx)
 	}
 	done, err := d.f.takesTurn(ctx)
 	if err != nil {
 		return ""
 	}
 	fix := "cp BACKUP " + path
-	events, applied, state, err := recorded(path)
+	events, whole, applied, state, err := recorded(path)
 	done()
-	if lacks := d.f.lacksLedger(); err == nil && len(events) == 0 && lacks != nil {
-		err, fix = lacks, "satelle join"
+	if err == nil && !whole && d.f.lacksLedger() != nil {
+		return d.inPart(ctx)
 	}
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
-	d.limits, d.probes, d.events, d.running = state.Limits, state.Probes, events, applied.Running
+	return d.knows(applied, state.Limits, state.Probes, func(h cloud.Head) bool {
+		return h.Sequence != 0 && h.Sequence <= uint64(len(events)) && events[h.Sequence-1].Hash == h.Hash
+	})
+}
+
+func (d *doctor) inPart(ctx context.Context) string {
+	j, err := d.f.joined()
+	if j == nil || err != nil {
+		return ""
+	}
+	n := Finding{What: "ledger", Works: true, Note: "this machine does not hold the whole ledger and asks the hub for what its work needs; satelle join --as lead fetches the whole ledger"}
+	defer func() { d.findings = append(d.findings, n) }()
+	p, err := d.f.ruledNow(ctx, j)
+	if errors.Is(err, errNothingApplied) {
+		return ""
+	}
+	if err != nil {
+		d.untold = true
+		n.Note = veil(n.Note + "; what is applied is not known here, and what rests on it is not looked at: " + err.Error())
+		return ""
+	}
+	limits, probes := map[engine.Account]engine.Limit{}, map[engine.Account]engine.Probe{}
+	for _, l := range p.Limits {
+		limits[l.Account] = l
+	}
+	for _, o := range p.Probes {
+		probes[o.Account] = o.Probe
+	}
+	return d.knows(p.Applied, limits, probes, func(h cloud.Head) bool { return h.Sequence != 0 && h.Sequence <= p.Head.Sequence })
+}
+
+func (f *Factory) ruledNow(ctx context.Context, j *joined) (engine.Pulled, error) {
+	st, err := f.stockOf(j)
+	if err != nil {
+		return engine.Pulled{}, err
+	}
+	defer st.log.Close()
+	s, err := client.SignedIn(j.Server)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(ctx, answering)
+		defer cancel()
+		p := st.pull(ctx, s)
+		if err = p.applied(); err == nil {
+			p.book.Head.Sequence = p.head
+			return p.book, nil
+		}
+	}
+	if st.book.Applied.Current != "" && !errors.Is(err, errNothingApplied) {
+		return st.pulled(), nil
+	}
+	return engine.Pulled{}, err
+}
+
+func (d *doctor) knows(applied engine.Applied, limits map[engine.Account]engine.Limit, probes map[engine.Account]engine.Probe, holds func(cloud.Head) bool) string {
+	d.limits, d.probes, d.holds, d.running = limits, probes, holds, applied.Running
 	set := applied.Sets[applied.Current]
 	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
 	return set.Source
 }
 
-func recorded(path string) (events []ledger.Event, applied engine.Applied, state engine.State, err error) {
+func recorded(path string) (events []ledger.Event, whole bool, applied engine.Applied, state engine.State, err error) {
 	store, err := openStore(path, "ro")
 	if err != nil {
-		return nil, applied, state, err
+		return nil, false, applied, state, err
 	}
 	defer store.Close()
-	events, err = store.Read(0)
+	if whole, err = store.whole(); err == nil {
+		events, err = store.Read(0)
+	}
 	if err == nil {
 		err = ledger.Verify(events)
 	}
 	if err == nil {
 		applied, state, err = engine.Fold(events)
 	}
-	return events, applied, state, err
+	return events, whole, applied, state, err
 }
 
 func (d *doctor) applied(ctx context.Context, source, head string) {
@@ -263,9 +321,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	d.tools(ctx, f, c, commit, edit)
 	d.found("workflows", unloaded, edit)
 	kept, err := d.f.results()
-	d.kept = stand(kept, d.probes, func(h cloud.Head) bool {
-		return h.Sequence != 0 && h.Sequence <= uint64(len(d.events)) && d.events[h.Sequence-1].Hash == h.Hash
-	})
+	d.kept = stand(kept, d.probes, d.holds)
 	if err != nil {
 		path := d.f.runtime(checksFile)
 		d.found("results of the agents", err, "mv "+path+" "+path+".old")

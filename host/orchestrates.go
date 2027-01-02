@@ -146,7 +146,7 @@ func (f *Factory) hearOthers(hosts []cloud.Host) error {
 }
 
 func keepsSessions(ctx context.Context, root string) bool {
-	f, _, applied, err := withoutState(root)
+	f, applied, err := ruled(root)
 	if err != nil {
 		return false
 	}

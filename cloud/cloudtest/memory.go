@@ -37,9 +37,10 @@ const (
 )
 
 var (
-	errOtherUse  = cloud.Refuse(http.StatusConflict, "this ID was used for something else, and nothing was sent")
-	errNoCommand = cloud.Refuse(http.StatusNotFound, "this machine has no command with this ID, or it ran out")
-	errNotHeld   = cloud.Refuse(http.StatusNotImplemented, "the server in memory does not answer this")
+	errOtherUse    = cloud.Refuse(http.StatusConflict, "this ID was used for something else, and nothing was sent")
+	errNoCommand   = cloud.Refuse(http.StatusNotFound, "this machine has no command with this ID, or it ran out")
+	errNoQuestions = cloud.Refuse(http.StatusNotFound, "the hub has nothing here")
+	errNotHeld     = cloud.Refuse(http.StatusNotImplemented, "the server in memory does not answer this")
 )
 
 type Memory struct {
@@ -281,7 +282,7 @@ func (m *Memory) Check(context.Context, string) (string, cloud.Head, error) {
 }
 
 func (m *Memory) Ask(context.Context, store.Machine, string, *query.Question) (query.Said, error) {
-	return query.Said{}, errNotHeld
+	return query.Said{}, errNoQuestions
 }
 
 func (m *Memory) Content(context.Context, store.Machine, string, string) (string, error) {

@@ -224,13 +224,17 @@ func TestAMachineWithoutTheLedgerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 }
 
 type changing struct {
-	then http.RoundTripper
 	do   func(part string, said map[string]any)
 	cuts func(part string) bool
+	sees func(path string, sent, got int)
+	old  bool
 }
 
 func (c *changing) RoundTrip(r *http.Request) (*http.Response, error) {
 	part := ""
+	if c.old && r.URL.Path == cloud.QueryPath {
+		return &http.Response{StatusCode: http.StatusNotFound, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("the hub has nothing here")), Request: r}, nil
+	}
 	if r.URL.Path == cloud.QueryPath {
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -243,14 +247,18 @@ func (c *changing) RoundTrip(r *http.Request) (*http.Response, error) {
 			part = name
 		}
 	}
-	resp, err := c.then.RoundTrip(r)
-	if err != nil || part == "" {
+	sent := max(0, int(r.ContentLength))
+	resp, err := http.DefaultTransport.RoundTrip(r)
+	if err != nil || part == "" && (c.sees == nil || r.URL.Path == cloud.NoticesPath) {
 		return resp, err
 	}
 	data, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if err != nil {
 		return nil, err
+	}
+	if c.sees != nil {
+		c.sees(r.URL.Path, sent, len(data))
 	}
 	if c.do != nil {
 		said := map[string]any{}
@@ -363,8 +371,11 @@ func TestAPrimeWithoutItsLedgerChangesNothing(t *testing.T) {
 			t.Errorf("a finding ends with %v", err)
 		}
 		found := Doctor(t.Context(), m.Root, "", false)
-		if i := slices.IndexFunc(found, func(d Finding) bool { return d.What == "ledger" }); i < 0 || found[i].Works || found[i].Fix != "satelle join" {
+		if i := slices.IndexFunc(found, func(d Finding) bool { return d.What == "ledger" }); i < 0 || !found[i].Works || !strings.Contains(found[i].Note, "satelle join --as lead fetches the whole ledger") {
 			t.Errorf("doctor finds %+v", found)
+		}
+		if slices.ContainsFunc(found, func(d Finding) bool { return d.What == "applied" && !d.Works }) {
+			t.Errorf("doctor says that nothing is applied: %+v", found)
 		}
 	})
 }

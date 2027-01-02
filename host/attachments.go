@@ -145,7 +145,7 @@ func (f *Factory) dropCopies(spared []string) {
 
 func (f *Factory) ItemOf(event uint64) (string, error) {
 	if event != 0 {
-		if e, err := f.store.one(event - 1); err == nil && e.Sequence == event {
+		if e, err := f.log().one(event - 1); err == nil && e.Sequence == event {
 			return e.Subject, nil
 		}
 	}

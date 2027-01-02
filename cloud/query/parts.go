@@ -397,6 +397,7 @@ var forMachines = []part{
 		valued(nested, "out: who is a member no more"),
 		valued(text, "maker: who made the factory"),
 		valued(nested, "limits: the limits of the agents, each with agent, program and model"),
+		valued(nested, "probes: when each agent was last looked at after a limit, each with agent, program and model"),
 	}},
 	{name: Versions, says: "the applied workflows and all that was applied with them, for the versions that where names by id", needs: "id", each: eachValues, fields: []column{
 		valued(text, "id: the version"),
@@ -515,11 +516,16 @@ type runningSaid struct {
 }
 
 func InForce(applied engine.Applied, state engine.State) Values {
-	limits := slices.SortedFunc(maps.Values(state.Limits), func(a, b engine.Limit) int {
+	order := func(a, b engine.Account) int {
 		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Program, b.Program), cmp.Compare(a.Model, b.Model))
-	})
+	}
+	limits := slices.SortedFunc(maps.Values(state.Limits), func(a, b engine.Limit) int { return order(a.Account, b.Account) })
+	probes := []engine.Probed{}
+	for _, account := range slices.SortedFunc(maps.Keys(state.Probes), order) {
+		probes = append(probes, engine.Probed{Account: account, Probe: state.Probes[account]})
+	}
 	return Values{"version": applied.Current, "commit": CommitOf(applied.Sets[applied.Current]), "brought": broughtBy(applied.Brought[applied.Current]), "running": runningSaid{applied.Running.Taken, applied.Running.All()},
-		"members": applied.Members, "out": applied.Out, "maker": applied.Maker, "limits": limits}
+		"members": applied.Members, "out": applied.Out, "maker": applied.Maker, "limits": limits, "probes": probes}
 }
 
 func (a ask) namesOf(field string) (named []any) {

@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -262,6 +263,46 @@ func TestAnExceptionOfAnOutageHoldsThereAndReachesTheLedgerOnce(t *testing.T) {
 		}
 	}
 	b.recordedOnce(x)
+}
+
+func TestAMachineWithoutTheLedgerRefusesWhatAnotherRepositoryOwnsButUnderAnException(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newNotes(t)
+	w.put(map[string]string{ownsFile: mayBeExempt})
+	w.apply()
+	a, b := s.member(w, false), s.member(w.clone(), false)
+	_, err := a.Join(t.Context(), a.server, staff.Lead)
+	must(t, err)
+	must(t, a.send(t.Context()))
+	_, err = b.Join(t.Context(), b.server, staff.Work)
+	must(t, err)
+	a.serve()
+	a.says("this machine is prime under number")
+	for what, refusal := range map[string]string{"an agent of a step": b.refusedToRun("press print", "factory", "small", "first"), "a session of a person": b.refusedToRun("press print")} {
+		if !strings.Contains(refusal, "child") {
+			t.Errorf("%s is told %q", what, refusal)
+		}
+	}
+	o, err := a.BeginException(t.Context(), "child", "the press is down", time.Hour, "", ann)
+	must(t, err)
+	a.sentAll()
+	if refusal := b.refusedToRun("press print"); refusal != "" {
+		t.Errorf("under the exception it is refused: %s", refusal)
+	}
+	if b.refusedToRun("press print", "factory", "small", "first") == "" {
+		t.Error("the exception lets an agent of a step run it")
+	}
+	b.stale = 0
+	b.serve()
+	b.soon(a, "the ledger has what ran, and nothing is kept", func() bool {
+		x, _ := a.recordedNow(o.ID)
+		return len(x.Ran) == 1 && !exists(b.exceptionFile(o.ID))
+	})
+	x, _ := a.recordedNow(o.ID)
+	a.recordedOnce(x)
+	if whole, err := b.store.whole(); whole || err != nil {
+		t.Errorf("the machine has read the whole ledger: %v, %v", whole, err)
+	}
 }
 
 func TestTheEndOfAnExceptionThatThePrimeRefusesIsShownWithItsWords(t *testing.T) {

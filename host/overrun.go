@@ -59,6 +59,7 @@ type overruns struct {
 	read   uint64
 	own    uint64
 	others map[string]toldOver
+	seen   map[uint64]bool
 }
 
 type toldOver struct {
@@ -149,19 +150,20 @@ func (f *Factory) overran(ctx context.Context) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	over := f.share.ranOver(lateSession)
-	last, err := f.store.last()
+	log, pulled := f.log(), f.stock.Load() != nil
+	last, err := log.last()
 	if err != nil {
 		return err
 	}
 	var events []ledger.Event
 	if last > o.read {
-		if events, err = f.store.Read(o.read); err != nil {
+		if events, err = log.Read(o.read); err != nil {
 			return err
 		}
 	}
 	own := o.own
 	for _, e := range events {
-		if !strings.Contains(e.Evidence, `"Overrun"`) {
+		if !strings.Contains(e.Evidence, `"Overrun"`) || o.seen[e.Sequence] {
 			continue
 		}
 		var r struct {
@@ -205,6 +207,15 @@ func (f *Factory) overran(ctx context.Context) error {
 	}
 	if own != o.own {
 		f.share.hurry.Store(true)
+	}
+	if pulled {
+		for _, e := range events {
+			if o.seen == nil {
+				o.seen = map[uint64]bool{}
+			}
+			o.seen[e.Sequence] = true
+		}
+		last = o.read
 	}
 	o.read, o.own = last, own
 	return nil

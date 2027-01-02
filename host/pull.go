@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -23,7 +24,7 @@ import (
 type NotWhole struct{ What, Factory string }
 
 func (n NotWhole) Error() string {
-	return fmt.Sprintf("%s needs the whole ledger of the factory %s, which this machine does not hold, and nothing was changed: satelle join fetches it", cmp.Or(n.What, "this"), n.Factory)
+	return fmt.Sprintf("%s needs the whole ledger of the factory %s, which this machine does not hold, and nothing was changed: satelle join --as lead fetches it", cmp.Or(n.What, "this"), n.Factory)
 }
 
 func (f *Factory) lacksLedger() error {
@@ -34,13 +35,22 @@ func (f *Factory) lacksLedger() error {
 	return NotWhole{Factory: j.Name}
 }
 
+func (f *Factory) lacksPart() error {
+	whole, err := f.store.whole()
+	if whole || err != nil {
+		return err
+	}
+	last, err := f.store.last()
+	err = cmp.Or(err, f.lacksLedger())
+	if err == nil && last != 0 {
+		err = NotWhole{Factory: filepath.Base(f.Root)}
+	}
+	return err
+}
+
 func onlyWhole(read func(f *Factory, host string) error) func(f *Factory, host string) error {
 	return func(f *Factory, host string) error {
-		last, err := f.store.last()
-		if err == nil && last == 0 {
-			err = f.lacksLedger()
-		}
-		if err != nil {
+		if err := f.lacksPart(); err != nil {
 			return err
 		}
 		return read(f, host)
@@ -50,6 +60,12 @@ func onlyWhole(read func(f *Factory, host string) error) func(f *Factory, host s
 type pull struct {
 	asker
 	book engine.Pulled
+	rule fields
+	sets map[string]fields
+}
+
+func newPull(ctx context.Context, s client.SignIn, name string) *pull {
+	return &pull{asker: asker{ctx: ctx, s: s, name: name}, sets: map[string]fields{}}
 }
 
 var anID = regexp.MustCompile(`^[a-z]{3}_[0-9a-zA-Z]+$`)
@@ -102,9 +118,9 @@ func Pull(ctx context.Context, root string, words []string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	f.pull = &pull{asker: asker{ctx: ctx, s: s, name: j.Name}}
+	f.pull = newPull(ctx, s, j.Name)
 	return f.opened(store, func(f *Factory, _ string) error {
-		if err := f.pullApplied(); err != nil {
+		if err := f.pull.applied(); err != nil {
 			return err
 		}
 		_, item, _, err := f.inside()
@@ -131,8 +147,8 @@ func (f *Factory) Whole(what string) error {
 	return NotWhole{what, f.pull.name}
 }
 
-func (f *Factory) pullApplied() error {
-	p, what := f.pull, "what is applied in "+f.pull.name
+func (p *pull) applied() error {
+	what := "what is applied in " + p.name
 	rows, err := p.rows(what, "applied", askedFor{})
 	if err == nil && len(rows) != 1 {
 		err = p.lost(what, errors.New("the answer says nothing of it"))
@@ -140,9 +156,19 @@ func (f *Factory) pullApplied() error {
 	if err == nil {
 		err = p.whole(what, "applied", rows)
 	}
+	if err == nil {
+		err = p.rules(rows[0])
+	}
+	if err != nil && !errors.Is(err, errNothingApplied) {
+		err = p.lost(what, err)
+	}
 	if err != nil {
 		return err
 	}
+	return p.getsSets([]string{p.book.Applied.Current})
+}
+
+func (p *pull) rules(row fields) error {
 	var version, maker string
 	var brought engine.Brought
 	var running struct {
@@ -151,10 +177,11 @@ func (f *Factory) pullApplied() error {
 	}
 	var members []staff.Member
 	var out map[string]bool
-	for name, into := range map[string]any{"version": &version, "maker": &maker, "brought": &brought, "running": &running, "members": &members, "out": &out, "limits": &p.book.Limits} {
-		if given := rows[0][name]; given != nil {
+	p.book.Limits, p.book.Probes = nil, nil
+	for name, into := range map[string]any{"version": &version, "maker": &maker, "brought": &brought, "running": &running, "members": &members, "out": &out, "limits": &p.book.Limits, "probes": &p.book.Probes} {
+		if given := row[name]; given != nil {
 			if err := json.Unmarshal(given, into); err != nil {
-				return p.lost(what, err)
+				return err
 			}
 		}
 	}
@@ -164,13 +191,26 @@ func (f *Factory) pullApplied() error {
 	if out == nil {
 		out = map[string]bool{}
 	}
-	p.book.Applied = engine.Applied{Current: version, Sets: map[string]*engine.Set{}, Brought: map[string]engine.Brought{version: brought}, Members: members, Out: out, Maker: maker, Running: engine.RunningOf(running.Taken, running.Values)}
-	p.book.Removed = map[string]string{}
-	return f.pullSets([]string{version})
+	sets := p.book.Applied.Sets
+	if sets == nil {
+		sets = map[string]*engine.Set{}
+	}
+	p.book.Applied = engine.Applied{Current: version, Sets: sets, Brought: map[string]engine.Brought{version: brought}, Members: members, Out: out, Maker: maker, Running: engine.RunningOf(running.Taken, running.Values)}
+	p.book.Removed, p.rule = map[string]string{}, row
+	return nil
 }
 
-func (f *Factory) pullSets(versions []string) error {
-	p := f.pull
+func (p *pull) takesSet(row fields) error {
+	var id string
+	var set engine.Set
+	if err := errors.Join(json.Unmarshal(row["id"], &id), json.Unmarshal(row["set"], &set), json.Unmarshal(row["commit"], &set.Commit)); err != nil {
+		return err
+	}
+	p.book.Applied.Sets[id], p.sets[id] = &set, row
+	return nil
+}
+
+func (p *pull) getsSets(versions []string) error {
 	var ask []string
 	for _, version := range versions {
 		if p.book.Applied.Sets[version] == nil && !slices.Contains(ask, version) {
@@ -186,12 +226,9 @@ func (f *Factory) pullSets(versions []string) error {
 		return err
 	}
 	for _, row := range rows {
-		var id string
-		var set engine.Set
-		if err := errors.Join(json.Unmarshal(row["id"], &id), json.Unmarshal(row["set"], &set), json.Unmarshal(row["commit"], &set.Commit)); err != nil {
+		if err := p.takesSet(row); err != nil {
 			return p.lost(what, err)
 		}
-		p.book.Applied.Sets[id] = &set
 	}
 	for _, version := range ask {
 		if p.book.Applied.Sets[version] == nil {
@@ -211,7 +248,7 @@ func (f *Factory) pullItems(ids []string, named bool) error {
 	for _, it := range items {
 		versions = append(versions, it.Version)
 	}
-	if err := f.pullSets(versions); err != nil {
+	if err := p.getsSets(versions); err != nil {
 		return err
 	}
 	for _, it := range items {
@@ -231,7 +268,7 @@ func (f *Factory) pullItems(ids []string, named bool) error {
 }
 
 func (f *Factory) rebuilds() {
-	f.pull.book.Head.Sequence = f.pull.head
+	f.pull.book.Head.Sequence, f.pull.book.Head.Hash = f.pull.head, f.pull.hash
 	f.Book = f.pull.book.Book(time.Now)
 }
 
@@ -263,16 +300,24 @@ func (p *pull) items(ids []string, named bool) (items []engine.Item, err error) 
 	return items, nil
 }
 
-func (f *Factory) pullEvents(what string, w askedFor, span ledger.Span) error {
-	notes, err := f.pull.notes(what, w, span, 0)
+func (p *pull) eventsOf(what string, w askedFor, span ledger.Span) ([]ledger.Event, error) {
+	notes, err := p.notes(what, w, span, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var numbers []uint64
 	for _, n := range notes {
 		numbers = append(numbers, n.ID)
 	}
-	return f.pullRecords(numbers)
+	return p.records(numbers)
+}
+
+func (f *Factory) pullEvents(what string, w askedFor, span ledger.Span) error {
+	events, err := f.pull.eventsOf(what, w, span)
+	if err != nil {
+		return err
+	}
+	return f.store.puts(events)
 }
 
 func (f *Factory) pullRecords(numbers []uint64) error {

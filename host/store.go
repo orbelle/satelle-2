@@ -133,6 +133,11 @@ func (s *Store) did(operation string, after uint64) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", operation, int64(after))
 }
 
+func (s *Store) refused(mark string) bool {
+	e, err := s.single("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND json_extract(event, '$.Session') = ? LIMIT 1", OpNotTaken, refusedMark+mark)
+	return err == nil && e.Sequence != 0
+}
+
 func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
 
 func (s *Store) applied(to uint64) (engine.Applied, error) {
@@ -251,6 +256,27 @@ func (s *Store) since(operations ...string) (first uint64, err error) {
 
 func (s *Store) Append(events []ledger.Event) error {
 	return s.write(func(tx *sql.Tx, last uint64) error { return insert(tx, last, events) })
+}
+
+func (s *Store) appendsPart(events []ledger.Event) error {
+	return s.write(func(tx *sql.Tx, last uint64) error {
+		if _, err := tx.Exec("PRAGMA user_version = 1"); err != nil {
+			return err
+		}
+		return insert(tx, last, events)
+	})
+}
+
+func (s *Store) isWhole() error {
+	return s.write(func(tx *sql.Tx, _ uint64) error {
+		_, err := tx.Exec("PRAGMA user_version = 0")
+		return err
+	})
+}
+
+func (s *Store) whole() (whole bool, err error) {
+	err = s.db.QueryRow("SELECT EXISTS (SELECT 1 FROM events) AND (SELECT user_version FROM pragma_user_version) = 0").Scan(&whole)
+	return whole, err
 }
 
 func (s *Store) TakeOver(last, common uint64, events []ledger.Event) error {

@@ -701,7 +701,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	if err != nil {
 		return s, agent, made, err
 	}
-	events, err := f.store.about(a.Item)
+	events, err := f.log().about(a.Item)
 	if err != nil {
 		return s, agent, made, err
 	}
@@ -779,7 +779,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		made.answers = []string{engine.RoomFree, engine.RoomAbove, engine.RoomFull}
 	}
 	if a.Gate == engine.ReviewGate || a.Request != nil {
-		if events, err = f.store.Read(0); err != nil {
+		if events, err = f.log().Read(0); err != nil {
 			return s, agent, made, err
 		}
 	}

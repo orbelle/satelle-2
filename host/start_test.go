@@ -32,7 +32,7 @@ func (w *trial) starts(b begun) {
 	must(w.t, err)
 	must(w.t, w.Close())
 	write(w.t, w.runtime(startedFile), string(data))
-	w.Factory, err = Open(w.Root)
+	w.Factory, err = OpenToJoin(w.Root)
 	must(w.t, err)
 }
 
@@ -106,7 +106,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	must(t, os.RemoveAll(b.child))
 	must(t, start.equip(t.Context(), func(string) {}))
 	must(t, b.Close())
-	b.Factory, err = Open(b.Root)
+	b.Factory, err = OpenToJoin(b.Root)
 	must(t, err)
 	if why := b.begun.Repositories["child"]; !b.role.started || !strings.Contains(why, "repositories.child.url") {
 		t.Errorf("AC2: a repository with no address is not named: %+v", b.begun)

@@ -46,7 +46,12 @@ func (c call) join(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
+	if j.Whole || j.Aside != 0 {
+		c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
+	} else {
+		c.say("joined to %s as %s", j.Server, j.Name)
+	}
+	c.say("this machine: %s", ledgerHere(j.Whole))
 	if j.Aside != 0 {
 		c.say("events of this machine that never reached the server before another machine was prime: %d; serve sets them aside in a file here, and satelle log names that file", j.Aside)
 	}

@@ -270,7 +270,8 @@ service has no sign-in, and needs no role where none is described. A reader neve
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine does for
   the factory what was chosen when it joined, `lead`, `work`, `own` or `watch`, and never more than the person who signed
   it in may: `lead` needs `manage`, `work` needs `change`, `own` needs `contribute` and `watch` needs `see`. See "Sign a
-  machine in" in RUN.md. A person with none of the four has no machine in the factory. Each machine reads the whole ledger.
+  machine in" in RUN.md. A person with none of the four has no machine in the factory. A machine that leads holds
+  the whole ledger, and any other what its work needs, see "What a machine holds of the ledger" in RUN.md.
 - A gate, a review and a step with `criteria` judge a story. None of them runs on a machine of somebody who contributes
   to the story, or to one that it takes along, unless they have `manage`. A step that only runs a test judges nothing for
   Satelle: write such a test as a gate.

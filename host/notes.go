@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -48,6 +49,25 @@ func GiveNotes(in io.Reader, out io.Writer, args []string) error {
 	return nil
 }
 
+func (f *Factory) notesAfter(item string, told uint64) ([]ledger.Event, error) {
+	store, err := openStore(f.runtime("ledger.db"), "ro")
+	if err != nil {
+		return nil, err
+	}
+	defer store.Close()
+	whole, err := store.whole()
+	if err != nil {
+		return nil, err
+	}
+	if whole {
+		return store.told(item, told)
+	}
+	kept, err := readStock(f.runtime(stockFile))
+	return slices.DeleteFunc(kept.Events, func(e ledger.Event) bool {
+		return e.Subject != item || e.Operation != engine.OpWishTold || e.Sequence <= told
+	}), err
+}
+
 func giveNotes(in io.Reader, out io.Writer, args []string) error {
 	if len(args) != 5 || adapters[args[0]].atWork == nil {
 		return errors.New("it takes an agent program that is given notes while it works, a factory, an item, a session and the number of the last note that was told")
@@ -60,12 +80,7 @@ func giveNotes(in io.Reader, out io.Writer, args []string) error {
 	if ends, err := use.ends(in); err != nil || ends {
 		return err
 	}
-	store, err := openStore(f.runtime("ledger.db"), "ro")
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	events, err := store.told(item, told)
+	events, err := f.notesAfter(item, told)
 	if err != nil {
 		return err
 	}
@@ -185,7 +200,7 @@ func (f *Factory) givens() ([]givenNote, error) {
 		if g.Message == 0 {
 			return false
 		}
-		e, err := f.store.one(g.Message - 1)
+		e, err := f.log().one(g.Message - 1)
 		return err != nil || e.Subject == g.Item && engine.IsNote(e)
 	})
 }

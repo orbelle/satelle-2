@@ -186,12 +186,12 @@ func (s Start) join(ctx context.Context) error {
 }
 
 func (s Start) takesUp(ctx context.Context, f *Factory) error {
+	f.begun.CanRun = s.CanRun
 	j, err := f.Join(ctx, s.Server, "")
 	if err != nil {
 		return err
 	}
 	f.role.know(j.Hosts)
-	f.begun.CanRun = s.CanRun
 	if can := f.canRun(cloud.Host{This: true}); len(can.Roles) != 0 && !handsBack(can) {
 		return nil
 	}
@@ -199,7 +199,7 @@ func (s Start) takesUp(ctx context.Context, f *Factory) error {
 }
 
 func (s Start) equip(ctx context.Context, tell func(string)) error {
-	f, err := Open(s.Root)
+	f, err := OpenToJoin(s.Root)
 	if err != nil {
 		return err
 	}

@@ -11,8 +11,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func (f *Factory) knows(head cloud.Head) bool { return f.store.holds(head.Sequence, head.Hash) }
-
 func stand(kept map[string]lately, probes map[engine.Account]engine.Probe, holds func(cloud.Head) bool) map[string]cloud.Agent {
 	all := map[string]cloud.Agent{}
 	for name, n := range kept {

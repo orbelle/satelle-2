@@ -577,11 +577,13 @@ says it without the question, as a script has to:
 | `own` | no | those of stories that you contribute to | no | a new story, and changes of the stories that you contribute to | `contribute` |
 | `watch` | no | none; it is there for the commands and the screen | no | nothing | `see` |
 
+- A machine that joins to `lead` reads the whole ledger. Any other holds only what its work needs, see
+  [What a machine holds of the ledger](#what-a-machine-holds-of-the-ledger).
 - Where `apply.manage` is set, a script on a machine of somebody without `manage` changes
   no story of the workflow that applies the substrate, and raises none. It can
   [ask for a change of the process](#ask-for-a-change-of-the-process).
 - The same command changes it later. The machine stays the one that it is, and
-  keeps its ledger. A machine that joined before there was a choice does `lead`,
+  keeps its ledger, or reads it now when it did not hold all of it and joins to `lead`. A machine that joined before there was a choice does `lead`,
   or as much of it as your role allows.
 - The first machine of a factory has to be `lead`: only the prime sends the ledger
   to the hub. While no machine does `lead`, nothing is handed out.
@@ -1032,6 +1034,8 @@ the next serve; the newest 100 are kept.
 | `state.db cannot be opened or read: ...` | It is damaged, your user may not read it, or another program held it locked for too long. |
 | `state.db is of another form: it has "...", and this program has "..."` | A version of satelle with [another form](#the-form-of-the-state) wrote it. Once after an update to such a version is usual where no serve runs, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
+
+A machine that does not hold the whole ledger keeps no state: it reads none of this.
 
 `join`, `worker`, `brief` and `query --follow` read the whole ledger each time, and
 never cause such a line. Nor do `serve` and `service run`, or a command that
@@ -3489,7 +3493,7 @@ unknown.
 | Part | What it has |
 |---|---|
 | `item` | `state`: all that is known of the stories, tasks and trials that `where` names by `id`, open or ended, as a machine works it out from the whole ledger |
-| `applied` | what is in force: the version, the applied commit, how it came, the running settings, the members with their roles, and the limits of the agents. When `taken` under `running` is `false`, the settings still come from `satelle.toml` |
+| `applied` | what is in force: the version, the applied commit, how it came, the running settings, the members with their roles, the limits of the agents, and under `probes` when each agent was last looked at after a limit. When `taken` under `running` is `false`, the settings still come from `satelle.toml` |
 | `workflows` | in `set`, the workflows and all that was applied with them, for the versions that `where` names by `id`, also for one that is no longer applied |
 | `items` | each field of `satelle story ls --json`, for open and ended stories, tasks and trials. The names are in small letters, with `_` between words |
 | `status` | what `satelle status --json` says of the factory. The names of the fields are in small letters, with `_` between words |
@@ -3517,24 +3521,76 @@ satelle query --server '{"version":1,"parts":{"applied":{}}}'
 
 ### On a machine without the whole ledger
 
-A machine that has joined a factory may hold no ledger of it, or an empty one. Its commands then ask the server for what they lack,
-each time they run, and keep nothing of it. A machine that holds the ledger asks for none of this.
+Its commands ask the server for what they lack, each time they run, and keep nothing of it. A machine that holds the
+ledger asks for none of this. What its `satelle serve` asks for and keeps is under
+[What a machine holds of the ledger](#what-a-machine-holds-of-the-ledger).
 
 | Command | Without the whole ledger |
 |---|---|
 | `story show`, `story ls`, `log`, `log ID` | print the same as with it |
-| `status` | says the same of the factory. What it says of the machine itself comes from the machine |
+| `status` | says the same of the factory. What it says of the machine itself comes from the machine, also that it does not hold the whole ledger |
+| `serve` | works: it gets what each step needs |
+| `join` | joins, and reads the whole ledger only with `--as lead` |
+| `doctor` | says that the machine does not hold the whole ledger, and not as a fault. It checks the factory by what the server says is applied |
 | `query` without `after`, `--follow` and `--wait` | gives the same answer. `query --server` works too |
 | a command that changes the factory, such as `story tag`, `hold`, `request` or `apply`, and `finding new` | goes to the machine that leads, as from any other machine |
-| `query` with `after`, `--follow` or `--wait`, `serve`, the screen, `brief`, `attachment`, `begin` and `setting` without arguments, `process ls`, `machine check`, `machine tools`, `fetch`, `github`, `role --machine`, `hand-back`, and a command that changes the factory on the machine that leads | is refused, changes nothing, and names the whole ledger as what is missing. `satelle join` fetches it, and `satelle doctor` says so |
+| `query` with `after`, `--follow` or `--wait`, the screen, `brief`, `attachment`, `begin` and `setting` without arguments, `process ls`, `machine check`, `machine tools`, `fetch`, `github`, `role --machine`, `hand-back`, and a command that changes the factory on the machine that leads | is refused, changes nothing, and names the whole ledger as what is missing. `satelle join --as lead` fetches it |
 
 - A command prints nothing until it has everything. When an answer breaks off, lacks a row or cannot be read, the command fails and
   names what it did not get, such as `the events 501 to 1000 of trial`.
 - When the server does not answer, a command waits as long as for any other call, at most a minute, and then fails in the same way. While the server
   is behind with its rows, it is asked again each second, for at most a minute.
 - `log` without an ID gets the whole ledger, so it takes long in a factory with many events.
+- While the server does not answer, no [exception](#open-an-exception-for-an-outage) can be opened or ended on such a machine. One that
+  is open at the server holds there too, and the machine asks for it when a session runs what another repository owns.
 - The answer to one command is made of several questions. What changes in between can be in one part and not yet in another.
 - It needs the sign-in of the machine, and [your roles](SUBSTRATE.md#what-a-role-may-do) let you see what they let you see with the ledger.
+
+### What a machine holds of the ledger
+
+The ledger says everything that ever happened in the factory, and it grows. Only a machine that hands the work out needs all of it.
+`satelle status` says which of the two a machine is, and with `--json` in `Whole` under `Joined`.
+
+**Who reads the whole ledger.** A machine does so when it
+
+- joins with `satelle join --as lead`. The same command on a machine that joined before makes it read the whole ledger too;
+- is started with the role `lead` in [`SATELLE_CAN_RUN`](#what-a-worker-can-run). `orchestrator`, the earlier name of that role, is
+  still read as `lead`;
+- is named prime by the hub;
+- joined a hub from before these questions, which cannot answer them. It then works as machines did before.
+
+A machine that held the whole ledger already goes on with it, whatever it does.
+
+**What any other machine holds.** It is in `.satelle/runtime/stock.json`, and `ledger.db` stays empty:
+
+- what is applied now: the workflows, the running settings, the members and the limits of the agents;
+- of each step, gate or review that it was given: the story or the task, the workflows that it goes by, its events, the stories that it
+  names or carries, and for a move the stories that the reason names with the tasks that carried them. For the review of an
+  action it also holds the actions that were answered last;
+- the same of each item that has a worktree on the machine, without new events.
+
+What the work does not need any more goes with the next look.
+
+**When it asks.**
+
+| When | What it asks the hub |
+|---|---|
+| It joins | the first event, what is applied, and the workflows of that version |
+| It is given a step, a gate or a review | the event that the work began with, what is applied, the item, its events since the last time, what the item names, and workflows that it does not hold yet |
+| The ledger has grown, and the last look is 30 seconds ago | what is applied, the items that it works on or has a worktree of, and their new events |
+
+None of this grows with the age of the factory or with the number of stories that wait. The call that says each few seconds that the
+machine is there is the same on every machine.
+
+**What it takes without checking.** A machine with the whole ledger sees that each event follows the one before it. Any other sees only
+that each event has the hash of its own content, and takes from the hub that none is missing, and what the hub works out from them, such
+as the state of a story. The prime checks the whole chain before it gives work out.
+
+**When it becomes prime.** It gives out nothing and records nothing until it has read the whole ledger, for at most 5 minutes. When that
+breaks off or takes longer, it gives the role back, keeps what it has read, and goes on from there the next time. So that the
+factory does not wait for it, let at least one machine beside the prime join with `--as lead`.
+
+**While the hub is away.** A step that runs goes on with what was asked for it, and its result is sent when the hub is back.
 
 ### Ask how the services do
 

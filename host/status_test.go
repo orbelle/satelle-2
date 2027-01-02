@@ -1092,6 +1092,7 @@ func (m *member) statusOfMachine() map[string]any {
 
 func withoutBeats(status map[string]any) map[string]any {
 	joined, _ := status["joined"].(map[string]any)
+	delete(joined, "Whole")
 	hosts, _ := joined["Hosts"].([]any)
 	for _, h := range hosts {
 		host := h.(map[string]any)
@@ -1186,7 +1187,7 @@ func sharedTrial(t *testing.T, parallel string) (a, b *member, stage string) {
 	_, err = a.Join(t.Context(), a.server, "")
 	must(t, err)
 	must(t, a.send(t.Context()))
-	_, err = b.Join(t.Context(), b.server, "")
+	_, err = b.Join(t.Context(), b.server, staff.Lead)
 	must(t, err)
 	return a, b, stage
 }

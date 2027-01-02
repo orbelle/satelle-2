@@ -314,6 +314,9 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	s.next = time.Now().Add(again)
 	s.soon = s.next
+	if err := f.wholeBeside(j); err != nil {
+		return err
+	}
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
 	b := Says()
@@ -469,7 +472,13 @@ func (s *shift) take(ctx context.Context) error {
 			s.halt()
 		}
 		limited, cancel := context.WithTimeout(ctx, bringing)
-		err := f.follow(limited, at, j, n.Head, true, s.halt)
+		var err error
+		if f.stock.Load() != nil {
+			err = f.readsWhole(limited, at, j)
+		}
+		if err == nil {
+			err = f.follow(limited, at, j, n.Head, true, s.halt)
+		}
 		cancel()
 		behind := err == nil && s.done == nil && (f.lacks(ctx) != nil || f.standsBack(j, n.Hosts))
 		if err == nil && !behind {
@@ -525,7 +534,7 @@ func (s *shift) take(ctx context.Context) error {
 	if !follows {
 		return nil
 	}
-	if err = f.follow(ctx, at, j, n.Head, false, halt); err == nil {
+	if err = f.keepsUp(ctx, at, j, n, halt); err == nil {
 		f.role.followed(asked)
 		err = f.recount(ctx)
 	}

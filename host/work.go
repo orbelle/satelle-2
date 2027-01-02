@@ -46,7 +46,7 @@ func (f *Factory) target(id string) (string, error) {
 	if name, ok := f.targets.Load(id); ok {
 		return name.(string), nil
 	}
-	events, err := f.store.about(id)
+	events, err := f.log().about(id)
 	if err != nil {
 		return "", err
 	}

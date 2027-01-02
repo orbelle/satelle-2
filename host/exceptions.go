@@ -92,7 +92,7 @@ func (f *Factory) recordedExceptions(to uint64) ([]engine.Exception, error) {
 			return nil, err
 		}
 	}
-	events, err := f.store.exceptions(to)
+	events, err := f.log().exceptions(to)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +307,7 @@ func (f *Factory) exceptionsLeft() ([]keptException, error) {
 		return nil, err
 	}
 	sent := uint64(math.MaxInt64)
-	if j != nil && f.pull == nil {
+	if j != nil && f.pull == nil && f.stock.Load() == nil {
 		sent = j.Sent
 	}
 	all, err := f.recordedExceptions(sent)
@@ -315,6 +315,9 @@ func (f *Factory) exceptionsLeft() ([]keptException, error) {
 		return nil, err
 	}
 	refused := func(mark string) bool {
+		if st := f.stock.Load(); st != nil {
+			return st.log.refused(mark)
+		}
 		_, at, made, err := f.Book.Made(refusedMark + mark)
 		return made && err == nil && at <= sent
 	}

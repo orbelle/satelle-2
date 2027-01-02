@@ -770,8 +770,15 @@ func head(s host.Status) []string {
 		role, takes = wasRemoved, nil
 	}
 	lines = append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
-		"this machine: "+role)
+		"this machine: "+role, "this machine: "+ledgerHere(j.Whole))
 	return append(append(lines, takes...), "page "+j.Page)
+}
+
+func ledgerHere(whole bool) string {
+	if whole {
+		return "it holds the whole ledger"
+	}
+	return "it does not hold the whole ledger, and asks the server for what its work needs; satelle join --as lead fetches the whole ledger"
 }
 
 func ownRole(s host.Status) (h cloud.Host, can host.CanRun, known bool) {

@@ -218,6 +218,9 @@ type Factory struct {
 	reads   *snapshot
 	start   startState
 	pull    *pull
+	stock   atomic.Pointer[stock]
+	stale   time.Duration
+	logs    []*Store
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
@@ -372,7 +375,18 @@ func Open(root string) (*Factory, error) {
 	return open(root, readsAhead)
 }
 
-func OpenToJoin(root string) (*Factory, error) { return newFactory(root).storesIn(readsAhead) }
+func OpenToJoin(root string) (*Factory, error) {
+	return newFactory(root).storesIn(func(f *Factory, host string) error {
+		err := f.lacksPart()
+		if errors.As(err, new(NotWhole)) {
+			return f.opensStock(host)
+		}
+		if err != nil {
+			return err
+		}
+		return readsAhead(f, host)
+	})
+}
 
 func readsAhead(f *Factory, host string) error {
 	defer f.goesAhead()()
@@ -384,7 +398,7 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 }
 
 func newFactory(root string) *Factory {
-	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	return &Factory{Root: root, stale: lively, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
 }
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {

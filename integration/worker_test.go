@@ -83,6 +83,11 @@ func TestAPersonMakesAnotherMachineAWorkerWithOneCommandAndItDoesAStory(t *testi
 	goOn()
 	w.await("both stories end", func() bool { return first.ended(ids...) })
 	w.endedOnce(first.log(), ids...)
+
+	out, err := fixtureCommand(t, filepath.Join(first.bin, "ssh"), "--", "nut", "cd ~/trial && ~/.local/bin/satelle status").CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "this machine: it does not hold the whole ledger") {
+		t.Errorf("status there says %v:\n%s", err, out)
+	}
 }
 
 func TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback(t *testing.T) {

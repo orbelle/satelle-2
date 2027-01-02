@@ -69,7 +69,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 			s.deploys = append(s.deploys, deploy)
 		} else {
 			m = s.member(of, false)
-			_, err := m.Join(s.t.Context(), m.server, "")
+			_, err := m.Join(s.t.Context(), m.server, staff.Lead)
 			must(s.t, err)
 		}
 		fl.hosts = append(fl.hosts, m)
@@ -98,7 +98,7 @@ func (fl *fleet) joins() *member {
 	w := fl.hosts[0].clone()
 	git(fl.t, w.child, "remote", "set-url", "origin", fl.bare)
 	m := fl.member(w, true)
-	_, err := m.Join(fl.t.Context(), m.server, "")
+	_, err := m.Join(fl.t.Context(), m.server, staff.Lead)
 	must(fl.t, err)
 	m.serve()
 	return m

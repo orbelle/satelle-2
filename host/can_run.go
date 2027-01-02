@@ -101,7 +101,7 @@ func (f *Factory) yieldsRole(ctx context.Context, n cloud.Naming) error {
 	if !me.Leads() || me.HandedBack || !handsBack(f.canRun(me)) {
 		return nil
 	}
-	if last, err := f.store.last(); err != nil || last < n.Head.Sequence {
+	if last, err := f.store.last(); err != nil || f.stock.Load() == nil && last < n.Head.Sequence {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, answering)

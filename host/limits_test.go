@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func (w *trial) ofLimit(operation, agent string) (found []engine.LimitSaid) {
@@ -300,7 +301,7 @@ func TestOneMachineAsksAnAgentAtItsLimitAndItsAnswerEndsTheLimitOnAll(t *testing
 	must(t, err)
 	must(t, a.send(t.Context()))
 	b := s.member(w.clone(), false)
-	_, err = b.Join(t.Context(), b.server, "")
+	_, err = b.Join(t.Context(), b.server, staff.Lead)
 	must(t, err)
 	if n := len(b.ofLimit(engine.OpLimitSaid, "coder")); n != 1 {
 		t.Fatalf("the other machine begins with %d limits in its ledger", n)

@@ -284,7 +284,11 @@ func judgesChange(ctx context.Context, command string, item []string) (refusal s
 		}
 		if len(uses) == 0 {
 			var unread error
-			if open, unread = f.exceptedHere(); unread != nil {
+			unheard := f.hearsExceptions(ctx)
+			if open, unread = f.exceptedHere(); unread == nil && len(open) == 0 {
+				unread = unheard
+			}
+			if unread != nil {
 				return fmt.Sprintf("%s Whether an exception is open cannot be told: %v", refusal, veil(unread.Error())), nil
 			}
 		}
@@ -354,7 +358,7 @@ func ownsApplied(ctx context.Context) (_ *Factory, all []owned, err error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	f, _, applied, err := withoutState(root)
+	f, applied, err := ruled(root)
 	if errors.Is(err, errNothingApplied) {
 		return nil, nil, nil
 	}

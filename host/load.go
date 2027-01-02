@@ -611,7 +611,7 @@ func waiting() (mean float64, processors int, err error) {
 
 func (f *Factory) recall(now time.Time) {
 	s := &beginning{at: now}
-	if last, err := f.store.last(); err == nil {
+	if last, _ := f.Book.Head(); last != 0 {
 		f.overruns.mu.Lock()
 		f.overruns.read = last
 		f.overruns.mu.Unlock()

@@ -47,6 +47,7 @@ type Joined struct {
 	Started  bool               `json:",omitempty"`
 	Removed  bool               `json:",omitempty"`
 	sent     uint64
+	Whole    bool
 
 	HeavyGates map[int64]int `json:",omitempty"`
 }
@@ -75,6 +76,8 @@ func (f *Factory) alone(j *joined) bool { return !j.others() && !f.role.started 
 func (j *joined) led() bool {
 	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return h.This && h.Prime })
 }
+
+var errDutyUnknown = errors.New("the server does not know what a machine does; it needs a newer release")
 
 type noAnswer struct{ error }
 
@@ -190,9 +193,19 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 	if err != nil && client.Status(err) != http.StatusNotFound {
 		return nil, err
 	}
+	whole, err := f.store.whole()
+	if err != nil {
+		return nil, err
+	}
+	if !whole && head.Sequence != 0 {
+		return f.joinsInPart(ctx, s, name, does, head)
+	}
 	mine, err := f.store.Read(0)
 	if err != nil {
 		return nil, err
+	}
+	if !whole && len(mine) != 0 {
+		return nil, fmt.Errorf("the server holds nothing as %s, and this machine holds only the first %d events of its ledger: join the machine that holds all of it first", name, len(mine))
 	}
 	var more []ledger.Event
 	sent, aside := max(head.Sequence, 1), 0
@@ -231,7 +244,7 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 		return nil, err
 	}
 	if does != "" && does != staff.Lead && thisOf(hosts).Does == "" {
-		return nil, errors.New("the server does not know what a machine does; it needs a newer release")
+		return nil, errDutyUnknown
 	}
 	if err := f.setJoined(func(was *joined) *joined {
 		if was != nil && was.Server == s.Server && was.Name == name {
@@ -249,6 +262,76 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 		j.Unsent, j.Aside = 0, aside
 	}
 	return j, err
+}
+
+func (f *Factory) joinsInPart(ctx context.Context, s client.SignIn, name, does string, head cloud.Head) (*Joined, error) {
+	st, err := f.stockOf(&joined{Server: s.Server, Name: name})
+	if err != nil {
+		return nil, err
+	}
+	f.logs = append(f.logs, st.log)
+	p := st.pull(ctx, s)
+	leads := does == staff.Lead || slices.Contains(staff.MachineRoles(f.begun.CanRun), staff.Lead)
+	if st.kept.First.Sequence == 0 {
+		first, err := p.records([]uint64{1})
+		if lacksQuestions(ctx, s, name, err) {
+			leads = true
+			if first, err = s.Events(ctx, name, 0); err == nil && len(first) == 0 {
+				err = errNothingApplied
+			}
+			if err == nil {
+				err = ledger.Continue(0, "", first)
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
+		st.kept.First = first[0]
+	}
+	if _, err := s.Join(ctx, name, st.kept.First, does); err != nil {
+		return nil, err
+	}
+	hosts, err := s.Hosts(ctx, name)
+	if err != nil && client.Status(err) != http.StatusNotFound {
+		return nil, err
+	}
+	if does != "" && does != staff.Lead && thisOf(hosts).Does == "" {
+		return nil, errDutyUnknown
+	}
+	if err := f.setJoined(func(was *joined) *joined {
+		if was == nil || was.Server != s.Server || was.Name != name {
+			was = &joined{Server: s.Server, Name: name}
+		}
+		was.Sent, was.Hosts, was.Removed = max(was.Sent, head.Sequence), hosts, false
+		return was
+	}); err != nil {
+		return nil, err
+	}
+	err = p.applied()
+	if lacksQuestions(ctx, s, name, err) {
+		leads, err = true, nil
+	}
+	if err != nil && !errors.Is(err, errNothingApplied) {
+		return nil, err
+	}
+	machine, _ := os.Hostname()
+	st.mu.Lock()
+	err = st.takes(p, got{})
+	f.Book = st.pulled().Over(f.store, machine, time.Now)
+	f.stock.Store(st)
+	err = errors.Join(err, st.writes())
+	st.mu.Unlock()
+	if err == nil && leads {
+		if err = f.readsWhole(ctx, s, &joined{Server: s.Server, Name: name}); err != nil {
+			err = fmt.Errorf("this machine has joined, and the ledger was not read to its end: run the same command again, and it goes on from there: %w", err)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	source, _ := f.source()
+	f.hold(ctx, source)
+	return f.Joined()
 }
 
 func (f *Factory) parted(ctx context.Context, s client.SignIn, name string, last uint64, head cloud.Head) (common uint64, aside int) {
@@ -320,13 +403,18 @@ func (f *Factory) Joined() (*Joined, error) {
 	if at == nil || err != nil {
 		return nil, err
 	}
-	last := at.Sent
+	last, whole := at.Sent, false
 	if f.pull == nil {
+		if whole, err = f.store.whole(); err != nil {
+			return nil, err
+		}
+	}
+	if whole {
 		if last, err = f.store.last(); err != nil {
 			return nil, err
 		}
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Others: at.Others, Started: f.role.started, Removed: at.Removed, sent: at.Sent}
+	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Others: at.Others, Started: f.role.started, Removed: at.Removed, sent: at.Sent, Whole: whole}
 	if !at.Away.IsZero() {
 		j.Away = &at.Away
 	}

@@ -117,6 +117,15 @@ func (s *share) holds() bool {
 	return false
 }
 
+func (s *share) held() (events []uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range s.tasks {
+		events = append(events, t.lease.Event)
+	}
+	return events
+}
+
 func (s *share) carries(event uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -360,7 +369,7 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	for i, a := range begun {
 		turns[i] = f.turn(a)
 	}
-	s := &f.share
+	s, st := &f.share, f.stock.Load()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handed {
@@ -385,6 +394,10 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 		i := slices.IndexFunc(begun, func(a engine.Action) bool {
 			return carriedBy(a, l) && (l.Turn == checked || a.Worker == me)
 		})
+		if st != nil && l.Milliseconds > 0 && st.reaches(l.Event) && !st.ready(l.Event) {
+			f.pulls(ctx, st, l)
+			continue
+		}
 		if i < 0 {
 			if l.Milliseconds > 0 {
 				s.hurry.Store(true)

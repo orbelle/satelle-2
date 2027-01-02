@@ -22,6 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const silent = "satelle "
@@ -683,7 +684,7 @@ func (s *site) followed(shelf *shelf) (a *member, letGo func(), others []*follow
 			of = w.clone()
 		}
 		m := s.member(of, false)
-		_, err := m.Join(s.t.Context(), m.server, "")
+		_, err := m.Join(s.t.Context(), m.server, staff.Lead)
 		must(s.t, err)
 		if i == 0 {
 			a = m

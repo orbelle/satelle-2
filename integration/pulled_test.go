@@ -71,6 +71,9 @@ func TestAPersonReadsAndChangesTheFactoryFromAMachineWithoutTheWholeLedger(t *te
 			t.Fatalf("%v prints %v: %s", args, err, out)
 		}
 		delete(read, "Machine")
+		if joined, is := read["Joined"].(map[string]any); is {
+			delete(joined, "Whole")
+		}
 		if last, is := read["last"].(map[string]any); is {
 			delete(last, "at")
 		}

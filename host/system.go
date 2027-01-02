@@ -515,8 +515,8 @@ func canWork(ctx context.Context, root, program string, waits bool) error {
 	} else {
 		defer f.goesAhead()()
 	}
-	events, applied, _, err := recorded(f.runtime("ledger.db"))
-	if err != nil {
+	events, whole, applied, _, err := recorded(f.runtime("ledger.db"))
+	if err != nil || !whole && f.lacksLedger() != nil {
 		return nil
 	}
 	temp, err := os.MkdirTemp("", "satelle-")

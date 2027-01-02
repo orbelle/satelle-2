@@ -276,7 +276,7 @@ func namesRepository(ctx context.Context, root, common, address string) (at Fact
 	if in := (&Factory{Root: root}); !exists(in.runtime("ledger.db")) {
 		return at, false, cmp.Or(in.lacksLedger(), errNothingApplied)
 	}
-	f, _, applied, err := withoutState(root)
+	f, applied, err := ruled(root)
 	if err != nil {
 		return at, false, err
 	}
