@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -39,6 +42,9 @@ type cloudStandIn struct {
 	only   string
 	gives  cloud.GitToken
 	shut   bool
+
+	questions int
+	orders    []cloud.Order
 
 	commands []cloud.Command
 	carries  func(c cloud.Command) cloud.Answer
@@ -219,6 +225,16 @@ func newCloud(t *testing.T) *cloudStandIn {
 		s.commands = append(s.commands, c)
 		return commanded(c.ID)
 	})
+	of("POST "+cloud.OrdersPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		var o cloud.Order
+		err := json.NewDecoder(r.Body).Decode(&o)
+		s.orders = append(s.orders, o)
+		return cloud.Answer{ID: o.ID, Story: "12"}, err
+	})
+	of("POST "+cloud.QueryPath, func(r *http.Request, this *cloud.Host, factory string) (any, error) {
+		s.questions++
+		return s.answersQuestion(r.Body, this, factory)
+	})
 	of("GET "+cloud.CommandsPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
 		return commanded(r.URL.Query().Get("id"))
 	})
@@ -280,6 +296,66 @@ func (l *ledStandIn) hands(beat cloud.Beat) (open []cloud.Command) {
 		}
 	}
 	return open
+}
+
+func (s *cloudStandIn) answersQuestion(question io.Reader, this *cloud.Host, factory string) (any, error) {
+	data, err := io.ReadAll(question)
+	if err != nil {
+		return nil, err
+	}
+	q, err := query.ReadAsked(data)
+	if err != nil {
+		return nil, err
+	}
+	events, now := s.events[factory], time.Now()
+	applied, state, err := engine.Fold(events)
+	if err != nil {
+		return nil, err
+	}
+	of := func(part string, named []any) (rows []query.Values, err error) {
+		switch part {
+		case "applied":
+			return []query.Values{query.InForce(applied, state)}, nil
+		case "status":
+			o := query.StatusOf{At: now, Due: engine.Decide(applied, state, now), Crew: query.Crew{Applied: applied, State: state, Hosts: s.seenBy(this)}}
+			return []query.Values{o.Says(query.Asides{}, func(engine.Action) (time.Duration, bool) { return 0, false })}, nil
+		}
+		for _, one := range named {
+			switch id, _ := one.(string); {
+			case part == "record":
+				if n := one.(int64); n > 0 && n <= int64(len(events)) {
+					rows = append(rows, query.Values{"id": n, "hash": events[n-1].Hash, "prev": events[n-1].Prev, "event": events[n-1]})
+				}
+			case part == query.Versions && applied.Sets[id] != nil:
+				rows = append(rows, query.Values{"id": id, "commit": query.CommitOf(applied.Sets[id]), "set": applied.Sets[id]})
+			case part == "item" && state.Items[id] != nil:
+				text, err := engine.WriteItem(*state.Items[id])
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, query.Values{"id": id, "state": json.RawMessage(text)})
+			}
+		}
+		return rows, nil
+	}
+	head := s.head(factory)
+	f := &query.Facts{Event: head.Sequence, Hash: head.Hash, At: now, Applied: applied, State: state, Hosts: s.seenBy(this), Reads: func(string) error { return nil }, Of: of,
+		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
+			for _, e := range events {
+				if e.Sequence >= span.From && e.Sequence <= span.To && !each(e) {
+					break
+				}
+			}
+			return nil
+		}}
+	r, err := query.Begin(factory, q.After, head.Sequence, head.Hash, func(uint64) (string, error) { return "", nil })
+	if err == nil {
+		_, err = r.Answers(q, f, q.Room())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.Says(""), nil
 }
 
 func (s *cloudStandIn) names(address string) {

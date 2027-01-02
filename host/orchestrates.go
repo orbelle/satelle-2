@@ -110,7 +110,10 @@ func (f *Factory) standsIn(item, session string) (by engine.Actor, stands bool) 
 	if !stands {
 		return by, false
 	}
-	p, _ := f.presence()
+	p := engine.Presence{There: true}
+	if f.pull == nil {
+		p, _ = f.presence()
+	}
 	by.Kind, by.Roles = ledger.KindAgent, []string{engine.Orchestrator}
 	by.StandsIn = &engine.StandsIn{Item: item, Session: session, Presence: p}
 	return by, true

@@ -137,11 +137,11 @@ type untoldRoles struct{ error }
 func (u untoldRoles) Unwrap() error { return u.error }
 
 func rolesIn(root string) (*Factory, engine.Applied, error) {
-	if !exists((&Factory{Root: root}).runtime("ledger.db")) {
-		return nil, engine.Applied{}, untoldRoles{errNothingApplied}
+	if at := (&Factory{Root: root}); !exists(at.runtime("ledger.db")) {
+		return nil, engine.Applied{}, untoldRoles{cmp.Or(at.lacksLedger(), errNothingApplied)}
 	}
 	f, _, applied, err := withoutState(root)
-	if errors.Is(err, errNothingApplied) {
+	if errors.Is(err, errNothingApplied) || errors.As(err, new(NotWhole)) {
 		return nil, applied, untoldRoles{err}
 	}
 	if err != nil {
@@ -273,8 +273,8 @@ func factoriesOf(ctx context.Context, dir string, tell func(string)) (found []Fa
 }
 
 func namesRepository(ctx context.Context, root, common, address string) (at FactoryAt, names bool, err error) {
-	if !exists((&Factory{Root: root}).runtime("ledger.db")) {
-		return at, false, errNothingApplied
+	if in := (&Factory{Root: root}); !exists(in.runtime("ledger.db")) {
+		return at, false, cmp.Or(in.lacksLedger(), errNothingApplied)
 	}
 	f, _, applied, err := withoutState(root)
 	if err != nil {

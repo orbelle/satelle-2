@@ -126,6 +126,9 @@ func (f *Factory) passOn(ctx context.Context, item, act string, o cloud.Order, l
 			id, _, err = f.do(ctx, o)
 			return id, err
 		}
+		if errors.As(err, new(NotWhole)) {
+			return "", err
+		}
 		var away Away
 		if errors.As(err, &away) {
 			id, kept, err := f.keepOrder(ctx, o)

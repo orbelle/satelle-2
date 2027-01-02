@@ -184,16 +184,33 @@ func (c call) storyList(f *host.Factory) error {
 	if err := f.Book.Follow(); err != nil {
 		return err
 	}
+	listed, pulled, err := f.Listed()
+	if err != nil {
+		return err
+	}
 	return c.stories(func(see func(row) error) error {
-		return f.EachItem(func(it engine.Item) error {
-			if it.Run.Nothing() || reads(it.ID) != nil {
-				return nil
-			}
-			r := rowOf(f, it)
+		sees := func(r row) error {
 			if commit != "" && (r.Trial == nil || !strings.HasPrefix(r.Trial.Commit, commit)) {
 				return nil
 			}
 			return see(r)
+		}
+		if pulled {
+			for _, l := range listed {
+				if reads(l.ID) != nil {
+					continue
+				}
+				if err := sees(row(l)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		return f.EachItem(func(it engine.Item) error {
+			if it.Run.Nothing() || reads(it.ID) != nil {
+				return nil
+			}
+			return sees(rowOf(f, it))
 		})
 	})
 }
@@ -254,10 +271,11 @@ func (c call) storyShow(f *host.Factory) error {
 		return err
 	}
 	var criteria []engine.Judged
-	var next *engine.Still
-	f.Book.View(func(applied engine.Applied, state engine.State) {
-		criteria, next = applied.Criteria(it), engine.ProgressOf(applied, state, time.Now()).Of(it.ID)
-	})
+	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
+	next, err := f.Next(it)
+	if err != nil {
+		return err
+	}
 	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), next, entries(events)}
 	if c.json {
 		return c.encode(s)

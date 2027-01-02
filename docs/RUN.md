@@ -3515,6 +3515,27 @@ satelle query --server '{"version":1,"parts":{"applied":{}}}'
   - the title and the date of an applied commit that was recorded without them.
 - `pool` under `status` is what the lead last told the hub. While no machine leads, it is left out.
 
+### On a machine without the whole ledger
+
+A machine that has joined a factory may hold no ledger of it, or an empty one. Its commands then ask the server for what they lack,
+each time they run, and keep nothing of it. A machine that holds the ledger asks for none of this.
+
+| Command | Without the whole ledger |
+|---|---|
+| `story show`, `story ls`, `log`, `log ID` | print the same as with it |
+| `status` | says the same of the factory. What it says of the machine itself comes from the machine |
+| `query` without `after`, `--follow` and `--wait` | gives the same answer. `query --server` works too |
+| a command that changes the factory, such as `story tag`, `hold`, `request` or `apply`, and `finding new` | goes to the machine that leads, as from any other machine |
+| `query` with `after`, `--follow` or `--wait`, `serve`, the screen, `brief`, `attachment`, `begin` and `setting` without arguments, `process ls`, `machine check`, `machine tools`, `fetch`, `github`, `role --machine`, `hand-back`, and a command that changes the factory on the machine that leads | is refused, changes nothing, and names the whole ledger as what is missing. `satelle join` fetches it, and `satelle doctor` says so |
+
+- A command prints nothing until it has everything. When an answer breaks off, lacks a row or cannot be read, the command fails and
+  names what it did not get, such as `the events 501 to 1000 of trial`.
+- When the server does not answer, a command waits as long as for any other call, at most a minute, and then fails in the same way. While the server
+  is behind with its rows, it is asked again each second, for at most a minute.
+- `log` without an ID gets the whole ledger, so it takes long in a factory with many events.
+- The answer to one command is made of several questions. What changes in between can be in one part and not yet in another.
+- It needs the sign-in of the machine, and [your roles](SUBSTRATE.md#what-a-role-may-do) let you see what they let you see with the ledger.
+
 ### Ask how the services do
 
 On a machine that has joined a server, in the folder of the factory:
@@ -5383,6 +5404,7 @@ holds one test for each of these paths and no other:
 39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
 40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
 41. A person asks for the hooks of Satelle in a factory started from the small one. A command installs them, they land reviewed, a second story changes nothing, and one whose file cannot be changed or is ignored by git waits with the reason.
+42. A person reads a factory and changes it from a machine that does not hold its ledger.
 
 Anything smaller is a unit test, beside the code.
 

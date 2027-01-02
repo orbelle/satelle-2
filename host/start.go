@@ -166,7 +166,7 @@ func cloned(ctx context.Context, from, branch, to string) error {
 }
 
 func (s Start) join(ctx context.Context) error {
-	f, err := Open(s.Root)
+	f, err := OpenToJoin(s.Root)
 	if err != nil {
 		return err
 	}

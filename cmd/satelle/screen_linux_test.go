@@ -311,6 +311,19 @@ func TestScreenShowsAStoryOnHoldWithAnOpenActionUnderActions(t *testing.T) {
 	s.ends()
 }
 
+func TestTheScreenIsRefusedWithoutTheWholeLedger(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	standsBy(t, w)
+	w.losesTheLedger()
+	s, cmd := w.terminal(), w.command()
+	var said strings.Builder
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = s.pts, s.pts, &said
+	if err := cmd.Run(); err == nil || !strings.Contains(said.String(), "the screen needs the whole ledger of the factory trial") {
+		t.Errorf("the screen ends with %v and says %q", err, said.String())
+	}
+}
+
 func TestAQuestionWithoutWordsSaysInStatusAndOnTheScreenWhereEachAnswerLeads(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/article.toml", `gates = ["editor", "legal"]`, `gates = [["editor", "legal"]]`)

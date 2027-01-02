@@ -40,13 +40,15 @@ type member struct {
 	wire   wire
 	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
-	said   cloudtest.Log
-	stop   func()
-	hears  func(string)
-	cancel context.CancelFunc
-	over   chan error
-	next   string
-	form   string
+
+	changes atomic.Pointer[changing]
+	said    cloudtest.Log
+	stop    func()
+	hears   func(string)
+	cancel  context.CancelFunc
+	over    chan error
+	next    string
+	form    string
 
 	contents sync.Map
 }
@@ -87,7 +89,16 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	}
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
-	hub := httptest.NewServer(m.front(httputil.NewSingleHostReverseProxy(to)))
+	plain := httputil.NewSingleHostReverseProxy(to)
+	hub := httptest.NewServer(m.front(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if c := m.changes.Load(); c != nil {
+			one := httputil.NewSingleHostReverseProxy(to)
+			one.Transport, c.then = c, http.DefaultTransport
+			one.ServeHTTP(w, r)
+			return
+		}
+		plain.ServeHTTP(w, r)
+	})))
 	s.t.Cleanup(hub.Close)
 	m.server = s.StartServer(cloudtest.Ann, hub.URL).URL
 	s.signsIn(m, m.server, asDevice)
