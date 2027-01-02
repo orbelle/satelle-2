@@ -371,7 +371,9 @@ func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
 	}
 	s, err := w.Status(t.Context())
 	must(t, err)
-	if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_bare" && l.What == "waits for a machine that can run writer: the work of the step" }) {
+	if !slices.ContainsFunc(s.Waits, func(l Line) bool {
+		return l.Item == "sto_bare" && l.What == "waits for a machine that can run writer: the work of the step"
+	}) {
 		t.Errorf("while no serve runs, status says %+v", s.Waits)
 	}
 	for what, a := range work {
