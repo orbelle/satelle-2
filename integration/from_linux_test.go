@@ -28,7 +28,9 @@ func (m *machine) startsFromTheSmallOne() {
 		}
 		writeFile(t, at, strings.ReplaceAll(text, from, to))
 	}
-	fills("satelle.toml", " = []\n", " = [\"owner\"]\n\n[apply]\nworkflow = \"substrate\"\nby = [\"owner\"]\n")
+	fills("satelle.toml", " = []\n", " = [\"owner\"]\n\n[apply]\nworkflow = \"substrate\"\nby = [\"owner\"]\n\n[session]\nskill = \"session\"\n")
+	const unfilled, purpose = "FILL IN: what this factory makes, for whom, and what matters most in it.", "This factory writes letters to its readers."
+	fills("skills/session.md", unfilled, purpose)
 	fills("workflows/factory.toml", "fill-in", "trial")
 	fills("skills/request.md", "fill-in", "trial")
 	writeFile(t, filepath.Join(m.factory, ".satelle", "scripts", "test"), "#!/bin/sh\ntest -s letter\n")
@@ -37,6 +39,12 @@ func (m *machine) startsFromTheSmallOne() {
 	git(t, m.factory, "push", "-q", "origin", "main")
 	m.ok("check")
 	m.inPerson("apply --first 'a new factory'")
+	session := *m
+	session.env = append(slices.Clone(m.env), "CLAUDECODE=1")
+	words := strings.TrimSpace(readIf(t, filepath.Join(m.factory, ".satelle", "skills", "session.md")))
+	if said := session.ok("brief"); !strings.Contains(said, words) || !strings.Contains(words, purpose) {
+		t.Errorf("once applied the brief of a session does not say what the factory is for:\n%s", said)
+	}
 }
 
 func (m *machine) asksForALetter() (request string) {

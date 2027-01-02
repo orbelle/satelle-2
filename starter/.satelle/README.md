@@ -48,13 +48,20 @@ Commit them with `.satelle` at the start. A later change of them, such as after 
 
 1. Give the repository a git remote `origin` that holds the branch. Every machine must be allowed to push to it.
 2. In `satelle.toml`, give your name under `people` the role `["owner"]`, and add a table `[apply]` with `workflow = "substrate"` and `by = ["owner"]`.
-3. Put the name of your repository from `satelle.toml` in place of `fill-in`, in `workflows/factory.toml` and `skills/request.md`.
-4. Write in `scripts/test` how the repository is tested. Until then nothing lands.
-5. Name in `agents.toml` the programs and models that you have. The two agents stay of different families, or the review is refused.
-6. Commit `.satelle` and the files of hooks, and push. Run `satelle check`, and then, yourself at a terminal, `satelle apply --first "a new factory"`. Later changes of `.satelle` are stories of the category `substrate`, and later changes of the hooks are stories of the category `hooks`.
-7. With a second machine, give each its `can_run` and `machine_type` in `machines.toml`, or start a worker with `SATELLE_CAN_RUN` and `SATELLE_MACHINE_TYPE`.
-8. Before mail or a service may send requests, add a step to `request` that asks a person.
-9. If something is to be published, add a step for it to `release`, after `land`.
+3. In `skills/session.md`, write what the factory is for in place of the line that begins with `FILL IN`. An agent session that you open here is told that text, at most 4,000 characters, once it is applied. `satelle init` does not take the setting for it over, so add this table to `satelle.toml`:
+
+   ```toml
+   [session]
+   skill = "session"
+   ```
+
+4. Put the name of your repository from `satelle.toml` in place of `fill-in`, in `workflows/factory.toml` and `skills/request.md`.
+5. Write in `scripts/test` how the repository is tested. Until then nothing lands.
+6. Name in `agents.toml` the programs and models that you have. The two agents stay of different families, or the review is refused.
+7. Commit `.satelle` and the files of hooks, and push. Run `satelle check`, and then, yourself at a terminal, `satelle apply --first "a new factory"`. Later changes of `.satelle` are stories of the category `substrate`, and later changes of the hooks are stories of the category `hooks`.
+8. With a second machine, give each its `can_run` and `machine_type` in `machines.toml`, or start a worker with `SATELLE_CAN_RUN` and `SATELLE_MACHINE_TYPE`.
+9. Before mail or a service may send requests, add a step to `request` that asks a person.
+10. If something is to be published, add a step for it to `release`, after `land`.
 
 ## What was measured
 
