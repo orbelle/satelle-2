@@ -208,7 +208,7 @@ func TestThePagesNameEveryCommandWithItsOptionsAndNoOther(t *testing.T) {
 	}
 	slices.Sort(has)
 	var named []string
-	for _, file := range []string{"docs/FACTORY.md", "docs/RUN.md", "docs/SUBSTRATE.md", "docs/MACHINES.md", "README.md"} {
+	for _, file := range []string{"docs/FACTORY.md", "docs/STAGES.md", "docs/RUN.md", "docs/SUBSTRATE.md", "docs/MACHINES.md", "README.md"} {
 		found, unknown := namedOn(page(t, file), names)
 		if len(unknown) != 0 {
 			t.Errorf("%s names a command that satelle does not have: %q", file, unknown)
@@ -246,7 +246,7 @@ func repeats(text string, listed map[string]*helped) (found []string) {
 func TestWhatACommandDoesIsSaidOnlyInTheHelp(t *testing.T) {
 	t.Parallel()
 	listed := ofHelp(t, usage)
-	for _, file := range []string{"docs/FACTORY.md", "docs/RUN.md", "docs/SUBSTRATE.md", "docs/MACHINES.md", "docs/HOSTING.md", "docs/PLATFORMS.md", "README.md"} {
+	for _, file := range []string{"docs/FACTORY.md", "docs/STAGES.md", "docs/RUN.md", "docs/SUBSTRATE.md", "docs/MACHINES.md", "docs/HOSTING.md", "docs/PLATFORMS.md", "README.md"} {
 		for _, again := range repeats(page(t, file), listed) {
 			t.Errorf("%s says again what the help says of %s", file, again)
 		}

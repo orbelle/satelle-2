@@ -142,6 +142,9 @@ func TestTheDocsPageNamesOnlyWhatIsThereAC3(t *testing.T) {
 	if len(named) == 0 || named[0] != "FACTORY.md" {
 		t.Errorf("/docs does not list the page to read first before the others: %q", named)
 	}
+	if at := slices.Index(named, "START.md"); at < 0 || at+1 == len(named) || named[at+1] != "STAGES.md" {
+		t.Errorf("/docs does not list the page on how a factory grows right after the page to start with: %q", named)
+	}
 	slices.Sort(named)
 	if !slices.Equal(named, there) || !strings.Contains(page.Body, "<code>satelle help</code> lists every command") {
 		t.Errorf("AC3: /docs names %q, and docs holds %q:\n%s", named, there, page.Body)

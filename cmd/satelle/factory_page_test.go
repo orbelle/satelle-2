@@ -13,8 +13,6 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const mostWords = 1200
-
 var (
 	fileOnThePage = regexp.MustCompile("(?ms)^`([^`\n]+)`\n\n```[a-z]*\n(.*?)^```\n")
 	commandsOfIt  = regexp.MustCompile("(?ms)^```sh\n(git init.*?)satelle serve\n```\n")
@@ -23,28 +21,32 @@ var (
 	notInAnAnchor = regexp.MustCompile(`[^a-z0-9 _-]`)
 )
 
-func TestTheFirstPageIsShort(t *testing.T) {
+func TestThePagesToReadFirstAreShort(t *testing.T) {
 	t.Parallel()
-	text := fileOnThePage.ReplaceAllString(page(t, "docs/FACTORY.md"), "")
-	if n := len(strings.Fields(text)); n > mostWords {
-		t.Errorf("docs/FACTORY.md has %d words without the files of the smallest factory, and at most %d are allowed", n, mostWords)
+	for name, most := range map[string]int{"docs/FACTORY.md": 1200, "docs/STAGES.md": 1500} {
+		text := fileOnThePage.ReplaceAllString(page(t, name), "")
+		if n := len(strings.Fields(text)); n > most {
+			t.Errorf("%s has %d words without the files of a factory on it, and at most %d are allowed", name, n, most)
+		}
 	}
 }
 
-func TestTheFirstPageLeadsToHeadingsThatAreThere(t *testing.T) {
+func TestThePagesToReadFirstLeadToHeadingsThatAreThere(t *testing.T) {
 	t.Parallel()
-	links := linkOnThePage.FindAllStringSubmatch(page(t, "docs/FACTORY.md"), -1)
-	if len(links) == 0 {
-		t.Fatal("docs/FACTORY.md names no long page")
-	}
-	for _, link := range links {
-		file, anchor, _ := strings.Cut(link[1], "#")
-		var there []string
-		for _, m := range headingOfAny.FindAllStringSubmatch(page(t, "docs/"+file), -1) {
-			there = append(there, strings.ReplaceAll(notInAnAnchor.ReplaceAllString(strings.ToLower(m[1]), ""), " ", "-"))
+	for _, name := range []string{"docs/FACTORY.md", "docs/STAGES.md"} {
+		links := linkOnThePage.FindAllStringSubmatch(page(t, name), -1)
+		if len(links) == 0 {
+			t.Errorf("%s names no long page", name)
 		}
-		if !slices.Contains(there, anchor) {
-			t.Errorf("docs/FACTORY.md leads to %s, and docs/%s has no such heading", link[1], file)
+		for _, link := range links {
+			file, anchor, _ := strings.Cut(link[1], "#")
+			var there []string
+			for _, m := range headingOfAny.FindAllStringSubmatch(page(t, "docs/"+file), -1) {
+				there = append(there, strings.ReplaceAll(notInAnAnchor.ReplaceAllString(strings.ToLower(m[1]), ""), " ", "-"))
+			}
+			if !slices.Contains(there, anchor) {
+				t.Errorf("%s leads to %s, and docs/%s has no such heading", name, link[1], file)
+			}
 		}
 	}
 }

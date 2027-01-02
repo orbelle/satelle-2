@@ -153,6 +153,7 @@ failed because there was one line, `write` ran again, and `check` passed.
 - Move a story that stopped: [Act on a story](RUN.md#act-on-a-story).
 - Keep it running, and use more machines: [The service](RUN.md#the-service),
   [From one machine to several](MACHINES.md#from-one-machine-to-several).
+- Grow it, when a sign shows that you need more: [From one machine to an enterprise](STAGES.md#from-one-machine-to-an-enterprise).
 - Why it is made this way: [What Satelle is](PRINCIPLES.md#what-satelle-is).
 
 `satelle help` lists every command, `satelle status` shows what needs you, and `satelle doctor` finds what is wrong.
