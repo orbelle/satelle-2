@@ -751,7 +751,7 @@ func TestAMachineWithoutWorkOfAnAgentStillNeedsEveryOtherPart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newSmall(t)
 			w.put(someAgentWork("signed-out-of-all"))
-			w.begun.CanRun = []string{"tester"}
+			w.begun.CanRun = []string{"tester", "checker"}
 			c.change(t, w)
 			must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 			must(t, w.learn(t.Context()))

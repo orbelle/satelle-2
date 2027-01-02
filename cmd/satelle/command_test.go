@@ -159,7 +159,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExampleButOnThePagesThatHelpPrints(t 
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{"github.com/orbelle/satelle/v2 [docs/FACTORY.md]", root + "cloud []", root + "cloud/client []", root + "cloud/offers []", root + "cloud/query []", root + "cmd/satelle []", root + "docs [START.md]", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
+	want := []string{"github.com/orbelle/satelle/v2 [docs/FACTORY.md]", root + "cloud []", root + "cloud/client []", root + "cloud/offers []", root + "cloud/query []", root + "cmd/satelle []", root + "docs [START.md]", root + "engine []", root + "host []", root + "host/placing []", root + "internal/whole []", root + "ledger []", root + "staff []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)

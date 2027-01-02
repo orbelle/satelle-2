@@ -676,6 +676,7 @@ func (f *Factory) forgets() {
 		}
 		return true
 	})
+	f.reasons.forgets(f)
 }
 
 type endings struct {

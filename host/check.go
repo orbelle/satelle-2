@@ -18,6 +18,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
 )
 
 const (
@@ -30,7 +31,7 @@ const (
 	ofScripts      = "script "
 	ofCheck        = "check "
 	ofShown        = "shown check "
-	noCheck        = "its satelle does not know the machine check: run satelle update on it"
+	noCheck        = placing.NoCheck
 )
 
 func scriptOf(name string) string { return ofScripts + name }
@@ -676,17 +677,4 @@ func (f *Factory) CheckMachine(ctx context.Context, name string) (called string,
 		wait(ctx, every/2)
 	}
 	return called, c, ctx.Err()
-}
-
-func withheld(c *cloud.Check) (why string, is refusing, parts []string) {
-	if c == nil {
-		return "", perhaps, nil
-	}
-	if c.State != cloud.CheckFailed {
-		return c.Says(), perhaps, nil
-	}
-	for _, p := range c.Lacks() {
-		parts = append(parts, p.Name)
-	}
-	return c.Says(), wanting, parts
 }

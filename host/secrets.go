@@ -115,18 +115,6 @@ func (f *Factory) secretsFor(c Config, a engine.Action) (needs []string) {
 	return needs
 }
 
-func (f *Factory) withoutNeed(ctx context.Context, c Config, a engine.Action, o offer) (why string, needs []string) {
-	target, err := f.target(a.Item)
-	if err != nil {
-		return err.Error(), nil
-	}
-	if needs = missingIn(o, slices.Concat(repositoryParts(target), f.secretsFor(c, a), f.equipmentFor(ctx, c, a))); len(needs) != 0 {
-		why, _ = hasNot(o, needs)
-		why = nobody + why
-	}
-	return why, needs
-}
-
 type unreadSecret struct {
 	name string
 	err  error

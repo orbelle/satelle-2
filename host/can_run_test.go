@@ -174,14 +174,14 @@ func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	t.Parallel()
-	const unlisted = "SATELLE_CAN_RUN names role smth"
+	const unlisted, asked = "SATELLE_CAN_RUN names role smth", "waits for a machine that can run scribe: "
 	for name, c := range map[string]struct {
 		table  string
 		leaves string
 		roles  map[string]string
 		beside []string
 	}{
-		"a table":                             {roleTable, "", map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": unlisted}, []string{"scribe"}},
+		"a table":                             {roleTable, "", map[string]string{"smith": asked, "smth": asked}, []string{"scribe"}},
 		"no table":                            {"", "", map[string]string{"smth": unlisted}, nil},
 		"a workflow that it leaves to others": {"", "small = \"1h\"\n", map[string]string{"": "it leaves workflow small to other machines"}, nil},
 	} {
@@ -274,6 +274,12 @@ func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
 	w.holdsAll(repositoryOf("child"), agentOf("coder"))
 	for what, a := range ofAgents {
 		w.goes("alone "+what+" of an agent", a, "", nobody+none)
+	}
+	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "written"}, ann))
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_bare" && l.What == nobody+none }) {
+		t.Errorf("while no serve runs, status says %+v", s.Waits)
 	}
 	for what, a := range work {
 		w.goes("alone "+what+" of a command", a, w.me(), "")

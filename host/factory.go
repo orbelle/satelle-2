@@ -259,6 +259,7 @@ type Factory struct {
 	gaveBack sync.Map
 	gone     sync.Map
 	tried    sync.Map
+	reasons  reasons
 	troubles troubles
 
 	questions sync.Map
