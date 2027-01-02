@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -325,9 +326,14 @@ func TestNothingBeginsInARepositoryUntilItsAddressIsRightAgain(t *testing.T) {
 				for _, text := range []string{"repository " + c.in + ": the shared repository " + at + " was changed: ", said, "goes on by itself once this is as it was"} {
 					m.lacking(text)
 				}
-				if now, err := m.Status(t.Context()); err != nil || (len(now.Unpassed) != 0) != (c.in == "factory") {
-					t.Errorf("status lists %+v as not passed: %v", now.Unpassed, err)
-				}
+				m.until("the machine check has ended, and has failed only for the factory's own code", func() bool {
+					now, err := m.Status(t.Context())
+					must(t, err)
+					if c.in != "factory" {
+						return len(now.Unpassed) == 0
+					}
+					return len(now.Unpassed) == 1 && now.Unpassed[0].State == cloud.CheckFailed
+				})
 			}
 			named()
 			m.waits("sto_2", "repository "+c.in)
