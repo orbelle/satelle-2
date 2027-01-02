@@ -100,42 +100,9 @@ const (
 	GitHub = "github"
 	NoRoom = "no new request is taken now"
 
-	ActMove        = "move"
-	ActAnswer      = "answer"
-	ActReply       = "reply"
-	ActTakeBack    = "take-back"
-	ActStart       = "start"
-	ActNew         = "new"
-	ActRequest     = "request"
-	ActChange      = "change"
-	ActSchedule    = "schedule"
-	ActSetting     = "setting"
-	ActMember      = "member"
-	ActHold        = "hold"
-	ActUnhold      = "unhold"
-	ActMessage     = "message"
-	ActTell        = "tell"
-	ActContributor = "contributor"
-	ActAlert       = "alert"
-	ActTalk        = "talk"
-	ActWording     = "wording"
-	ActRaise       = "raise"
-	ActHandIn      = "hand-in"
-	ActMail        = "mail"
-	ActTake        = "take"
-	ActDecline     = "decline"
-	AboutProcess   = "process"
-	ActLetter      = "letter"
-	ActHeard       = "heard"
-	ActCarried     = "carried"
-	ActSlack       = "slack"
-	ActGitHub      = "github"
-	ActMachine     = "machine"
-	ActKey         = "key"
-	ActIssue       = "issue"
-	ActDetach      = "detach"
-	Yes            = "yes"
-	No             = "no"
+	AboutProcess = "process"
+	Yes          = "yes"
+	No           = "no"
 
 	ContributorAdd = "add"
 	ContributorOut = "out"
@@ -771,70 +738,6 @@ func AboutMachine(name string) string { return "machine " + name }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 
-func (a Act) Whole() bool {
-	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
-	texts = append(texts, a.Items...)
-	for _, s := range a.Settings {
-		texts = append(texts, s.Key, s.To)
-	}
-	if s := a.Story; s != nil {
-		texts = append(texts, s.texts()...)
-	}
-	if c := a.Code; c != nil {
-		if a.What != ActRequest && a.What != ActHandIn || !c.whole() {
-			return false
-		}
-		texts = append(texts, c.texts()...)
-	}
-	if !ActID(a.ID) || !sound(texts) {
-		return false
-	}
-	if len(a.Attachments) != 0 && (!slices.Contains([]string{ActReply, ActAnswer, ActTell, ActRequest}, a.What) || ledger.AttachmentsFault(a.Attachments) != nil) {
-		return false
-	}
-	switch a.What {
-	case ActMove:
-		return a.About != "" && a.For != 0 && a.To != ""
-	case ActAnswer:
-		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
-	case ActReply:
-		return a.About != "" && a.For != 0 && a.Answer != ""
-	case ActTakeBack:
-		return a.About != "" && a.For != 0
-	case ActDetach:
-		return a.About != "" && a.For != 0 && a.At != ""
-	case ActStart, ActUnhold:
-		return a.About != ""
-	case ActWording:
-		return a.About != "" && a.To != "" && a.For != 0 && a.Story != nil && strings.TrimSpace(a.Story.Title) != ""
-	case ActRaise:
-		return a.About != "" && a.To != "" && a.For != 0
-	case ActMessage, ActTalk, ActTell:
-		return a.About != "" && strings.TrimSpace(a.Reason) != ""
-	case ActHold:
-		return a.About != "" && a.Reason != ""
-	case ActContributor:
-		return a.About != "" && a.At != "" && (a.To == ContributorAdd || a.To == ContributorOut)
-	case ActSchedule:
-		return a.About != "" && slices.Contains([]string{ScheduleStart, ScheduleHold, ScheduleUnhold}, a.To) && (a.To != ScheduleHold || a.Reason != "")
-	case ActSetting:
-		return a.About != "" && strings.TrimSpace(a.Reason) != "" && len(a.Settings) != 0 && !slices.ContainsFunc(a.Settings, func(s Setting) bool { return s.Key == "" })
-	case ActNew:
-		return a.About == "" && a.For == 0 && a.Story != nil
-	case ActRequest:
-		return a.About == "" && a.For == 0 && a.Story != nil && a.Story.Asks()
-	case ActChange:
-		return a.About != "" && a.For != 0 && a.Story != nil
-	case ActHandIn:
-		return a.About != "" && a.Story == nil && a.Code != nil
-	case ActTake:
-		return a.About == AboutProcess && len(a.Items) != 0 && !slices.Contains(a.Items, "")
-	case ActDecline:
-		return a.About != "" && strings.TrimSpace(a.Reason) != ""
-	}
-	return false
-}
-
 type Alert struct {
 	Kind   string `json:"kind"`
 	Mark   string `json:"mark,omitempty"`
@@ -1045,6 +948,8 @@ type Beat struct {
 
 	Attachments       bool `json:"attachments,omitempty"`
 	AnswerAttachments bool `json:"answer_attachments,omitempty"`
+
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 type Naming struct {

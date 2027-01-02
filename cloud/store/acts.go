@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -19,9 +20,6 @@ const (
 	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by, a.back"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
 	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "')"
-	unasked    = "act->>'what' NOT IN ('" + cloud.ActMember + "', '" + cloud.ActAlert + "', '" + cloud.ActMail + "', '" + cloud.ActLetter + "', '" + cloud.ActGitHub + "', '" + cloud.ActMachine + "', '" + cloud.ActKey + "', '" + cloud.ActIssue + "', '" + cloud.ActDetach + "', '" + ofSlack + "')"
-	ofSlack    = cloud.ActHeard + "', '" + cloud.ActCarried + "', '" + cloud.ActSlack
-	ofService  = "(a.act->>'what' = '" + cloud.ActAlert + "' OR coalesce((a.act->>'service')::boolean, false))"
 	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
 )
 
@@ -236,8 +234,34 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 	})
 }
 
-const (
-	mayHand = "a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '" + cloud.ActMember + "') AND ($4 OR NOT " + ofService + ") AND ($5 OR a.act->>'what' <> '" + cloud.ActMail + "') AND ($6 OR a.act->>'what' <> '" + cloud.ActLetter + "') AND ($7 OR a.act->>'what' NOT IN ('" + ofSlack + "')) AND ($8 OR a.act->>'what' <> '" + cloud.ActGitHub + "') AND ($9 OR a.act->>'what' <> '" + cloud.ActMachine + "') AND ($10 OR a.act->>'what' <> '" + cloud.ActIssue + "') AND ($11 OR a.act->'attachments' IS NULL AND a.act->>'what' <> '" + cloud.ActDetach + "') AND ($12 OR a.act->>'what' <> '" + cloud.ActKey + "') AND ($13 OR coalesce(a.act->'alert'->>'kind', '') <> '" + cloud.KindQuestion + "') AND ($14 OR NOT coalesce((a.act->>'reader')::boolean, false)) AND " + toHand
+func notOwn() string {
+	var names []string
+	for _, k := range cloud.Kinds {
+		if !k.Own {
+			names = append(names, "'"+k.Name+"'")
+		}
+	}
+	return "act->>'what' NOT IN (" + strings.Join(names, ", ") + ")"
+}
+
+func traitsOf() string {
+	shown := map[string]string{
+		cloud.TraitClient:      "a.person <> ''",
+		cloud.TraitService:     "coalesce((a.act->>'service')::boolean, false)",
+		cloud.TraitReader:      "coalesce((a.act->>'reader')::boolean, false)",
+		cloud.TraitQuestion:    "coalesce(a.act->'alert'->>'kind', '') = '" + cloud.KindQuestion + "'",
+		cloud.TraitAttachments: "a.act->'attachments' IS NOT NULL",
+	}
+	var cases []string
+	for _, t := range cloud.Traits {
+		cases = append(cases, "CASE WHEN "+shown[t.Name]+" THEN '"+t.Name+"' END")
+	}
+	return "ARRAY[" + strings.Join(cases, ", ") + "]"
+}
+
+var (
+	unasked = notOwn()
+	mayHand = "a.factory = $1 AND a.act->>'what' = ANY($2) AND NOT (" + traitsOf() + " && $3::text[]) AND " + toHand
 
 	handActs = "UPDATE cloud.acts a SET handed = true WHERE " + mayHand + " RETURNING " + actColumns
 	newActs  = "SELECT a.subject FROM cloud.acts a WHERE NOT a.handed AND " + mayHand
@@ -254,7 +278,7 @@ func (f *factory) acts(b cloud.Beat, acts *[]cloud.Act) {
 }
 
 func handedTo(factory int64, b cloud.Beat) []any {
-	return []any{factory, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments, b.Keys, b.Questions, b.Readers}
+	return []any{factory, b.Takes(), b.Lacks()}
 }
 
 func (f *factory) sent(ctx context.Context, fresh []ledger.Event) error {
