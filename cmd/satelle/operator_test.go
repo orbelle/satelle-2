@@ -510,6 +510,19 @@ func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T
 	if strings.Contains(said, "satelle action pass "+passed) || strings.Contains(said+log, "\x1b") {
 		t.Errorf("status and log say\n%q\n%q", said, log)
 	}
+	session(func() {
+		w.refused("with a reason", "action", "take-back", passed, "")
+		w.ok("action", "take-back", passed, "the", "price", "is", "known")
+	})
+	waitsFor(third, engine.Orchestrator)
+	w.contains(w.ok("status"), "\n    action "+passed+", decide, waits for the orchestrator: Which part\n", "\n    satelle action pass "+passed+" WHAT-ONLY-THE-OPERATOR-HAS\n")
+	w.logs(third, "recalled "+passed+" decide from the operator", "the price is known")
+	counted := w.query(question(`"events":{"where":{"did":["released","recalled"]},"give":["at","did","actor","item","reason"],"order":["id"]}`)).Parts["events"].Rows
+	if len(counted) != 2 || counted[0]["did"] != "released" || counted[1]["did"] != "recalled" || counted[1]["actor"] != "claude" || counted[1]["item"] != third || counted[1]["reason"] != "the price is known" || fmt.Sprint(counted[1]["at"]) == "" {
+		t.Errorf("the query counts %v", counted)
+	}
+	w.ok("action", "pass", passed, "the signature")
+	waitsFor(third, engine.Operator)
 	w.ok("reply", passed, "2")
 	w.at("done", third)
 	w.stop()

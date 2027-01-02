@@ -279,6 +279,8 @@ func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
 		{Sequence: 3, Operation: "engine.released", Subject: "sto_b", Station: "code", Evidence: `{"ID":9,"Reason":"it needs a key"}`},
 		{Sequence: 4, Operation: "engine.asked", Subject: "sto_c", Station: "code", Evidence: `{"First":true,"Call":{"Kind":"allow","Title":"Clean up","Reason":"it is for good","Act":"Delete it","Target":"the bucket","By":"coder"}}`},
 		{Sequence: 5, Operation: "engine.replied", Subject: "sto_c", Station: "code", Evidence: `{"ID":4,"Answer":"always"}`},
+		{Sequence: 6, Operation: "engine.recalled", Subject: "sto_a", Station: "code", Evidence: `{"ID":1,"Kind":"do","Title":"Ask only you","Reason":"it is known"}`},
+		{Sequence: 7, Operation: "engine.recalled", Subject: "sto_b", Station: "code", Evidence: `{"ID":9,"Kind":"decide","Title":"Which one","Reason":"it is known","Ends":true}`},
 	}
 	said := func(colours bool) string {
 		var out bytes.Buffer
@@ -288,7 +290,8 @@ func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
 	}
 	bare, coloured := said(false), said(true)
 	for _, want := range []string{"asked do, waits for the orchestrator by coder: Ask only you ", "it costs money; proposed as what only you have: the card\n", "released 1 do, only you ", "  only you have: the account\n", "released 9 ",
-		"asked allow, only you by coder: Clean up ", "it is for good; what will be done: Delete it; to what: the bucket\n", "replied 4 always: allowed for this one run, and wanted as a rule (Clean up)"} {
+		"asked allow, only you by coder: Clean up ", "it is for good; what will be done: Delete it; to what: the bucket\n", "replied 4 always: allowed for this one run, and wanted as a rule (Clean up)",
+		"recalled 1 do from the operator ", "recalled 9 decide from the operator and ended it  it is known\n"} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("the log does not say %q:\n%s", want, bare)
 		}

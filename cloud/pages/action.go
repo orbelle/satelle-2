@@ -485,6 +485,17 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 	case engine.OpTakenBack:
 		a := answeredBy(e)
 		return fmt.Sprintf("took back answer %d to %s", a.Reply, says(a.ID, answeredBy(k.event(e.Subject, a.Reply)).Answer)), a.Reason
+	case engine.OpRecalled:
+		var back struct {
+			ID            uint64
+			Title, Reason string
+			Ends          bool
+		}
+		json.Unmarshal([]byte(e.Evidence), &back)
+		if back.Ends {
+			return fmt.Sprintf("took back action %d, %s, which ended it", back.ID, back.Title), back.Reason
+		}
+		return fmt.Sprintf("took back action %d, %s, from the operator", back.ID, back.Title), back.Reason
 	case engine.OpTalkSaid:
 		return "wrote to the agent", talkOf(e).Text
 	case engine.OpTalkBegun:

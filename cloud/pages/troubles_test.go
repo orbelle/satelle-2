@@ -544,6 +544,9 @@ func TestAnOpenedBlockerSaysWhatWasDoneWithItAndWhenOrThatNobodyLookedYet(t *tes
 	w.must(w.book.AskAbout(number, question(), conductor))
 	asked := "the orchestrator, " + conductor.Name + " put a question to the operator: Which quill 20"
 	w.inOrder("once the operator was asked", done(), asked, "UTC")
+	w.must(w.book.Recall(number, "the grey one will do", conductor))
+	w.inOrder("once the question was taken back", done(), asked, "UTC", "the orchestrator, "+conductor.Name+" took the question back: the grey one will do 20", "UTC")
+	w.must(w.book.AskAbout(number, question(), conductor))
 	w.must(w.book.Reply(number, "1", "by noon", keeper))
 	w.must(w.book.Resolve(number, "bought it", conductor))
 	w.inOrder("once it was resolved", done(), asked, "UTC", keeper.Name+" answered 1: The grey one: by noon 20", "UTC", "the orchestrator, "+conductor.Name+" resolved it: bought it 20", "UTC")

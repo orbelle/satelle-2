@@ -2074,6 +2074,15 @@ func wordsOf(e entry, o *others) words {
 			what = append(what, plain(answerOf(r)))
 			said.Reason = t.Note
 		}
+	case "recalled":
+		var ended struct{ Ends bool }
+		json.Unmarshal(e.Evidence, &ended)
+		what = append(what, fmt.Sprint(said.ID), said.Kind, "from the operator")
+		if ended.Ends {
+			what = append(what, "and ended it")
+		}
+	case engine.OpTroubleRecalled:
+		what = []string{"recalled the question about", said.Kind, "from the operator:", plain(said.Title)}
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))
 		if marked = said.Only != ""; marked {

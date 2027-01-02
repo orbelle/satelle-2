@@ -79,6 +79,23 @@ type OpenCall struct {
 	Own      bool
 	Mark     string
 	Advice   *Advice
+	Passed   *Passing
+	Before   *Clocks
+}
+
+type Passing struct {
+	By     string
+	Person bool
+	At     time.Time
+}
+
+type Clocks struct {
+	At      time.Time
+	Entered time.Time
+	Began   time.Time
+	Since   time.Time
+	Rested  time.Duration
+	Idle    time.Duration
 }
 
 type Replied struct {
@@ -115,6 +132,16 @@ type takenBack struct {
 	ID     uint64
 	Reply  uint64
 	Reason string `json:",omitempty"`
+}
+
+type recalled struct {
+	ID     uint64
+	Kind   string
+	Title  string
+	Reason string
+	Ends   bool `json:",omitempty"`
+
+	matter Matter
 }
 
 type reply struct {
@@ -457,7 +484,7 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 		case it.Call.For != ForPerson:
 			return entry{}, it.notNow()
 		case !person && it.Call.Own:
-			return entry{}, refuse("the orchestrator asked for action %d itself, and can only pass it on", action)
+			return entry{}, refuse("the orchestrator asked for action %d itself, and can only pass it on or take it back", action)
 		case !slices.Contains(it.Call.Answers(), answer):
 			return entry{}, refuse("%q does not answer action %d: the answers are %s", answer, action, strings.Join(it.Call.Answers(), ", "))
 		case answer == ReplyBack && blank:
@@ -580,8 +607,8 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 	if len(events) == 0 || events[0].Operation != OpAsked {
 		return nil, false, none
 	}
-	if err := with(events[0], func(v Result) { asked = v }); err != nil || !asked.First {
-		return nil, false, cmp.Or(err, none)
+	if err := with(events[0], func(v Result) { asked = v }); err != nil {
+		return nil, false, err
 	}
 	given, err := answersIn(events)
 	if err != nil {
@@ -589,10 +616,10 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 	}
 	for _, g := range slices.Backward(given) {
 		if g.ID == action {
-			return nil, true, refuse("%v: %s answered it first, with %s", none, g.By, Replied{Call: *asked.Call, Answer: g.Answer}.Says())
+			return nil, asked.First, refuse("%v: %s answered it first, with %s", none, g.By, Replied{Call: *asked.Call, Answer: g.Answer}.Says())
 		}
 	}
-	return nil, true, none
+	return nil, asked.First, refuse("%v: it has ended", none)
 }
 
 func (b *Book) following(event uint64) ([]ledger.Event, error) {
@@ -655,6 +682,128 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 		}
 		return entry{op, it.ID, it.Step, ruling{ID: action, Reason: reason}}, nil
 	})
+}
+
+func (b *Book) Recall(action uint64, reason string, by Actor) error {
+	return b.record(by, RightChange, func() (entry, error) {
+		if !by.is(Orchestrator) {
+			return entry{}, refuse("an action is taken back from the operator by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		reason := strings.TrimSpace(reason)
+		if t, open := b.f.state.trouble(action); open {
+			return t.recalls(reason)
+		}
+		it, open, err := b.f.question(action)
+		if open == nil && err == nil {
+			it, open = b.f.station(action)
+		}
+		if open == nil && err == nil {
+			if it, _, err = b.asking(action); err == nil {
+				open = it.Call
+			}
+		}
+		if err != nil {
+			return entry{}, err
+		}
+		if err := open.recallable(reason); err != nil {
+			return entry{}, err
+		}
+		if open.Judges() && !b.f.applied.set(it.Version).Gates[open.Gate].Orchestrator {
+			return entry{}, refuse("action %d asks for %s, and the orchestrator only recommends an answer to it", action, verdictOf(open.Call, open.Step))
+		}
+		if err := open.passedByOrchestrator(action); err != nil {
+			return entry{}, err
+		}
+		return entry{OpRecalled, it.ID, it.Step, open.recalled(action, it.ID, open.Title, reason, open.Own)}, nil
+	})
+}
+
+func (c OpenCall) recallable(reason string) error {
+	switch {
+	case c.Kind == CallAllow:
+		return refuse("action %d asks for a permission, and only a person gives one", c.ID)
+	case reason == "":
+		return refuse("an action is taken back from the operator with a reason")
+	}
+	return nil
+}
+
+func (c OpenCall) passedByOrchestrator(action uint64) error {
+	switch {
+	case c.Passed != nil && c.Passed.Person:
+		return refuse("action %d was passed on by %s, who is a person, and stays with the operator", action, c.Passed.By)
+	case c.Passed == nil && !c.Own:
+		return refuse("action %d was neither asked nor passed on by the orchestrator", action)
+	}
+	return nil
+}
+
+func (c OpenCall) recalled(action uint64, item, title, reason string, ends bool) recalled {
+	since := c.At
+	if c.Passed != nil && c.Passed.At.After(since) {
+		since = c.Passed.At
+	}
+	return recalled{ID: action, Kind: c.Kind, Title: title, Reason: reason, Ends: ends,
+		matter: Matter{What: strconv.FormatUint(action, 10), Item: item, Title: title, Since: since, operators: true}}
+}
+
+func passedBy(e ledger.Event, at time.Time) *Passing {
+	return &Passing{By: e.Actor, Person: e.ActorKind == ledger.KindPerson, At: at}
+}
+
+func (it *Item) recalled(at time.Time, v recalled) error {
+	if it.recallsQuestion(v.ID) {
+		return nil
+	}
+	if it.Call == nil || it.Call.ID != v.ID {
+		return fmt.Errorf("%s has no open action %d", it.ID, v.ID)
+	}
+	if !v.Ends {
+		to := ForOrchestrator
+		if it.Call.First {
+			to = ForPerson
+		}
+		open := it.hands(to, at)
+		open.Mark, open.Passed = "", nil
+		return nil
+	}
+	review, before := key(ReviewGate, 0), it.Call.Before
+	it.resume(at)
+	it.Call, it.Open = nil, map[string]Attempt{}
+	delete(it.Spoiled, review)
+	delete(it.Spent, review)
+	it.goesBack(before, at)
+	return nil
+}
+
+func (it *Item) clocks(at time.Time) *Clocks {
+	if it.Paused != nil {
+		at = it.pausedSince()
+	}
+	return &Clocks{At: at, Entered: it.Entered, Began: it.Began, Since: it.Since, Rested: it.Rested, Idle: it.Idle}
+}
+
+func (it *Item) pausedSince() time.Time {
+	if it.Entered.After(it.Paused.At) {
+		return it.Entered
+	}
+	return it.Paused.At
+}
+
+func (it *Item) goesBack(to *Clocks, at time.Time) {
+	until := at
+	if it.Paused != nil {
+		until = it.Paused.At
+	}
+	asked := max(0, until.Sub(to.At))
+	it.Entered, it.Rested, it.Idle, it.Began = to.Entered, to.Rested+asked, to.Idle, to.Began
+	if !to.Began.IsZero() {
+		it.Began = to.Began.Add(asked)
+	}
+	if since := to.Since.Add(asked); since.After(it.Since) {
+		it.Since = since
+	}
+	it.yieldsFrom(at)
 }
 
 func (it *Item) asksNobody() error {
@@ -748,7 +897,11 @@ func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
 		it.resume(at)
 		it.Open = map[string]Attempt{}
 	}
-	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step, For: ForReview, Added: v.Attempt == 0, Said: v.Reason, Revision: v.Revision,
+	var before *Clocks
+	if v.Attempt == 0 {
+		before = it.clocks(at)
+	}
+	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Before: before, Step: it.Step, For: ForReview, Added: v.Attempt == 0, Said: v.Reason, Revision: v.Revision,
 		First: v.First, Own: v.Attempt == 0 && e.ActorKind == ledger.KindAgent}
 	if v.Call.Kind == CallAllow {
 		it.Call.Mark = thePermission

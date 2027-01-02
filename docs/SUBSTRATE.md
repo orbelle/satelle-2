@@ -1507,7 +1507,8 @@ when = { paths = ["deploy/**"] }
   `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
 - No option is recommended at first. With `first = "orchestrator"` under `actions` the question waits for the
   orchestrator, which cannot answer it unless the gate has `orchestrator`. It passes the question on with `yes` or `no`
-  as its recommendation and the reason in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without
+  as its recommendation and the reason in one or two sentences. From then on it has the mark `only you`. It can take back
+  only the question of a gate that has `orchestrator`. The person can answer before that too. Without
   `first` it has the mark from the start.
 - The question is the line of the item in `satelle status` and on the terminal screen. The other gates of its group go
   on meanwhile.
@@ -1572,7 +1573,8 @@ no = "The story goes back to the coder with your reason."
   as the orchestrator, with the reason.
 - The person that `person` names can answer all the while. The first answer counts, and a later one is refused and told
   who answered.
-- The orchestrator can pass the question on with a recommendation instead. From then on only the person answers it.
+- The orchestrator can pass the question on with a recommendation instead. From then on only the person answers it,
+  until the orchestrator takes it back with `satelle action take-back`.
 - Compliance counts an answer of the orchestrator at such a gate, and at no other gate with `person`.
 - A story of the workflow that applies the factory is led only by those whom `apply` lets lead it. With `apply.manage`
   the orchestrator needs `apply.orchestrator` as well, and without it can only pass the question on.
@@ -2294,6 +2296,9 @@ yields_after = "1h"
   `session.yields_after`: an item, an action, a blocker or limit, a message, a failed schedule or a queue. Each is judged
   by its own wait, so a new action on an item is not free because an old message about that item is. What does not wait,
   such as a new story or a setting, it may do only while it has begun on something. `satelle raise` is always free.
+- **What waits for the operator** it can take back with `satelle action take-back`, as a session can. While a session is
+  there it may do so only once that has waited for the operator for longer than `session.yields_after`. It has then begun
+  on it and can go on with it.
 - **What is begun on.** An act on something also begins on it, and `satelle begin WHAT` says so before the first act.
   What the agent has begun on is its own until `satelle leave WHAT` or the end of its work, also when a session comes
   meanwhile. An act of a session on the same item is refused, and the refusal names the agent and its task. What a
@@ -3634,10 +3639,23 @@ first = "orchestrator"
   orchestrator, and so is one that it did not let through and that does not go back to its step.
 - The orchestrator does one of two things. It answers the action, with the same answers as the operator has and with its
   reason. Or it passes the action on, and says in one line what only the operator has for it.
-- That line is the mark `only you`. It stays for good: from then on only a person under `people` in `satelle.toml`
-  answers, with the right `answer` where the factory describes roles, and an answer of the orchestrator or of an agent
+- That line is the mark `only you`. It stays until the action ends or the orchestrator takes the action back.
+  Until then only a person under `people` in `satelle.toml` answers, with the right `answer` where the factory describes roles, and an answer of the orchestrator or of an agent
   is refused. Nobody but the orchestrator or a person sets it.
-- An action that the orchestrator added with `satelle ask` it can only pass on.
+- An action that the orchestrator added with `satelle ask` it can only pass on or take back.
+- `satelle action take-back` takes an action back from the operator, with a reason, while nobody has answered it. It
+  answers nothing:
+  - One that the orchestrator passed on is for it again, without the mark. It can do what it could do before it passed
+    it on, and nothing else. It can also pass it on again, with a new line.
+  - One that it added itself ends. The item stands at its step as before the question, and the orchestrator can ask anew.
+    The time of the question does not use up the limit of the step.
+  - A question that it asked about a blocker or a limit ends, and the blocker or limit is for the orchestrator again.
+- It is refused for an `allow`, because only a person gives a permission. It is also refused for an action that a person
+  passed on, for one that reached the operator without the orchestrator, such as one that passed its review, for the
+  question of a step, and for the question of a gate without `orchestrator`. An agent of a step, a script and a gate
+  cannot use it, unless the step has `orchestrates`.
+- The program does not know what else the rulings of a factory leave to a person. Say that in the words of the factory,
+  such as the skill of its orchestrator.
 - The question of a gate or a step it can only pass on too, with a recommendation in place of that line, unless it is a
   gate that has `orchestrator`. See "The question of a gate", "The question of a step" and "When the orchestrator may
   answer too".

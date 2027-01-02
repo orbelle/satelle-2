@@ -259,7 +259,7 @@ func (r *liveRows) straysOf(events []ledger.Event) (all []engine.Stray, err erro
 	return all, nil
 }
 
-var beside = []string{engine.OpPast, engine.OpPastSeen, engine.OpExplained, engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded, engine.OpTroubleAsked, engine.OpTroubleAnswered, engine.OpTroubleResolved}
+var beside = []string{engine.OpPast, engine.OpPastSeen, engine.OpExplained, engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded, engine.OpTroubleAsked, engine.OpTroubleAnswered, engine.OpTroubleResolved, engine.OpTroubleRecalled}
 
 func (w *liveWriter) adds(events []ledger.Event, last uint64) error {
 	events = slices.DeleteFunc(slices.Clone(events), func(e ledger.Event) bool { return !slices.Contains(beside, e.Operation) })

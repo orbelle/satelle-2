@@ -44,6 +44,7 @@ type Matter struct {
 
 	queue, schedule   string
 	message, incoming bool
+	operators         bool
 	machine           string
 	failing           time.Time
 }
@@ -315,6 +316,11 @@ func (d decider) touches(by Actor, n entry, waits []Matter, may func(Matter) boo
 			return nil, []Begun{{What: v.matter.What, Item: v.matter.Item}}
 		}
 		return []Matter{v.matter}, nil
+	case recalled:
+		if v.Ends {
+			other = []Begun{{What: v.matter.Item, Item: v.matter.Item}}
+		}
+		return []Matter{v.matter}, other
 	case wordsOfWish:
 		if v.Message != 0 {
 			numbered(v.Message, n.item)
@@ -461,7 +467,11 @@ func (d decider) byAgent(by Actor, as StandsIn, all []entry) (fields []*orchestr
 				return nil, err
 			}
 			if !may(m) {
-				return nil, refuse("%s has waited for the orchestrator since %s, and a session is there: an agent begins on it once it has waited for longer than %s", m.What, m.Since.UTC().Format(time.RFC3339), yields)
+				whom := Orchestrator
+				if m.operators {
+					whom = Operator
+				}
+				return nil, refuse("%s has waited for the %s since %s, and a session is there: an agent begins on it once it has waited for longer than %s", m.What, whom, m.Since.UTC().Format(time.RFC3339), yields)
 			}
 		}
 		for _, o := range other {

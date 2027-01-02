@@ -721,6 +721,28 @@ func TestTheOperatorAnswersWhatIsForTheOrchestratorAndReadsThatTheFirstAnswerCou
 			t.Errorf("%s, which was passed on, is still for the orchestrator: %s", id, got)
 		}
 	}
+	w.must(w.book.Recall(action, "the price is known", conductor))
+	w.has("what was taken back", w.openedAt(needs, "s-sto_1"), "who :orchestrator", counts)
+}
+
+func TestTheHistoryOfAnItemSaysWhatWasTakenBackFromTheOperator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(questioned)
+	passed := w.asks("sto_1", choosing)
+	w.must(w.book.Release(passed, itsKey, conductor))
+	w.must(w.book.Recall(passed, "the price is known", conductor))
+	w.create("sto_2", engine.Created{Title: "Ode"})
+	own, err := w.book.Ask("sto_2", errand, conductor)
+	w.must(err)
+	w.must(w.book.Recall(own, "I can do it", conductor))
+	for id, says := range map[string]string{
+		"sto_1": fmt.Sprintf("took back action %d, %s, from the operator the price is known", passed, choosing.Title),
+		"sto_2": fmt.Sprintf("took back action %d, %s, which ended it I can do it", own, errand.Title),
+	} {
+		_, table, _ := strings.Cut(w.page(listed+"/"+id), `id="ledger"`)
+		w.has("the history of "+id, words(table), conductor.Name+" idea "+says)
+	}
 }
 
 func TestAnOpenedActionLeadsFromTheQuestionToTheButtonsInOneOrder(t *testing.T) {
@@ -785,11 +807,14 @@ func TestOnlyWhatTheOrchestratorPassedOnIsTaggedAsReviewed(t *testing.T) {
 	w.apply(questioned)
 	w.must(w.book.Release(w.asks("sto_1", errand), itsKey, conductor))
 	w.must(w.book.Release(w.asks("sto_2", errand), itsKey, keeper))
+	back := w.asks("sto_8", choosing)
+	w.must(w.book.Release(back, itsKey, conductor))
+	w.must(w.book.Recall(back, "it is known", conductor))
 	w.asks("sto_3", permit)
 	w.asks("sto_5", choosing)
 	w.must(w.book.Release(w.wonders("sto_6"), "no It limps.", conductor))
 	w.must(w.book.Release(w.wonders("sto_7"), "no It limps.", keeper))
-	for id, want := range map[string]bool{"sto_1": true, "sto_2": false, "sto_3": false, "sto_4": false, "sto_5": false, "sto_6": true, "sto_7": false} {
+	for id, want := range map[string]bool{"sto_1": true, "sto_2": false, "sto_3": false, "sto_4": false, "sto_5": false, "sto_6": true, "sto_7": false, "sto_8": false} {
 		if got := w.openedAt(needs, "s-"+id); strings.Contains(got, "reviewed :orchestrator") != want {
 			t.Errorf("%s is tagged as reviewed: %t: %s", id, !want, got)
 		}

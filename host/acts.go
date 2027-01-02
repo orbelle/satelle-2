@@ -268,6 +268,10 @@ func (f *Factory) WithdrawAction(action uint64, reason string, by engine.Actor) 
 	return f.Book.Withdraw(action, veil(reason), by)
 }
 
+func (f *Factory) RecallAction(action uint64, reason string, by engine.Actor) error {
+	return f.Book.Recall(action, veil(reason), by)
+}
+
 func (f *Factory) ResolveAction(action uint64, reason string, by engine.Actor) error {
 	return f.Book.Resolve(action, veil(reason), by)
 }

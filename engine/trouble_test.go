@@ -407,3 +407,59 @@ func TestAResolvedStandstillIsBackWithTheOrchestratorOnceItsTimeIsOver(t *testin
 		t.Errorf("the ledger has %d entries of it: %q", got, w.troubles())
 	}
 }
+
+func TestAQuestionAboutATroubleThatIsTakenBackLeavesItToTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	blocker, limit := quillLacks(KindBlocker, "sto_1"), quillLacks(KindLimit)
+	limit.For = ForNobody
+	for name, c := range map[string]struct {
+		found  Trouble
+		before func(*world, uint64)
+		answer string
+	}{
+		"a blocker":          {blocker, func(*world, uint64) {}, ""},
+		"a limit for nobody": {limit, func(*world, uint64) {}, ""},
+		"one that was resolved before": {blocker, func(w *world, id uint64) {
+			w.must(w.book.Resolve(id, "it is ordered", orchestrator))
+		}, ""},
+		"one that was answered before": {blocker, func(w *world, id uint64) {
+			w.must(w.book.AskAbout(id, *toDecide(), orchestrator))
+			w.must(w.book.Reply(id, "2", "it is cheaper", owner))
+		}, "2"},
+		"one that waits for room": {blocker, func(w *world, _ uint64) {
+			w.create("sto_1", Created{})
+			w.asks("sto_1", toDo())
+		}, ""},
+	} {
+		w := newWorld(t, allowing(startingAt(t, "code"), 1))
+		id := w.finds(c.found)[0].ID
+		c.before(w, id)
+		for range 2 {
+			w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+			w.pass(time.Minute)
+			w.takesBack(id)
+			w.finds(c.found)
+			now := w.trouble(id)
+			if now.Whose() != ForOrchestrator || now.Call != nil || (now.Answered != nil) != (c.answer != "") || now.Answered != nil && now.Answered.Answer != c.answer {
+				t.Errorf("%s is then %+v, for %s", name, now, now.Whose())
+			}
+			w.refused(w.book.Recall(id, wrongly, orchestrator), "there is no open question about action")
+		}
+		w.must(w.book.Resolve(id, "installed", orchestrator))
+		if done := w.trouble(id); done.Whose() != ForNobody {
+			t.Errorf("%s is for %s once it is resolved", name, done.Whose())
+		}
+	}
+
+	w := newWorld(t, manned(startingAt(t, "code")))
+	id := w.finds(blocker)[0].ID
+	w.refused(w.book.Recall(id, wrongly, orchestrator), "the operator is not asked about it")
+	w.must(w.book.AskAbout(id, *toDo(), keeper))
+	w.refused(w.book.Recall(id, wrongly, orchestrator), "was neither asked nor passed on by the orchestrator")
+	w.must(w.book.Reply(id, "done", "", owner))
+	w.refused(w.book.Recall(id, wrongly, orchestrator), "ann answered it, with done")
+	w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+	w.refused(w.book.Recall(id, " ", orchestrator), "with a reason")
+	w.finds()
+	w.refused(w.book.Recall(id, wrongly, orchestrator), "its cause is gone")
+}

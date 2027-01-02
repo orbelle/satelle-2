@@ -43,6 +43,7 @@ const (
 	OpTakenBack = "engine.taken-back"
 	OpReleased  = "engine.released"
 	OpWithdrawn = "engine.withdrawn"
+	OpRecalled  = "engine.recalled"
 	OpTagged    = "engine.tagged"
 )
 
@@ -1141,7 +1142,7 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpReplied, OpReleased, OpWithdrawn:
 		if e.Operation == OpReleased {
 			advised := false
-			if err := with(e, func(v ruling) { advised = it.advised(e.Actor, v) }); err != nil || advised {
+			if err := with(e, func(v ruling) { advised = it.advised(e, at, v) }); err != nil || advised {
 				return err
 			}
 		}
@@ -1151,7 +1152,9 @@ func (f *folder) fold(e ledger.Event) error {
 		switch e.Operation {
 		case OpReleased:
 			return with(e, func(v ruling) {
-				if open := it.lineUp(e.Sequence, at); v.Only != "" {
+				open := it.lineUp(e.Sequence, at)
+				open.Passed = passedBy(e, at)
+				if v.Only != "" {
 					open.Mark = v.Only
 				}
 			})
@@ -1165,6 +1168,12 @@ func (f *folder) fold(e ledger.Event) error {
 			return err
 		}
 		return it.takenBack(e, at, v.Reply)
+	case OpRecalled:
+		var v recalled
+		if err := json.Unmarshal([]byte(e.Evidence), &v); err != nil {
+			return err
+		}
+		return it.recalled(at, v)
 	}
 	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpStood, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused, OpEnded}, e.Operation) {
 		return errors.New("this version does not know the operation")
@@ -1609,6 +1618,11 @@ func (it *Item) changed(seq uint64, at time.Time) {
 	work, asked, call, refusals := it.Work, it.Asked, it.Call, it.Refusals
 	it.enter(it.Step, seq, at)
 	it.Asked, it.Call, it.Refusals = asked, call, refusals
+	if call != nil && call.Before != nil {
+		open := *call
+		open.Before = it.clocks(at)
+		it.Call = &open
+	}
 	if work != nil && work.Verdict == Passed {
 		it.Work = work
 	}

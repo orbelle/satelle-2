@@ -364,7 +364,7 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 	none := map[string][]string{
 		"apply": {},
 		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
-		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
+		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action take-back": {"1", "why"}, "action resolve": {"1", "why"},
 		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
 		"lead": {"machine 2"}, "start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
 		"exception begin": {"child", "--for", "1h", "why"}, "exception end": {"all of it"},

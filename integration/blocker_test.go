@@ -65,8 +65,20 @@ func TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds(t *testing.T) {
 		t.Errorf("satelle status does not show the question once under the blocker:\n%s", said)
 	}
 	w.await("the page of the blocker shows the question", func() bool {
-		return strings.Contains(shown(w.item("/f/trial/needs/"+number).Body), "Open the account")
+		return strings.Contains(shown(w.item("/f/trial/needs/"+number).Body), "Sign the form")
 	})
+	orchestrator.ok("action", "take-back", number, "a letter to the shop is enough")
+	if !waitsFor("orchestrator") {
+		t.Errorf("after the question was taken back the action does not wait for the orchestrator:\n%s", m.ok("status"))
+	}
+	w.await("the page of the blocker says that the question was taken back", func() bool {
+		said := shown(w.item("/f/trial/needs/" + number).Body)
+		return !strings.Contains(said, "Sign the form") && strings.Contains(said, "took the question back: a letter to the shop is enough")
+	})
+	orchestrator.ok("ask", number, file)
+	if !waitsFor("person") {
+		t.Errorf("asked anew the action does not wait for a person:\n%s", m.ok("status"))
+	}
 
 	m.ok("reply", number, "done", "it is open")
 	if said := orchestrator.ok("brief"); !waitsFor("orchestrator") || !strings.Contains(said, `answered "Open the account" with done: it is open`) {

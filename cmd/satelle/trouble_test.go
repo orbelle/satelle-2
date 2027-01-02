@@ -102,6 +102,17 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 		}
 	})
 	is("person")
+	as(session, func() { w.ok("action", "take-back", action, "one is in the drawer") })
+	is("orchestrator")
+	if said := w.ok("status"); strings.Contains(said, "Buy a quill") {
+		t.Errorf("status still shows the question:\n%s", said)
+	}
+	counted := w.query(question(`"events":{"where":{"did":["trouble.asked","trouble.recalled"]},"give":["at","did","actor","reason"],"order":["id"]}`)).Parts["events"].Rows
+	if len(counted) != 2 || counted[1]["did"] != "trouble.recalled" || counted[1]["actor"] != "claude" || counted[1]["reason"] != "one is in the drawer" || fmt.Sprint(counted[1]["at"]) == "" {
+		t.Errorf("the query counts %v", counted)
+	}
+	as(session, func() { w.ok("ask", action, file) })
+	is("person")
 	w.inOrder(w.ok("status"), action, "operator", "blocker: tool quill 1.2: missing", "action "+action+", do: Buy a quill", "none is left", "1. Go to the shop", "satelle reply "+action+" done|cannot|back NOTE")
 	w.contains(w.ok("reply", action, "done", "it is in the drawer"), "answered Buy a quill: done")
 	is("orchestrator")
@@ -122,7 +133,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	})
 	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done")
 	w.at("done", id)
-	w.inOrder(w.ok("log", action), "raised ", "asked do about blocker for operator: Buy a quill", "none is left", "answered "+action+" done (Buy a quill)", "it is in the drawer",
+	w.inOrder(w.ok("log", action), "raised ", "asked do about blocker for operator: Buy a quill", "none is left", "recalled the question about blocker from the operator: Buy a quill", "one is in the drawer", "asked do about", "answered "+action+" done (Buy a quill)", "it is in the drawer",
 		"resolved blocker: tool quill 1.2: missing", "put it on the shelf", "asked do about", "ended blocker")
 }
 

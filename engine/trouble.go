@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -27,6 +28,7 @@ const (
 	OpTroubleResolved = "trouble.resolved"
 	OpTroubleAsked    = "trouble.asked"
 	OpTroubleAnswered = "trouble.answered"
+	OpTroubleRecalled = "trouble.recalled"
 )
 
 type Trouble struct {
@@ -65,6 +67,8 @@ type Told struct {
 	Answered *Replied  `json:",omitempty"`
 	Done     *Handled  `json:",omitempty"`
 	Came     time.Time `json:",omitzero"`
+	Before   *Replied  `json:",omitempty"`
+	Back     bool      `json:",omitempty"`
 }
 
 type Handled struct {
@@ -180,7 +184,7 @@ func (t Trouble) Whose() string {
 	switch {
 	case t.Asked():
 		return ForPerson
-	case t.Call != nil, t.Answered != nil:
+	case t.Call != nil, t.Answered != nil, t.Back:
 		return ForOrchestrator
 	case t.Done != nil && !t.Done.Past:
 		return ForNobody
@@ -279,6 +283,21 @@ func (t Trouble) answers(answer, note string) (entry, error) {
 		return entry{}, refuse("an action is sent back with a note that says what is asked")
 	}
 	return t.act(OpTroubleAnswered, TroubleAct{Call: &t.Call.Call, Answer: answer, Note: note}), nil
+}
+
+func (t Trouble) recalls(reason string) (entry, error) {
+	switch {
+	case t.Call == nil && t.Answered != nil && !t.Back:
+		return entry{}, refuse("there is no open question about action %d: %s answered it, with %s", t.ID, t.Answered.By, t.Answered.Says())
+	case t.Call == nil:
+		return entry{}, refuse("there is no open question about action %d: the operator is not asked about it", t.ID)
+	}
+	if err := cmp.Or(t.Call.recallable(reason), t.Call.passedByOrchestrator(t.ID)); err != nil {
+		return entry{}, err
+	}
+	v := t.Call.recalled(t.ID, "", t.Call.Title, reason, false)
+	v.Kind = t.Kind
+	return entry{op: OpTroubleRecalled, item: strconv.FormatUint(t.ID, 10), payload: v}, nil
 }
 
 func over(events []ledger.Event) (why string, err error) {
@@ -446,13 +465,16 @@ func (f *folder) troubled(e ledger.Event) error {
 			case e.Operation == OpTroubleResolved && t.byHand():
 				all = slices.Delete(all, i, i+1)
 			case e.Operation == OpTroubleResolved:
-				t.Call, t.Answered, t.Done = nil, nil, &Handled{By: e.Actor, At: at, Reason: v.Reason}
+				t.Call, t.Answered, t.Before, t.Back, t.Done = nil, nil, nil, false, &Handled{By: e.Actor, At: at, Reason: v.Reason}
 			case e.Operation == OpTroubleAsked && v.Call != nil:
-				t.Call, t.Answered = &OpenCall{Call: *v.Call, ID: id, At: at, For: ForOrchestrator, Added: true, Waits: e.Sequence, Mark: v.Call.Only}, nil
+				t.Before, t.Answered, t.Back = t.Answered, nil, false
+				t.Call = &OpenCall{Call: *v.Call, ID: id, At: at, For: ForOrchestrator, Added: true, Waits: e.Sequence, Mark: v.Call.Only, Own: e.ActorKind == ledger.KindAgent}
+			case e.Operation == OpTroubleRecalled:
+				t.Call, t.Answered, t.Before, t.Back = nil, t.Before, nil, true
 			case e.Operation == OpTroubleAnswered:
 				r := v.Replied()
 				r.By, r.At = e.Actor, at
-				t.Call, t.Answered = nil, &r
+				t.Call, t.Answered, t.Before, t.Back = nil, &r, nil, false
 			}
 		})
 	}

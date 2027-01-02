@@ -513,7 +513,7 @@ func (w *world) unmarked(id string) uint64 {
 	return open.ID
 }
 
-func TestTheOrchestratorAnswersAnActionOrPassesItOnForGood(t *testing.T) {
+func TestTheOrchestratorAnswersAnActionOrPassesItOn(t *testing.T) {
 	t.Parallel()
 	const account = "the account at the bank"
 	for answer, call := range map[string]*Call{"done": toDo(), "cannot": toDo(), "back": toDo(), "2": toDecide(), "none": toDecide()} {
@@ -599,7 +599,7 @@ func TestTheFirstAnswerHoldsAndTheOtherIsToldWhoWasFirst(t *testing.T) {
 	}
 }
 
-func TestTheOrchestratorCanOnlyPassOnWhatItAskedForItself(t *testing.T) {
+func TestTheOrchestratorDoesNotAnswerWhatItAskedForItself(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, firstly(startingAt(t, "code")))
 	w.create("sto_1", Created{})

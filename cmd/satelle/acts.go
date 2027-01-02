@@ -905,6 +905,10 @@ func (c call) actionWithdraw(f *host.Factory) error {
 	return c.rules(f, "action withdraw", f.WithdrawAction)
 }
 
+func (c call) actionTakeBack(f *host.Factory) error {
+	return c.rules(f, "action take-back", f.RecallAction)
+}
+
 func (c call) actionResolve(f *host.Factory) error {
 	return c.rules(f, "action resolve", f.ResolveAction)
 }

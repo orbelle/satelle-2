@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -559,4 +560,45 @@ func TestTheQuestionOfAStepWaitsForTheOrchestratorFirst(t *testing.T) {
 	if open = asksAtAStep(t, nil).puts("sto_1"); open.Unmarked() || open.Mark != "the work of step read" {
 		t.Errorf("without the setting it is %+v", open)
 	}
+}
+
+func TestAGateThatTheOrchestratorMayAnswerIsItsAgainOnceItIsTakenBack(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(*Set){"alone": nil, "with actions for the orchestrator first": func(set *Set) { firstly(set) }} {
+		for _, again := range []bool{false, true} {
+			w := entrusted(t, change)
+			before := w.puts("sto_1")
+			w.must(w.book.Release(before.ID, "yes It is safe.", orchestrator))
+			w.pass(time.Hour)
+			w.takesBack(before.ID)
+			if got := w.question("sto_1"); !reflect.DeepEqual(got, before) || !got.Unmarked() {
+				t.Errorf("%s: before it was %+v\nand taken back it is %+v", name, before, got)
+			}
+			if !again {
+				w.must(w.book.Reply(before.ID, "yes", "it is safe", orchestrator))
+				if r := w.item("sto_1").Results["must-hold#0"]; r.Verdict != Passed {
+					t.Errorf("%s: after the answer the gate has %+v", name, r)
+				}
+				w.refused(w.book.Recall(before.ID, wrongly, orchestrator), "answered it first, with yes")
+				continue
+			}
+			w.must(w.book.Release(before.ID, "no It is not safe.", orchestrator))
+			if got := w.question("sto_1"); got.Advice == nil || got.Advice.Answer != "no" || got.Options[0].Recommended || !got.Options[1].Recommended {
+				t.Errorf("%s: passed on again it is %+v", name, got)
+			}
+		}
+	}
+	for want, w := range map[string]*world{
+		"asks for the verdict of gate must-hold, and the orchestrator only recommends": asksInWords(t, func(set *Set) { firstly(set) }),
+		"asks for the work of step read, and the orchestrator only recommends":         asksAtAStep(t, func(set *Set) { firstly(set) }),
+	} {
+		open := w.puts("sto_1")
+		w.must(w.book.Release(open.ID, "yes It is safe.", orchestrator))
+		w.refused(w.book.Recall(open.ID, wrongly, orchestrator), want)
+	}
+	w := entrusted(t, nil)
+	open := w.puts("sto_1")
+	w.refused(w.book.Recall(open.ID, wrongly, orchestrator), "was neither asked nor passed on")
+	w.must(w.book.Release(open.ID, "yes It is safe.", keeper))
+	w.refused(w.book.Recall(open.ID, wrongly, orchestrator), "was passed on by ann, who is a person")
 }

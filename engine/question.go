@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -204,7 +206,7 @@ func (it *Item) closesQuestions(was string) {
 	}
 }
 
-func (it *Item) advised(by string, v ruling) bool {
+func (it *Item) advised(e ledger.Event, at time.Time, v ruling) bool {
 	for k, a := range it.Open {
 		if a.Call == nil || a.Call.ID != v.ID {
 			continue
@@ -214,7 +216,26 @@ func (it *Item) advised(by string, v ruling) bool {
 		for i, o := range open.Options {
 			open.Options[i].Recommended = o.Title == v.Answer
 		}
-		open.Mark, open.Advice = verdictOf(open.Call, open.Step), &Advice{By: by, Answer: v.Answer, Reason: v.Reason}
+		open.Mark, open.Advice = verdictOf(open.Call, open.Step), &Advice{By: e.Actor, Answer: v.Answer, Reason: v.Reason}
+		open.Passed = passedBy(e, at)
+		a.Call = &open
+		it.Open[k] = a
+		return true
+	}
+	return false
+}
+
+func (it *Item) recallsQuestion(action uint64) bool {
+	for k, a := range it.Open {
+		if a.Call == nil || a.Call.ID != action {
+			continue
+		}
+		open := *a.Call
+		open.Options = slices.Clone(open.Options)
+		for i := range open.Options {
+			open.Options[i].Recommended = false
+		}
+		open.Mark, open.Advice, open.Passed = "", nil, nil
 		a.Call = &open
 		it.Open[k] = a
 		return true

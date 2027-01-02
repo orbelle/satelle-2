@@ -302,6 +302,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   satelle story contributor sto_1 add bo --for 412
   satelle action pass 421 --for 412 "the account of the shop"
   satelle action withdraw 421 --for 412 "it is no longer needed"
+  satelle action take-back 421 --for 412 "the message names the account"
   satelle action resolve 422 --for 412 "installed quill on nut"
   ```
 
@@ -2942,6 +2943,9 @@ satelle ask 412 question.toml
   attachments and cannot be taken back.
 - After the answer the action is for the orchestrator again, with the answer under it in `satelle status` and in
   `satelle brief`. The orchestrator resolves it or asks again. While the operator is asked it cannot be resolved.
+- A question that the orchestrator asked and nobody has answered it can take back:
+  `satelle action take-back 412 "one is in the drawer"`. The question ends, an earlier answer is there again, and the
+  blocker or limit is for the orchestrator, which can resolve it or ask anew. A question that a person asked stays.
 - When the cause goes while the operator is asked, the question ends too. An answer after that is refused with
   `its cause is gone`.
 - `satelle action pass` and `satelle action withdraw` refuse such a number. Resolving and asking need the right `change`,
@@ -3105,13 +3109,22 @@ The orchestrator does one of two things with it, unless it is an `allow`: see "W
 satelle reply 412 done "the token was in the store already"
 satelle action pass 412 "the account of the organisation at Fly"
 satelle action pass 421 yes "The change only renames a variable. Nothing that runs is touched."
+satelle action take-back 412 "the token was in the store already"
 ```
 
 - `satelle reply` answers it, with the same answers as a person has. The note holds the reason, and is needed each time.
   The ledger keeps both with the name of the session, and the step runs again as after an answer of a person.
 - `satelle action pass` leaves it to the operator, with one line that says what only they have for it. An empty line and
   more than one line are refused. `satelle status` shows what whoever asked proposes for that line.
-- An action that the orchestrator added itself with `satelle ask` it can only pass on.
+- An action that the orchestrator added itself with `satelle ask` it can only pass on or take back.
+- `satelle action take-back` takes back from the operator what does not need them, until somebody has answered it. It
+  needs a reason and answers nothing:
+  - An action that the orchestrator passed on is for it again, without the mark `only you`. It can answer it if it could
+    before, or pass it on again with a new line.
+  - An action that it added itself ends, and the item stands as it did before the question.
+  - The question of a gate can be taken back only where the gate has `orchestrator`, and the question of a step never.
+  - It is refused for an `allow`, for what a person passed on, and for what reached the operator without the
+    orchestrator. What else your rulings leave to a person the program does not know: say it in the words of your factory.
 - The question of a gate or a step it cannot answer, unless it is a gate that has `orchestrator`: see "When the
   orchestrator may answer too" in [The files of a factory](SUBSTRATE.md). It then answers with `satelle reply` or
   `satelle answer` and its reason, or passes it on as any other. It passes a question on with `yes` or `no`, which it
@@ -3122,8 +3135,8 @@ satelle action pass 421 yes "The change only renames a variable. Nothing that ru
 A person deals with it so:
 
 - One marked `only you`, as in `action 412, do, only you: Make a token`, is certain to need a person. The line
-  `only you have:` names what for. The orchestrator has looked at it, and can neither answer nor withdraw it from then on.
-  The mark stays until the action ends, and marked actions come first.
+  `only you have:` names what for. The orchestrator has looked at it, and can neither answer nor withdraw it while it has
+  the mark. The mark stays until the action ends or the orchestrator takes the action back. Marked actions come first.
 - One without the mark can be left to the orchestrator. A person can also answer it with `satelle reply` or on its page,
   or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
@@ -3136,6 +3149,19 @@ A person deals with it so:
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key. The same holds for the question of a gate or a step: update them before one has
 `question`, `yes` and `no`.
+
+The ledger has each action that was passed on and each that was taken back, with who, when and why. This lists them, so
+that they can be counted:
+
+```sh
+satelle query '{"version":1,"parts":{"events":{"where":{"did":["released","recalled","trouble.asked","trouble.recalled"]},"give":["at","did","actor","item","reason"]}}}'
+```
+
+An action that the orchestrator added itself is there as `asked` and not as `released`, so add `asked` to count those too.
+
+Update all machines of the factory and its server to a release that knows `satelle action take-back` before its first
+use. An earlier program refuses a ledger in which an action was taken back. It passes over a question about a blocker or
+limit that was taken back, and still shows it.
 
 ## What comes with an answer, a message or a request
 

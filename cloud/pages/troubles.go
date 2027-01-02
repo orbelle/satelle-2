@@ -67,6 +67,8 @@ func (t *trouble) follow(e ledger.Event, now engine.Ordeal) {
 		if act.Call != nil {
 			did(by + " put a question to the operator: " + act.Call.Title)
 		}
+	case engine.OpTroubleRecalled:
+		did(by + " took the question back: " + act.Reason)
 	case engine.OpTroubleAnswered:
 		did(by + " answered " + act.Replied().Says() + ": " + act.Note)
 	}

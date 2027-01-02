@@ -34,6 +34,10 @@ func (f *folder) endedBy(n entry) (ended []Attempt) {
 	switch n.op {
 	case OpMoved, OpAdopted, OpPaused, OpReplied, OpWithdrawn, OpTakenBack:
 		drops(f.item(n.item), every)
+	case OpRecalled:
+		if n.payload.(recalled).Ends {
+			drops(f.item(n.item), every)
+		}
 	case OpFinished, OpAsked, OpLimited:
 		it, r := f.item(n.item), n.payload.(Result)
 		of := key(r.Gate, r.Part)

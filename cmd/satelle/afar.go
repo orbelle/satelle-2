@@ -35,7 +35,7 @@ func (e endedThere) Error() string { return fmt.Sprintf("the prime ended it with
 var ofPrime = []string{
 	"story new", "story revise", "story tag", "story contributor", "request", "hand-in", "process take", "process decline",
 	"move", "hold", "unhold", "order", "answer", "ask", "raise", "finding settle", "begin", "leave", "reply", "take-back", "seen", "explain",
-	"action pass", "action withdraw", "action resolve",
+	"action pass", "action withdraw", "action take-back", "action resolve",
 	"message tell", "message answer", "message decline", "message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed",
 	"apply", "start", "setting", "lead", "machine changed", "schedule start", "schedule hold", "schedule unhold", host.ExceptionBegin, host.ExceptionEnd,
 }

@@ -215,6 +215,8 @@ func (t *Tale) notes(e ledger.Event) {
 		}
 	case OpReleased:
 		puts(&t.Released, s.ID, e.ActorKind == ledger.KindAgent)
+	case OpRecalled:
+		delete(t.Released, s.ID)
 	case OpStarted:
 		where := cmp.Or(s.Machine, s.Worker)
 		if n := len(t.Workers); s.Gate == "" && (n == 0 || t.Workers[n-1].Where != where) {

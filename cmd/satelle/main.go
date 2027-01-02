@@ -136,13 +136,18 @@ Then satelle help start prints the page that leads an agent from nothing to the 
   action pass ID [--for NUMBER] REASON
                                     for the orchestrator: let an action that was reviewed and did not pass through to
                                     the operator; where actions are for the orchestrator first, REASON is one line that
-                                    says what only the operator has for it, and marks it only you for good;
+                                    says what only the operator has for it, and marks it only you;
                                     for an allow it is the reason;
                                     for the question of a gate REASON is yes or no, which is recommended, and then why in
                                     one or two sentences
   action withdraw ID [--for NUMBER] REASON
                                     for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
+  action take-back ID [--for NUMBER] REASON
+                                    for the orchestrator: take back from the operator what it passed on and nobody has
+                                    answered, and do with it again what it could before; what it asked with ask ends, and
+                                    so does its question about a blocker or limit; never an allow, or what a person
+                                    passed on
   action resolve ID [--for NUMBER] REASON
                                     for the orchestrator: say what was done about a blocker or limit; one that Satelle
                                     found stays with that until its cause is gone, and any other ends
@@ -709,6 +714,7 @@ var commands = map[string]command{
 	"explain":           {3, -1, call.explain},
 	"action pass":       {2, -1, call.actionPass},
 	"action withdraw":   {2, -1, call.actionWithdraw},
+	"action take-back":  {2, -1, call.actionTakeBack},
 	"action resolve":    {2, -1, call.actionResolve},
 	"message tell":      {1, 2, call.messageTell},
 	"message answer":    {1, 2, call.messageAnswer},

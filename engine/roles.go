@@ -151,7 +151,7 @@ func (a Applied) mayRecord(by Actor, it *Item, n entry) error {
 	case triedEvent:
 		to = v.Workflow
 	}
-	asks := (n.op == OpAsked || n.op == OpReleased) && by.Kind == ledger.KindAgent && by.For == "" && by.is(Orchestrator)
+	asks := (n.op == OpAsked || n.op == OpReleased || n.op == OpRecalled) && by.Kind == ledger.KindAgent && by.For == "" && by.is(Orchestrator)
 	if it != nil && (it.Process || !asks) {
 		if err := a.MayLead(by, it); err != nil {
 			return err

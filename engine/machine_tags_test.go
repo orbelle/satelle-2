@@ -137,6 +137,13 @@ func TestTheStartAndEveryEndOfARunKeepTheTagsThatItsMachineHadAtTheStart(t *test
 			w.must(w.book.Withdraw(w.called("sto_1").ID, "use the copy", orchestrator))
 			return w
 		}},
+		"the action that it reviews is taken back": {OpRecalled, func(t *testing.T) *world {
+			w := atCode(t)
+			w.asks("sto_1", toDo())
+			w.onTagged().begins("sto_1", ReviewGate, "host 1", "a", "b")
+			w.takesBack(w.called("sto_1").ID)
+			return w
+		}},
 		"it sends an action back": {OpFinished, func(t *testing.T) *world {
 			w, _, review := inReview(t, toDo())
 			w.end(review, Failed)

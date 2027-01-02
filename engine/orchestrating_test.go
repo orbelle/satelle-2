@@ -682,3 +682,52 @@ func TestTheTimeOfAScheduleGoesOnBesideWhatWaits(t *testing.T) {
 		next(w.now().Add(24 * time.Hour).Add(map[bool]time.Duration{true: 0, false: -time.Minute}[when == daily]))
 	}
 }
+
+func TestAnAgentTakesBackWhatHasWaitedLongForTheOperatorAndGoesOnWithIt(t *testing.T) {
+	t.Parallel()
+	const fresh = "a session is there: an agent begins on it once it has waited for longer than 1h0m0s"
+	w := newSteered(t, "delivery.toml", `gates = ["story-shape"]`, `gates = ["editor"]`, "factory.toml", "[gates.editor]\n", "[gates.editor]\norchestrator = true\nquestion = \"Is it well?\"\nyes = \"It goes on.\"\nno = \"It goes back.\"\n")
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_5"} {
+		w.create(id, Created{Revision: Revision{ID: "r"}})
+	}
+	w.stopped("sto_4")
+	w.must(w.book.Do(w.starting("sto_2", "editor"), satelle, ""))
+	passed, gate := w.asked("sto_1", toDecide()), w.question("sto_2").ID
+	blocker := w.raisesAs(keeper, blockerOn(""), 0)
+	w.pass(2 * time.Hour)
+	w.must(w.book.Release(passed, "the budget", orchestrator))
+	w.must(w.book.Release(gate, "yes It is well.", orchestrator))
+	w.asks("sto_3", toDecide())
+	w.asks("sto_4", toDecide())
+	w.must(w.book.AskAbout(blocker, *toDo(), orchestrator))
+	own, parked := w.called("sto_3").ID, w.called("sto_4").ID
+	all := []uint64{passed, gate, own, parked, blocker}
+	by := w.steward(true)
+	w.pass(time.Hour)
+	for _, action := range all {
+		w.refused(w.book.Recall(action, wrongly, by), "has waited for the operator since ")
+		w.refused(w.book.Recall(action, wrongly, by), fresh)
+	}
+	w.pass(time.Minute)
+	for _, action := range all {
+		w.must(w.book.Recall(action, wrongly, by))
+	}
+	held := "steward, the agent of " + by.StandsIn.Item + ", acts as the orchestrator and has begun on "
+	w.refused(w.book.Reply(passed, "1", "it is dear", orchestrator), held)
+	w.refused(w.book.Move("sto_4", "backlog", "", "again", orchestrator), held)
+	w.refused(w.book.Resolve(blocker, "installed", orchestrator), held)
+
+	w.must(w.book.Reply(passed, "1", "it is dear", by))
+	w.must(w.book.Reply(gate, "yes", "it is well", by))
+	_, err := w.book.Ask("sto_3", *toDo(), by)
+	w.must(err)
+	w.must(w.book.Move("sto_4", "backlog", "", "again", by))
+	w.must(w.book.Resolve(blocker, "installed", by))
+
+	message := w.tells("sto_5")
+	w.asks("sto_5", toDecide())
+	w.pass(2 * time.Hour)
+	w.must(w.book.BeginOn(strconv.FormatUint(message, 10), orchestrator))
+	w.refused(w.book.Recall(w.called("sto_5").ID, wrongly, by), "a session, conductor, has begun on ")
+	w.refused(w.book.Recall(w.called("sto_5").ID, wrongly, Actor{Name: "coder", Kind: ledger.KindAgent}), "coder is neither")
+}

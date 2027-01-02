@@ -66,7 +66,7 @@ func rostered(t *testing.T, described bool) *world {
 	w.does(KindPerson, "signed")
 	_, err := w.book.Apply(sets[1], w.person("ann"))
 	w.must(err)
-	for _, id := range []string{"plain", "held", "asked", "told", "doubted", "answered"} {
+	for _, id := range []string{"plain", "held", "asked", "told", "doubted", "answered", "posed"} {
 		raise(id, "letter")
 	}
 	raise("bagged", "parcel")
@@ -78,6 +78,8 @@ func rostered(t *testing.T, described bool) *world {
 	action, err := w.book.Ask("answered", *toDecide(), w.person("ann"))
 	w.must(err)
 	w.must(w.book.Reply(action, "1", "", w.person("ann")))
+	_, err = w.book.Ask("posed", *toDo(), orchestrator)
+	w.must(err)
 	w.must(w.book.Revise("doubted", Revision{ID: "one"}, satelle))
 	_, err = w.book.Ask("doubted", *toDo(), w.person("ann"))
 	w.must(err)
@@ -179,6 +181,9 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		}},
 		{"pass an action", RightChange, func(w *world, b *Book, by Actor) error { return b.Release(w.called("doubted").ID, "why", by) }},
 		{"withdraw an action", RightChange, func(w *world, b *Book, by Actor) error { return b.Withdraw(w.called("doubted").ID, "why", by) }},
+		{"take an action back from the operator", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.Recall(w.called("posed").ID, "why", by)
+		}},
 		{"start a queue", RightChange, func(w *world, b *Book, by Actor) error {
 			a := w.due(KindOffer, "")[0]
 			a.Item = "tsk_new"
