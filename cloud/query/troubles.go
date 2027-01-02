@@ -286,6 +286,9 @@ func (f Finder) standing(add func(engine.Trouble, bool, Issue)) {
 	raise := func(key, title string, since time.Time, items ...engine.Still) {
 		t := engine.Trouble{Key: key, Title: title, Since: since, Still: items}
 		var says []string
+		if next := engine.NextMoves(items); next != "" {
+			says = append(says, next)
+		}
 		for _, s := range items {
 			t.Items = with(t.Items, s.ID)
 			line := s.ID + " is at " + s.Step + ": " + s.Says
@@ -528,13 +531,19 @@ func sentence(text string) string {
 	return text + "."
 }
 
+func minute(at time.Time) string { return at.UTC().Format("2006-01-02 15:04") + " UTC" }
+
 func Says(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	wrong, mends = saysOf(t, hosts)
 	itself := "It ends by itself"
 	if !t.Until.IsZero() {
-		itself += ", which is expected at " + t.Until.UTC().Format("2006-01-02 15:04") + " UTC"
+		itself += ", which is expected at " + minute(t.Until)
 	}
 	switch {
+	case t.Whose() == engine.ForNobody && t.Closed() && !t.Done.Until.IsZero():
+		mends = "It was answered that it still waits, and it comes back at " + minute(t.Done.Until) + " if it still does then."
+	case t.PutOffOut() && !t.Asked():
+		mends = fmt.Sprintf("It was put off %d times, so the operator moves it, ends it or answers it with %s.", len(t.PutOff), t.PutsOff())
 	case t.Whose() == engine.ForNobody:
 		mends = itself + ", and nothing is to be done."
 	case t.Key == TroubleRoom, t.Key == TroubleStandstill, strings.HasPrefix(t.Key, ofLimit), strings.HasPrefix(t.Key, ofMemory):

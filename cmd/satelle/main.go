@@ -143,9 +143,11 @@ Then satelle help start prints the page that leads an agent from nothing to the 
   action withdraw ID [--for NUMBER] REASON
                                     for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
-  action resolve ID [--for NUMBER] REASON
+  action resolve ID [--until TIME] [--for NUMBER] REASON
                                     for the orchestrator: say what was done about a blocker or limit; one that Satelle
-                                    found stays with that until its cause is gone, and any other ends
+                                    found stays with that until its cause is gone, and any other ends; one about an item
+                                    that stands still needs --until and a TIME such as 2026-12-24T15:00, is closed until
+                                    then, and is for the operator alone once it was put off three times
   seen N                            say that you saw what status names with this number: for running settings that a commit
                                     ended also for the orchestrator, and else for a person
   explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it

@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -116,14 +117,15 @@ func TestAResolvedTroubleEndsUnlessSatelleFoundIt(t *testing.T) {
 		t.Fatalf("a round of satelle leaves %+v", found)
 	}
 	id := found[1].ID
-	w.refused(w.book.Resolve(id, " ", orchestrator), "a limit is resolved with a reason")
-	w.refused(w.book.Resolve(id, "installed", coder), coder.Name+" is neither")
-	w.refused(w.book.Resolve(id+1, "installed", orchestrator), "there is no open action")
-	w.must(w.book.Resolve(raised, "the key is in the vault", orchestrator))
-	w.refused(w.book.Resolve(raised, "again", orchestrator), "conductor resolved it: the key is in the vault")
+	w.refused(w.book.Resolve(id, " ", time.Time{}, orchestrator), "a limit is resolved with a reason")
+	w.refused(w.book.Resolve(id, "installed", w.now().Add(time.Hour), orchestrator), "takes no time")
+	w.refused(w.book.Resolve(id, "installed", time.Time{}, coder), coder.Name+" is neither")
+	w.refused(w.book.Resolve(id+1, "installed", time.Time{}, orchestrator), "there is no open action")
+	w.must(w.book.Resolve(raised, "the key is in the vault", time.Time{}, orchestrator))
+	w.refused(w.book.Resolve(raised, "again", time.Time{}, orchestrator), "conductor resolved it: the key is in the vault")
 
 	w.pass(time.Minute)
-	w.must(w.book.Resolve(id, "installed quill on nut", orchestrator))
+	w.must(w.book.Resolve(id, "installed quill on nut", time.Time{}, orchestrator))
 	at := w.now()
 	w.pass(time.Minute)
 	limit.Machines = []string{"nut (host 1)", "desk (host 2)"}
@@ -176,7 +178,7 @@ func TestATroubleGoesToTheOperatorAndComesBackWithTheAnswer(t *testing.T) {
 	if all := w.finds(found); len(all) != 1 || all[0].ID != id || all[0].Whose() != ForPerson || all[0].Entry().Asks != Operator || all[0].Call.Title != toDecide().Title {
 		t.Fatalf("once it is passed on there is %+v", all)
 	}
-	w.refused(w.book.Resolve(id, "installed", orchestrator), "while the operator is asked")
+	w.refused(w.book.Resolve(id, "installed", time.Time{}, orchestrator), "while the operator is asked")
 	w.refused(w.book.Reply(id, "1", "it is best", orchestrator), "is answered by the operator")
 	w.refused(w.book.Reply(id, "done", "", owner), "the answers are 1, 2, none, back")
 	w.refused(w.book.Reply(id, "back", "", owner), "with a note")
@@ -192,7 +194,7 @@ func TestATroubleGoesToTheOperatorAndComesBackWithTheAnswer(t *testing.T) {
 		t.Errorf("asked again it is %+v", again)
 	}
 	w.must(w.book.Reply(id, "done", "", owner))
-	w.must(w.book.Resolve(id, "it is ordered", orchestrator))
+	w.must(w.book.Resolve(id, "it is ordered", time.Time{}, orchestrator))
 	if done := w.trouble(id); done.Whose() != ForNobody || done.Answered != nil {
 		t.Errorf("once it is resolved it is %+v", done)
 	}
@@ -238,7 +240,7 @@ func TestOneWhoJoinsAResolvedTroubleBringsItBackToTheOrchestrator(t *testing.T) 
 	w.create("sto_1", Created{})
 	found := quillLacks(KindBlocker, "sto_9")
 	id := w.finds(found)[0].ID
-	w.must(w.book.Resolve(id, "installed quill on nut", orchestrator))
+	w.must(w.book.Resolve(id, "installed quill on nut", time.Time{}, orchestrator))
 	w.raisesAs(orchestrator, limitOn("sto_1"), id)
 	if now := w.finds(found); len(now) != 1 || now[0].ID != id || now[0].Whose() != ForOrchestrator || now[0].Done == nil || now[0].Done.Reason != "installed quill on nut" {
 		t.Errorf("once somebody joined it is %+v", now)
@@ -378,7 +380,181 @@ func TestNoLimitMovesAStoryWhileNoMachineOffersItsWord(t *testing.T) {
 	})
 }
 
-func TestAResolvedStandstillIsBackWithTheOrchestratorOnceItsTimeIsOver(t *testing.T) {
+func (w *world) standstills() []Trouble {
+	w.t.Helper()
+	p := w.progress()
+	var found []Trouble
+	add := func(key string, of ...Still) {
+		t := Trouble{Key: key, Kind: KindLimit, For: ForOrchestrator, Title: key, Still: of}
+		t.Items = t.standing()
+		found = append(found, t)
+	}
+	for _, s := range p.Stops {
+		add(s.Kind+"-"+s.ID, s.Items...)
+	}
+	for _, s := range p.Items {
+		if s.Late && !s.Nothing {
+			add("late-"+s.ID, s)
+		}
+	}
+	return w.finds(found...)
+}
+
+func (w *world) standstill(id string) Trouble {
+	w.t.Helper()
+	all := slices.DeleteFunc(w.standstills(), func(t Trouble) bool { return !slices.Contains(t.Items, id) })
+	if len(all) != 1 {
+		w.t.Fatalf("%s is in %d actions: %+v", id, len(all), all)
+	}
+	return all[0]
+}
+
+func (w *world) putsOff(id, reason string, by Actor) Trouble {
+	w.t.Helper()
+	action := w.standstill(id).ID
+	w.must(w.book.Resolve(action, reason, w.now().Add(time.Hour), by))
+	now := w.trouble(action)
+	w.pass(time.Hour)
+	return now
+}
+
+func (w *world) stoodFor(t Trouble, whose string, answers int) {
+	w.t.Helper()
+	if t.Whose() != whose || len(t.PutOff) != answers {
+		w.t.Fatalf("it is for %s with %d answers, and not for %s with %d: %+v", t.Whose(), len(t.PutOff), whose, answers, t)
+	}
+}
+
+func TestAStandstillIsClosedOnlyWithAReasonAndATimeToCome(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, nil))
+	w.poem("sto_1", "")
+	w.pause("sto_1")
+	_, err := w.book.Apply(poems(t, after("", 2*time.Hour)), owner)
+	w.must(err)
+	id := w.standstill("sto_1").ID
+	w.refused(w.book.Resolve(id, "no paper", time.Time{}, orchestrator), fmt.Sprintf("is closed only by a move, an end, or an answer with a reason and a time: next: satelle unhold sto_1; satelle action resolve %d --until TIME REASON", id))
+	w.refused(w.book.Resolve(id, " ", w.now().Add(time.Hour), orchestrator), "is resolved with a reason")
+	w.refused(w.book.Resolve(id, "no paper", w.now(), orchestrator), "has already passed")
+	w.stoodFor(w.trouble(id), ForOrchestrator, 0)
+	w.must(w.book.Resolve(id, "no paper", w.now().Add(3*time.Hour), orchestrator))
+	for range 2 {
+		w.stoodFor(w.standstill("sto_1"), ForNobody, 1)
+		w.pass(3*time.Hour/2 - time.Second)
+	}
+	if now := w.standstill("sto_1"); !now.Still[0].Late {
+		t.Errorf("it is not late: %+v", now)
+	}
+	w.stoodFor(w.trouble(id), ForNobody, 1)
+}
+
+func TestAnAnsweredStandstillComesBackAtItsTimeWithTheEarlierAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, nil))
+	w.poem("sto_1", "")
+	w.pause("sto_1")
+	id := w.standstill("sto_1").ID
+	first := PutOff{By: orchestrator.Name, At: w.now(), Reason: "no paper", Until: w.now().Add(time.Hour), Items: []string{"sto_1"}}
+	w.putsOff("sto_1", first.Reason, orchestrator)
+	first.ID = w.book.f.head.Sequence
+	back := w.standstill("sto_1")
+	w.stoodFor(back, ForOrchestrator, 1)
+	if back.ID != id || !back.Came.Equal(w.now()) || !reflect.DeepEqual(back.PutOff, []PutOff{first}) {
+		t.Errorf("it is back as %+v, and not with %+v", back, first)
+	}
+	second := PutOff{By: owner.Name, At: w.now(), Reason: "no ink", Until: w.now().Add(time.Hour), Items: first.Items}
+	w.putsOff("sto_1", second.Reason, keeper)
+	second.ID = w.book.f.head.Sequence
+	w.open("host 1")
+	back = w.standstill("sto_1")
+	w.stoodFor(back, ForOrchestrator, 2)
+	if back.ID != id || !reflect.DeepEqual(back.PutOff, []PutOff{first, second}) {
+		t.Errorf("read anew it is %+v", back)
+	}
+}
+
+func TestTheThirdAnswerGivesAStandstillToTheOperatorForGood(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, nil))
+	w.poem("sto_1", "")
+	w.pause("sto_1")
+	w.stoodFor(w.putsOff("sto_1", "no paper", orchestrator), ForNobody, 1)
+	w.stoodFor(w.putsOff("sto_1", "no ink", orchestrator), ForNobody, 2)
+	third := w.putsOff("sto_1", "no light", orchestrator)
+	w.stoodFor(third, ForPerson, 3)
+	for range 2 {
+		now := w.standstill("sto_1")
+		w.stoodFor(now, ForPerson, 3)
+		if now.ID != third.ID || now.Done != nil || now.Entry().Asks != Operator {
+			t.Errorf("after the third answer it is %+v", now)
+		}
+		w.refused(w.book.Resolve(third.ID, "no quill", w.now().Add(time.Hour), orchestrator), "was put off 3 times, and is answered by the operator")
+		w.refused(w.book.AskAbout(third.ID, *toDo(), orchestrator), "is with the operator already")
+		w.refused(w.book.Reply(third.ID, "done", "", owner), fmt.Sprintf("is for the operator: satelle action resolve %d --until TIME REASON", third.ID))
+		w.pass(time.Hour)
+	}
+	w.stoodFor(w.putsOff("sto_1", "it is ordered", keeper), ForNobody, 4)
+	w.stoodFor(w.standstill("sto_1"), ForPerson, 4)
+	w.refused(w.book.Resolve(third.ID, "no quill", w.now().Add(time.Hour), orchestrator), "by the operator")
+}
+
+func TestOnlyComingNearerToItsEndStartsTheCountOfAnswersAgain(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		does    func(*world)
+		whose   string
+		answers int
+	}{
+		"a hold, its end and a move back": {func(w *world) {
+			w.unpause("sto_1")
+			w.standstills()
+			w.goes("sto_1", "shut")
+			w.goes("sto_1", Prior)
+			w.goes("sto_1", "write")
+		}, ForPerson, 3},
+		"a new step": {func(w *world) { w.unpause("sto_1"); w.goes("sto_1", "judge") }, ForNobody, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, poems(t, nil))
+			w.poem("sto_1", "write")
+			w.goes("sto_1", "stage")
+			w.pause("sto_1")
+			w.putsOff("sto_1", "no paper", orchestrator)
+			w.putsOff("sto_1", "no ink", orchestrator)
+			c.does(w)
+			w.pause("sto_1")
+			w.stoodFor(w.standstill("sto_1"), ForOrchestrator, c.answers-1)
+			w.stoodFor(w.putsOff("sto_1", "no light", orchestrator), c.whose, c.answers)
+		})
+	}
+}
+
+func TestOneAnswerCountsForEachItemThatSharesTheStandstill(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, nil))
+	w.poem("sto_x", "shut")
+	w.poem("sto_1", "", "after:sto_x")
+	w.poem("sto_2", "", "after:sto_x")
+	shared := w.putsOff("sto_1", "no paper", orchestrator)
+	if !slices.Equal(shared.PutOff[0].Items, []string{"sto_1", "sto_2"}) {
+		t.Errorf("the answer is for %+v", shared.PutOff)
+	}
+	w.putsOff("sto_2", "no ink", orchestrator)
+	w.goes("sto_x", Prior)
+	w.standstills()
+	w.pause("sto_1")
+	if own := w.standstill("sto_1"); own.ID == shared.ID || !slices.Equal(own.Items, []string{"sto_1"}) {
+		t.Fatalf("its own standstill is %+v", own)
+	}
+	w.stoodFor(w.putsOff("sto_1", "no light", orchestrator), ForPerson, 3)
+	w.pause("sto_2")
+	w.stoodFor(w.standstill("sto_2"), ForOrchestrator, 2)
+	events, _ := w.store.Read(0)
+	goesOnFrom(t, events, w.now(), len(events)/2)
+}
+
+func TestAStandstillResolvedByAnEarlierReleaseIsReadAsBefore(t *testing.T) {
 	t.Parallel()
 	w := newBranched(t)
 	stands := func(late bool, says string) Trouble {
@@ -387,7 +563,14 @@ func TestAResolvedStandstillIsBackWithTheOrchestratorOnceItsTimeIsOver(t *testin
 	}
 	first := stands(false, "it waits for sto_9")
 	id := w.finds(first)[0].ID
-	w.must(w.book.Resolve(id, "sto_9 is looked at", orchestrator))
+	resolves := func(reason string) {
+		t.Helper()
+		events, _ := w.store.Read(0)
+		all := ledger.Append(events[len(events)-1:], ledger.Event{At: w.now().UTC().Format(time.RFC3339Nano), Actor: orchestrator.Name, ActorKind: orchestrator.Kind, Operation: OpTroubleResolved, Subject: fmt.Sprint(id),
+			Evidence: fmt.Sprintf(`{"ID":%d,"Kind":"limit","Title":"sto_9: others wait for it","Reason":%q}`, id, reason)})
+		w.must(w.store.Append(all[1:]))
+	}
+	resolves("sto_9 is looked at")
 	w.finds(first)
 	other, late := first, first
 	other.Still, late.Still = slices.Clone(first.Still), slices.Clone(first.Still)
@@ -399,7 +582,7 @@ func TestAResolvedStandstillIsBackWithTheOrchestratorOnceItsTimeIsOver(t *testin
 	if now := w.finds(late)[0]; now.ID != id || now.Whose() != ForOrchestrator || now.Done == nil {
 		t.Errorf("once the time is over it is for %s: %+v", now.Whose(), now)
 	}
-	w.must(w.book.Resolve(id, "it is known", orchestrator))
+	resolves("it is known")
 	if now := w.finds(late)[0]; now.Whose() != ForNobody {
 		t.Errorf("resolved after its time it is for %s", now.Whose())
 	}

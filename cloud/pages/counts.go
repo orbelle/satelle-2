@@ -25,7 +25,7 @@ func (k *kept) counts(now time.Time) numbers {
 	needs := k.demands().entries
 	n.Waits = k.persons(needs)
 	for _, e := range needs {
-		if t := e.trouble; t != nil && t.Kind == engine.KindLimit && !t.Asked() && k.turn(e) == engine.Operator {
+		if t := e.trouble; t != nil && t.Kind == engine.KindLimit && !t.Passed() && k.turn(e) == engine.Operator {
 			n.Clear = append(n.Clear, t.since)
 		}
 	}

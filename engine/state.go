@@ -300,6 +300,7 @@ type Item struct {
 	Again     bool
 	Nearer    time.Time
 	Quiet     time.Time
+	PutOff    []PutOff
 	Been      []string
 	Fresh     Fresh
 	Look      *Looked
@@ -1870,7 +1871,7 @@ func (f *folder) isAt(it *Item) (first bool) {
 func (f *folder) nears(it *Item, at time.Time, late bool) {
 	switch {
 	case f.isAt(it):
-		it.Nearer, it.Quiet = at, at
+		it.Nearer, it.Quiet, it.PutOff = at, at, nil
 	case late:
 		it.Quiet = at
 	}
