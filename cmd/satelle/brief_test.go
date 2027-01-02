@@ -517,6 +517,101 @@ func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	}
 }
 
+const roleless = "a session did not get its role"
+
+func (w *world) rolelessNow() (all []engine.Trouble) {
+	w.t.Helper()
+	return slices.DeleteFunc(w.status().Troubles, func(t engine.Trouble) bool { return !strings.Contains(t.Title, roleless) })
+}
+
+func TestTheOperatorSeesThatASessionHasNotGotItsRoleUntilOneGetsTheBrief(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", "a text", `repository = "child"`, `category = "article"`)
+	w.serve()
+	shows := func(what string, wants ...string) (number uint64) {
+		t.Helper()
+		w.until(what, func() bool {
+			all := w.rolelessNow()
+			if len(all) > 1 {
+				t.Fatalf("there is more than one: %+v", all)
+			}
+			if len(all) == 1 {
+				number = all[0].ID
+				text := strings.Join([]string{all[0].Kind, all[0].Title, all[0].Follows, all[0].Reason}, "\n")
+				return !slices.ContainsFunc(wants, func(want string) bool { return !strings.Contains(text, want) })
+			}
+			return false
+		})
+		return number
+	}
+	gone := func(what string) {
+		t.Helper()
+		w.until(what, func() bool { return len(w.rolelessNow()) == 0 })
+	}
+
+	w.sessionNamed("s-1").ok("story", "tag", id, "--add", "big")
+	first := shows("a session acted without a brief", "limit\nclaude on ", "has no hook", "satelle claude install brief", w.factory)
+	w.contains(w.ok("status"), roleless, "satelle claude install brief")
+	w.sessionNamed("s-2").ok("story", "tag", id, "--add", "red")
+	if again := shows("another session acted without one"); again != first {
+		t.Errorf("for a second session there is another limit, %d and not %d", again, first)
+	}
+
+	w.ok("install", "hooks")
+	hook := w.harness(w.factory).Hooks["SessionStart"][0].Hooks[0].Command
+	if out, fault, err := w.in(w.factory, w.sessionNamed("s-3").env, "sh", "-c", hook); err != nil || fault != "" || !strings.Contains(out, "satelle ask ITEM FILE") {
+		t.Fatalf("the hook ends with %v\n%s%s", err, out, fault)
+	}
+	gone("a session got the brief from the hook")
+
+	fourth := w.sessionNamed("s-4")
+	fourth.refused("no hook that takes the brief in a form of its own", "brief", "--hook", "claude")
+	if later := shows("a brief failed", "its brief did not end", "no hook that takes the brief in a form of its own"); later == first {
+		t.Errorf("the limit that was over came back as %d", later)
+	}
+	fourth.brief(w.factory)
+	gone("the session got the brief after all")
+
+	notes := w.path("runtime/briefs")
+	w.must(os.RemoveAll(notes))
+	w.write(notes, "")
+	w.contains(w.sessionNamed("s-5").ok("story", "tag", id, "--add", "round"), id, "cannot be noted")
+	if tagged := w.entries(id, "tagged"); len(tagged) != 3 {
+		t.Errorf("of three acts the ledger has %+v", tagged)
+	}
+}
+
+func TestOnlyASessionThatActsIsShownAsWithoutItsRole(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", "a text", `repository = "child"`, `category = "article"`)
+	w.serve()
+	w.ok("story", "tag", id, "--add", "big")
+	session := w.sessionNamed("s-1")
+	for _, args := range [][]string{{"status"}, {"story", "show", id}, {"begin"}, {"setting"}} {
+		session.ok(args...)
+	}
+	for mark, refused := range map[string]string{"SATELLE_ITEM=" + id: "", "SATELLE_GATE=unit": "which only judges", "SATELLE_SESSION=s-1": "reports only through its own verdict"} {
+		one := *session
+		one.env = append(slices.Clone(session.env), mark)
+		one.ok("status")
+		one.ok("brief")
+		if refused != "" {
+			one.refused(refused, "story", "tag", id, "--add", "red")
+		} else if made := one.story("Part two", "a text"); w.items()[made].ID != made {
+			t.Errorf("the script raised no story: %q", made)
+		}
+	}
+	other := *w
+	other.env = append(slices.Clone(w.env), "GROK_SESSION_ID=g-1")
+	other.ok("story", "tag", id, "--add", "round")
+	w.until("the session of grok is shown", func() bool { return len(w.rolelessNow()) != 0 })
+	if all := w.rolelessNow(); len(all) != 1 || !strings.HasPrefix(all[0].Title, "grok on ") {
+		t.Errorf("these are shown: %+v", all)
+	}
+}
+
 const piFile = ".pi/extensions/satelle-brief.js"
 
 const standInForPi = `import("data:text/javascript;base64," + %q).then(extension => {

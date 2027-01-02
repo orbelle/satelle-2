@@ -82,6 +82,9 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		}
 	}
 	const room = `{"measure":"swap","why":"swap is 60% and the most is 50%"},{"measure":"memory disk /tmp","why":"it is full"}`
+	roleless := func(how string) cloud.Host {
+		return hostWith(1, "desk", `{"items":2,"roleless":[{"program":"claude","checkout":"/shop",`+how+`}]}`)
+	}
 	held := func(by, more string) string { return `{"items":2,"load":{"held":[` + by + `]` + more + `}}` }
 	for name, c := range map[string]struct {
 		hosts   []cloud.Host
@@ -90,6 +93,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		due     []engine.Action
 		want    string
 		follows string
+		reason  string
 	}{
 		"nothing is wrong":              {hosts: []cloud.Host{desk}, want: ""},
 		"a machine does not answer":     {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
@@ -127,8 +131,18 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 			follows: "sto_a is at open: it waits for sto_x; sto_b is at open: it waits for sto_x"},
 		"an item that comes no nearer": {hosts: []cloud.Host{desk}, change: stops(moved(still("sto_c", true), "the operator", "satelle move sto_c shut", "satelle move sto_c done")), want: "limit orchestrator sto_c: no nearer to its end [sto_c]",
 			follows: "the orchestrator has no move; the operator can: satelle move sto_c shut, or satelle move sto_c done; sto_c is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
-		"an item that is in time":          {hosts: []cloud.Host{desk}, change: stops(still("sto_c", false)), want: ""},
-		"a message that goes by itself":    {hosts: []cloud.Host{desk}, change: written("5 mails went out"), want: "limit nobody Title of sto_a: not sent [sto_a]"},
+		"an item that is in time":       {hosts: []cloud.Host{desk}, change: stops(still("sto_c", false)), want: ""},
+		"a message that goes by itself": {hosts: []cloud.Host{desk}, change: written("5 mails went out"), want: "limit nobody Title of sto_a: not sent [sto_a]"},
+		"two sessions that got no brief": {hosts: []cloud.Host{desk, hostWith(2, "nut", `{"items":2,"roleless":[{"program":"claude","checkout":"/shop","install":"satelle claude install brief"},{"program":"agy","checkout":"/shop"}]}`)},
+			want: "limit orchestrator claude on m2: a session did not get its role, for its checkout has no hook []; limit orchestrator agy on m2: a session did not get its role, for its brief did not end []"},
+		"a session whose checkout has no hook": {hosts: []cloud.Host{roleless(`"install":"satelle claude install brief"`)}, want: "limit orchestrator claude on m1: a session did not get its role, for its checkout has no hook []",
+			follows: "satelle claude install brief, run in that checkout, puts the hook there, and satelle brief, run in the session, gives it its role now", reason: "its checkout is /shop"},
+		"a session whose brief failed": {hosts: []cloud.Host{roleless(`"fault":"it broke"`)}, want: "limit orchestrator claude on m1: a session did not get its role, for its brief did not end []",
+			follows: "It works on without its role. satelle brief, run in the session, gives it its role now", reason: "its checkout is /shop, and satelle brief failed: it broke"},
+		"a session whose brief was cut off": {hosts: []cloud.Host{roleless(`"fault":""`)}, want: "limit orchestrator claude on m1: a session did not get its role, for its brief did not end []",
+			reason: "its checkout is /shop, and why satelle brief did not end is not known"},
+		"a session of a program without a hook": {hosts: []cloud.Host{roleless(`"no_hook":true`)}, want: "limit orchestrator claude on m1: a session did not get its role, for Satelle has no hook for that program []",
+			follows: "It works on without its role, and Satelle has no hook to install for claude. satelle brief, run in the session, gives it its role now", reason: "its checkout is /shop"},
 		"a message that somebody must let": {hosts: []cloud.Host{desk}, change: written(staff.WaitsSwitchedOff), want: "limit orchestrator Title of sto_a: not sent [sto_a]"},
 	} {
 		f := finder(c.hosts...)
@@ -138,8 +152,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		var said []string
 		for _, found := range f.Troubles(nil, c.nowhere, c.due) {
 			said = append(said, fmt.Sprintf("%s %s %s %v", found.Kind, found.For, found.Title, found.Items))
-			if found.Follows == "" || found.Key == "" || c.follows != "" && found.Follows != c.follows {
-				t.Errorf("%s: it does not say what follows, %q: %+v", name, c.follows, found)
+			if found.Follows == "" || found.Key == "" || c.follows != "" && found.Follows != c.follows || c.reason != "" && found.Reason != c.reason {
+				t.Errorf("%s: it does not say what follows, %q, or why, %q: %+v", name, c.follows, c.reason, found)
 			}
 		}
 		if got := strings.Join(said, "; "); got != c.want {
@@ -338,6 +352,7 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 		"a machine held back by swap":  {trouble: engine.Trouble{Key: "memory-2", Title: "nut: held back by swap", Machines: one}, wrong: "nut is held back by swap.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
 		"a machine that is awaited":    {trouble: engine.Trouble{Key: "pool", Title: "pool: nut has not joined", Reason: "nut took the place of desk"}, wrong: "The machine that takes the place of another in the pool has not joined.", mends: "It is mended once it has joined and passed its machine check."},
 		"a machine short of memory":    {trouble: engine.Trouble{Key: "memory-2", Title: "nut: short of memory", Machines: one}, wrong: "nut is short of memory.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
+		"a session without its role":   {trouble: engine.Trouble{Key: "brief-2 claude", Title: "claude on m2: a session did not get its role, for its brief did not end", Machines: one}, wrong: "A session of claude on m2 did not get its role.", mends: "It is mended once a session of claude there has got the brief."},
 		"a step":                       {trouble: engine.Trouble{Key: "step-sto_a", Title: "Ode: cannot be done", Reason: "it only reads"}, wrong: "No machine can do the work that waits.", mends: "It is mended once the reason below is put right and a machine can do it."},
 		"a full step":                  {trouble: engine.Trouble{Key: "full-open", Title: "open: full", Reason: "12 of 12"}, wrong: "Stories wait to get in at open, which is full.", mends: "It is mended once one there starts or ends."},
 		"a queue":                      {trouble: engine.Trouble{Key: "queue-press", Title: "queue press: nothing moves"}, wrong: "Nothing moves in queue press.", mends: "It is mended once something leaves it."},
@@ -486,8 +501,9 @@ func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
 	const has, lacks, silent = `{"items":2,"has":["tool quill"]}`, `{"items":2,"lacks":{"tool quill":"it is not installed"}}`, `{"items":2}`
 	lack := finder(hostWith(1, "desk", has), hostWith(2, "nut", lacks)).Troubles(nil, nil, nil)
 	limit := finder(hostWith(1, "desk", has, scribe("", cloud.AtLimit)), hostWith(2, "nut", has, scribe("", cloud.AtLimit))).Troubles(nil, nil, nil)
-	if len(lack) != 1 || len(limit) != 1 || len(limit[0].Machines) != 2 {
-		t.Fatalf("they are %+v and %+v", lack, limit)
+	role := finder(hostWith(1, "desk", has), hostWith(2, "nut", `{"roleless":[{"program":"claude"}]}`)).Troubles(nil, nil, nil)
+	if len(role) != 1 || len(lack) != 1 || len(limit) != 1 || len(limit[0].Machines) != 2 {
+		t.Fatalf("they are %+v, %+v and %+v", lack, limit, role)
 	}
 	desk := hostWith(1, "desk", has, scribe("", cloud.Working))
 	nut := func(change func(*cloud.Host)) cloud.Host {
@@ -501,15 +517,17 @@ func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
 		hosts       []cloud.Host
 		at          time.Duration
 		lack, limit bool
+		role        bool
 	}{
-		"it has said nothing":     {[]cloud.Host{desk, nut(func(*cloud.Host) {})}, 0, true, true},
-		"it does not answer":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Gone = true })}, 0, true, true},
-		"it does not serve":       {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Serves = false })}, 0, true, true},
-		"its limit is over":       {[]cloud.Host{desk, nut(func(*cloud.Host) {})}, 2 * time.Hour, true, false},
-		"it has it and works":     {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer, h.Agents = offertest.Of(has), desk.Agents })}, 0, false, false},
-		"it is switched off":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer = offertest.Of(`{"stops":true}`) })}, 0, false, false},
-		"it is taken out":         {[]cloud.Host{desk}, 0, false, false},
-		"the factory has another": {[]cloud.Host{hostWith(1, "desk", silent, other), nut(func(h *cloud.Host) { h.Gone = true })}, 0, false, false},
+		"it has said nothing":         {[]cloud.Host{desk, nut(func(*cloud.Host) {})}, 0, true, true, false},
+		"it does not answer":          {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Gone = true })}, 0, true, true, true},
+		"it only watches and is away": {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Gone, h.Does = true, staff.Watch })}, 0, false, false, true},
+		"it does not serve":           {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Serves = false })}, 0, true, true, true},
+		"its limit is over":           {[]cloud.Host{desk, nut(func(*cloud.Host) {})}, 2 * time.Hour, true, false, false},
+		"it has it and works":         {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer, h.Agents = offertest.Of(has), desk.Agents })}, 0, false, false, false},
+		"it is switched off":          {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer = offertest.Of(`{"stops":true}`) })}, 0, false, false, true},
+		"it is taken out":             {[]cloud.Host{desk}, 0, false, false, false},
+		"the factory has another":     {[]cloud.Host{hostWith(1, "desk", silent, other), nut(func(h *cloud.Host) { h.Gone = true })}, 0, false, false, true},
 	} {
 		f := finder(c.hosts...)
 		f.At = noon.Add(c.at)
@@ -518,6 +536,9 @@ func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
 		}
 		if got := f.Stays(limit[0]); got != c.limit {
 			t.Errorf("%s: the agent at its limit stays: %t", name, got)
+		}
+		if got := f.Stays(role[0]); got != c.role {
+			t.Errorf("%s: the session without its role stays: %t", name, got)
 		}
 	}
 }

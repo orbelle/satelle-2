@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -29,6 +30,7 @@ const (
 	ofAwaited = "awaits-"
 	ofCircle  = "circle-"
 	ofLate    = "late-"
+	ofBrief   = "brief-"
 )
 
 type Nowhere struct {
@@ -225,6 +227,11 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 			}
 		}
 	}
+	for _, m := range all {
+		for _, r := range m.Offer.Said().Roleless {
+			add(engine.Trouble{Key: fmt.Sprintf("%s%d %s", ofBrief, m.ID, r.Program)}, false, roleless(m, r))
+		}
+	}
 	f.lacking(all, works, open, nowhere, add)
 	crew := Agents(f.Hosts, f.At)
 	for _, a := range crew {
@@ -257,6 +264,23 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 		}
 	}
 	return found
+}
+
+func roleless(m Machine, r offers.Roleless) Issue {
+	const gives = "satelle brief, run in the session, gives it its role now"
+	why, follows, reason := "for its brief did not end", "It works on without its role. "+gives, "its checkout is "+r.Checkout
+	switch {
+	case r.NoHook:
+		why, follows = "for Satelle has no hook for that program", "It works on without its role, and Satelle has no hook to install for "+r.Program+". "+gives
+	case r.Install != "":
+		why, follows = "for its checkout has no hook", r.Install+", run in that checkout, puts the hook there, and "+gives
+	}
+	if r.Fault != "" {
+		reason += ", and satelle brief failed: " + r.Fault
+	} else if !r.NoHook && r.Install == "" {
+		reason += ", and why satelle brief did not end is not known"
+	}
+	return Issue{Name: r.Program + " on " + m.Short, Trouble: "a session did not get its role, " + why, Follows: follows, Reason: reason, Since: r.Since, On: []Machine{m}}
 }
 
 func outOfSpace(l cloud.Load) (i Issue, is bool) {
@@ -425,6 +449,9 @@ func (f Finder) Stays(t engine.Trouble) bool {
 
 func (f Finder) unsure(t engine.Trouble, name string) bool {
 	i := slices.IndexFunc(f.Hosts, func(h cloud.Host) bool { return recorded(h) == name })
+	if i >= 0 && strings.HasPrefix(t.Key, ofBrief) {
+		return f.Hosts[i].Gone || !f.Hosts[i].Serves || f.Hosts[i].Stopped()
+	}
 	if i < 0 || f.Hosts[i].Stopped() || f.Hosts[i].TakesNone() {
 		return false
 	}
@@ -603,6 +630,9 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return about + " is at its limit" + on + ".", ""
 	case ofMemory:
 		return about + " is " + strings.TrimPrefix(t.Title, about+": ") + ".", ""
+	case ofBrief:
+		_, program, _ := strings.Cut(name, " ")
+		return "A session of " + program + on + " did not get its role.", "It is mended once a session of " + program + " there has got the brief."
 	case TroubleRoom:
 		return "Items that are ready wait, for no machine has a free place.", ""
 	case TroubleStandstill:

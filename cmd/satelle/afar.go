@@ -25,6 +25,7 @@ type sending struct {
 	goes    bool
 	from    *host.Carried
 	changes bool
+	acts    bool
 	away    atomic.Bool
 }
 

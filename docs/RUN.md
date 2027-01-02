@@ -2944,6 +2944,8 @@ the machines, and the stories that it stops or slows.
   - `prctl(PR_SET_DUMPABLE)` or the mode of the program file is refused, whatever its work is: a script there can read
     `satelle serve`. Where Landlock is refused too, an agent can.
 - When the roles of a machine or the applied workflows change, both begin or end by themselves, without a restart.
+- `PROGRAM on MACHINE: a session did not get its role` stops no work. See
+  [When a session works without its role](#when-a-session-works-without-its-role).
 - An action ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
   number.
 - When it gets worse or better, a `limit` becomes a `blocker` or the other way round. It keeps its number, and the ledger
@@ -4214,6 +4216,46 @@ For another agent program, have it run `satelle brief` when a session starts and
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first unless it already has the brief, and again
 after its context was compacted. Claude Code, agy and pi may read that file too, and get the brief already.
+
+### When a session works without its role
+
+A session that did not get the brief does not know its role. Satelle then raises a `limit`, such as
+`claude on m2: a session did not get its role, for its checkout has no hook`. It is listed with the others under
+[What holds the factory back](#what-holds-the-factory-back), in `satelle status` and on the page of the factory.
+
+It comes when one of these holds:
+
+- a session whose ID Satelle can tell changes something in the factory with a command, and no `satelle brief` has ended
+  for it. Each session raises it by its acts once.
+- `satelle brief` began for a session and failed, or had not ended 1 minute after it began.
+
+It says what to do:
+
+- When the checkout of the session has no hook for that program, it names the command that puts it there, such as
+  `satelle claude install brief`, run in that checkout.
+- Otherwise it says that the brief did not end, with the reason when Satelle knows it.
+- `satelle brief`, run in the session, gives that session its role now.
+
+It goes by itself once a later `satelle brief` has ended for any session of that program on that machine. For one program
+on one machine there is at most one.
+
+It stops nothing: no command is refused or waits because of it. None is raised for a person at a terminal, for a session
+that only reads, or for an agent, a script or a gate that Satelle started.
+
+| Program | What Satelle can tell |
+|---|---|
+| `claude` | an act without the brief, and a brief that did not end |
+| `agy` | a brief that did not end. An act without the brief only where `GEMINI_SESSION_ID` is set, and not while the last brief of agy there that ended came without that ID |
+| `grok` | an act without the brief. Satelle has no hook to install for it, so the limit comes with the first act of each session that did not run `satelle brief` before |
+| `pi`, and any other | nothing, because Satelle knows no mark of the session: it cannot tell that such a session has no brief |
+
+- The machine of the session keeps what it noted in `.satelle/runtime/briefs/`, and removes it after 30 days without a
+  change. What an open limit or the last brief of a program rests on stays.
+- It needs a prime, and a `satelle serve` that runs on the machine of the session. Until then the note waits there. While
+  that machine is away, does not serve or is switched off, the limit stays.
+- A session that began before the update to this release left no note of its brief, and can be shown once. `satelle brief`,
+  run in it, ends that.
+- Update the prime and the machines: an older prime raises nothing, and an older machine notes nothing.
 
 ## Hold a session back once
 

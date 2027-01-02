@@ -366,5 +366,15 @@
   "others": {
     "places": 83343,
     "runs": true
-  }
+  },
+  "roleless": [
+    {
+      "program": "Roleless.Program",
+      "since": "2026-12-31T20:27:14Z",
+      "checkout": "Roleless.Checkout",
+      "fault": "Roleless.Fault",
+      "install": "Roleless.Install",
+      "no_hook": true
+    }
+  ]
 }

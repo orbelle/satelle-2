@@ -504,3 +504,12 @@ type Others struct {
 	Places int  `json:"places,omitempty"`
 	Runs   bool `json:"runs,omitempty"`
 }
+
+type Roleless struct {
+	Program  string    `json:"program"`
+	Since    time.Time `json:"since"`
+	Checkout string    `json:"checkout"`
+	Fault    string    `json:"fault,omitempty"`
+	Install  string    `json:"install,omitempty"`
+	NoHook   bool      `json:"no_hook,omitempty"`
+}

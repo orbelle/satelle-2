@@ -447,6 +447,7 @@
   "no room": {
     "Room": null
   },
+  "no roleless": {},
   "no runs": {
     "Runs": {
       "build": "",

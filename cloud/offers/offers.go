@@ -80,6 +80,8 @@ type Offer struct {
 	Still *Still `json:"still,omitempty"`
 
 	Others *Others `json:"others,omitempty"`
+
+	Roleless []Roleless `json:"roleless,omitempty"`
 }
 
 var forWork = []string{"items", "cannot", "full", "ends", "has", "lacks", "check", "load", "runs", "can_run", "heavy", "others"}

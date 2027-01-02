@@ -401,7 +401,7 @@ func exitCode(err error) int {
 	return 1
 }
 
-func run(ctx context.Context, args []string, out io.Writer) error {
+func run(ctx context.Context, args []string, out io.Writer) (err error) {
 	c := call{ctx: ctx, out: out, err: os.Stderr, in: os.Stdin, typed: isTerminal(os.Stdin), given: &sending{}, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey), knows: known, commands: commands}
 	if len(args) == 0 {
 		root, err := here()
@@ -439,6 +439,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if endsSoon(name) {
 		defer c.endedByForce()()
 	}
+	if name == "brief" {
+		ends := noteBrief(args)
+		defer func() { ends(err) }()
+	}
 	if name != "newer" {
 		defer heard(ctx, name, args)()
 	}
@@ -451,7 +455,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
 	c.given.args = args
-	c, err := c.with(name, args)
+	c, err = c.with(name, args)
 	if err != nil {
 		return err
 	}
@@ -538,10 +542,31 @@ func (c call) does(root, name string, do command) (err error) {
 		return err
 	}
 	f.Tells(warned)
-	if err := do.run(c, f); !errors.As(err, new(host.Elsewhere)) || !c.given.goes || !forPrime(name) {
-		return err
+	if err = do.run(c, f); errors.As(err, new(host.Elsewhere)) && c.given.goes && forPrime(name) {
+		err = c.afar(f, name)
 	}
-	return c.afar(f, name)
+	if err == nil && c.given.acts {
+		if unnoted := f.Acted(c.given.by.Name, c.given.by.Session); unnoted != nil {
+			warned("that this session acted cannot be noted: " + host.Veiled(unnoted).Error())
+		}
+	}
+	return err
+}
+
+func noteBrief(args []string) (ends func(error)) {
+	tells := func(err error) {
+		if err != nil {
+			warned("that this session got the brief cannot be noted: " + host.Veiled(err).Error())
+		}
+	}
+	program, rest, err := option(args, "--hook")
+	dir, lost := os.Getwd()
+	if err != nil || lost != nil || len(rest) != 0 {
+		return func(error) {}
+	}
+	note, err := host.BriefBegins(dir, program)
+	tells(err)
+	return func(err error) { tells(note(err)) }
 }
 
 func warned(s string) { fmt.Fprintln(os.Stderr, "satelle:", s) }

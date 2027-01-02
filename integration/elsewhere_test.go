@@ -73,9 +73,14 @@ func TestAPersonAndTheirSessionChangeTheFactoryFromAMachineThatStandsBy(t *testi
 			t.Errorf("story tag prints %q", said)
 		}
 	}
+	const roleless = ": a session did not get its role"
+	w.await("the prime shows that the session did not get its role", func() bool {
+		return strings.Contains(prime.ok("status"), roleless) && strings.Contains(w.open("/f/trial/needs"), roleless)
+	})
 	w.await("the session reads on its machine what it took through the prime", func() bool {
 		return strings.Contains(session.ok("brief"), "This session took, and it has not ended: 1\n- "+givers[1].id+" ")
 	})
+	w.await("the page no longer shows a session without its role", func() bool { return !strings.Contains(w.open("/f/trial/needs"), roleless) })
 	both("move", "ID", "shelf", "it is next")
 	both("hold", "ID", "wait for the ink")
 	both("setting", "SETTING", "said by a KIND")
