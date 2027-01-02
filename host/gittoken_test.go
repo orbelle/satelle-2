@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -31,6 +32,7 @@ type tokens struct {
 	t      *testing.T
 	dir    string
 	host   string
+	token  string
 	why    atomic.Pointer[string]
 	status atomic.Int32
 	lasts  atomic.Int64
@@ -48,7 +50,7 @@ func tokenNumber(n int32) string { return fmt.Sprintf("%s-%d", servedToken, n) }
 
 func givesTokens(t *testing.T) *tokens {
 	t.Helper()
-	g := &tokens{t: t, dir: t.TempDir(), host: forge}
+	g := &tokens{t: t, dir: t.TempDir(), host: forge, token: servedToken}
 	g.status.Store(http.StatusBadGateway)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var asked cloud.AskGitToken
@@ -65,7 +67,7 @@ func givesTokens(t *testing.T) *tokens {
 			json.NewEncoder(w).Encode(cloud.GitToken{Token: tokenNumber(n), Ends: time.Now().Add(lasts), Host: g.host})
 			return
 		}
-		json.NewEncoder(w).Encode(cloud.GitToken{Token: servedToken, Host: g.host})
+		json.NewEncoder(w).Encode(cloud.GitToken{Token: g.token, Host: g.host})
 	}))
 	t.Cleanup(server.Close)
 	g.ends = server.Close
@@ -226,11 +228,15 @@ func TestGitAsksTheServerOnlyOnAStartedWorkerWithoutATokenOfItsOwn(t *testing.T)
 }
 
 func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
+	givesGh(t, "", "")
 	g := givesTokens(t)
 	g.lasts.Store(int64(time.Hour))
 	bin, at := t.TempDir(), t.TempDir()
-	asks := "for as in env 'env -u SATELLE_SESSION' 'env -u SATELLE_SESSION SATELLE_FACTORY=" + at + "' 'env -u SATELLE_SESSION -u SATELLE_FACTORY'; do\nprintf 'protocol=https\\nhost=" + forge + "\\n\\n' | GIT_TERMINAL_PROMPT=0 $as git credential fill >> '" + at + "/got' 2>&1 || true\ndone\ngit --version > '" + at + "/works'\nenv > '" + at + "/env'\n"
-	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+asks+"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+	program, err := os.Executable()
+	must(t, err)
+	asks := "for as in env 'env -u SATELLE_SESSION' 'env -u SATELLE_SESSION SATELLE_FACTORY=" + at + "' 'env -u SATELLE_SESSION -u SATELLE_FACTORY'; do\nprintf 'protocol=https\\nhost=" + forge + "\\n\\n' | GIT_TERMINAL_PROMPT=0 $as git credential fill >> '" + at + "/got' 2>&1 || true\n$as gh auth token --hostname " + forge + " >> '" + at + "/got-gh' 2>&1 || true\ndone\ngit --version > '" + at + "/works'\nenv > '" + at + "/env'\n"
+	links := "mkdir -p '" + at + "/own'\nln -sf '" + program + "' '" + at + "/own/gh'\nenv -u SATELLE_SESSION SATELLE_GH_SIGNIN='" + at + "/own' '" + at + "/own/gh' auth token --hostname " + forge + " >> '" + at + "/got-gh' 2>&1 || true\n"
+	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+asks+links+"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
 	atHome(t)
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
@@ -238,6 +244,9 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 		t.Helper()
 		if said := read(t, at, "got"); strings.Contains(said, servedToken) != want {
 			t.Errorf("%s gets from git %q", who, said)
+		}
+		if said := read(t, at, "got-gh"); strings.Contains(said, servedToken) != want {
+			t.Errorf("%s gets from gh %q", who, said)
 		}
 		if said := read(t, at, "works"); !strings.HasPrefix(said, "git version") {
 			t.Errorf("git of %s says %q", who, said)
@@ -247,6 +256,7 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 		}
 		must(t, os.Remove(filepath.Join(at, "env")))
 		must(t, os.Remove(filepath.Join(at, "got")))
+		must(t, os.Remove(filepath.Join(at, "got-gh")))
 		must(t, os.Remove(filepath.Join(at, "works")))
 	}
 	for _, names := range []bool{false, true} {
@@ -255,9 +265,10 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 			of = " of a factory that names secrets"
 		}
 		w := newTrial(t)
+		t.Setenv("SATELLE_FACTORY", w.Root)
 		w.edit("scripts/vet", "set -eu", "set -eu\n"+asks+"exit 0\n")
 		if names {
-			w.vault("echo x")
+			w.vault("echo the-secret-of-the-pool-2718")
 		} else {
 			git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 		}
@@ -283,6 +294,19 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 			t.Fatalf("%+v %v", r, err)
 		}
 		got("an agent"+of, false)
+		check := c
+		check.Machine.Check = "vet"
+		must(t, w.checkScript(t.Context(), check))
+		got("the script of machine.check"+of, false)
+		w.read(t.Context(), "OTHER", Secret{Command: filepath.Join(w.Root, folder, "scripts", "vet")})
+		got("the script of a secret"+of, false)
+		if names {
+			c.Pool = &Pool{Command: "vet", Secret: "BUILDER"}
+			if r := w.callsPool(t.Context(), c, poolAsk{Act: "start"}); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			got("the script of pool.command"+of, false)
+		}
 	}
 	k := gitKept.Load()
 	for who, c := range map[string]struct{ pid, word string }{"with another word": {strconv.Itoa(os.Getpid()), "another"}, "at another process": {strconv.Itoa(os.Getppid()), k.Word}} {
@@ -299,6 +323,12 @@ func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
 	said, err := g.git("fill", "https", forge, "")
 	if holds(t, err, "an agent gets no git token of the server"); said != "" || g.asked.Load() != before {
 		t.Errorf("in the session of an agent git gets %q", said)
+	}
+	link := filepath.Join(at, "own", "gh")
+	cmd := exec.Command(link, "auth", "token", "--hostname", forge)
+	cmd.Env = append(os.Environ(), ghSignIn+"="+filepath.Dir(link))
+	if said, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(said), "no oauth token found") || g.asked.Load() != before {
+		t.Errorf("in the session of an agent gh gets %q, %v", said, err)
 	}
 }
 

@@ -109,7 +109,7 @@ func TestLeadAndOrchestratorAreTheSameRoleOfAMachine(t *testing.T) {
 	for _, table := range names {
 		for _, file := range names {
 			for _, start := range names {
-				set := withRoles(t, "", roleFlow+"[can_run.roles]\n"+table+" = [\"small\", { gate = \"own\" }]\nsmith = []\n")
+				set := withRoles(t, "", roleFlow+"[can_run.roles]\n"+table+" = [\"small\", { gate = \"own\" }]\nsmith = []\n[can_run.about]\n"+start+" = \"It leads.\"\n")
 				set.MachinesRun = map[string][]string{"nut": {file}}
 				what := fmt.Sprintf("%s in the table, %s in the file and %s at the start", table, file, start)
 				if _, err := Check(set); err != nil {
@@ -120,6 +120,9 @@ func TestLeadAndOrchestratorAreTheSameRoleOfAMachine(t *testing.T) {
 					if roles, unknown := applied.CanRun(machine, said); !slices.Equal(roles, want) || len(unknown) != 0 {
 						t.Errorf("%s: %s can run %q, and %q are not known", what, machine, roles, unknown)
 					}
+				}
+				if line := applied.About("lead"); line != "It leads." {
+					t.Errorf("%s: the line of lead is %q", what, line)
 				}
 				for _, gate := range []string{"", "own"} {
 					if roles, _, _ := applied.RolesWith("small", gate); !slices.Equal(roles, want) {
@@ -232,6 +235,9 @@ func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 		"the one that hands work out": {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"lead\"" + unlisted},
 		"both names of the lead":      {roleFlow + roleTable + "orchestrator = []\n", nil, "can_run: roles lists both lead and orchestrator, and they are the same role: keep lead"},
 		"no roles":                    {roleFlow + "[can_run]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
+		"a line for no role":          {roleFlow + roleTable + "[can_run.about]\nsmth = \"It hammers.\"\n", nil, "can_run: about has a line for role \"smth\", which is not in the list can_run.roles"},
+		"two lines for a role":        {roleFlow + roleTable + "[can_run.about]\nsmith = \"It hammers.\\nIt sings.\"\n", nil, "can_run: about.smith is longer than one line"},
+		"both names in about":         {roleFlow + roleTable + "[can_run.about]\nlead = \"One.\"\norchestrator = \"Two.\"\n", nil, "can_run: about lists both lead and orchestrator, and they are the same role: keep lead"},
 		"a role without a name":       {roleFlow + roleTable + "\"\" = []\n", nil, "can_run: roles names \"\", and a role is one word without a comma"},
 		"a role with a comma":         {roleFlow + roleTable + "\"a,b\" = []\n", nil, "can_run: roles names \"a,b\", and a role is one word without a comma"},
 		"no role":                     {roleFlow + "[can_run.roles]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},

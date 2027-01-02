@@ -12,16 +12,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type Unbrought struct {
-	Event   uint64
-	Machine int64 `json:",omitempty"`
-	Item    string
-	Step    string
-	Commit  string
-	For     string
-	Until   time.Time
-}
-
 func (s *share) keepsUnbrought(u Unbrought) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

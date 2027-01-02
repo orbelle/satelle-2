@@ -204,15 +204,16 @@ type Stage struct {
 
 	Version string
 
-	Fills  time.Duration
-	Still  bool
-	Idle   bool
-	Settle func()
-	Site   web.Site
-	Stop   func()
-	Issuer *oidctest.Issuer
-	Mail   *posttest.Resend
-	Store  *blobtest.Store
+	Fills    time.Duration
+	Still    bool
+	Idle     bool
+	Settle   func()
+	Site     web.Site
+	Stop     func()
+	Answered func()
+	Issuer   *oidctest.Issuer
+	Mail     *posttest.Resend
+	Store    *blobtest.Store
 
 	Slack    *slacktest.Slack
 	Carriers []*slack.Carrier
@@ -315,7 +316,17 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 			}
 		}
 	}
-	server.Config.Handler = at.Report.Watch(site)
+	var asked sync.RWMutex
+	s.Answered = func() {
+		asked.Lock()
+		defer asked.Unlock()
+	}
+	watched := at.Report.Watch(site)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.RLock()
+		defer asked.RUnlock()
+		watched.ServeHTTP(w, r)
+	})
 	server.Start()
 	s.t.Cleanup(func() {
 		server.Close()

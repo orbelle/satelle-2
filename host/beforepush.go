@@ -192,7 +192,8 @@ func (f *Factory) marksGate(ctx context.Context, a engine.Action) error {
 
 func (f *Factory) runsGate(ctx context.Context, a engine.Action, limit engine.Duration) engine.Report {
 	h := &hand{f: f, action: a, within: handOf(ctx)}
-	within, cancel := context.WithCancel(context.WithValue(ctx, inHand{}, h))
+	anew := context.WithValue(ctx, askedOthers{}, nil)
+	within, cancel := context.WithCancel(context.WithValue(anew, inHand{}, h))
 	if limit != 0 {
 		within, cancel = context.WithTimeout(within, time.Duration(limit))
 	}

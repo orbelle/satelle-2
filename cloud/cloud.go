@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -208,22 +209,38 @@ type Aside struct {
 const (
 	Working   = "working"
 	Failing   = "failing"
-	AtLimit   = "at its limit"
+	AtLimit   = offers.AtLimit
 	Unchecked = "not checked lately"
 )
 
-type Agent struct {
-	Name     string    `json:"name"`
-	Program  string    `json:"program"`
-	Model    string    `json:"model"`
-	Effort   string    `json:"effort,omitempty"`
-	Change   string    `json:"change,omitempty"`
-	Fallback string    `json:"fallback,omitempty"`
-	State    string    `json:"state"`
-	Reason   string    `json:"reason,omitempty"`
-	Until    time.Time `json:"until,omitzero"`
-	Checked  time.Time `json:"checked,omitzero"`
-}
+type (
+	Agent     = offers.Agent
+	Head      = offers.Head
+	Load      = offers.Load
+	Fewer     = offers.Fewer
+	Overran   = offers.Overran
+	Shortage  = offers.Shortage
+	Measure   = offers.Measure
+	Room      = offers.Room
+	Turn      = offers.Turn
+	Preparing = offers.Preparing
+	Program   = offers.Program
+	Part      = offers.Part
+	Check     = offers.Check
+)
+
+const (
+	CheckRuns   = offers.CheckRuns
+	CheckPassed = offers.CheckPassed
+	CheckFailed = offers.CheckFailed
+	CheckAgain  = offers.CheckAgain
+)
+
+const (
+	MeasureSwap = offers.MeasureSwap
+	MeasureDisk = offers.MeasureDisk
+	MeasureLoad = offers.MeasureLoad
+)
 
 var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in(to)?\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
 
@@ -311,7 +328,7 @@ type Host struct {
 
 	Attachments bool `json:"attachments,omitempty"`
 
-	Offer json.RawMessage `json:"offer,omitempty"`
+	Offer offers.Received `json:"offer,omitzero"`
 }
 
 func (h Host) Duty() string { return cmp.Or(h.Does, staff.Lead) }
@@ -354,71 +371,35 @@ func NameOf(hosts []Host, id int64) string {
 	return name
 }
 
-func (h Host) Cannot() string {
-	var said struct{ Cannot string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Cannot
-}
+func (h Host) Cannot() string { return h.Offer.Said().Cannot }
 
-func (h Host) Stopped() bool {
-	var said struct{ Stops bool }
-	json.Unmarshal(h.Offer, &said)
-	return said.Stops
-}
+func (h Host) Stopped() bool { return h.Offer.Said().Stops }
 
 func (h Host) Making() bool {
-	var said struct{ Making, Stops bool }
-	json.Unmarshal(h.Offer, &said)
+	said := h.Offer.Said()
 	return said.Making && !said.Stops
 }
 
-type Preparing struct {
-	Done  uint64 `json:"done"`
-	All   uint64 `json:"all"`
-	Fault string `json:"fault,omitempty"`
-}
-
 func (h Host) Prepares() *Preparing {
-	var said struct {
-		Prepares *Preparing
-		Stops    bool
-	}
-	json.Unmarshal(h.Offer, &said)
+	said := h.Offer.Said()
 	if said.Stops {
 		return nil
 	}
 	return said.Prepares
 }
 
-type Turn struct {
-	Host    int64     `json:"host"`
-	Release string    `json:"release"`
-	Since   time.Time `json:"since"`
-}
-
 func (h Host) Turn() (t Turn) {
-	var said struct{ Turn Turn }
-	json.Unmarshal(h.Offer, &said)
-	return said.Turn
+	if said := h.Offer.Said().Turn; said != nil {
+		return *said
+	}
+	return t
 }
 
-func (h Host) Given() string {
-	var said struct{ Short string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Short
-}
+func (h Host) Given() string { return h.Offer.Said().Short }
 
-func (h Host) Waits() map[string]string {
-	var said struct{ Waits map[string]string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Waits
-}
+func (h Host) Waits() map[string]string { return h.Offer.Said().Waits }
 
-func (h Host) Nowhere() []string {
-	var said struct{ Nowhere []string }
-	json.Unmarshal(h.Offer, &said)
-	return said.Nowhere
-}
+func (h Host) Nowhere() []string { return h.Offer.Said().Nowhere }
 
 func (h Host) Number() string { return fmt.Sprintf("m%d", h.ID) }
 
@@ -467,133 +448,6 @@ func Shorts(hosts []Host) map[int64]string {
 	return shorts
 }
 
-type Load struct {
-	At       time.Time `json:"at"`
-	Measures []Measure `json:"measures"`
-	Number   int       `json:"number"`
-	Most     int       `json:"most"`
-	Why      string    `json:"why"`
-	By       string    `json:"by,omitempty"`
-	Dynamic  bool      `json:"dynamic,omitempty"`
-	Fewer    *Fewer    `json:"fewer,omitempty"`
-	Short    *Shortage `json:"short,omitempty"`
-
-	Held []Shortage `json:"held,omitempty"`
-}
-
-type Fewer struct {
-	Most  int       `json:"most"`
-	Until time.Time `json:"until"`
-	For   []Overran `json:"for"`
-	Was   int       `json:"was,omitempty"`
-}
-
-type Overran struct {
-	Factory string `json:"factory,omitempty"`
-	Item    string `json:"item,omitempty"`
-	Of      string `json:"of,omitempty"`
-	Limit   string `json:"limit"`
-}
-
-func (o Overran) String() string {
-	if o.Item == "" {
-		return fmt.Sprintf("an item of another factory ran out of a limit of %s", o.Limit)
-	}
-	return fmt.Sprintf("%s ran out of the limit of %s of %s", o.Item, o.Limit, o.Of)
-}
-
-func (f *Fewer) String() string {
-	var said []string
-	for _, o := range f.For {
-		said = append(said, o.String())
-	}
-	return fmt.Sprintf("it takes at most %d until %s, because %s while other work ran here", f.Most, f.Until.Local().Format(time.RFC3339), strings.Join(said, " and "))
-}
-
-func (f *Fewer) At(now time.Time) *Fewer {
-	if f == nil || !now.Before(f.Until) {
-		return nil
-	}
-	return f
-}
-
-func (f *Fewer) With(o *Fewer, now time.Time) *Fewer {
-	if f, o = f.At(now), o.At(now); f == nil || o == nil {
-		return cmp.Or(f, o)
-	}
-	both := Fewer{min(f.Most, o.Most), f.Until, slices.Clone(f.For), max(f.Was, o.Was)}
-	if o.Until.After(f.Until) {
-		both.Until = o.Until
-	}
-	for _, one := range o.For {
-		if !slices.Contains(both.For, one) {
-			both.For = append(both.For, one)
-		}
-	}
-	return &both
-}
-
-func (f *Fewer) Same(o *Fewer) bool {
-	if f == nil || o == nil {
-		return f == o
-	}
-	return f.Most == o.Most && f.Until.Equal(o.Until) && f.Was == o.Was && slices.Equal(f.For, o.For)
-}
-
-type Shortage struct {
-	Measure string    `json:"measure"`
-	Why     string    `json:"why"`
-	Since   time.Time `json:"since"`
-}
-
-func (s Shortage) String() string { return "short of memory: " + s.Why }
-
-const (
-	MeasureSwap = "swap"
-	MeasureDisk = "memory disk"
-	MeasureLoad = "load"
-)
-
-func (s Shortage) OfRoom() bool { return s.Measure != MeasureLoad }
-
-func (l Load) HeldBy() string {
-	var whys []string
-	for _, s := range l.Held {
-		whys = append(whys, s.Why)
-	}
-	return strings.Join(whys, "; ")
-}
-
-func (l Load) OutOfRoom() (held []Shortage) {
-	for _, s := range l.Held {
-		if s.OfRoom() {
-			held = append(held, s)
-		}
-	}
-	return held
-}
-
-type Measure struct {
-	Name  string  `json:"name"`
-	Value float64 `json:"value"`
-	Fault string  `json:"fault,omitempty"`
-	Of    string  `json:"of,omitempty"`
-}
-
-func (m Measure) Called() string {
-	if m.Name == MeasureDisk && m.Of != "" {
-		return m.Name + " " + m.Of
-	}
-	return m.Name
-}
-
-func (m Measure) Amount() string {
-	if m.Name == MeasureLoad {
-		return fmt.Sprintf("%v for each of %s processors", m.Value, m.Of)
-	}
-	return fmt.Sprintf("%v%%", m.Value)
-}
-
 const (
 	OfAgent    = "agent "
 	OfCommands = "commands of agent "
@@ -601,6 +455,7 @@ const (
 	OfRemote   = "a git remote of repository "
 	OfWord     = "the word "
 	OnPrime    = " on the prime"
+	KeptApart  = "agents kept from secrets"
 )
 
 type Lack struct {
@@ -621,64 +476,7 @@ func Lacking(lacks map[string]string) (all []Lack) {
 	return all
 }
 
-const (
-	CheckRuns   = "running"
-	CheckPassed = "passed"
-	CheckFailed = "failed"
-	CheckAgain  = "checked again"
-)
-
-type Part struct {
-	Name   string    `json:"name"`
-	Passed bool      `json:"passed"`
-	Narrow bool      `json:"narrow,omitempty"`
-	Due    bool      `json:"due,omitempty"`
-	Why    string    `json:"why,omitempty"`
-	At     time.Time `json:"at,omitzero"`
-}
-
-type Check struct {
-	State    string    `json:"state"`
-	At       time.Time `json:"at,omitzero"`
-	Parts    []Part    `json:"parts,omitempty"`
-	Answered []string  `json:"answered,omitempty"`
-}
-
-func (c Check) Lacks() (parts []Part) {
-	for _, p := range c.Parts {
-		if !p.Passed && !p.Narrow && p.Why != "" {
-			parts = append(parts, p)
-		}
-	}
-	return parts
-}
-
-func (c Check) Says() string {
-	var said []string
-	switch c.State {
-	case CheckPassed:
-		return ""
-	case CheckRuns:
-		return "its machine check has not ended"
-	case CheckAgain:
-		for _, p := range c.Parts {
-			if p.Due && !p.Narrow {
-				said = append(said, p.Name)
-			}
-		}
-		return strings.TrimSuffix("its machine check waits for what is checked again: "+strings.Join(said, ", "), ": ")
-	}
-	for _, p := range c.Lacks() {
-		said = append(said, p.Name+": "+p.Why)
-	}
-	return "its machine check has not passed: " + strings.Join(said, "; ")
-}
-
-func (h Host) Check() *Check {
-	var said struct{ Check *Check }
-	json.Unmarshal(h.Offer, &said)
-	return said.Check
-}
+func (h Host) Check() *Check { return h.Offer.Said().Check }
 
 func WithoutParts(lacks []Lack, c *Check) []Lack {
 	if c == nil {
@@ -690,74 +488,31 @@ func WithoutParts(lacks []Lack, c *Check) []Lack {
 }
 
 func (h Host) Lacks() []Lack {
-	var offer struct{ Lacks map[string]string }
-	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
+	if h.Gone {
 		return nil
 	}
-	return Lacking(offer.Lacks)
+	return Lacking(h.Offer.Said().Lacks)
 }
 
 func (h Host) Load() *Load {
-	var offer struct{ Load *Load }
-	if h.Gone || !h.Serves || h.TakesNone() || json.Unmarshal(h.Offer, &offer) != nil {
+	if h.Gone || !h.Serves || h.TakesNone() {
 		return nil
 	}
-	return offer.Load
+	return h.Offer.Said().Load
 }
 
 func (h Host) ShortOfMemory() bool {
-	var offer struct{ Load struct{ Short *Shortage } }
-	return json.Unmarshal(h.Offer, &offer) == nil && offer.Load.Short != nil
+	l := h.Offer.Said().Load
+	return l != nil && l.Short != nil
 }
 
-type can struct {
-	Items   int
-	Full    string
-	Pressed string
-}
+func (h Host) Type() string { return h.Offer.Said().Type }
 
-func (h Host) can() (c can) {
-	if json.Unmarshal(h.Offer, &c) != nil {
-		return can{}
-	}
-	return c
-}
+func (h Host) Tags() []string { return h.Offer.Said().Tags }
 
-func (h Host) Type() string {
-	var offer struct{ Type string }
-	if json.Unmarshal(h.Offer, &offer) != nil {
-		return ""
-	}
-	return offer.Type
-}
+func (h Host) MaxStories() int { return h.Offer.Said().MaxStories }
 
-func (h Host) Tags() []string {
-	var offer struct{ Tags []string }
-	if json.Unmarshal(h.Offer, &offer) != nil {
-		return nil
-	}
-	return offer.Tags
-}
-
-func (h Host) MaxStories() int {
-	var offer struct {
-		MaxStories int `json:"max_stories"`
-	}
-	if json.Unmarshal(h.Offer, &offer) != nil {
-		return 0
-	}
-	return offer.MaxStories
-}
-
-func (h Host) CanRun() []string {
-	var offer struct {
-		CanRun []string `json:"can_run"`
-	}
-	if json.Unmarshal(h.Offer, &offer) != nil {
-		return nil
-	}
-	return offer.CanRun
-}
+func (h Host) CanRun() []string { return h.Offer.Said().CanRun }
 
 func (h Host) LastResort() bool {
 	roles := staff.MachineRoles(h.CanRun())
@@ -768,34 +523,27 @@ func (h Host) Kind(roles []string) string {
 	if h.Prime || slices.Equal(roles, []string{staff.Lead}) {
 		return staff.Lead
 	}
-	return "worker"
+	return staff.Worker
 }
 
-func (h Host) Full() string { return h.can().Full }
-
-type Room struct {
-	Items int       `json:"items"`
-	Since time.Time `json:"since"`
-	Full  []int64   `json:"full"`
-}
+func (h Host) Full() string { return h.Offer.Said().Full }
 
 func (h Host) Room() *Room {
-	var offer struct{ Room *Room }
-	if !h.Prime || h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+	if !h.Prime || h.Gone || !h.Serves {
 		return nil
 	}
-	return offer.Room
+	return h.Offer.Said().Room
 }
 
 func (h Host) Takes() (number, most int, limit string, ok bool) {
-	l, c := h.Load(), h.can()
+	l := h.Load()
 	switch {
 	case l == nil:
 		return 0, 0, "", false
 	case l.Short != nil:
 		return 0, l.Most, limits(l.Short.Measure), true
-	case c.Full != "":
-		return 0, l.Most, limits(c.Pressed), true
+	case h.Full() != "":
+		return 0, l.Most, limits(h.Offer.Pressed()), true
 	case l.Number < l.Most:
 		return l.Number, l.Most, limits(l.By), true
 	}
@@ -821,7 +569,7 @@ func (h Host) Places() int {
 	if l := h.Load(); l != nil {
 		return l.Most
 	}
-	return h.can().Items
+	return h.Offer.Said().Items
 }
 
 func (h Host) TakesLess() (why []string) {
@@ -832,7 +580,7 @@ func (h Host) TakesLess() (why []string) {
 		why = append(why, "its serve does not run")
 	case h.TakesNone():
 		why = append(why, "it takes no work: it does "+h.DoesNow())
-	case !h.Prime && h.can().Items == 0:
+	case !h.Prime && h.Offer.Said().Items == 0:
 		why = append(why, "it does not say what it can do")
 	}
 	return why
@@ -844,10 +592,10 @@ func (h Host) HeldBack() string {
 		return ""
 	}
 	if l.Short != nil {
-		return "held back: " + l.andFewer(l.Short.String())
+		return "held back: " + l.AndFewer(l.Short.String())
 	}
 	if len(l.Held) != 0 {
-		return "held back: " + l.andFewer(l.HeldBy())
+		return "held back: " + l.AndFewer(l.HeldBy())
 	}
 	var by []string
 	switch {
@@ -864,83 +612,18 @@ func (h Host) HeldBack() string {
 	return strings.Join(by, "; ")
 }
 
-func (l Load) andFewer(why string) string {
-	if l.Fewer == nil || !l.Dynamic {
-		return why
-	}
-	return why + "; " + l.Fewer.String()
-}
-
-func (l Load) Takes() string {
-	if l.Short != nil {
-		return "takes no new work, " + l.andFewer(l.Short.String())
-	}
-	if len(l.Held) != 0 {
-		return "takes no further item, held back: " + l.andFewer(l.HeldBy())
-	}
-	if l.Dynamic && l.Number == l.Most {
-		items := "items"
-		if l.Number == 1 {
-			items = "item"
-		}
-		return fmt.Sprintf("takes %d %s at once, dynamic: %s", l.Number, items, l.Why)
-	}
-	return fmt.Sprintf("takes %d of %d items at once: %s", l.Number, l.Most, l.Why)
-}
-
-func (l Load) Measured() string {
-	if len(l.Measures) == 0 {
-		return "not measured yet"
-	}
-	var said []string
-	for _, m := range l.Measures {
-		if m.Fault != "" {
-			said = append(said, m.Name+" cannot be read")
-		} else {
-			said = append(said, m.Called()+" "+m.Amount())
-		}
-	}
-	return strings.Join(said, ", ")
-}
-
-type Program struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
-	Build   string `json:"build"`
-	Unread  string `json:"unread,omitempty"`
-	Stays   string `json:"stays,omitempty"`
-	Waits   bool   `json:"waits,omitempty"`
-}
-
 const unsaid = "does not say which satelle it runs"
 
-func (p Program) String() string {
-	line := "satelle " + p.Version
-	if p.Commit != "" {
-		line += " commit " + p.Commit
-	}
-	if p.Build != "" {
-		line += " " + p.Build
-	}
-	return line
-}
-
-func (p Program) Same(o Program) bool {
-	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
-}
-
 func (h Host) SessionHeard() time.Time {
-	var offer struct{ Session time.Time }
-	if json.Unmarshal(h.Offer, &offer) != nil {
-		return time.Time{}
+	if said := h.Offer.Said().Session; said != nil {
+		return *said
 	}
-	return offer.Session
+	return time.Time{}
 }
 
 func (h Host) Runs() *Program {
-	var offer struct{ Runs *Program }
-	if json.Unmarshal(h.Offer, &offer) == nil && offer.Runs != nil {
-		return offer.Runs
+	if said := h.Offer.Said().Runs; said != nil {
+		return said
 	}
 	if h.Version == "" {
 		return nil
@@ -1341,7 +1024,7 @@ type Beat struct {
 	Version string  `json:"version"`
 	Agents  []Agent `json:"agents"`
 
-	Offer json.RawMessage `json:"offer,omitempty"`
+	Offer offers.Received `json:"offer,omitzero"`
 	Holds []Lease         `json:"holds,omitempty"`
 	Term  uint64          `json:"term,omitempty"`
 	Gives []Lease         `json:"gives,omitempty"`
@@ -1397,7 +1080,7 @@ func (h Host) Told() ([]byte, error) {
 		Aside   []Aside         `json:"aside,omitempty"`
 		Version string          `json:"version"`
 		Agents  []Agent         `json:"agents"`
-		Offer   json.RawMessage `json:"offer,omitempty"`
+		Offer   offers.Received `json:"offer,omitzero"`
 	}{h.Aside, h.Version, h.Agents, h.Offer})
 }
 
@@ -1443,7 +1126,7 @@ func (n Naming) list(to []byte, hosts []Host) ([]byte, error) {
 			Aside   []Aside         `json:"aside,omitempty"`
 			Version string          `json:"version,omitempty"`
 			Agents  []Agent         `json:"agents,omitempty"`
-			Offer   json.RawMessage `json:"offer,omitempty"`
+			Offer   offers.Received `json:"offer,omitzero"`
 		}{Host: h})
 		if err != nil {
 			return to, err
@@ -1544,6 +1227,8 @@ type Person struct {
 	Reader  bool
 }
 
+const InvitationPath = "/invitation/"
+
 type Invitation struct {
 	ID      int64
 	Factory string
@@ -1552,6 +1237,9 @@ type Invitation struct {
 	By      string
 	Address string
 	Expires time.Time
+	State   string
+	Why     string
+	Stood   *time.Time
 }
 
 type Crew struct {
@@ -1773,11 +1461,6 @@ type Join struct {
 type Lead struct {
 	Host int64  `json:"host"`
 	Term uint64 `json:"term"`
-}
-
-type Head struct {
-	Sequence uint64 `json:"sequence"`
-	Hash     string `json:"hash"`
 }
 
 func Origin(raw string) (string, error) {

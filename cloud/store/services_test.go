@@ -92,7 +92,7 @@ func TestAFactoryWithoutRolesTakesServicesAndInvitesNobody(t *testing.T) {
 	_, err = adds("sensor", "user")
 	says(t, err, "describe no role")
 	says(t, registers("sensor", "user"), "describe no role")
-	_, err = d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf("cy"), "cy", "user")
+	_, err = d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf("cy"), "cy", "user", false)
 	says(t, err, "describe no role")
 
 	_, err = d.server.AddReader(t.Context(), d.ann.ID, "trial", "monitor")

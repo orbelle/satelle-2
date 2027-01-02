@@ -937,6 +937,10 @@ ALTER TABLE cloud.hosts ADD COLUMN gave boolean NOT NULL DEFAULT false, ADD COLU
 `}, {Lowest: 46, Rights: sectionRights, Tables: `
 LOCK TABLE cloud.factories IN ACCESS EXCLUSIVE MODE;
 DROP TABLE cloud.forms, cloud.state_items, cloud.state_sets, cloud.state_acts, cloud.state_troubles, cloud.state_strays, cloud.state_rows, cloud.state_lines, cloud.states;
+`}, {Lowest: 46, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.invitations ADD COLUMN state text NOT NULL DEFAULT '', ADD COLUMN secret text, ADD COLUMN key text UNIQUE, ADD COLUMN mail text, ADD COLUMN next timestamptz,
+	ADD COLUMN unsure timestamptz, ADD COLUMN posted timestamptz, ADD COLUMN stood timestamptz, ADD COLUMN why text NOT NULL DEFAULT '';
+CREATE INDEX ON cloud.invitations (factory) WHERE state = 'waits';
 `}}
 
 type plain string

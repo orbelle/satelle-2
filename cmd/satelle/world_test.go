@@ -333,17 +333,6 @@ func (w *world) lacksForWork() []cloud.Lack {
 	return slices.DeleteFunc(w.status().Lacks, func(l cloud.Lack) bool { return l.What == "agents kept from secrets" })
 }
 
-func (w *world) lackIsListed() (actions int) {
-	w.t.Helper()
-	if testutil.LandlockLacks() == nil {
-		return 0
-	}
-	w.until("status lists that agents are not kept from secrets", func() bool {
-		return slices.ContainsFunc(w.status().Troubles, func(t engine.Trouble) bool { return t.Title == "agents kept from secrets: missing" })
-	})
-	return 1
-}
-
 func countIn(text, heading string) (n int) {
 	if found := regexp.MustCompile(`(?m)^` + heading + ` (\d+)$`).FindStringSubmatch(text); found != nil {
 		n, _ = strconv.Atoi(found[1])

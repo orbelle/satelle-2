@@ -106,7 +106,7 @@ func ownHelper(env []string) []string {
 }
 
 func withoutServer(env []string) []string {
-	env = append(without(slices.Clone(env), []string{gitAsks}), "GIT_TERMINAL_PROMPT=0")
+	env = append(without(slices.Clone(env), []string{gitAsks, ghSignIn}), "GIT_TERMINAL_PROMPT=0")
 	n, _ := gitSettings(env)
 	for i := 1; i < n; i++ {
 		before, at := strconv.Itoa(i-1), strconv.Itoa(i)
@@ -156,6 +156,9 @@ func tokenOfServer(ctx context.Context) (given cloud.GitToken, err error) {
 	}
 	given, err = at.GitToken(ctx, at.Factory)
 	conceal(given.Token)
+	if err == nil {
+		_, err = tokenFor(given, given.Host)
+	}
 	return given, err
 }
 

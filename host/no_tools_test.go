@@ -68,7 +68,7 @@ func TestAReaderWithoutToolsIsGivenNothingButItsPrompt(t *testing.T) {
 				continue
 			}
 			if tools != "" || args[slices.Index(args, "--disallowedTools")+1] != "mcp__*" || slices.Contains(args, "--add-dir") || slices.Contains(args, "--allowedTools") || left != "1 1\n" ||
-				strings.Count(prompt, toldNoTools) != 1 || names("change.diff", "- attachment from ", "- how to read an item: ") {
+				strings.Count(prompt, toldNoTools) != 1 || names("change.diff", "- attachment from ", "- how to read an item: ", "- repository ") {
 				t.Errorf("%s: %s is started with %q, sees %q and is told\n%s", name, a.Agent, args, left, prompt)
 			}
 		}

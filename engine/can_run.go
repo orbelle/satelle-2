@@ -13,11 +13,14 @@ type CanRun struct {
 	Roles     []string
 	Workflows map[string][]string `json:",omitempty"`
 	Gates     map[string][]string `json:",omitempty"`
+	About     map[string]string   `json:",omitempty"`
 }
 
 const (
 	OfWorkflow = "workflow"
 	OfGate     = "gate"
+
+	AtStart = "its start"
 )
 
 type RoleWork struct {
@@ -49,10 +52,19 @@ func (w RoleWork) String() string {
 }
 
 func (c *CanRun) read() *CanRun {
-	if c == nil || !slices.Contains(c.Roles, staff.Orchestrator) {
+	if c == nil {
 		return c
 	}
-	return &CanRun{Roles: staff.MachineRoles(c.Roles), Workflows: byRole(c.Workflows), Gates: byRole(c.Gates)}
+	line, earlier := c.About[staff.Orchestrator]
+	if !earlier && !slices.Contains(c.Roles, staff.Orchestrator) {
+		return c
+	}
+	about := maps.Clone(c.About)
+	if earlier {
+		delete(about, staff.Orchestrator)
+		about[staff.Lead] = line
+	}
+	return &CanRun{Roles: staff.MachineRoles(c.Roles), Workflows: byRole(c.Workflows), Gates: byRole(c.Gates), About: about}
 }
 
 func byRole(lists map[string][]string) map[string][]string {
@@ -101,6 +113,48 @@ func (a Applied) Takes(roles, unknown []string) (w RoleWork) {
 	slices.Sort(w.Gates)
 	w.Workflows, w.Gates = slices.Compact(w.Workflows), slices.Compact(w.Gates)
 	return w
+}
+
+func (a Applied) ListedRoles() []string {
+	list := a.set(a.Current).CanRun.read()
+	if list == nil {
+		return nil
+	}
+	return slices.Clone(list.Roles)
+}
+
+func (a Applied) About(role string) string {
+	list := a.set(a.Current).CanRun.read()
+	if list == nil {
+		return ""
+	}
+	return list.About[role]
+}
+
+func (a Applied) NotTaken(takes RoleWork) (left RoleWork) {
+	if takes.All {
+		return left
+	}
+	set := a.set(a.Current)
+	others := func(names, taken []string) []string {
+		slices.Sort(names)
+		return slices.DeleteFunc(slices.Compact(names), func(name string) bool { return slices.Contains(taken, name) })
+	}
+	left.Workflows = others(slices.Collect(maps.Keys(set.Workflows)), takes.Workflows)
+	if list := set.CanRun.read(); list != nil {
+		left.Gates = others(slices.Concat(slices.Collect(maps.Values(list.Gates))...), takes.Gates)
+	}
+	return left
+}
+
+func (a Applied) RolesFrom(machine string, said []string) string {
+	switch {
+	case len(a.set(a.Current).MachinesRun[machine]) != 0:
+		return MachinesFile
+	case len(said) != 0:
+		return AtStart
+	}
+	return ""
 }
 
 func (a Applied) RolesWith(workflow, gate string) (roles []string, of string, byWorkflow bool) {
@@ -186,17 +240,23 @@ func (c *checker) canRun() {
 }
 
 func (c *checker) namesLead(list *CanRun) {
-	if !list.lists(staff.Orchestrator) {
-		return
+	about := slices.Collect(maps.Keys(list.About))
+	for _, of := range []struct {
+		key   string
+		names []string
+	}{{"roles", list.Roles}, {"about", about}} {
+		if !slices.Contains(of.names, staff.Orchestrator) {
+			continue
+		}
+		if slices.Contains(of.names, staff.Lead) {
+			c.faults.add("can_run: %s lists both lead and orchestrator, and they are the same role: keep lead", of.key)
+		}
+		at := "can_run." + of.key + ".orchestrator: " + staff.LeadNow
+		if file := c.set.From["table can_run"]; file != "" {
+			at = file + ": " + at
+		}
+		c.notes.add("%s", at)
 	}
-	if list.lists(staff.Lead) {
-		c.faults.add("can_run: roles lists both lead and orchestrator, and they are the same role: keep lead")
-	}
-	at := "can_run.roles.orchestrator: " + staff.LeadNow
-	if file := c.set.From["table can_run"]; file != "" {
-		at = file + ": " + at
-	}
-	c.notes.add("%s", at)
 }
 
 func (c *checker) rolesOf(list *CanRun) {
@@ -214,6 +274,14 @@ func (c *checker) rolesOf(list *CanRun) {
 		}
 		for _, name := range list.Gates[role] {
 			c.listedGate(role, name)
+		}
+	}
+	for _, role := range slices.Sorted(maps.Keys(list.About)) {
+		if !list.lists(role) {
+			c.faults.add("can_run: about has a line for role %q, which is not in the list can_run.roles", role)
+		}
+		if strings.ContainsAny(list.About[role], "\n\r") {
+			c.faults.add("can_run: about.%s is longer than one line", role)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.set.Workflows)) {

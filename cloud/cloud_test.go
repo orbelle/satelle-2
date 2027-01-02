@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -210,7 +212,7 @@ func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
 func calls(machine, given string) (h cloud.Host) {
 	h.Machine = machine
 	if given != "" {
-		h.Offer, _ = json.Marshal(map[string]string{"short": given})
+		h.Offer, _ = offers.Write(offers.Offer{Short: given})
 	}
 	return h
 }
@@ -317,7 +319,7 @@ func TestTheAnswerToAMachineReadsBackAsItWasGiven(t *testing.T) {
 	at := time.Date(2026, 12, 25, 10, 0, 0, 500, time.UTC)
 	one := cloud.Host{ID: 7, Machine: `a "b" <c> & é`, Signed: cloud.ByKey, ForWork: true, Seen: at, Prime: true, This: true, HandedBack: true, Aside: []cloud.Aside{{File: "<&>", Events: 2}}, Version: "v2 <&>",
 		Agents: []cloud.Agent{{Name: "scribe", State: cloud.AtLimit, Until: at}}, Principal: "ann", Gone: true, Serves: true, Does: "work", Chose: "lead", Manages: true, Attachments: true,
-		Offer: json.RawMessage(`{"items":2,"why":"<b> & \u003c é"}`)}
+		Offer: offertest.Of(`{"items":2,"why":"<b> & \u003c é"}`)}
 	bare := cloud.Host{ID: 8, Seen: at}
 	full := cloud.Naming{Term: 3, Prime: true, Yield: true, Milliseconds: 9, Head: cloud.Head{Sequence: 4, Hash: "h"}, Hosts: []cloud.Host{one, bare}, Leases: []cloud.Lease{{ID: 1, Host: 7}},
 		Acts: []cloud.Act{{ID: "act_1"}}, Orders: []cloud.Order{{ID: "run_1"}}, Commands: []cloud.Command{{ID: "cmd_1"}}, Left: []cloud.Host{bare, one}, Others: true}
@@ -349,6 +351,131 @@ func TestTheAnswerToAMachineReadsBackAsItWasGiven(t *testing.T) {
 		var want, got any
 		if err := errors.Join(json.Unmarshal(before, &want), json.Unmarshal(now[1:], &got)); err != nil || !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: a machine reads %v, and before it read %v: %v", name, got, want, err)
+		}
+	}
+}
+
+func answers(h cloud.Host) map[string]any {
+	said := map[string]any{"Cannot": h.Cannot(), "Stopped": h.Stopped(), "Making": h.Making(), "Turn": h.Turn(), "Given": h.Given(), "Waits": h.Waits(), "Nowhere": h.Nowhere(),
+		"Check": h.Check(), "Lacks": h.Lacks(), "Load": h.Load(), "Type": h.Type(), "Tags": h.Tags(), "MaxStories": h.MaxStories(), "CanRun": h.CanRun(), "LastResort": h.LastResort(),
+		"Full": h.Full(), "Room": h.Room(), "Places": h.Places(), "TakesLess": h.TakesLess(), "HeldBack": h.HeldBack(), "SessionHeard": h.SessionHeard(), "Runs": h.Runs()}
+	if l := h.Load(); l != nil && l.Fewer != nil {
+		until := l.Fewer.Until
+		said["HeldBack"] = strings.ReplaceAll(h.HeldBack(), until.Local().Format(time.RFC3339), until.UTC().Format(time.RFC3339))
+	}
+	number, most, limit, ok := h.Takes()
+	said["Takes"] = []any{number, most, limit, ok}
+	return said
+}
+
+func otherReleases(t *testing.T) map[string]cloud.Host {
+	t.Helper()
+	text, err := os.ReadFile("offers/testdata/offer.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var whole map[string]any
+	if err := json.Unmarshal(text, &whole); err != nil {
+		t.Fatal(err)
+	}
+	says := func(offer string) cloud.Host {
+		return cloud.Host{ID: 7, Machine: "box", Prime: true, Serves: true, Seen: time.Date(2027, 1, 1, 10, 0, 0, 0, time.UTC), Version: "v1", Offer: offertest.Of(offer)}
+	}
+	changed := func(change func(offer map[string]any)) cloud.Host {
+		offer := maps.Clone(whole)
+		change(offer)
+		text, err := json.Marshal(offer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return says(string(text))
+	}
+	of := func(text string, change func(h *cloud.Host)) cloud.Host {
+		h := says(text)
+		change(&h)
+		return h
+	}
+	all := map[string]cloud.Host{
+		"every field":                                   says(string(text)),
+		"every field, of a machine that is gone":        of(string(text), func(h *cloud.Host) { h.Gone = true }),
+		"every field, of a machine that does not serve": of(string(text), func(h *cloud.Host) { h.Serves = false }),
+		"every field, of a machine that does not lead":  of(string(text), func(h *cloud.Host) { h.Prime = false }),
+		"every field, of a machine that only watches":   of(string(text), func(h *cloud.Host) { h.Does = "watch" }),
+		"fields that nobody knows, at the top and inside": changed(func(o map[string]any) {
+			o["weather"], o["load"] = []any{"rain"}, map[string]any{"number": 1, "most": 3, "by": "cpu", "why": "busy", "moon": "full"}
+		}),
+		"a limit that an earlier release named": says(`{"items":2,"full":"no memory is free","pressed":"memory full avg60","load":{"number":2,"most":3,"why":"calm"}}`),
+		"a place less than it has":              says(`{"items":2,"load":{"number":2,"most":3,"by":"io some avg60","why":"busy"}}`),
+		"all places, as they change":            says(`{"items":3,"load":{"number":3,"most":3,"dynamic":true,"why":"calm","measures":[{"name":"cpu","value":4}]}}`),
+		"names in another case":                 says(`{"Items":4,"MAX_STORIES":3,"Short":"nut"}`),
+		"work as a last resort":                 says(`{"items":1,"can_run":["work"]}`),
+		"no field":                              says(`{}`),
+		"null":                                  says(`null`),
+		"nothing":                               says(``),
+	}
+	for name := range whole {
+		all["no "+name] = changed(func(o map[string]any) { delete(o, name) })
+	}
+	return all
+}
+
+func answersNow(t *testing.T) map[string]map[string]any {
+	t.Helper()
+	asked := otherReleases(t)
+	usual := answers(asked["every field"])
+	now := map[string]map[string]any{}
+	for name, h := range asked {
+		now[name] = answers(h)
+		if name != "every field" {
+			maps.DeleteFunc(now[name], func(question string, answer any) bool { return reflect.DeepEqual(answer, usual[question]) })
+		}
+	}
+	text, err := json.Marshal(now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = nil
+	if err := json.Unmarshal(text, &now); err != nil {
+		t.Fatal(err)
+	}
+	return now
+}
+
+func TestAnOfferOfAnotherReleaseIsAnsweredAsBefore(t *testing.T) {
+	t.Parallel()
+	text, err := os.ReadFile("testdata/offers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before map[string]map[string]any
+	if err := json.Unmarshal(text, &before); err != nil {
+		t.Fatal(err)
+	}
+	now := answersNow(t)
+	for name, was := range before {
+		if !reflect.DeepEqual(now[name], was) {
+			t.Errorf("an offer with %s is answered with %v, and was with %v", name, now[name], was)
+		}
+	}
+	if len(now) != len(before) {
+		t.Errorf("%d offers are asked, and %d were", len(now), len(before))
+	}
+}
+
+func TestAnOfferIsDecodedOnceForAllItsQuestions(t *testing.T) {
+	t.Parallel()
+	var h cloud.Host
+	if err := json.Unmarshal([]byte(`{"serves":true,"offer":{"items":2,"load":{"number":1},"check":{"state":"passed"},"runs":{"version":"2"}}}`), &h); err != nil {
+		t.Fatal(err)
+	}
+	other := h
+	load, check, runs := h.Load(), h.Check(), h.Runs()
+	if load == nil || check == nil || runs == nil {
+		t.Fatalf("the offer is read as %+v, %+v and %+v", load, check, runs)
+	}
+	for _, again := range []cloud.Host{h, other} {
+		if again.Load() != load || again.Check() != check || again.Runs() != runs {
+			t.Error("an offer is decoded anew for a question")
 		}
 	}
 }

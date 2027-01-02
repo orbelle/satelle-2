@@ -468,10 +468,10 @@ func (f *Factory) lostSince(ctx context.Context, a engine.Action) (why string) {
 		if a.Agent != "" {
 			needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 		}
-		if why, _ = o.hasNot(o.missing(needs)); why != "" {
+		if why, _ = hasNot(o, missingIn(o, needs)); why != "" {
 			return why
 		}
-		if unsaid, _ := o.hasNot(checks); unsaid == "" {
+		if unsaid, _ := hasNot(o, checks); unsaid == "" {
 			return ""
 		}
 		wait(ctx, every)
@@ -525,6 +525,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 			err = f.hold(ctx, a.Source)
 		}
 		if err == nil {
+			ctx = f.asksOthers(ctx, a)
 			err = f.bring(ctx, p, a)
 		}
 		if err == nil && gateAgain(a) {
@@ -835,78 +836,6 @@ func placesIn(items map[string][]engine.Action) map[string]bool {
 	return places
 }
 
-type offer struct {
-	Items  int               `json:"items"`
-	Cannot string            `json:"cannot,omitempty"`
-	Full   string            `json:"full,omitempty"`
-	Room   *cloud.Room       `json:"room,omitempty"`
-	Ends   bool              `json:"ends,omitempty"`
-	Has    []string          `json:"has,omitempty"`
-	Lacks  map[string]string `json:"lacks,omitempty"`
-	Waits  map[string]string `json:"waits,omitempty"`
-	Load   *cloud.Load       `json:"load,omitempty"`
-
-	Places   []string            `json:"places,omitempty"`
-	PlacesAt map[string][]string `json:"places_at,omitzero"`
-
-	Drains  []string `json:"drains,omitempty"`
-	Nowhere []string `json:"nowhere,omitempty"`
-
-	Stops bool      `json:"stops,omitempty"`
-	Kept  []Unheard `json:"kept,omitempty"`
-
-	Unbrought []Unbrought `json:"unbrought,omitempty"`
-
-	Unsent string `json:"unsent,omitempty"`
-
-	Runs     *cloud.Program   `json:"runs,omitempty"`
-	Making   bool             `json:"making,omitempty"`
-	Prepares *cloud.Preparing `json:"prepares,omitempty"`
-	Turn     *cloud.Turn      `json:"turn,omitempty"`
-
-	Aside   *ofAside     `json:"aside,omitempty"`
-	Cut     []cut        `json:"cut,omitempty"`
-	Refused []refusedAct `json:"refused,omitempty"`
-	Notes   []givenNote  `json:"notes,omitempty"`
-
-	Exceptions []keptException `json:"exceptions,omitempty"`
-
-	Short string `json:"short,omitempty"`
-	Type  string `json:"type,omitempty"`
-
-	Tags []string `json:"tags,omitempty"`
-
-	CanRun []string `json:"can_run,omitempty"`
-
-	MaxStories int `json:"max_stories,omitempty"`
-
-	Heavy []string          `json:"heavy,omitempty"`
-	Turns map[string]string `json:"turns,omitempty"`
-
-	Missing []string `json:"missing,omitempty"`
-	Files   []string `json:"files,omitempty"`
-
-	Does []Doing `json:"does,omitempty"`
-
-	Scripts []scriptAt `json:"scripts,omitempty"`
-
-	Session *time.Time `json:"session,omitempty"`
-
-	Check *cloud.Check `json:"check,omitempty"`
-	Asks  []ask        `json:"asks,omitempty"`
-
-	Heard  []lately `json:"heard,omitempty"`
-	Absent []string `json:"absent,omitempty"`
-
-	Pool *poolOffer `json:"pool,omitempty"`
-
-	Overrun uint64 `json:"overrun,omitempty"`
-
-	Still *stillSaid `json:"still,omitempty"`
-
-	Others *besides `json:"others,omitempty"`
-}
-
 type obstacle struct {
 	why   string
 	full  bool
@@ -915,8 +844,8 @@ type obstacle struct {
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
-	err := json.Unmarshal(h.Offer, &o)
-	return o, err == nil && o.Items != 0
+	o = h.Offer.Said()
+	return o, o.Items != 0 && len(h.Offer.Unsure()) == 0
 }
 
 func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
@@ -1031,13 +960,13 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action) (who, w
 		if why := f.withoutAgents(a, cloud.Host{This: true}); why != "" {
 			return "", nobody + why, nil, nil, false
 		}
-		if why, _ := f.able.offer(nil).hasNot(f.wordsNeeded(a)); why != "" {
+		if why, _ := hasNot(f.able.offer(nil), f.wordsNeeded(a)); why != "" {
 			return "", why, nil, nil, false
 		}
 		if why, needs := f.withoutNeed(ctx, c, a, f.able.offer(nil)); why != "" {
 			return "", why, nil, needs, false
 		}
-		if why, _ := f.able.offer(nil).hasNot(append(f.able.ofTools(f.secretsFor(c, a)), f.equipmentFor(ctx, c, a)...)); why != "" {
+		if why, _ := hasNot(f.able.offer(nil), append(f.able.ofTools(f.secretsFor(c, a)), f.equipmentFor(ctx, c, a)...)); why != "" {
 			return "", why, nil, nil, false
 		}
 		if why := f.leavesTo(a, cloud.Host{This: true}); why != "" {
@@ -1118,7 +1047,7 @@ func (f *Factory) heavyAt(h cloud.Host) (gates []string) {
 		who, gates = f.me(), f.share.heavy()
 	} else {
 		o, _ := offered(h)
-		gates = o.Heavy
+		gates = slices.Clone(o.Heavy)
 	}
 	for _, open := range f.held()[who] {
 		for _, o := range open {
@@ -1356,6 +1285,9 @@ func (f *Factory) suits(ctx context.Context, h cloud.Host, o offer, ok bool, a e
 	if why := h.Compared(hosts).Unread; why != "" {
 		return "", why, never
 	}
+	if unsure := h.Offer.Unsure(); !h.This && len(unsure) != 0 {
+		return "", "what it offers cannot be read: " + unsure[0].Error(), perhaps
+	}
 	switch {
 	case o.Check != nil:
 		if why, is, _ := withheld(o.Check); why != "" {
@@ -1399,7 +1331,7 @@ func (f *Factory) suits(ctx context.Context, h cloud.Host, o offer, ok bool, a e
 		a.Agent = name
 	}
 	needs := f.needsAt(ctx, h, a, target)
-	if why, surely := o.hasNot(needs); surely {
+	if why, surely := hasNot(o, needs); surely {
 		return "", why, wanting
 	} else if why != "" {
 		return "", why, perhaps
@@ -1502,7 +1434,7 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, ta
 
 func (f *Factory) lacksNoSecretOf(ctx context.Context, a engine.Action) bool {
 	c, _ := f.Config(ctx)
-	return len(f.able.offer(nil).missing(f.secretsFor(c, a))) == 0
+	return len(missingIn(f.able.offer(nil), f.secretsFor(c, a))) == 0
 }
 
 func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, target string) []string {
@@ -1510,7 +1442,7 @@ func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, 
 	if _, is, parts := withheld(o.Check); is == wanting {
 		return parts
 	}
-	return append(slices.DeleteFunc(o.missing(f.needsAt(ctx, h, a, target)), isWord), f.missingCommands(ctx, o, a)...)
+	return append(slices.DeleteFunc(missingIn(o, f.needsAt(ctx, h, a, target)), isWord), f.missingCommands(ctx, o, a)...)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

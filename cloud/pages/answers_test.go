@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -235,7 +236,7 @@ func crowded(t *testing.T) *world {
 	}
 	for i := range 7 {
 		w.source.hosts = append(w.source.hosts, cloud.Host{ID: int64(i + 1), Machine: nasty(9), Principal: nasty(9), Prime: i == 0, Serves: true, Seen: beaten, Agents: agents,
-			Offer: json.RawMessage(fmt.Sprintf(`{"cannot":%q,"runs":{"version":%q,"stays":%q},"load":{"why":%q,"most":1}}`, strings.Repeat("why ", 90), strings.Repeat("9", 90), strings.Repeat("stays ", 90), strings.Repeat("busy ", 90)))})
+			Offer: offertest.Of(fmt.Sprintf(`{"cannot":%q,"runs":{"version":%q,"stays":%q},"load":{"why":%q,"most":1}}`, strings.Repeat("why ", 90), strings.Repeat("9", 90), strings.Repeat("stays ", 90), strings.Repeat("busy ", 90)))})
 	}
 	for i := range 11 {
 		id := fmt.Sprintf("fac_%02d", i+10)

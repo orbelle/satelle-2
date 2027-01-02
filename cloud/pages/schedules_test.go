@@ -73,52 +73,55 @@ func TestAScheduleListsEachRunThatEndedTheNewestFirst(t *testing.T) {
 
 func TestTheOlderRunsOfAScheduleAreReachedAndARunLeadsBackToItsPlace(t *testing.T) {
 	t.Parallel()
-	w := swept(t)
-	runs := map[string][]string{}
-	for range 27 {
-		for name, on := range map[string]string{"audit": "", "dust": "host 4"} {
-			id := w.starts(name, on, "host 4")[0]
-			w.ends(id, engine.Passed, engine.FoundNothing, "")
-			runs[name] = append([]string{id}, runs[name]...)
-		}
-	}
-	b, page := w.browse(tasks)
-	lists := func(what string, page *browsertest.Page, audits, dusts []string) {
-		t.Helper()
-		w.equal(what+", audit", entriesOf(partOf(page.Body, "audit")), audits...)
-		w.equal(what+", dust", entriesOf(partOf(page.Body, "dust")), dusts...)
-	}
-	turn := func(page *browsertest.Page, name, text string) *browsertest.Page {
-		t.Helper()
-		for _, l := range linksOf(partOf(page.Body, name)) {
-			if l.text == text {
-				to, err := page.URL.Parse(l.href)
-				w.must(err)
-				return b.Open(to.String())
+	synctest.Test(t, func(t *testing.T) {
+		w := swept(t)
+		runs := map[string][]string{}
+		for range 27 {
+			for name, on := range map[string]string{"audit": "", "dust": "host 4"} {
+				id := w.starts(name, on, "host 4")[0]
+				w.ends(id, engine.Passed, engine.FoundNothing, "")
+				runs[name] = append([]string{id}, runs[name]...)
 			}
 		}
-		t.Fatalf("the list of %s has no %s", name, text)
-		return nil
-	}
-	audit, dust := runs["audit"], runs["dust"]
-	newest := b.Click(page, "sweeping")
-	lists("the newest runs", newest, audit[:25], dust[:25])
-	older := turn(newest, "dust", "Older")
-	lists("the older runs of dust", older, audit[:25], dust[25:])
-	both := turn(older, "audit", "Older")
-	lists("the older runs of both", both, audit[25:], dust[25:])
-	lists("the way to the newer ones of dust", turn(both, "dust", "Newer"), audit[25:], dust[:25])
-	for _, id := range []string{audit[26], dust[26]} {
-		first := b.Open(browsertest.Origin(both.URL) + w.itemOf(both.URL.RequestURI(), id))
-		if at := first.URL.Path; at != listed+"/"+id {
-			t.Errorf("the first run leads to %s", at)
+		b, page := w.browse(tasks)
+		lists := func(what string, page *browsertest.Page, audits, dusts []string) {
+			t.Helper()
+			w.equal(what+", audit", entriesOf(partOf(page.Body, "audit")), audits...)
+			w.equal(what+", dust", entriesOf(partOf(page.Body, "dust")), dusts...)
 		}
-		back := b.Click(first, "←")
-		if lists("the way back of "+id, back, audit[25:], dust[25:]); back.URL.Path != tasks+"/workflow-sweeping" {
-			t.Errorf("the first run leads back to %s", back.URL)
+		turn := func(page *browsertest.Page, name, text string) *browsertest.Page {
+			t.Helper()
+			for _, l := range linksOf(partOf(page.Body, name)) {
+				if l.text == text {
+					to, err := page.URL.Parse(l.href)
+					w.must(err)
+					return b.Open(to.String())
+				}
+			}
+			t.Fatalf("the list of %s has no %s", name, text)
+			return nil
 		}
-	}
-	lists("the place of a run that no page names", b.Open(newest.URL.String()+"&at="+dust[26]), audit[:25], dust[25:])
+		audit, dust := runs["audit"], runs["dust"]
+		newest := b.Click(page, "sweeping")
+		lists("the newest runs", newest, audit[:25], dust[:25])
+		older := turn(newest, "dust", "Older")
+		lists("the older runs of dust", older, audit[:25], dust[25:])
+		both := turn(older, "audit", "Older")
+		lists("the older runs of both", both, audit[25:], dust[25:])
+		lists("the way to the newer ones of dust", turn(both, "dust", "Newer"), audit[25:], dust[:25])
+		for _, id := range []string{audit[26], dust[26]} {
+			first := b.Open(browsertest.Origin(both.URL) + w.itemOf(both.URL.RequestURI(), id))
+			if at := first.URL.Path; at != listed+"/"+id {
+				t.Errorf("the first run leads to %s", at)
+			}
+			back := b.Click(first, "←")
+			if lists("the way back of "+id, back, audit[25:], dust[25:]); back.URL.Path != tasks+"/workflow-sweeping" {
+				t.Errorf("the first run leads back to %s", back.URL)
+			}
+		}
+		lists("the place of a run that no page names", b.Open(newest.URL.String()+"&at="+dust[26]), audit[:25], dust[25:])
+		time.Sleep(time.Hour)
+	})
 }
 
 func TestAnOlderLinkToAScheduleOrATaskLeadsToTheTask(t *testing.T) {

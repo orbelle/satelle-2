@@ -108,29 +108,6 @@ type (
 	PoolStatus  = query.PoolStatus
 )
 
-type poolAsk struct {
-	ID     string `json:"id"`
-	Act    string `json:"act"`
-	Object string `json:"object,omitempty"`
-	Host   int64  `json:"host"`
-}
-
-func (a poolAsk) String() string { return strings.TrimSpace(a.Act + " " + a.Object) }
-
-type poolSaid struct {
-	ID      string         `json:"id"`
-	Verdict engine.Verdict `json:"verdict"`
-	Text    string         `json:"text"`
-}
-
-type poolOffer struct {
-	Led   string      `json:"led,omitempty"`
-	Asks  *poolAsk    `json:"asks,omitempty"`
-	Runs  string      `json:"runs,omitempty"`
-	Said  *poolSaid   `json:"said,omitempty"`
-	Shows *PoolStatus `json:"shows,omitempty"`
-}
-
 type stands int
 
 const (
@@ -685,7 +662,7 @@ func (f *Factory) callOpen(c Config, open *engine.OpenPoolCall, cannot string, l
 	}
 	h := &f.hiring
 	at, _ := cloud.Recorded(open.Host)
-	ask := poolAsk{open.ID, open.Act, open.Object(), at.ID}
+	ask := poolAsk{ID: open.ID, Act: open.Act, Object: open.Object(), Host: at.ID}
 	said, runs := f.poolSays(ask)
 	if said == nil && !runs && now.Sub(open.At) >= limit {
 		said = &poolSaid{Verdict: engine.Cannot, Text: fmt.Sprintf("%s did not answer in %s", f.role.name(ask.Host), limit)}
@@ -919,7 +896,7 @@ func (f *Factory) leadsPool(c Config, now time.Time) (*poolAsk, *PoolStatus) {
 	switch {
 	case ask != nil || open != nil || h.list == nil && unknown != "" || cannot != "" || now.Before(h.next) || f.poolRuns():
 	case h.list == nil || h.stale || since >= relisted || due != nil && since >= fresh:
-		ask = &poolAsk{newUUID(), engine.PoolList, "", runner}
+		ask = &poolAsk{ID: newUUID(), Act: engine.PoolList, Host: runner}
 		h.lists, h.asked = ask, now
 	case due != nil && unknown == "":
 		due.ID, due.Host = newUUID(), cloud.Host{ID: runner}.Worker()
@@ -928,7 +905,7 @@ func (f *Factory) leadsPool(c Config, now time.Time) (*poolAsk, *PoolStatus) {
 			break
 		}
 		if due.Worker == "" {
-			ask = &poolAsk{due.ID, due.Act, due.Object(), runner}
+			ask = &poolAsk{ID: due.ID, Act: due.Act, Object: due.Object(), Host: runner}
 			h.handed = due.ID
 		}
 	}
@@ -954,14 +931,14 @@ func (f *Factory) runsPool(ctx context.Context, c Config, ask *poolAsk, beside f
 		text, err := json.Marshal(said)
 		return cmp.Or(err, replaceFile(f.runtime(poolCallFile), string(text)))
 	}
-	if err := keeps(poolSaid{ask.ID, engine.Cannot, "the call was cut short, because serve ended while it ran"}); err != nil {
-		h.said = &poolSaid{ask.ID, engine.Cannot, veil(err.Error())}
+	if err := keeps(poolSaid{ID: ask.ID, Verdict: engine.Cannot, Text: "the call was cut short, because serve ended while it ran"}); err != nil {
+		h.said = &poolSaid{ID: ask.ID, Verdict: engine.Cannot, Text: veil(err.Error())}
 		return
 	}
 	h.runs = ask.ID
 	beside(func() {
 		r := f.callsPool(ctx, c, *ask)
-		said := &poolSaid{ask.ID, r.Verdict, cmp.Or(r.Reason, "it printed nothing")}
+		said := &poolSaid{ID: ask.ID, Verdict: r.Verdict, Text: cmp.Or(r.Reason, "it printed nothing")}
 		if ctx.Err() == nil {
 			if err := keeps(*said); err != nil {
 				f.tell("what the command of the pool answered is not kept: " + err.Error())

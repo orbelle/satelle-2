@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -219,7 +220,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			switch {
 			case !h.This:
 			case lacks == nil && h.Cannot() != "":
-				joined.Hosts[i].Offer = nil
+				joined.Hosts[i].Offer = offers.Received{}
 			case lacks != nil && !strings.Contains(h.Cannot(), source):
 				joined.Hosts[i].Offer = f.offer(ctx)
 			}
@@ -317,7 +318,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
 		s.HeavyGates, _, _ = running.HeavyGates(f.fullName())
 		if serving {
-			s.Offers = words.words()
+			s.Offers = wordsOf(words)
 		}
 	})
 	s.takes(now)
@@ -445,7 +446,7 @@ func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here s
 	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name }) {
 		return hosts, name
 	}
-	said, _ := json.Marshal(offer{Short: c.Machines[name]})
+	said, _ := offers.Write(offer{Short: c.Machines[name]})
 	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
 	return hosts, cloud.Shorts(hosts)[0]
 }

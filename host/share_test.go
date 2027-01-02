@@ -22,6 +22,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -109,7 +110,7 @@ func (fl *fleet) ready() {
 		known := fl.hosts[0].role.known()
 		return len(known) == len(fl.hosts) && !slices.ContainsFunc(known, func(h cloud.Host) bool {
 			o, _ := offered(h)
-			remote, lacks := o.hasNot([]string{remoteOf("child")})
+			remote, lacks := hasNot(o, []string{remoteOf("child")})
 			return o.Check == nil || o.Check.State == cloud.CheckRuns || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child")) || remote != "" && !lacks
 		})
 	})
@@ -1295,13 +1296,7 @@ func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *
 		said = &cloudtest.Log{}
 		return h, bare, said, func(s string) { said.Write([]byte(s + "\n")) }
 	}
-	missing := func(h *ahead) []string {
-		var o offer
-		if text := h.offerWith(h.t.Context(), nil); text != nil {
-			must(h.t, json.Unmarshal(text, &o))
-		}
-		return o.Missing
-	}
+	missing := func(h *ahead) []string { return h.offerWith(h.t.Context(), nil).Said().Missing }
 	at := func(h *ahead, bare string) string {
 		return git(h.t, bare, "for-each-ref", "--format=%(objectname)", "refs/heads/satelle/*.*")
 	}
@@ -1583,7 +1578,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 		sent := w.offer(t.Context())
 		o, ok := offered(cloud.Host{Offer: sent})
 		if !ok || o.Items != want || i != 0 && o.Load.Number != want {
-			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, sent, want)
+			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, offertest.Text(sent), want)
 		}
 	}
 	this := cloud.Host{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}
@@ -1805,8 +1800,7 @@ func TestAStepThatNoMachineCanDoIsMarkedAndOneThatWaitsForRoomIsNot(t *testing.T
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: !c.off, Offer: text}})
 		who, why, full := w.assign(t.Context(), engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
 		must(t, w.meets("sto_1", why, len(full) != 0))
-		var said offer
-		must(t, json.Unmarshal(w.offer(t.Context()), &said))
+		said := w.offer(t.Context()).Said()
 		if who != "" || !slices.Equal(said.Nowhere, c.want) || strings.HasPrefix(said.Waits["sto_1"], "no machine can do it: ") != (c.want != nil) {
 			t.Errorf("%s: it goes to %q, %v are marked, and it waits for %q", c.name, who, said.Nowhere, said.Waits["sto_1"])
 		}
@@ -1860,8 +1854,7 @@ func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing
 	must(t, w.setJoined(func(*joined) *joined { return &joined{} }))
 	kept := filepath.Join(w.Root, ".git")
 	must(t, os.Rename(kept, kept+"-away"))
-	var behind offer
-	must(t, json.Unmarshal(w.offer(t.Context()), &behind))
+	behind := w.offer(t.Context()).Said()
 	must(t, os.Rename(kept+"-away", kept))
 	for i, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "article"}, ann))
@@ -2205,6 +2198,15 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 	command.Secrets = []string{"TWO"}
 	if who, why, _ := w.assign(t.Context(), command); who != "host 2" {
 		t.Errorf("a command waits for a secret that its repository may not use: %q %s", who, why)
+	}
+	offers("", "")
+	sent := offertest.Text(hosts[1].Offer)
+	for field, want := range map[string]string{"notes": "", "lacks": "what it offers cannot be read: lacks: "} {
+		hosts[1].Offer = offertest.Of(strings.TrimSuffix(sent, "}") + fmt.Sprintf(`,%q:5}`, field))
+		w.role.know(hosts)
+		if who, why, _ := w.assign(t.Context(), agent); who != map[bool]string{true: "host 2"}[want == ""] || !strings.Contains(why, want) {
+			t.Errorf("when its %s cannot be read, it goes to %q: %s", field, who, why)
+		}
 	}
 }
 

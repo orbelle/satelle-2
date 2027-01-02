@@ -9,12 +9,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func LeftOpen(starts func()) error {
+func LeftOpen(starts func()) error { return refusing(starts, true) }
+
+func WithoutLandlock(starts func()) error { return refusing(starts, false) }
+
+func refusing(starts func(), prctl bool) error {
 	refused := make(chan error, 1)
 	go func() {
 		runtime.LockOSThread()
 		defer close(refused)
-		if err := refusesToClose(); err != nil {
+		if err := refuses(prctl); err != nil {
 			refused <- err
 			return
 		}
@@ -23,8 +27,8 @@ func LeftOpen(starts func()) error {
 	return <-refused
 }
 
-func refusesToClose() error {
-	const refuses = unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)
+func refuses(prctl bool) error {
+	const refused = unix.SECCOMP_RET_ERRNO | uint32(unix.EPERM)
 	load := func(at uint32) unix.SockFilter {
 		return unix.SockFilter{Code: unix.BPF_LD | unix.BPF_W | unix.BPF_ABS, K: at}
 	}
@@ -37,8 +41,11 @@ func refusesToClose() error {
 		is(unix.SYS_PRCTL, 0, 3),
 		load(16),
 		is(unix.PR_SET_DUMPABLE, 0, 1),
-		{Code: unix.BPF_RET | unix.BPF_K, K: refuses},
+		{Code: unix.BPF_RET | unix.BPF_K, K: refused},
 		{Code: unix.BPF_RET | unix.BPF_K, K: unix.SECCOMP_RET_ALLOW},
+	}
+	if !prctl {
+		filter = []unix.SockFilter{filter[0], is(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 1), filter[5], filter[6]}
 	}
 	program := unix.SockFprog{Len: uint16(len(filter)), Filter: &filter[0]}
 	return errors.Join(unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0),

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -321,7 +322,7 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 	w := newSmall(t)
 	w.put(map[string]string{machinesFile: "machine_type = \"dedicated\"\n[machines.desk]\nmachine_type = \"off\"\n"})
 	w.role.know(nil)
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"type":"dedicated"}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"type":"dedicated"}`)}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -353,7 +354,7 @@ func TestSettingSaysWhichTagsAMachineHasAndWhereTheyComeFrom(t *testing.T) {
 	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
 	w.role.know(nil)
 	w.begun.Tags = []string{"here"}
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"tags":["machine:container","b"]}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"tags":["machine:container","b"]}`)}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: "a-" + hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -399,7 +400,7 @@ func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
 	}
 	file("[machines.desk]\nalias = \"nut\"\n")
 	w.role.know(nil)
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"max_stories":1}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"max_stories":1}`)}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))

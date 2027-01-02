@@ -10,11 +10,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type besides struct {
-	Places int  `json:"places,omitempty"`
-	Runs   bool `json:"runs,omitempty"`
-}
-
 func (f *Factory) loadAt(h cloud.Host) (l cloud.Load) {
 	last := f.loaded
 	if !h.This {

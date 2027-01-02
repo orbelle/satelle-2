@@ -148,8 +148,8 @@ func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *te
 		t.Errorf("the reviewer listed the checkout with the command it was told, and got\n%s", listed)
 	}
 	args := w.read(reviewer + ".args")
-	if !strings.Contains(args, "read_file("+w.child+"/.git)") {
-		t.Errorf("the reviewer was started with\n%s", args)
+	if strings.Contains(args, w.child) || !regexp.MustCompile(`"read_file\([^)"]*/runtime/sessions/[^/)"]+\)"`).MatchString(args) {
+		t.Errorf("the reviewer may read the repository of the machine, or not the folder of its run:\n%s", args)
 	}
 	logs, err := filepath.Glob(w.path("runtime/sessions/*/output.log"))
 	w.must(err)
@@ -388,8 +388,8 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 		t.Fatalf("%d prompts, and none tells the coder why the story came back", len(prompts))
 	}
 	for _, line := range strings.Split(w.read("notes"), "\n") {
-		if strings.HasPrefix(line, "session grok") && !strings.HasSuffix(line, "/checkout") {
-			t.Errorf("a reviewer did not work in a clean checkout: %s", line)
+		if strings.HasPrefix(line, "session grok") && !strings.HasSuffix(line, "/start") {
+			t.Errorf("a reviewer did not work in the empty folder of its run: %s", line)
 		}
 		if strings.HasPrefix(line, "session claude") && !strings.HasSuffix(line, "/work/"+id) {
 			t.Errorf("the coder did not work in the worktree: %s", line)

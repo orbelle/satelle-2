@@ -24,6 +24,8 @@ const (
 	claimed = time.Minute
 	keyLife = 23 * time.Hour
 
+	unknownSent = "Resend gave no clear answer for 23 hours, so it is not known whether it was sent"
+
 	letterWritten = "written"
 	letterRefused = "refused"
 	unfinished    = "state IN ('" + letterWritten + "', '" + staff.Waits + "')"
@@ -40,6 +42,10 @@ type Draft struct {
 	Subject  string
 	Before   []string
 	Key      string
+
+	By      string
+	Secret  string
+	Expires time.Time
 }
 
 type Posting struct {
@@ -147,7 +153,7 @@ func (c counter) tell(ctx context.Context, o outgoing, a cloud.Act) error {
 }
 
 func (s *Server) NextPosting(ctx context.Context, compose func(Draft) ([]byte, error)) (p *Posting, err error) {
-	rows, err := s.pool.Query(ctx, `SELECT DISTINCT factory FROM cloud.outgoing o WHERE `+unfinished+` AND (state = 'waits' AND next <= clock_timestamp()
+	rows, err := s.pool.Query(ctx, `SELECT factory FROM cloud.invitations WHERE `+dueInvite+` AND next <= clock_timestamp() UNION SELECT factory FROM cloud.outgoing o WHERE `+unfinished+` AND (state = 'waits' AND next <= clock_timestamp()
 		OR state = 'written' AND (act = '' OR EXISTS (SELECT FROM cloud.acts a WHERE a.factory = o.factory AND a.id = o.act AND a.event IS NOT NULL))) ORDER BY factory`)
 	if err != nil {
 		return nil, err
@@ -168,6 +174,9 @@ func (s *Server) NextPosting(ctx context.Context, compose func(Draft) ([]byte, e
 }
 
 func (c counter) next(ctx context.Context, compose func(Draft) ([]byte, error)) (*Posting, error) {
+	if p, err := c.nextInvitation(ctx, compose); p != nil || err != nil {
+		return p, err
+	}
 	fresh, err := c.read(ctx, "state = 'written' AND act = ''")
 	if err != nil {
 		return nil, err
@@ -197,7 +206,7 @@ func (c counter) next(ctx context.Context, compose func(Draft) ([]byte, error)) 
 
 func (c counter) look(ctx context.Context, o outgoing, compose func(Draft) ([]byte, error)) (*Posting, error) {
 	if o.Unsure != nil && c.now.Sub(*o.Unsure) > keyLife {
-		return nil, c.becomes(ctx, o, staff.Failed, c.now, "Resend gave no clear answer for 23 hours, so it is not known whether it was sent")
+		return nil, c.becomes(ctx, o, staff.Failed, c.now, unknownSent)
 	}
 	var before string
 	var until time.Time
@@ -279,36 +288,50 @@ func (c counter) reader(ctx context.Context, item, address string) (string, erro
 	return cloud.Outside, err
 }
 
-func (c counter) holds(ctx context.Context, o outgoing, address string, answered time.Time) (why string, next time.Time, err error) {
-	next = c.now.Add(looked)
+func (c counter) stopped(ctx context.Context, address string) (why string, err error) {
 	err = c.tx.QueryRow(ctx, "SELECT why FROM cloud.stopped WHERE factory = $1 AND address = lower($2)", c.factory, address).Scan(&why)
-	if err == nil {
-		return staff.WaitsStopped + ": " + why, next, nil
-	}
-	if !errors.Is(err, pgx.ErrNoRows) {
-		return "", next, err
-	}
-	var all, here int
-	if err := c.tx.QueryRow(ctx, "SELECT count(*) FILTER (WHERE "+postedAt+" > $3::timestamptz - interval '1 day'), count(*) FILTER (WHERE item = $4 AND "+postedAt+" > $5) FROM cloud.outgoing WHERE factory = $1 AND message <> $2",
-		c.factory, o.Message, c.now, o.Item, answered).Scan(&all, &here); err != nil {
-		return "", next, err
-	}
-	switch {
-	case o.Unsure != nil:
-	case all >= sentOfFactory:
-		return fmt.Sprintf("the factory sent %d mails within a day", sentOfFactory), next, nil
-	case here >= sentOfExchange:
-		return fmt.Sprintf("%d mails went out in this exchange without an answer", sentOfExchange), next, nil
-	}
-	var pause *time.Time
-	err = c.tx.QueryRow(ctx, "SELECT pause, paused FROM cloud.post WHERE pause > $1", c.now).Scan(&pause, &why)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "", next, nil
+		return "", nil
 	}
-	if err == nil {
-		next = *pause
+	return staff.WaitsStopped + ": " + why, err
+}
+
+func (c counter) full(ctx context.Context) (why string, err error) {
+	var all int
+	err = c.tx.QueryRow(ctx, "SELECT (SELECT count(*) FROM cloud.outgoing WHERE factory = $1 AND "+postedAt+" > $2::timestamptz - interval '1 day') + (SELECT count(*) FROM cloud.invitations WHERE factory = $1 AND "+postedAt+" > $2::timestamptz - interval '1 day')",
+		c.factory, c.now).Scan(&all)
+	if all >= sentOfFactory {
+		why = fmt.Sprintf("the factory sent %d mails within a day", sentOfFactory)
+	}
+	return why, err
+}
+
+func (c counter) paused(ctx context.Context) (why string, next time.Time, err error) {
+	err = c.tx.QueryRow(ctx, "SELECT pause, paused FROM cloud.post WHERE pause > $1", c.now).Scan(&next, &why)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = nil
 	}
 	return why, next, err
+}
+
+func (c counter) holds(ctx context.Context, o outgoing, address string, answered time.Time) (why string, next time.Time, err error) {
+	next = c.now.Add(looked)
+	if why, err = c.stopped(ctx, address); why != "" || err != nil {
+		return why, next, err
+	}
+	if o.Unsure == nil {
+		if why, err = c.full(ctx); why != "" || err != nil {
+			return why, next, err
+		}
+		var here int
+		if err := c.tx.QueryRow(ctx, "SELECT count(*) FROM cloud.outgoing WHERE factory = $1 AND message <> $2 AND item = $3 AND "+postedAt+" > $4", c.factory, o.Message, o.Item, answered).Scan(&here); err != nil {
+			return "", next, err
+		}
+		if here >= sentOfExchange {
+			return fmt.Sprintf("%d mails went out in this exchange without an answer", sentOfExchange), next, nil
+		}
+	}
+	return c.paused(ctx)
 }
 
 func (c counter) waits(ctx context.Context, o outgoing, why string, next time.Time) error {
@@ -334,9 +357,10 @@ func (c counter) becomes(ctx context.Context, o outgoing, state string, at time.
 	return c.tell(ctx, o, a)
 }
 
-func (s *Server) onKey(ctx context.Context, key string, do func(c counter, o outgoing) error) error {
+func (s *Server) onKey(ctx context.Context, key string, do func(c counter, o outgoing) error, invites func(c counter, i mailed) error) error {
 	var factory int64
-	err := s.pool.QueryRow(ctx, "SELECT factory FROM cloud.outgoing WHERE key = $1", key).Scan(&factory)
+	var invitation bool
+	err := s.pool.QueryRow(ctx, "SELECT factory, false FROM cloud.outgoing WHERE key = $1 UNION ALL SELECT factory, true FROM cloud.invitations WHERE key = $1", key).Scan(&factory, &invitation)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -344,6 +368,13 @@ func (s *Server) onKey(ctx context.Context, key string, do func(c counter, o out
 		return err
 	}
 	return s.atCounter(ctx, factory, func(c counter) error {
+		if invitation {
+			found, err := c.invitations(ctx, "key = $2", key)
+			if err != nil || len(found) == 0 {
+				return err
+			}
+			return invites(c, found[0])
+		}
 		found, err := c.read(ctx, "key = $2", key)
 		if err != nil || len(found) == 0 {
 			return err
@@ -375,7 +406,7 @@ func (s *Server) Posted(ctx context.Context, p Posting, of Outcome) error {
 			return err
 		}
 		return c.waits(ctx, o, of.Why, of.Next)
-	})
+	}, func(c counter, i mailed) error { return c.posted(ctx, i, p, of) })
 }
 
 func (c counter) sure(ctx context.Context, o outgoing) error {
@@ -417,12 +448,17 @@ func (s *Server) Reported(ctx context.Context, r Report) error {
 			return c.waits(ctx, o, r.Why, r.Until)
 		}
 		if r.Stops {
-			if _, err := c.tx.Exec(ctx, "INSERT INTO cloud.stopped (factory, address, why, at) VALUES ($1, lower($2), $3, $4) ON CONFLICT DO NOTHING", c.factory, o.Address, r.State+", "+r.Why, r.At); err != nil {
+			if err := c.stops(ctx, o.Address, r); err != nil {
 				return err
 			}
 		}
 		return c.becomes(ctx, o, r.State, r.At, r.Why)
-	})
+	}, func(c counter, i mailed) error { return c.reported(ctx, i, r) })
+}
+
+func (c counter) stops(ctx context.Context, address string, r Report) error {
+	_, err := c.tx.Exec(ctx, "INSERT INTO cloud.stopped (factory, address, why, at) VALUES ($1, lower($2), $3, $4) ON CONFLICT DO NOTHING", c.factory, address, r.State+", "+r.Why, r.At)
+	return err
 }
 
 func (s *Server) Stopped(ctx context.Context, account int64, factory string, id int64) (address string, err error) {
@@ -437,15 +473,21 @@ func (s *Server) Stopped(ctx context.Context, account int64, factory string, id 
 	return address, missing(err)
 }
 
+func (a Access) resumes(ctx context.Context, tx pgx.Tx, account int64) error {
+	for _, table := range []string{"outgoing", "invitations"} {
+		if _, err := tx.Exec(ctx, "UPDATE cloud."+table+" SET next = clock_timestamp() WHERE factory = $1 AND state = 'waits' AND unsure IS NULL", a.id); err != nil {
+			return err
+		}
+	}
+	return a.mails(ctx, tx, account, a.Name, cloud.Act{ID: newAct(), To: cloud.MailResumed, Maker: a.maker()})
+}
+
 func (s *Server) Resume(ctx context.Context, account int64, factory string, id int64) error {
 	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
 		done, err := tx.Exec(ctx, "DELETE FROM cloud.stopped WHERE factory = $1 AND id = $2", by.id, id)
 		if err != nil || done.RowsAffected() == 0 {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE cloud.outgoing SET next = clock_timestamp() WHERE factory = $1 AND state = 'waits' AND unsure IS NULL", by.id); err != nil {
-			return err
-		}
-		return by.mails(ctx, tx, account, by.Name, cloud.Act{ID: newAct(), To: cloud.MailResumed, Maker: by.maker()})
+		return by.resumes(ctx, tx, account)
 	})
 }

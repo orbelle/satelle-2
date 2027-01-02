@@ -34,8 +34,8 @@ An answer moves the item only where the file has a table [[moves]] with answer, 
 
 func briefUsage() (text string) {
 	for _, program := range host.Briefed() {
-		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its settings here, and") +
-			fmt.Sprintf("%36s%s\n", "", "replace hooks of satelle that call a command which this program does not have")
+		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, by a file here that is to be") +
+			fmt.Sprintf("%36s%s\n", "", "committed; it takes away or replaces only what satelle wrote")
 	}
 	return text
 }
@@ -126,6 +126,7 @@ func followsOf(t engine.Trouble) string {
 func briefOf(s host.Status, root, words string) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
+	text += "\n" + briefLine("satelle role says what the roles of machines are for, and why; this machine: %s", briefRole(s))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"
 	}
@@ -183,6 +184,19 @@ func briefOf(s host.Status, root, words string) string {
 		text += l.head() + strings.Join(l.rows[:l.shown], "") + l.rest()
 	}
 	return text
+}
+
+func briefRole(s host.Status) string {
+	h, can, known := ownRole(s)
+	switch {
+	case s.Joined != nil && s.Joined.Removed:
+		return wasRemoved
+	case !known:
+		return roleUnknown
+	case can.Takes == nil:
+		return roleOf(h, can)
+	}
+	return roleOf(h, can) + ", " + can.String()
 }
 
 func briefLine(format string, args ...any) string {

@@ -52,6 +52,10 @@ machines, sign each machine in to one:
 
 ## Start here
 
+Read [What a factory is made of](docs/FACTORY.md) first. It is one short page on the files of a
+factory, how work goes in it, and the smallest one that works. `satelle help factory` prints
+the same page.
+
 [What Satelle is](docs/PRINCIPLES.md) holds the principles that define it. What it
 does in detail is what its tests show: `make behaviours` lists them by area, and runs
 none.
@@ -127,8 +131,9 @@ For example, against a server that is there only for tests:
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres
 ```
 
-The tests of the story list open it in a real Chromium. They take the program
-that `SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
+The tests of the story list open it in a real Chromium, and a test of
+`./cmd/satelle` runs the extension for pi in one. They take the program that
+`SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
 `google-chrome`, `google-chrome-stable` or `chrome` on PATH. With none they fail
 with a message that says so. They never skip.
 

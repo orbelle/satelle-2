@@ -636,10 +636,9 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 		Held              bool
 	}
 	sees := func(w *trial) (s seen) {
-		var o offer
 		s.Number = w.number(w.settings())
 		s.Room, s.Held = w.room(t.Context(), engine.Action{Item: "sto_2", Step: "first"})
-		must(t, json.Unmarshal(w.offer(t.Context()), &o))
+		o := w.offer(t.Context()).Said()
 		s.Items, s.Full = o.Items, o.Full
 		if o.Load != nil {
 			s.Of, s.Why = o.Load.Number, o.Load.Why
