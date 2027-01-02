@@ -273,6 +273,7 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 		s.Workflows["steering"] = Workflow{Name: "steering", Start: "steer", Steps: map[string]Step{"steer": {Agent: "steward", Prime: true, Orchestrates: true, Pass: "over"}, "over": {End: true}}}
 		s.Rules.Rule = append(s.Rules.Rule, Rule{Category: "steer", Workflow: "steering"})
 		s.StandIn = &StandIn{GoneAfter: Duration(time.Minute), YieldsAfter: Duration(time.Minute)}
+		s.SessionWords = new(bool)
 		s.Workflows["batch"] = Workflow{Name: "batch", Start: "land", Steps: map[string]Step{"land": {Command: "vet", Pass: "sent"}, "sent": {End: true, Carried: "pass"}}}
 		s.Queues = map[string]Queue{"boat": {Workflow: "batch", Min: 1, Start: "auto"}}
 		letter := s.Workflows["letter"]

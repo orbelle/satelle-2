@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -168,5 +169,40 @@ func TestAC6AnApplyFromBeforeTheRecordNamedItsStoryStillFolds(t *testing.T) {
 	applied, _ := w.fold()
 	if got := applied.Brought[applied.Current].String(); got != "brought by no story" {
 		t.Errorf("AC6: %q", got)
+	}
+}
+
+func TestTheReleaseBeforeReadsAnApplyAsItDidWithoutTheWordsForASession(t *testing.T) {
+	t.Parallel()
+	var before []reflect.StructField
+	for _, f := range reflect.VisibleFields(reflect.TypeFor[Set]()) {
+		if f.Name != "SessionWords" {
+			before = append(before, f)
+		}
+	}
+	for _, has := range []bool{false, true} {
+		set := loaded(t, factoryDir)
+		without, err := json.Marshal(set)
+		if err != nil {
+			t.Fatal(err)
+		}
+		set.SessionWords = &has
+		w := newWorld(t, set)
+		events, err := w.store.Read(0)
+		w.must(err)
+		var said struct{ Set json.RawMessage }
+		w.must(json.Unmarshal([]byte(events[0].Evidence), &said))
+		var now Set
+		w.must(json.Unmarshal(said.Set, &now))
+		if now.SessionWords == nil || *now.SessionWords != has {
+			t.Errorf("%v is recorded, and it is read from %s", has, said.Set)
+		}
+		old := reflect.New(reflect.StructOf(before)).Interface()
+		w.must(json.Unmarshal(said.Set, old))
+		read, err := json.Marshal(old)
+		w.must(err)
+		if string(read) != string(without) {
+			t.Errorf("with %v the release before reads\n%s\nand without it\n%s", has, read, without)
+		}
 	}
 }

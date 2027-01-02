@@ -46,6 +46,7 @@ type Set struct {
 	Requests      *Requests                      `json:",omitempty"`
 	Criteria      *Criteria                      `json:",omitempty"`
 	StandIn       *StandIn                       `json:",omitempty"`
+	SessionWords  *bool                          `json:",omitempty"`
 	From          map[string]string              `json:"-"`
 }
 

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -1171,5 +1172,93 @@ func TestTheSourceOfAFactoryIsNamedWhole(t *testing.T) {
 		if strings.Contains(err.Error(), "hush") {
 			t.Errorf("the sign-in is printed: %v", err)
 		}
+	}
+}
+
+func (w *trial) setsRecorded() (sets []engine.Set) {
+	w.t.Helper()
+	events, err := w.store.Read(0)
+	must(w.t, err)
+	for _, e := range events {
+		if e.Operation != engine.OpApplied {
+			continue
+		}
+		var said struct{ Set engine.Set }
+		must(w.t, json.Unmarshal([]byte(e.Evidence), &said))
+		sets = append(sets, said.Set)
+	}
+	return sets
+}
+
+func TestAnApplyRecordsWhetherTheFactoryHasWordsForItsSessionAndNotTheWords(t *testing.T) {
+	t.Parallel()
+	const sentence, named = "Ask before a deploy.", "[session]\nskill = \"session\"\n"
+	w := newTrial(t)
+	write(t, filepath.Join(w.Root, folder, "skills", "session.md"), sentence+"\n")
+	for i, has := range []bool{false, true, false} {
+		switch i {
+		case 1:
+			w.edit(configFile, "[machine]\n", named+"[machine]\n")
+		case 2:
+			w.edit(configFile, named, "")
+		}
+		git(t, w.Root, "add", "--all")
+		git(t, w.Root, "commit", "--quiet", "--allow-empty", "-m", "Change the words")
+		w.apply()
+		sets := w.setsRecorded()
+		if len(sets) != i+1 {
+			t.Fatalf("%d applies are recorded after %d", len(sets), i+1)
+		}
+		if says := sets[i].SessionWords; says == nil {
+			t.Errorf("apply %d does not say whether the factory has words", i+1)
+		} else if *says != has {
+			t.Errorf("apply %d: the factory has words: %v, and the record says %v", i+1, has, *says)
+		}
+	}
+	events, err := w.store.Read(0)
+	must(t, err)
+	for _, e := range events {
+		if strings.Contains(e.Evidence, sentence) {
+			t.Errorf("%s holds the words of the factory", e.Operation)
+		}
+	}
+}
+
+func TestAFactoryGoesOnWithWhatAnEarlierProgramAppliedAndItsWordsAreNotKnown(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	set.SessionWords = nil
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	version := set.Version()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Text: "a text", Repository: "child"}, ann))
+	must(t, w.Close())
+	w.Factory, err = Open(w.Root)
+	must(t, err)
+	must(t, w.Book.Create("sto_2", engine.Created{Title: "another", Text: "a text", Repository: "child"}, ann))
+	w.Book.View(func(applied engine.Applied, state engine.State) {
+		if applied.Current != version {
+			t.Errorf("the factory goes by %s and not by %s", applied.Current, version)
+		}
+		if says := applied.Sets[applied.Current].SessionWords; says != nil {
+			t.Errorf("nobody recorded whether there are words, and it says %v", *says)
+		}
+		for _, id := range []string{"sto_1", "sto_2"} {
+			if it := state.Items[id]; it == nil || it.Version != version {
+				t.Errorf("%s is not on what was applied: %+v", id, it)
+			}
+		}
+	})
+	due, err := w.Book.Due()
+	must(t, err)
+	for _, id := range []string{"sto_1", "sto_2"} {
+		if !slices.ContainsFunc(due, func(a engine.Action) bool { return a.Item == id }) {
+			t.Errorf("%s has no work that is due: %+v", id, due)
+		}
+	}
+	if sets := w.setsRecorded(); len(sets) != 1 {
+		t.Errorf("%d applies are recorded, and one was made", len(sets))
 	}
 }

@@ -313,6 +313,8 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	}
 	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
 	set.StandIn = c.Session.standIn(set)
+	words := c.Session.Skill != ""
+	set.SessionWords = &words
 	notes, err := engine.Check(set)
 	if err != nil {
 		return nil, notes, err
