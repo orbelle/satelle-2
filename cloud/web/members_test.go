@@ -209,16 +209,20 @@ func TestOnlyAConfirmedAddressJoinsByItsLink(t *testing.T) {
 func TestTheLinkOfAnInvitationStaysInNoLogNoEventAndNotInTheDatabase(t *testing.T) {
 	t.Parallel()
 	c := newMailClub(t)
-	stands := func(state string) {
+	stands := func(state string, mails int) {
 		t.Helper()
-		testutil.Until(t, 50*time.Millisecond, "a mail is "+state, func() bool { return c.number("SELECT count(*) FROM cloud.invitations WHERE state = $1", state) == 1 }, c.Log.String)
+		testutil.Until(t, 50*time.Millisecond, fmt.Sprintf("%d mails are %s", mails, state), func() bool {
+			return c.number("SELECT count(*) FROM cloud.invitations WHERE state = $1", state) == mails
+		}, c.Log.String)
 	}
 	links := map[string]string{"sent": c.invites("bo", "user")}
-	stands("sent")
+	stands("sent", 1)
 	c.signsIn("bo", strings.TrimPrefix(links["sent"], c.server))
+	links["sent for a machine"] = c.toldInvitations(c.at, inviting("dee", "user")).Link
+	stands("sent", 2)
 	c.Mail.Refuses(posttest.Refusal{Status: http.StatusUnprocessableEntity, Name: "validation_error", Message: "The address is none."})
 	links["failed"] = c.invites("cy", "user")
-	stands("failed")
+	stands("failed", 1)
 	for state, link := range links {
 		secret := link[strings.LastIndex(link, "/")+1:]
 		if strings.Contains(c.Log.String(), secret) {

@@ -2531,6 +2531,21 @@ changes waiting on the server, where they hold already, until it is updated.
 `satelle log` shows them, and `satelle check` names each member who has less than `people`
 says.
 
+A machine does the same without a browser, with `POST /v1/invitations` and its sign-in. The request holds `factory` and:
+
+- nothing more, to list the open invitations. The answer has `invitations`, each with its `id`, `address`, `name`, `role`,
+  `by`, which is who invited, `expires`, and `mail` with the words of the table above, and `why` where there is a reason.
+  It never has a link.
+- `"do": "invite"`, with `address`, `name` and `role`. The answer has the `link`, only then. A role with the right `manage`
+  is refused, unless the request also holds `"sure": true`.
+- `"do": "again"`, with the `id` as `invitation`, which does what "Send again" does on the page. The answer has the new
+  `link`. The invitation has a new `id` from then on, which the list gives.
+- `"do": "withdraw"`, with the `id` as `invitation`, which does what "Take back" does on the page.
+
+What the page refuses is refused here with the same reason. Whoever may only `see` the factory is told that the right
+`manage` is missing. A key for one factory reaches only the invitations of that factory. A machine that is signed in only
+for work lists them, when its person has the right `manage`, and changes nothing.
+
 ## Connect a factory to GitHub
 
 When the server has [the GitHub App](HOSTING.md#github), whoever has the right `manage` says which
