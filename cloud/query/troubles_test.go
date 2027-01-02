@@ -75,6 +75,11 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 			}
 		}
 	}
+	empty := func(machine string) func(*query.Finder) {
+		return func(f *query.Finder) {
+			f.Applied.Running = f.Applied.Running.With([]engine.RunningChange{{Key: engine.RunningMax, Machine: machine, To: "0"}}, "ann", noon, "it leaves")
+		}
+	}
 	const room = `{"measure":"swap","why":"swap is 60% and the most is 50%"},{"measure":"memory disk /tmp","why":"it is full"}`
 	held := func(by, more string) string { return `{"items":2,"load":{"held":[` + by + `]` + more + `}}` }
 	for name, c := range map[string]struct {
@@ -84,6 +89,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		due     []engine.Action
 		want    string
 		follows string
+		reason  string
 	}{
 		"nothing is wrong":              {hosts: []cloud.Host{desk}, want: ""},
 		"a machine does not answer":     {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
@@ -108,8 +114,16 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		"a machine short of memory":                                    {hosts: []cloud.Host{desk, hostWith(2, "nut", `{"items":2,"load":{"number":2,"most":2,"short":{"measure":"free memory","why":"free memory is 7% and the least is 10%","since":"2026-12-24T11:00:00Z"}}}`)}, due: waiting("", "sto_a"), want: "limit orchestrator m2: short of memory []"},
 		"a machine out of swap":                                        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, ""))}, want: "limit orchestrator m2: held back by swap and held back by memory disk /tmp []"},
 		"a machine short of memory and of room":                        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, `,"short":{"why":"it is so"}`))}, want: "limit orchestrator m2: short of memory and held back by swap and held back by memory disk /tmp []"},
-		"a machine held back by its load":                              {hosts: []cloud.Host{desk, hostWith(2, "nut", held(`{"measure":"load","why":"it is so"}`, ""))}, want: ""},
-		"a step that no machine can do":                                {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
+		"a machine out of swap that takes nothing new":                 {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, ""))}, change: empty("nut"), want: ""},
+		"a machine out of swap while another takes nothing new":        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, ""))}, change: empty("attic"), want: "limit orchestrator m2: held back by swap and held back by memory disk /tmp []"},
+		"a prime out of swap that takes nothing new":                   {hosts: []cloud.Host{hostWith(1, "desk", held(room, ""))}, change: empty("desk"), want: "limit orchestrator m1: held back by swap and held back by memory disk /tmp []"},
+		"a machine short of memory and of room that takes nothing new": {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, `,"short":{"why":"it is so"}`))}, change: empty("nut"), want: "limit orchestrator m2: short of memory []", reason: "it is so",
+			follows: "It starts no new step and no new gate until its memory has been within its limits for 1 minute"},
+		"a machine without a tool that takes nothing new":      {hosts: []cloud.Host{desk, hostWith(2, "nut", lacks)}, change: empty("nut"), want: "limit orchestrator tool quill: missing []"},
+		"a machine that does not answer and takes nothing new": {hosts: []cloud.Host{desk, gone}, change: empty("nut"), want: "limit orchestrator m2: no answer []"},
+		"an agent that fails where nothing new is taken":       {hosts: []cloud.Host{desk, hostWith(2, "nut", has, scribe("", cloud.Failing))}, change: empty("nut"), want: "limit orchestrator scribe: unreachable []"},
+		"a machine held back by its load":                      {hosts: []cloud.Host{desk, hostWith(2, "nut", held(`{"measure":"load","why":"it is so"}`, ""))}, want: ""},
+		"a step that no machine can do":                        {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
 		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
 			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
 		}, want: "limit orchestrator open: full [sto_b]"},
@@ -134,6 +148,9 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 			said = append(said, fmt.Sprintf("%s %s %s %v", found.Kind, found.For, found.Title, found.Items))
 			if found.Follows == "" || found.Key == "" || c.follows != "" && found.Follows != c.follows {
 				t.Errorf("%s: it does not say what follows, %q: %+v", name, c.follows, found)
+			}
+			if c.reason != "" && found.Reason != c.reason {
+				t.Errorf("%s: the reason is %q, and not %q", name, found.Reason, c.reason)
 			}
 		}
 		if got := strings.Join(said, "; "); got != c.want {

@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type strain struct{ swap, disk, load float64 }
@@ -482,6 +483,50 @@ func TestAMachineHeldBackByRoomIsOneLimitForTheOrchestratorUntilItIsFree(t *test
 	if !slices.Equal(did, []string{engine.OpTroubleRaised, engine.OpTroubleEnded}) {
 		t.Errorf("the ledger has %q", did)
 	}
+}
+
+func TestAMachineHeldBackByRoomThatTakesNothingNewIsNoLimitOnceItsEarlierWorkEnded(t *testing.T) {
+	w := newSmall(t)
+	w.put(map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlimit = \"1h\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/tidy.toml":  strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
+	})
+	w.created("sto_1")
+	w.joinedBy(map[string]offer{"attic": {Items: 9, Load: &cloud.Load{Held: []cloud.Shortage{heldBy(cloud.MeasureSwap)}}}})
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
+	}))
+	own, err := w.StartSchedule("tidy", "", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	w.allSent()
+	w.able.looked = true
+	limits := func(when string, want ...string) {
+		t.Helper()
+		w.troubles.last = time.Time{}
+		must(t, w.noteTroubles(t.Context(), w.role.known()))
+		var titles []string
+		for _, o := range w.openTroubles() {
+			if strings.Contains(o.Title, "held back") {
+				titles = append(titles, o.Title)
+			}
+		}
+		if !slices.Equal(titles, want) {
+			t.Errorf("%s the limits are %q, and not %q", when, titles, want)
+		}
+	}
+	const bySwap = "m2: held back by swap"
+	before := time.Now()
+	step := w.begin("sto_1", "host 2")
+	limits("while it takes work", bySwap)
+	w.sets("attic", "max_stories=0")
+	limits("while a step from before runs", bySwap)
+	must(t, w.Book.Away(before, satelle))
+	limits("after a time without a prime, while that step runs,", bySwap)
+	w.begin(own[1], "host 2")
+	must(t, w.Book.Finish(step.Answer(engine.Passed, ""), satelle))
+	limits("while only its scheduled task from later runs")
+	w.sets("attic", "max_stories=")
+	limits("when it takes work again", bySwap)
 }
 
 func TestAnItemKeepsItsPlaceFromAFactoryThatWaitsWhileTheMachineIsHeldBack(t *testing.T) {

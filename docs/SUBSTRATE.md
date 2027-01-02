@@ -536,6 +536,12 @@ Status shows it in the row of the machine. For swap and memory disks the orchest
 swap` or `held back by memory disk PATH` in the list Actions. It comes within a minute, also when no work waits, and
 ends when they hold the machine back no more. The load gives no such limit.
 
+The limit is not raised, and an open one ends, for a machine with `max_stories` 0 that does not lead, once no step or
+gate of this factory runs there that began before the 0 was set. A task that a schedule made for that machine and that
+began later does not count as such work. When the machine may take items again and is still held back, the limit comes
+within a minute. `satelle status` and the pages show what holds the machine back all the same, and the limit `short of
+memory` is raised as for any other machine.
+
 #### Several factories on one machine
 
 This is about the service of a person's machine. The factories of

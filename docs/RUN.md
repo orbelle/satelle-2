@@ -3012,7 +3012,10 @@ Some are for the whole factory or for a place in it:
   have a place there go on. The reason has the measure, its value and its limit, as they were when it began. It is for
   the orchestrator, comes within a minute, and needs neither `machine.room_after` nor work that waits. It ends by itself
   once swap and memory disks have been within their limits for 1 minute. When it stays, see what fills them there. A
-  machine that is also short of memory has one limit that names both. See [When a machine is held
+  machine that is also short of memory has one limit that names both. It is not raised for a machine with `max_stories` 0
+  that does not lead, once no step or gate of this factory runs there that began before the 0 was set: nothing waits for
+  it then. An open one ends by itself, and a shortage of memory is still told, alone. The limit comes when the machine may
+  take items again and is still held back. See [When a machine is held
   back](SUBSTRATE.md#when-a-machine-is-held-back).
 - `full`: stories wait to get in at a step that is full.
 - `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed

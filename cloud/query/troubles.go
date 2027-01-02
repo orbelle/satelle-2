@@ -219,7 +219,11 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 			}
 		}
 		if l := m.Load(); l != nil {
-			if i, is := outOfSpace(*l); is {
+			now := *l
+			if f.holdsNothingBack(m.Host) {
+				now.Held = nil
+			}
+			if i, is := outOfSpace(now); is {
 				i.Name, i.On = m.Short, []Machine{m}
 				add(engine.Trouble{Key: fmt.Sprintf("%s%d", ofMemory, m.ID)}, false, i)
 			}
@@ -257,6 +261,22 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 		}
 	}
 	return found
+}
+
+func (f Finder) holdsNothingBack(h cloud.Host) bool {
+	running := f.Applied.Running
+	if h.Prime || !running.TakesNothing(h.Machine) {
+		return false
+	}
+	none, _ := running.Own(engine.RunningMax, h.Machine)
+	return !slices.ContainsFunc(f.State.Live, func(id string) bool {
+		for _, open := range f.State.Items[id].Open {
+			if open.Works() && open.Worker == h.Worker() && slices.ContainsFunc(f.State.Ran[open.Event()], func(w engine.Working) bool { return w.Since.Before(none.At) }) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 func outOfSpace(l cloud.Load) (i Issue, is bool) {
