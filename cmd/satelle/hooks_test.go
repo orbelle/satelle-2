@@ -23,7 +23,10 @@ func TestOneCommandInstallsEveryHookAndASecondRunChangesNothing(t *testing.T) {
 	made, before := map[string]string{}, map[string]os.FileInfo{}
 	for program, path := range files {
 		hooks := "owns"
-		if program == "claude" || program == "agy" {
+		switch program {
+		case "claude":
+			hooks = "brief, owns, stop"
+		case "agy":
 			hooks = "brief, owns"
 		}
 		w.contains(said, "wrote "+path+": it has the hooks of "+program+": "+hooks+"\n", "commit that file")

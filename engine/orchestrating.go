@@ -537,7 +537,7 @@ func (b *Book) BeginOn(what string, by Actor, lacks ...Matter) error {
 		} else if it := b.f.state.Items[what]; it == nil || it.Ended || by.StandsIn == nil {
 			return nil, refuse("%s does not wait for the orchestrator", what)
 		}
-		if slices.ContainsFunc(b.f.state.Orchestrating, func(c Begun) bool {
+		if d.counts(by, m) && slices.ContainsFunc(b.f.state.Orchestrating, func(c Begun) bool {
 			return by.mine(c) && c.What == m.What && d.keeps(c, p, waits, d.yields(c.Task))
 		}) {
 			return nil, nil
@@ -557,7 +557,7 @@ func (b *Book) Leave(what string, by Actor) error {
 				left = append(left, c.What)
 			}
 		}
-		if len(left) == 0 {
+		if len(left) == 0 && !b.f.item(what).takenBy(by.Session) {
 			return entry{}, refuse("%s has not begun on %s", by.Name, what)
 		}
 		return entry{op: OpOrchestratorLeft, item: what, payload: leaving{left}}, nil

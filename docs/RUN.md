@@ -3949,6 +3949,7 @@ satelle install hooks
   [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
   that Satelle has such a hook for. Today `claude`, `agy` and `pi` have both, and `grok` has the second. The files are in
   the table there, and `pi` has the first in a file of its own, `.pi/extensions/satelle-brief.js`.
+- For `claude` it also brings the one that [holds a session back once](#hold-a-session-back-once), so `claude` has three.
 - Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
   on which you ran it.
 - Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
@@ -3970,6 +3971,11 @@ An agent session that a person opens in the factory knows nothing of Satelle by 
 in its chat. `satelle brief` prints what it needs to know:
 
 - the name of the factory and its folder,
+- what the goal of each session is, in the sentence of the [principles](PRINCIPLES.md),
+- each item that this session took and that has not ended, with its step and what moves it next: see
+  [what taking means](#hold-a-session-back-once),
+- how many items of the factory are not done and how many of them nothing moves, with the first by ID and next move, those
+  that nothing moves before the others,
 - that work that happens outside of Satelle is not recorded in it,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
@@ -3982,6 +3988,15 @@ in its chat. `satelle brief` prints what it needs to know:
 The brief has at most 8,000 characters. Each list says how many entries it has, and each entry is cut at 300 characters.
 Entries that do not fit are counted at the end of their list, as in `and 12 more: satelle status`, and that command shows
 them.
+
+What a session took can be named only where its program gives each command the ID of the session:
+
+| Program | What the brief names |
+|---|---|
+| `claude` | what the session took, at its start, when it is resumed and after its context was compacted |
+| `agy` | what the session took, where `GEMINI_SESSION_ID` is set |
+| `grok` | no hook brings the brief, and `satelle brief`, run in the session, names what it took |
+| `pi`, and any other | nothing of it, because Satelle knows no ID of the session |
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
@@ -4055,6 +4070,56 @@ For another agent program, have it run `satelle brief` when a session starts and
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first unless it already has the brief, and again
 after its context was compacted. Claude Code, agy and pi may read that file too, and get the brief already.
+
+## Hold a session back once
+
+A session of Claude Code that wants to stop before its story has come to its end is held back once. It reads what is not
+done, with the step and the next move of each, and goes on. When it wants to stop again it is let go, also when nothing
+was done in between.
+
+It is held back when one of these is left:
+
+- an item that it took and that has not ended, when nothing moves that item or when it waits for the orchestrator. An item
+  that waits for such a one counts too,
+- what [waits for the orchestrator](#tell-a-session-what-waits), when the session leads the factory and no other session
+  took that item.
+
+It is not held back:
+
+- when all that is left waits for a person, for another party outside, for a time, for a place, or for work that Satelle
+  runs by itself,
+- when it took nothing and does not lead,
+- for what another session took, also when the same person opened both,
+- as the agent of a step, a script or a gate that Satelle started.
+
+What the words mean:
+
+| Word | What it means |
+|---|---|
+| takes an item | `satelle begin`, or an act on the item that is recorded, such as `move`, `hold`, `story tag`, `story revise` or `answer` |
+| only asks | raising a story or a request, `satelle ask`, `satelle raise`, `message tell`, and a question to another factory: the session takes nothing by it and does not lead. With `--for NUMBER` it deals with a message that waited, and counts |
+| leads | the session did something that waited for the orchestrator at that moment, or an act on the factory and on no item, such as `order`, `setting`, `lead` or the start of a queue |
+| leaves an item | `satelle leave ITEM`, also after the item went on, and in a factory where no step acts as the orchestrator |
+
+A command that was refused counts for nothing. What a session took stays taken until the item has ended, also when the
+item goes on in between. That a session leads can be forgotten once it is 30 days since it last did so.
+
+Each item holds a session back once. It does so again, once, only when it came to wait since: when it entered its step
+anew, or when a new action or message on it waits. What the session was told is kept on this machine, in
+`.satelle/runtime/told/`, and is removed after 30 days.
+
+To install it, run [`satelle install hooks`](#install-the-hooks-of-satelle) in the checkout and commit
+`.claude/settings.json`. `satelle init` does so in a new factory. Each of them brings it with all other hooks.
+
+To take it out, remove the entry that calls `satelle may-stop` under `Stop` in `.claude/settings.json`, and commit the
+file. A later `satelle install hooks` brings it back.
+
+- `agy`, `pi` and `grok` have no such hook. `grok` reads the hooks of `claude`, and is let go by this one.
+- When Satelle cannot tell what is left, such as when the state cannot be read or after 10 seconds, the session is let go
+  and shows why.
+- An older `satelle` on the `PATH` does not have the command. The session is let go and shows that.
+- A session on a [machine that stands by](#give-a-command-on-any-machine) is known only when the prime has this release
+  too. An older prime records the act without the session.
 
 ## Keep a session from what another repository owns
 

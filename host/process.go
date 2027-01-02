@@ -187,8 +187,8 @@ func (f *Factory) whoReads() (Caller, error) {
 }
 
 func (f *Factory) outside() (Caller, error) {
-	if program := agentAround(); program != "" {
-		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
+	if program, id := sessionAround(); program != "" {
+		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Session: id, Roles: []string{engine.Orchestrator}}}, nil
 	}
 	work, err := f.ForWork()
 	if err != nil {

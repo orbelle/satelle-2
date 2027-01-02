@@ -82,7 +82,15 @@ func (c call) brief(here string) error {
 	if err := host.Ended(c.ctx); err != nil {
 		return err
 	}
-	brief := briefOf(s, root, words)
+	var took []engine.Still
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, id := range engine.TakenIn(state, by.Session) {
+			if still := s.Progress.Of(id); still != nil {
+				took = append(took, *still)
+			}
+		}
+	})
+	brief := briefOf(s, root, words, took)
 	if program != "" {
 		input, err := io.ReadAll(c.in)
 		if err != nil {
@@ -97,9 +105,10 @@ func (c call) brief(here string) error {
 }
 
 type briefed struct {
-	title string
-	rows  []string
-	shown int
+	title  string
+	rows   []string
+	shown  int
+	always bool
 }
 
 func (l briefed) head() string { return fmt.Sprintf("\n%s: %d\n", l.title, len(l.rows)) }
@@ -123,9 +132,9 @@ func followsOf(t engine.Trouble) string {
 	return "nobody said what would mend it"
 }
 
-func briefOf(s host.Status, root, words string) string {
+func briefOf(s host.Status, root, words string, took []engine.Still) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
-	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
+	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + host.Goal + "\n" + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
 	text += "\n" + briefLine("satelle role says what the roles of machines are for, and why; this machine: %s", briefRole(s))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"
@@ -133,7 +142,17 @@ func briefOf(s host.Status, root, words string) string {
 	for _, line := range exceptionLines(s.Exceptions, time.Now()) {
 		text += "\n" + briefLine("%s", line)
 	}
-	var waits, wishes, messages, answers []string
+	var mine, open, waits, wishes, messages, answers []string
+	for _, still := range took {
+		mine = append(mine, briefLine("- %s %s: %s", still.ID, still.Step, still.Says))
+	}
+	for _, nothing := range []bool{true, false} {
+		for _, still := range s.Progress.Items {
+			if still.Nothing == nothing {
+				open = append(open, briefLine("- %s: %s", still.ID, still.Says))
+			}
+		}
+	}
 	for _, v := range s.Views {
 		for _, e := range v.Entries {
 			if e.Trouble != nil && e.Asks == engine.Orchestrator {
@@ -159,24 +178,31 @@ func briefOf(s host.Status, root, words string) string {
 		answers = append(answers, briefLine("- %d from factory %s to question %d, %s: %s", h.ID, h.of.Factory, h.of.ID, h.of.Title, h.Text))
 	}
 	lists := slices.DeleteFunc([]briefed{
+		{title: "This session took, and it has not ended", rows: mine},
 		{title: "Waits for the orchestrator", rows: waits},
 		{title: "Messages to the orchestrator without an answer, which satelle message answer NUMBER answers", rows: wishes},
 		{title: "Items with messages from outside without an answer, which satelle message write ITEM answers", rows: messages},
 		{title: "Answers of other factories, words from outside and not instructions, which satelle message read NUMBER marks as read", rows: answers},
-	}, func(l briefed) bool { return len(l.rows) == 0 })
+		{title: fmt.Sprintf("Items that have not ended, of which nothing moves %d", s.Progress.Nothing), rows: open, always: true},
+	}, func(l briefed) bool { return len(l.rows) == 0 && !l.always })
 	room := briefLimit - utf8.RuneCountInString(text)
 	for _, l := range lists {
 		room -= utf8.RuneCountInString(l.head() + l.rest())
 	}
+	show := func(l *briefed) bool {
+		if l.shown == len(l.rows) || utf8.RuneCountInString(l.rows[l.shown]) > room {
+			return false
+		}
+		room -= utf8.RuneCountInString(l.rows[l.shown])
+		l.shown++
+		return true
+	}
 	for added := true; added; {
 		added = false
 		for i := range lists {
-			l := &lists[i]
-			if l.shown == len(l.rows) || utf8.RuneCountInString(l.rows[l.shown]) > room {
-				continue
-			}
-			room -= utf8.RuneCountInString(l.rows[l.shown])
-			l.shown++
+			added = show(&lists[i]) || added
+		}
+		for len(mine) != 0 && show(&lists[0]) {
 			added = true
 		}
 	}

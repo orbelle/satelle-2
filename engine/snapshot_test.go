@@ -141,7 +141,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,
 		"pace": state.Pace, "line": state.Line, "limits": state.Limits, "probes": state.Probes, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
-		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool, "roll": state.Roll}
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated, "leading": append([]Leading{}, state.Leading...), "removed": state.Removed, "questions": state.Questions, "asks": append([]Asked{}, state.Asks...), "exceptions": append([]Exception{}, state.Exceptions...), "pool": state.Pool, "roll": state.Roll}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {

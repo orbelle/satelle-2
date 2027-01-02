@@ -14,6 +14,7 @@ import (
 
 const (
 	pressOwns = "[[owns]]\nrepositories = [\"child\"]\ncommands = [\"press\", \"tools/plates.sh go\"]\nreads = [\"press show\"]\n"
+	stopHook  = `{"type":"command","command":"satelle may-stop || exit 1","timeout":30}`
 	ownsHook  = `{"type":"command","command":"satelle may-change || exit 1","timeout":30}`
 )
 

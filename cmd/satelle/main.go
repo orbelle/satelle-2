@@ -413,6 +413,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.ChangesCommand && (len(args) == 0 || len(args) == 3) {
 		return host.MayChange(ctx, os.Stdin, out, args)
 	}
+	if name == host.StopCommand && len(args) == 0 {
+		return host.MayStop(ctx, os.Stdin, out, opener(name, args))
+	}
 	if name == host.GivesNotes && len(args) == 5 {
 		return host.GiveNotes(os.Stdin, out, args)
 	}
@@ -567,7 +570,7 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.ChangesCommand || name == host.GivesNotes || name == host.GivesGit
+	return first || second || third || name == host.FindsFiles || name == host.JudgesCommand || name == host.ChangesCommand || name == host.StopCommand || name == host.GivesNotes || name == host.GivesGit
 }
 
 func opener(name string, args []string) *host.Opener {

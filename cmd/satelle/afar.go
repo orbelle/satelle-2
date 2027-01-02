@@ -95,7 +95,7 @@ func (c call) afar(f *host.Factory, name string) error {
 			return err
 		}
 	}
-	a, err := f.Command(c.ctx, cloud.Command{Act: name, Args: c.given.args, Text: text, Commit: c.given.commit, Terminal: c.typed, By: c.given.by.Name, Kind: c.given.by.Kind})
+	a, err := f.Command(c.ctx, cloud.Command{Act: name, Args: c.given.args, Text: text, Commit: c.given.commit, Terminal: c.typed, By: c.given.by.Name, Kind: c.given.by.Kind, Session: c.given.by.Session})
 	if err != nil {
 		return err
 	}
