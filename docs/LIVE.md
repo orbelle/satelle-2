@@ -332,8 +332,11 @@ It asks each route, each tool of the AI clients, and each view and act of the to
 counts the rows and the bytes that Postgres sends for it. The bounds are in `cloud/web/testdata/bounds.txt`, one line for each
 request: rows, bytes, name. A route, a tool or a view without a line fails the test.
 
-A bound is at most a tenth above what was counted, also where that is far too much. These reads do not keep to the rule yet. The
-numbers are of the factory of the test, with 32 open items, 32 ended ones and three events of 280 KB:
+A bound is found by running the test several times on main. The bound of rows is what was counted, since it is the same in every run.
+The bound of bytes is the most that was counted, and on top of it the difference between the most and the least that the runs showed
+for that request, since some values vary in length. So a request that reads one row more for each open story fails.
+
+These reads are still far too much. The numbers are of the factory of the test, with 32 open items, 32 ended ones and three events of 280 KB:
 
 | Read | Where | What it reads too much |
 |---|---|---|
