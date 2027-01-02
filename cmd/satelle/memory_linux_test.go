@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func growsTwice(by string) string {
@@ -51,12 +52,28 @@ func TestARunAboveItsMemoryEndsAloneAndGoesWhereATimeLimitLeads(t *testing.T) {
 	if managerGroup("memory") == "" {
 		t.Skip("no systemd of the user limits the memory of its services here")
 	}
+	endsAlone(t, func(f *world) { f.startWith(ofTest("memory")+".scope", "busctl", "systemctl") }, func(f *world) {
+		weight, err := managed("show", "satelle.slice", "--property=CPUWeight", "--value")
+		if group := f.read("group"); err != nil || weight != "10" || !strings.Contains(group, "/satelle.slice/") {
+			t.Errorf("a run with a limit has the weight %s in %s: %v", weight, group, err)
+		}
+	})
+}
+
+func TestARunAboveItsMemoryEndsAloneWithoutASystemdOfTheUser(t *testing.T) {
+	t.Parallel()
+	endsAlone(t, (*world).serve, func(*world) {})
+}
+
+func endsAlone(t *testing.T, serve, beside func(*world)) {
+	t.Helper()
 	const ends = "pass = \"last\"\nfail = \"wrong\"\n[steps.last]\nend = true\n[steps.wrong]\nend = true\n[steps.stuck]\nend = true\n"
 	f := newWorld(t).small("small", "name = \"small\"\nstuck = \"stuck\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"coder\"\n"+ends,
 		"workflows/script.toml", "name = \"script\"\nstuck = \"stuck\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n"+ends,
 		"workflows/rules.toml", "[[workflows.rule]]\ncategory = \"script\"\nworkflow = \"script\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 		"machines.toml", "max_stories = 8\nrun_memory = \"128M\"\n",
 		"agents.toml", "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"claude\"\nlimit = \"5m\"\n")
+	testutil.Reap(t, filepath.Dir(f.stage))
 	const does = ". \"$STAGE/does-$SATELLE_ITEM\"\n"
 	f.script(f.path("scripts/small"), does)
 	f.commit(f.factory, "Do what each story says")
@@ -67,6 +84,10 @@ func TestARunAboveItsMemoryEndsAloneAndGoesWhereATimeLimitLeads(t *testing.T) {
 	f.shell(path)
 	f.env = append(slices.Clone(f.env), "PATH="+path)
 
+	const fills = `while test ! -e "$STAGE/group"; do sleep 0.1; done
+echo $$ >> "$STAGE/pids-$SATELLE_ITEM"
+{ head -c 1G /dev/zero; sleep 600; } | sh -c 'echo $$ >> "$STAGE/pids-$SATELLE_ITEM"; exec tail' > /dev/null
+`
 	const waits = `cat /proc/self/cgroup > "$STAGE/part"
 mv "$STAGE/part" "$STAGE/group"
 while test ! -e "$STAGE/open"; do sleep 0.1; done
@@ -78,16 +99,16 @@ while test ! -e "$STAGE/open"; do sleep 0.1; done
 		f.write(filepath.Join(f.stage, "does-"+id), does)
 		return id
 	}
-	above := []string{raise("An agent that grows", grows, ""), raise("A script that grows", grows, script)}
+	above := []string{raise("An agent that grows", grows, ""), raise("A script that grows", grows, script), raise("A script that grows quickly", fills, script)}
 	waiting := raise("An agent that waits", waits, "")
 	killed := raise("A script that is killed", "kill -9 $$\n", script)
-	f.startWith(ofTest("memory")+".scope", "busctl", "systemctl")
+	serve(f)
 
 	name, err := os.Hostname()
 	f.must(err)
 	f.at("stuck", above...)
 	for i, id := range above {
-		want := []string{"claude", "small"}[i] + " was ended: the limit of 128M of memory for one run ended it on " + name
+		want := []string{"claude", "small", "small"}[i] + " was ended: the limit of 128M of memory for one run ended it on " + name
 		if r := f.lastResult(id, 1); r.Verdict != engine.Cannot || r.Reason != want {
 			t.Errorf("the ledger says %s: %s, and not %s", r.Verdict, r.Reason, want)
 		}
@@ -100,10 +121,7 @@ while test ! -e "$STAGE/open"; do sleep 0.1; done
 	if it := f.items()[waiting]; it.Ended {
 		t.Errorf("the run beside them has ended at %s", it.Step)
 	}
-	weight, err := managed("show", "satelle.slice", "--property=CPUWeight", "--value")
-	if group := f.read("group"); err != nil || weight != "10" || !strings.Contains(group, "/satelle.slice/") {
-		t.Errorf("a run with a limit has the weight %s in %s: %v", weight, group, err)
-	}
+	beside(f)
 	f.write(filepath.Join(f.stage, "open"), "")
 	f.at("last", waiting)
 	f.stop()
@@ -156,7 +174,7 @@ func TestAScriptAboveTheMemoryOfItsGateOrStepEndsWithAllItsProcesses(t *testing.
 	f.stop()
 }
 
-func TestAMachineThatCannotHoldTheMemoryOfARunDoesTheWorkAndSaysSo(t *testing.T) {
+func TestAMachineWithoutASystemdOfTheUserHoldsTheMemoryOfARun(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ flow, machines, shown string }{
 		"the limit of the machine": {oneCommand, "max_stories = 1\nrun_memory = \"64M\"\n", "at most 64M, from machines.toml"},
@@ -165,12 +183,12 @@ func TestAMachineThatCannotHoldTheMemoryOfARunDoesTheWorkAndSaysSo(t *testing.T)
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			cannotHold(t, c.flow, c.machines, c.shown)
+			holdsWithoutSystemd(t, c.flow, c.machines, c.shown)
 		})
 	}
 }
 
-func cannotHold(t *testing.T, flow, machines, shown string) {
+func holdsWithoutSystemd(t *testing.T, flow, machines, shown string) {
 	t.Helper()
 	f := newWorld(t).small("small", flow, "machines.toml", machines)
 	f.ok("apply")
@@ -179,24 +197,20 @@ func cannotHold(t *testing.T, flow, machines, shown string) {
 	if step := f.entries("", "finished"); len(step) != 1 || strings.Contains(string(step[0].Evidence), "memory") {
 		t.Errorf("the run ended with %+v", step)
 	}
-	const why = "a run starts without its limit of memory: "
-	says := func(command, what string) bool {
-		out, _ := f.run(command)
-		return strings.Contains(out, what) && strings.Contains(out, why) && strings.Contains(out, "Failed to connect to bus")
-	}
-	f.until("status says why there is no limit", func() bool { return says("status", "limit of memory of a run") })
+	machine, err := os.Hostname()
+	f.must(err)
+	f.ok("machine", "check", machine)
 	for _, when := range []string{"beside serve", "alone"} {
-		if !says("doctor", "memory of a run") {
-			out, err := f.run("doctor")
-			t.Errorf("%s doctor does not say why there is no limit: %v\n%s", when, err, out)
+		if out, err := f.run("doctor"); !strings.Contains(out, "memory of a run") || strings.Contains(out, "a run starts without its limit of memory") {
+			t.Errorf("%s doctor does not say that the limit holds: %v\n%s", when, err, out)
+		}
+		text := f.ok("status")
+		_, line, _ := strings.Cut(text, "\nmemory of one run: ")
+		if line, _, _ = strings.Cut(line, "\n"); line != shown || strings.Contains(text, "limit of memory of a run") {
+			t.Errorf("%s status says of the memory of one run %q, and not %q, or says that it is lacking:\n%s", when, line, shown, text)
 		}
 		if when == "beside serve" {
 			f.stop()
 		}
-	}
-	text := f.ok("status")
-	_, line, _ := strings.Cut(text, "\nmemory of one run: ")
-	if line, _, _ = strings.Cut(line, "\n"); line != shown {
-		t.Errorf("status says of the memory of one run %q, and not %q:\n%s", line, shown, text)
 	}
 }

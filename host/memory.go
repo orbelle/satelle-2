@@ -111,6 +111,7 @@ func memoryDisk() (fullest cloud.Measure, has bool) {
 type confined struct {
 	enter func(*syscall.SysProcAttr)
 	spent func() bool
+	watch func()
 }
 
 func memoryOf(value any) (int64, error) {

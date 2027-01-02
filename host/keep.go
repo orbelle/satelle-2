@@ -51,7 +51,9 @@ func Keep(args []string) int {
 	}
 	var held *confined
 	if limit != 0 {
-		held, _ = confine(context.Background(), limit)
+		if held, err = confine(context.Background(), limit); err != nil {
+			held, _ = counting(limit)
+		}
 	}
 	if len(ending) != 0 {
 		return signals + int(syscall.SIGTERM)
@@ -61,13 +63,16 @@ func Keep(args []string) int {
 		Apart()
 	}
 	cmd, err := begins(args[1:], held)
-	if err != nil && held != nil {
-		held = nil
-		cmd, err = begins(args[1:], nil)
+	if err != nil && held != nil && held.watch == nil {
+		held, _ = counting(limit)
+		cmd, err = begins(args[1:], held)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "it cannot be started:", err)
 		return unkept
+	}
+	if held != nil && held.watch != nil {
+		go held.watch()
 	}
 	k := &keeper{program: cmd.Process.Pid, code: signals + int(syscall.SIGKILL)}
 	stopped := false
@@ -79,7 +84,7 @@ func Keep(args []string) int {
 		}
 	}
 	if k.killed && held != nil && !stopped && len(ending) == 0 && held.spent() {
-		if err := register(args[0], limit); err != nil {
+		if err := spends(args[0], limit); err != nil {
 			fmt.Fprintln(os.Stderr, "that its limit of memory ended it cannot be registered:", err)
 		}
 	}
@@ -111,21 +116,36 @@ func tries(limit int64) int {
 		}
 	}
 	if err != nil {
+		_, also := counting(limit)
+		if also == nil {
+			return 0
+		}
+		if !errors.Is(err, also) {
+			err = fmt.Errorf("%w; %w", err, also)
+		}
 		fmt.Fprintln(os.Stderr, err)
 		return unkept
 	}
 	return 0
 }
 
-func register(file string, spent ...int64) error {
+func register(file string) error {
 	began := beganAt(os.Getpid())
 	if began == "" {
 		return errors.New("when this process began cannot be read")
 	}
-	text := fmt.Sprintf("%d\n%s\n", os.Getpid(), began)
-	for _, limit := range spent {
-		text += fmt.Sprintln(limit)
+	return replaces(file, fmt.Sprintf("%d\n%s\n", os.Getpid(), began))
+}
+
+func spends(file string, limit int64) error {
+	registered, err := os.ReadFile(file)
+	if err != nil {
+		return err
 	}
+	return replaces(file, string(registered)+fmt.Sprintln(limit))
+}
+
+func replaces(file, text string) error {
 	if err := writeFile(file+".part", text); err != nil {
 		return err
 	}
