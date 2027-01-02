@@ -15,6 +15,12 @@ func (a Agent) given() (names []string) {
 	return names
 }
 
+func (c Config) concealSecrets() {
+	for name := range c.Secrets {
+		conceal(os.Getenv(name))
+	}
+}
+
 func concealKeys(agents map[string]Agent) {
 	for _, a := range agents {
 		for _, name := range a.given() {

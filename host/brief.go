@@ -43,6 +43,8 @@ func BriefOf(whole context.Context, root string, by *Opener, tell func(string)) 
 	if err != nil {
 		return nil, err
 	}
+	c.concealSecrets()
+	f.agentsAt(ctx, source)
 	words, err := f.sessionWords(ctx, source, c.Session.Skill)
 	if err != nil {
 		return nil, err

@@ -490,8 +490,8 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	for name, s := range c.Secrets {
 		s.Command = scriptIn(dir, s.Command)
 		c.Secrets[name] = s
-		conceal(os.Getenv(name))
 	}
+	c.concealSecrets()
 	return c, err
 }
 

@@ -77,6 +77,27 @@ func TestTheBriefSaysOfAKeptStateWhatTheWholeLedgerSays(t *testing.T) {
 	}
 }
 
+func TestTheBriefHidesTheSecretsThatTheFactoryNames(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "[machine]\n", "[machine]\n[secrets.NORTH]\ncommand = \"vet\"\n",
+		"agents.toml", "[agents.coder]", "[agents.coder]\nsign_in = [\"SOUTH\"]")
+	w.hasWords("The north says quartz-1234 and the south says basalt-5678.")
+	w.commit(w.factory, "Words for a session")
+	w.ok("apply")
+	w.env = append(w.env, "NORTH=quartz-1234", "SOUTH=basalt-5678")
+	w.ok("status")
+	for _, lacks := range []bool{false, true} {
+		if lacks {
+			w.losesItsState()
+		}
+		said := w.brief(w.factory)
+		w.contains(said, "The north says [hidden] and the south says [hidden].")
+		if strings.Contains(said, listsLacking) != lacks {
+			t.Errorf("without a kept state: %t, and the brief is\n%s", lacks, said)
+		}
+	}
+}
+
 func TestTheBriefNeedsNoEventBeforeTheKeptState(t *testing.T) {
 	t.Parallel()
 	w := newLong(t)
