@@ -491,7 +491,7 @@ func (s *shift) take(ctx context.Context) error {
 		noted := errors.Join(f.record(n.Hosts), f.settleAsides(), f.recount(ctx))
 		f.role.set(false, others, n.Term, f.role.good(n.Term, until))
 		if s.done == nil {
-			noted = errors.Join(noted, f.endsCut())
+			noted = errors.Join(noted, f.endsCut(func(a engine.Action) bool { _, away := f.away(a.Worker); return away }))
 		}
 		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
 		taken := f.take(s.ctx, n.Leases)

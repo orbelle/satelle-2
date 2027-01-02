@@ -1,6 +1,8 @@
 package host
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -216,4 +218,49 @@ git commit --quiet -m made
 		a.serve()
 		ends(a, "host 1", "host 1")
 	})
+}
+
+func TestAServeThatIsStoppedKeepsWhyAnAttemptWasCutOff(t *testing.T) {
+	t.Parallel()
+	for name, noted := range map[string]bool{"with a note": true, "without a note": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.holds(filepath.Join(t.TempDir(), "open"))
+			w.edit("workflows/small.toml", "command = \"small\"\n", "command = \"small\"\nprime = true\n")
+			git(t, w.Root, "commit", "--quiet", "--all", "-m", "Hold")
+			w.apply()
+			w.checkPasses()
+			must(t, w.Book.Create("sto_1", engine.Created{Title: "a", Repository: "child"}, ann))
+			r := w.replaceable(9)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			over := make(chan error, 1)
+			r.turn(ctx)
+			go func() { over <- r.run(ctx) }()
+			open := func() []engine.Action {
+				return w.Book.Begun(func(a engine.Action) bool { return a.Item == "sto_1" })
+			}
+			r.until("the step is at work", func() bool { return len(open()) == 1 })
+			want := "serve was stopped before it was finished"
+			if noted {
+				a, run := open()[0], "run"
+				if err := w.marks(Caller{run: run}, notLeading{errors.New("satelle new is refused here")}); !errors.As(err, new(notLeading)) {
+					t.Fatal(err)
+				}
+				report, cut := w.cutOff(&hand{f: w.Factory, action: a, child: &child{file: run}}, a, engine.Report{Verdict: engine.Cannot})
+				if want = report.Reason; !cut || !w.isCut(a) || !strings.HasPrefix(want, leadMoved) {
+					t.Fatalf("the attempt is not noted as cut off: %+v", report)
+				}
+			}
+			if !w.role.loops.Load() || len(open()) != 1 {
+				t.Fatal("the loop has ended before serve is stopped")
+			}
+			cancel()
+			must(t, <-over)
+			if lapsed := (&member{trial: w}).did("sto_1", engine.OpLapsed); len(lapsed) != 1 || lapsed[0].Reason != want {
+				t.Errorf("the attempt lapsed as %+v and not once with %q", lapsed, want)
+			}
+		})
+	}
 }

@@ -101,10 +101,10 @@ func (f *Factory) dropCuts(j *joined) error {
 	return nil
 }
 
-func (f *Factory) endsCut() error {
+func (f *Factory) endsCut(goes func(engine.Action) bool) error {
 	for _, c := range f.cuts() {
 		for _, a := range f.Book.Begun(c.Of) {
-			if _, away := f.away(a.Worker); away {
+			if goes(a) {
 				continue
 			}
 			var refused engine.Refusal
