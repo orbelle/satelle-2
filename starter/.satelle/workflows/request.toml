@@ -6,7 +6,7 @@ stuck = "aside"
 agent = "coder"
 skill = "request"
 no_place = true
-raises = { workflows = ["delivery", "substrate"], most = 5 }
+raises = { workflows = ["delivery", "substrate", "hooks"], most = 5 }
 pass = "processed"
 fail = "aside"
 

@@ -21,6 +21,7 @@ var paths = []string{
 	"TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost",
 	"TestAFactoryKeepsAContainerForItsTests",
 	"TestAFactorySeesWhatItsMachineHasAndOnlyTheWorkThatNeedsItWaits",
+	"TestAFactoryStartedFromTheSmallOneLandsTheHooksThatSatelleWritesByAStory",
 	"TestAFactoryStartedFromTheSmallOneLandsWhatIsAskedOnlyTestedAndReviewedByAnotherAgent",
 	"TestALeadAndAWorkerOfAFactoryStartedFromTheSmallOneTakeARequestToItsEnd",
 	"TestAMachineAloneTakesTheWorkItLeavesToOthersAfterItsTime",
