@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
@@ -42,11 +41,10 @@ func opened(t *testing.T) error {
 func configured(t *testing.T, d cloudtest.Database) map[string]string {
 	t.Helper()
 	settings := map[string]string{
-		"SATELLE_SERVER_BASE_URL":    "https://server.example",
+		"SATELLE_SERVER_BASE_URL": "https://server.example", "SATELLE_SERVER_HUB_URL": "https://hub.example",
 		"SATELLE_SERVER_OIDC_ISSUER": "https://issuer.example", "SATELLE_SERVER_OIDC_CLIENT_ID": "id", "SATELLE_SERVER_OIDC_CLIENT_SECRET": "a-secret-value",
 		"SATELLE_SERVER_OIDC_NAMESPACE": "ns", "SATELLE_SERVER_OWNER_EMAIL": "ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL": "ann", "SATELLE_SERVER_DATABASE_URL": d.Server,
 	}
-	t.Setenv("SATELLE_SERVER_HUB_URL", "")
 	for name, value := range settings {
 		t.Setenv(name, value)
 	}
@@ -62,7 +60,7 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 	if !strings.Contains(usage, "SATELLE_SERVER_RESEND_URL ") {
 		t.Error("the usage does not name SATELLE_SERVER_RESEND_URL")
 	}
-	for _, name := range []string{"SATELLE_SERVER_HUB_URL", "SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
+	for _, name := range []string{"SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
 		t.Setenv(name, "")
 		if !strings.Contains(usage, name+" ") {
 			t.Errorf("AC2: the usage does not name %s", name)
@@ -110,6 +108,13 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		}
 		os.Setenv(name, settings[name])
 	}
+	for _, same := range []string{"https://server.example", "https://SERVER.example", "https://server.example/"} {
+		os.Setenv("SATELLE_SERVER_HUB_URL", same)
+		if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_HUB_URL is the same address as SATELLE_SERVER_BASE_URL") {
+			t.Errorf("with the hub at %s, which is the address of the server: %v", same, err)
+		}
+	}
+	os.Setenv("SATELLE_SERVER_HUB_URL", settings["SATELLE_SERVER_HUB_URL"])
 	for _, address := range []string{"postgres://u:a-password-1@127.0.0.1:1/d", "postgres://u:a-password-1@127.0.0.1:port/d"} {
 		os.Setenv("SATELLE_SERVER_DATABASE_URL", address)
 		if err := opened(t); err == nil || strings.Contains(err.Error(), "a-password-1") || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_DATABASE_URL: the check that the database can be reached failed") {
@@ -184,14 +189,22 @@ func TestTheServerStartsWithoutMailUntilItsSettingsAreThere(t *testing.T) {
 }
 
 func TestTheServerStartsWithoutAttachmentsUntilItsSettingsAreThere(t *testing.T) {
-	configured(t, cloudtest.Empty(t))
+	d := cloudtest.Empty(t)
+	configured(t, d)
+	t.Setenv("SATELLE_SERVER_OIDC_NAMESPACE", d.Setup(cloudtest.Ann).Owner.Namespace)
+	people := d.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0))
+	session, err := people.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
+	people.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
 	held := blobtest.New(t)
 	settings := map[string]string{"SATELLE_SERVER_ATTACHMENTS_BUCKET": held.Bucket, "SATELLE_SERVER_ATTACHMENTS_ENDPOINT": held.Endpoint,
 		"SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID": held.KeyID, "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY": held.Secret}
 	for name := range settings {
 		t.Setenv(name, "")
 	}
-	serves := func() (serves bool, said string) {
+	takes := func() (takes bool, said string) {
 		t.Helper()
 		var logged cloudtest.Log
 		work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(&logged, "", 0)})
@@ -200,14 +213,20 @@ func TestTheServerStartsWithoutAttachmentsUntilItsSettingsAreThere(t *testing.T)
 		}
 		defer work.Close()
 		w := httptest.NewRecorder()
-		work.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, cloud.AttachmentsPath+strings.Repeat("0a", 32)+"?factory=north", nil))
+		r := httptest.NewRequest(http.MethodPost, "/f/north/acts/act_"+strings.Repeat("0a", 16), strings.NewReader("cut off"))
+		r.Header.Set("Content-Type", "multipart/form-data; boundary=x")
+		r.AddCookie(&http.Cookie{Name: "__Host-satelle-session", Value: session})
+		work.Handler.ServeHTTP(w, r)
 		if said = logged.String(); strings.Contains(said, held.Secret) {
 			t.Errorf("the log holds the secret: %s", said)
 		}
-		return w.Code == http.StatusUnauthorized, said
+		if w.Code != http.StatusBadRequest && w.Code != http.StatusForbidden {
+			t.Errorf("a form with files that is cut off is answered %d: %s", w.Code, w.Body)
+		}
+		return w.Code == http.StatusBadRequest, said
 	}
-	if on, said := serves(); on || strings.Contains(said, "add files") {
-		t.Errorf("with none of the settings content is served: %t, and the log says %q", on, said)
+	if on, said := takes(); on || strings.Contains(said, "add files") {
+		t.Errorf("with none of the settings files are taken: %t, and the log says %q", on, said)
 	}
 	for name, value := range settings {
 		os.Setenv(name, value)
@@ -217,13 +236,13 @@ func TestTheServerStartsWithoutAttachmentsUntilItsSettingsAreThere(t *testing.T)
 	}
 	for name, value := range settings {
 		os.Setenv(name, "")
-		if on, said := serves(); on || !strings.Contains(said, "nobody can add files to an answer: not set is "+name) {
-			t.Errorf("without %s content is served: %t, and the log says %q", name, on, said)
+		if on, said := takes(); on || !strings.Contains(said, "nobody can add files to an answer: not set is "+name) {
+			t.Errorf("without %s files are taken: %t, and the log says %q", name, on, said)
 		}
 		os.Setenv(name, value)
 	}
-	if on, said := serves(); !on || strings.Contains(said, "add files") {
-		t.Errorf("with all of the settings content is served: %t, and the log says %q", on, said)
+	if on, said := takes(); !on || strings.Contains(said, "add files") {
+		t.Errorf("with all of the settings files are taken: %t, and the log says %q", on, said)
 	}
 	os.Setenv("SATELLE_SERVER_ATTACHMENTS_ENDPOINT", "http://store.example")
 	if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_ATTACHMENTS_ENDPOINT: it must be https") {

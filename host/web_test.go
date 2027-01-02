@@ -83,7 +83,7 @@ func newDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{site: newSite(t, cloudtest.Migrated(t))}
 	d.Store = blobtest.New(t)
-	d.hub = d.StartServer(cloudtest.Ann, "").URL
+	d.hub = d.StartHub().URL
 	w := newLetters(t)
 	d.a, d.b = d.member(w, false), d.member(w.clone(), false)
 	_, err := d.a.Join(t.Context(), d.a.server, "")

@@ -134,8 +134,7 @@ func (s Site) Run(ctx context.Context) {
 	s.web.replays.Wait()
 }
 
-func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
-	c.Hub = cmp.Or(c.Hub, c.Base)
+func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) Site {
 	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(atWork, atWait), sends: newTurns(sending, toSend), uploads: make(chan struct{}, uploading), drops: make(chan struct{}, dropping), holding: waits{of: map[int64]int{}}}
 	w.over, w.stop = context.WithCancel(context.Background())
 	w.pages = w.newPages()
@@ -199,7 +198,14 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("GET "+pages.Root+"{factory}/acts/{act}/"+pages.AtFiles+"/{n}", w.attachment)
 	page("GET "+eventsPath, w.signedIn(w.events))
 	at(service.KindPage, "GET "+assets.Prefix, assets.Handler())
-	mux.Handle("/v1/", machines)
+	machine("/v1/", func(http.ResponseWriter, *http.Request) error {
+		return cloud.Refuse(http.StatusNotFound, "the server has nothing here")
+	})
+	for _, path := range cloud.HubPaths {
+		machine(path, func(http.ResponseWriter, *http.Request) error {
+			return cloud.Refuse(http.StatusMisdirectedRequest, "the work of a machine is done at %s, and not here: update satelle on this machine", w.Hub)
+		})
+	}
 	machine("GET "+cloud.AddressPath, func(out http.ResponseWriter, _ *http.Request) error {
 		service.Write(out, http.StatusOK, cloud.Address{Hub: w.Hub})
 		return nil

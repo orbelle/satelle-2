@@ -93,15 +93,9 @@ func TestAHubThatDoesNotAnswerIsGivenAsThatWithTheRestOfTheAnswer(t *testing.T) 
 		{"leads elsewhere", aHub(t, func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, well+cloud.HealthPath, http.StatusFound)
 		}), false, 0},
-		{"is the server itself", "", false, 0},
 	} {
 		status, got := asksServices(t, c.StartServer(cloudtest.Ann, hub.at).URL, "north", c.at.Token)
-		switch said := got.Hub; {
-		case hub.at == "":
-			if !said.Own || said.Answers != nil || said.MS != nil {
-				t.Errorf("when the server does the work of the hub, the hub is given as %+v", said)
-			}
-		case said.Own || said.Answers == nil || *said.Answers != hub.answers || (said.MS != nil) != hub.answers || hub.answers && *said.MS < cloud.Milliseconds(hub.least):
+		if said := got.Hub; said.Own || said.Answers == nil || *said.Answers != hub.answers || (said.MS != nil) != hub.answers || hub.answers && *said.MS < cloud.Milliseconds(hub.least) {
 			t.Errorf("a hub that %s is given as %+v", hub.what, said)
 		}
 		if got.Hub = want.Hub; status != http.StatusOK || !reflect.DeepEqual(got, want) {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
 )
@@ -20,7 +21,11 @@ const (
 	silent = "heard <= clock_timestamp() - interval '1 minute'"
 )
 
-func (h *Hub) Tell(ctx context.Context, c cloud.Copy) error {
+func (h *Hub) Tell(ctx context.Context, c cloud.Copy) error { return tell(ctx, h.pool, c) }
+
+func (s *Server) Tell(ctx context.Context, c cloud.Copy) error { return tell(ctx, s.lives, c) }
+
+func tell(ctx context.Context, pool *pgxpool.Pool, c cloud.Copy) error {
 	health, err := json.Marshal(saysOfItself{c.Health, c.Vitals})
 	if err != nil {
 		return err
@@ -29,7 +34,7 @@ func (h *Hub) Tell(ctx context.Context, c cloud.Copy) error {
 	for i, l := range c.Lines {
 		times[i], numbers[i], texts[i] = l.At, l.N, l.Text
 	}
-	return pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud.copies (name, copy, heard, health, figures) VALUES ($1, $2, clock_timestamp(), $3::text::jsonb, $4)
 			ON CONFLICT (name, copy) DO UPDATE SET heard = excluded.heard, health = excluded.health, figures = excluded.figures`, c.Name, c.ID, string(health), c.Figures); err != nil {
 			return err

@@ -258,7 +258,7 @@ func TestAC3HubAndServerBuiltByTheirScriptsFromOneCommitReportTheSameReleaseVers
 
 func TestTheProgramIsBuiltFromSourceAsThePageSaysAC2(t *testing.T) {
 	t.Parallel()
-	pages := web.New(web.Config{Base: "https://server.example"}, nil, &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(t.Output(), "", 0)}, nil, http.NotFoundHandler())
+	pages := web.New(web.Config{Base: "https://server.example"}, nil, &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(t.Output(), "", 0)}, nil)
 	page := httptest.NewRecorder()
 	pages.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/install", nil))
 	source := regexp.MustCompile(`(?s)<pre><code id="source">(.*?)</code></pre>`).FindStringSubmatch(page.Body.String())

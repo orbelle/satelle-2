@@ -155,7 +155,7 @@ Then satelle help start prints the page that leads an agent from nothing to the 
                                     for a person with the right answer: let the sessions that a person opened run what
                                     REPOSITORY owns by owns.toml, for TIME, such as 90m, and no longer than that file
                                     allows; a request to bring REPOSITORY into line is raised with it, and waits for the
-                                    end; while the server does not answer, it holds on this machine
+                                    end; while the hub does not answer, it holds on this machine
   exception end WHAT                for the same or the orchestrator: end it, and say what was changed; one whose time is
                                     over has ended by itself, and still takes WHAT
   message tell ID [TEXT]            for whoever may ask: leave the orchestrator a message about an item, open or ended,
@@ -230,8 +230,8 @@ Then satelle help start prints the page that leads an agent from nothing to the 
                                     status then says for each whether it is well
   worker --in N COMMAND...          where such a worker runs: do that satelle command in the factory with the number N
   join [URL] [--as lead|work|own|watch] [--no-service]
-                                    register this factory at the server, which then keeps its ledger, and set up the
-                                    service that works for it; --no-service only registers it. --as says what this
+                                    register this factory at the hub of the server, which then keeps its ledger, and set up
+                                    the service that works for it; --no-service only registers it. --as says what this
                                     machine does, and a terminal asks for it: lead can be prime and works, work takes
                                     any step, own only steps of stories that you contribute to, and watch none. Run
                                     again, it changes that
@@ -282,8 +282,8 @@ Then satelle help start prints the page that leads an agent from nothing to the 
   query [QUESTION] --follow | --wait TIME
                                     --follow goes on with a line for each change, until it is ended; --wait ends with
                                     the first change, or once TIME is over, such as 90s or 15m
-  query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
-                                    own rows, with at most 500 rows of a part, and print the answer in one line
+  query --server QUESTION           put a question to the hub of the server that this factory has joined, which answers it
+                                    from its own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
   install hooks                     put every hook that satelle has for each agent program into its files in this
                                     repository, or renew it; it names the line by which git ignores such a file
