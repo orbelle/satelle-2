@@ -420,6 +420,8 @@ func TestAMachineStartsAsAWorkerWhileACommandMakesTheState(t *testing.T) {
 	other.stop()
 	w.readsForever(whileEarly)
 	first := w.reading("doctor")
+	w.must(first.Cmd.Process.Signal(syscall.SIGSTOP))
+	defer first.Cmd.Process.Signal(syscall.SIGCONT)
 	root := filepath.Join(w.stage, "new")
 	cmd := other.command("worker", "--start")
 	cmd.Dir = w.stage
