@@ -37,7 +37,7 @@ type asker struct {
 func (l *large) asker() *asker {
 	l.t.Helper()
 	_, token, _ := granted(l.t, l.server, l.browser)
-	return &asker{l, signedIn(l.t, l.server, l.server, l.browser), token}
+	return &asker{l, signedIn(l.t, l.server, l.StartHub().URL, l.browser), token}
 }
 
 func (a *asker) asMachine(parts string) (map[string]rowsSaid, error) {
@@ -170,11 +170,16 @@ func TestAQuestionAboutOneStoryReadsNoOther(t *testing.T) {
 	for _, others := range []int{200, 2000} {
 		l := largeOf(t, oneAmong(t, others))
 		cloudtest.Exec(t, l.Owner, "UPDATE cloud.live_items SET stopped = 2, fault = 'no ink', program = '' WHERE id = 'sto_other_7'")
-		address, sent := cloudtest.Rows(t, l.Server)
-		l.Server = address
+		server, sent := cloudtest.Rows(t, l.Server)
+		hub, sentByHub := cloudtest.Rows(t, l.Hub)
+		l.Server, l.Hub = server, hub
 		l.restart()
 		a := l.asker()
 		for who, ask := range map[string]func(string) map[string]rowsSaid{"a machine": a.told, "a client": a.asClient} {
+			sent := sent
+			if who == "a machine" {
+				sent = sentByHub
+			}
 			ask(aStep)
 			sent.Take()
 			got := ask(aStep)

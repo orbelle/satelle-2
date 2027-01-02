@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -16,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/cloud/web"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -85,11 +85,11 @@ func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoAction(t *testing.T) 
 	is("a machine that was seen again is back", everywhere...)
 }
 
-func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
+func TestTheHubAnswersEachCallOfAMachineOrSaysWhyNot(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
-	server := s.StartServer(cloudtest.Ann, "").URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
 	b := s.SignIn(server, cloudtest.Ann)
 	stranger, first, second, bound := signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token, signedIn(t, server, hub, b).Token
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET factory = 'elsewhere' WHERE id = (SELECT max(id) FROM cloud.credentials)")
@@ -101,7 +101,6 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	}
 	events := cloudtest.Ledger(3, "{}")
 	large := `{"version":"` + strings.Repeat("x", 1<<20) + `"}`
-	changing := regexp.MustCompile(`"(id|seen|milliseconds)":("[^"]*"|\d+)`)
 
 	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-cy', 'cy@example.com', 'cy')",
 		"UPDATE cloud.credentials SET account = (SELECT id FROM cloud.accounts WHERE principal = 'cy') WHERE id = (SELECT min(id) FROM cloud.credentials)")
@@ -125,95 +124,134 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 		}
 		return all
 	}
-	answers := func(address, factory string) (got []string) {
-		of := "?factory=" + factory
-		for _, c := range slices.Concat([]call{
-			{http.MethodGet, cloud.HeadPath + of, "", nil, http.StatusUnauthorized},
-			{http.MethodPost, cloud.PrimePath + of, "wrong", cloud.Beat{}, http.StatusUnauthorized},
-			{http.MethodGet, cloud.HeadPath + of, first, nil, http.StatusNotFound},
-			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{}, http.StatusNotFound},
-			{http.MethodPost, cloud.FactoriesPath, first, cloud.Join{First: events[0]}, http.StatusBadRequest},
-			{http.MethodPost, cloud.FactoriesPath, bound, cloud.Join{Name: factory, First: events[0]}, http.StatusForbidden},
-			{http.MethodPost, cloud.FactoriesPath, first, cloud.Join{Name: factory, First: events[0]}, http.StatusOK},
-			{http.MethodPost, cloud.FactoriesPath, first, cloud.Join{Name: factory, First: cloudtest.Ledger(1, "other")[0]}, http.StatusConflict},
-			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Version: "1"}, http.StatusOK},
-			{http.MethodPost, cloud.PrimePath + of, second, cloud.Beat{Version: "2"}, http.StatusOK},
-			{http.MethodPost, cloud.PrimePath + of, bound, cloud.Beat{}, http.StatusForbidden},
-			{http.MethodPost, cloud.PrimePath + of, first, large, http.StatusRequestEntityTooLarge},
-			{http.MethodPost, cloud.PrimePath + of, first, "{", http.StatusBadRequest},
-			{http.MethodPost, cloud.LeadPath + of, bound, cloud.Lead{Host: next, Term: 2}, http.StatusForbidden},
-			{http.MethodPost, cloud.LeadPath + of, first, "{", http.StatusBadRequest},
-			{http.MethodPost, cloud.LeadPath + of, second, cloud.Lead{Host: next, Term: 2}, http.StatusPreconditionFailed},
-			{http.MethodPost, cloud.LeadPath + of, first, cloud.Lead{Term: 2}, http.StatusConflict},
-			{http.MethodPost, cloud.LeadPath + of, first, cloud.Lead{Host: next, Term: 2}, http.StatusOK},
-			{http.MethodPost, cloud.EventsPath + of, first, events[2:], http.StatusConflict},
-			{http.MethodPost, cloud.EventsPath + of, first, events[1:], http.StatusOK},
-			{http.MethodPost, cloud.EventsPath + of, first, events[1:], http.StatusOK},
-			{http.MethodPost, cloud.EventsPath + of, second, events[1:], http.StatusPreconditionFailed},
-			{http.MethodPost, cloud.EventsPath + of + "&term=x", first, events[1:], http.StatusBadRequest},
-			{http.MethodGet, cloud.EventsPath + of + "&after=1", second, nil, http.StatusOK},
-			{http.MethodGet, cloud.EventsPath + of + "&after=x", second, nil, http.StatusBadRequest},
-			{http.MethodGet, cloud.HeadPath + of, second, nil, http.StatusOK},
-			{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
-		}, refusals(of), []call{
-			{http.MethodPost, cloud.QueryPath + of, second, asks("tales"), http.StatusBadRequest},
-			{http.MethodPost, cloud.QueryPath + of, second, asks("actions"), http.StatusBadRequest},
-			{http.MethodPost, cloud.QueryPath + of, second, asks("messages"), http.StatusBadRequest},
-			{http.MethodPost, cloud.QueryPath + of, second, asks("events"), http.StatusOK},
-			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{ID: "ord_1", What: "status"}, http.StatusOK},
-			{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{}, http.StatusBadRequest},
-			{http.MethodPost, cloud.PrimePath + of, second, cloud.Beat{Version: "2", Leaves: true}, http.StatusOK},
-			{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{ID: "cmd_1", Act: "apply"}, http.StatusConflict},
-			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true}, http.StatusOK},
-			{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{ID: "cmd_1", Act: "apply"}, http.StatusOK},
-			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true}, http.StatusOK},
-			{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true, Answers: []cloud.Answer{{ID: "cmd_1", Exit: new(int)}}}, http.StatusOK},
-			{http.MethodGet, cloud.CommandsPath + of + "&id=cmd_1", second, nil, http.StatusOK},
-			{http.MethodGet, cloud.CommandsPath + of + "&id=cmd_1", first, nil, http.StatusNotFound},
-			{http.MethodDelete, cloud.CommandsPath + of + "&id=cmd_1", second, nil, http.StatusOK},
-			{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{}, http.StatusBadRequest},
-			{http.MethodPost, cloud.CommandsPath + of, bound, cloud.Command{ID: "cmd_2", Act: "apply"}, http.StatusForbidden},
-			{http.MethodPost, cloud.HandBackPath + of, first, nil, http.StatusOK},
-			{http.MethodPost, cloud.HeadPath + of, first, nil, http.StatusNotFound},
-			{http.MethodGet, "/v1/nothing", first, nil, http.StatusNotFound},
-		}) {
-			raw, isText := c.body.(string)
-			if !isText {
-				raw = encoded(t, c.body)
-			}
-			r, err := http.NewRequestWithContext(t.Context(), c.method, address+c.path, strings.NewReader(raw))
+	const factory, of = "north", "?factory=north"
+	var at []string
+	for _, c := range slices.Concat([]call{
+		{http.MethodGet, cloud.HeadPath + of, "", nil, http.StatusUnauthorized},
+		{http.MethodPost, cloud.PrimePath + of, "wrong", cloud.Beat{}, http.StatusUnauthorized},
+		{http.MethodGet, cloud.HeadPath + of, first, nil, http.StatusNotFound},
+		{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{}, http.StatusNotFound},
+		{http.MethodPost, cloud.FactoriesPath, first, cloud.Join{First: events[0]}, http.StatusBadRequest},
+		{http.MethodPost, cloud.FactoriesPath, bound, cloud.Join{Name: factory, First: events[0]}, http.StatusForbidden},
+		{http.MethodPost, cloud.FactoriesPath, first, cloud.Join{Name: factory, First: events[0]}, http.StatusOK},
+		{http.MethodPost, cloud.FactoriesPath, first, cloud.Join{Name: factory, First: cloudtest.Ledger(1, "other")[0]}, http.StatusConflict},
+		{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Version: "1"}, http.StatusOK},
+		{http.MethodPost, cloud.PrimePath + of, second, cloud.Beat{Version: "2"}, http.StatusOK},
+		{http.MethodPost, cloud.PrimePath + of, bound, cloud.Beat{}, http.StatusForbidden},
+		{http.MethodPost, cloud.PrimePath + of, first, large, http.StatusRequestEntityTooLarge},
+		{http.MethodPost, cloud.PrimePath + of, first, "{", http.StatusBadRequest},
+		{http.MethodPost, cloud.LeadPath + of, bound, cloud.Lead{Host: next, Term: 2}, http.StatusForbidden},
+		{http.MethodPost, cloud.LeadPath + of, first, "{", http.StatusBadRequest},
+		{http.MethodPost, cloud.LeadPath + of, second, cloud.Lead{Host: next, Term: 2}, http.StatusPreconditionFailed},
+		{http.MethodPost, cloud.LeadPath + of, first, cloud.Lead{Term: 2}, http.StatusConflict},
+		{http.MethodPost, cloud.LeadPath + of, first, cloud.Lead{Host: next, Term: 2}, http.StatusOK},
+		{http.MethodPost, cloud.EventsPath + of, first, events[2:], http.StatusConflict},
+		{http.MethodPost, cloud.EventsPath + of, first, events[1:], http.StatusOK},
+		{http.MethodPost, cloud.EventsPath + of, first, events[1:], http.StatusOK},
+		{http.MethodPost, cloud.EventsPath + of, second, events[1:], http.StatusPreconditionFailed},
+		{http.MethodPost, cloud.EventsPath + of + "&term=x", first, events[1:], http.StatusBadRequest},
+		{http.MethodGet, cloud.EventsPath + of + "&after=1", second, nil, http.StatusOK},
+		{http.MethodGet, cloud.EventsPath + of + "&after=x", second, nil, http.StatusBadRequest},
+		{http.MethodGet, cloud.HeadPath + of, second, nil, http.StatusOK},
+		{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
+	}, refusals(of), []call{
+		{http.MethodPost, cloud.QueryPath + of, second, asks("tales"), http.StatusBadRequest},
+		{http.MethodPost, cloud.QueryPath + of, second, asks("actions"), http.StatusBadRequest},
+		{http.MethodPost, cloud.QueryPath + of, second, asks("messages"), http.StatusBadRequest},
+		{http.MethodPost, cloud.QueryPath + of, second, asks("events"), http.StatusOK},
+		{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{ID: "ord_1", What: "status"}, http.StatusOK},
+		{http.MethodPost, cloud.OrdersPath + of, second, cloud.Order{}, http.StatusBadRequest},
+		{http.MethodPost, cloud.PrimePath + of, second, cloud.Beat{Version: "2", Leaves: true}, http.StatusOK},
+		{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{ID: "cmd_1", Act: "apply"}, http.StatusConflict},
+		{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true}, http.StatusOK},
+		{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{ID: "cmd_1", Act: "apply"}, http.StatusOK},
+		{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true}, http.StatusOK},
+		{http.MethodPost, cloud.PrimePath + of, first, cloud.Beat{Term: 2, Commands: true, Answers: []cloud.Answer{{ID: "cmd_1", Exit: new(int)}}}, http.StatusOK},
+		{http.MethodGet, cloud.CommandsPath + of + "&id=cmd_1", second, nil, http.StatusOK},
+		{http.MethodGet, cloud.CommandsPath + of + "&id=cmd_1", first, nil, http.StatusNotFound},
+		{http.MethodDelete, cloud.CommandsPath + of + "&id=cmd_1", second, nil, http.StatusOK},
+		{http.MethodPost, cloud.CommandsPath + of, second, cloud.Command{}, http.StatusBadRequest},
+		{http.MethodPost, cloud.CommandsPath + of, bound, cloud.Command{ID: "cmd_2", Act: "apply"}, http.StatusForbidden},
+		{http.MethodPost, cloud.HandBackPath + of, first, nil, http.StatusOK},
+		{http.MethodPost, cloud.HeadPath + of, first, nil, http.StatusNotFound},
+		{http.MethodGet, "/v1/nothing", first, nil, http.StatusNotFound},
+	}) {
+		raw, isText := c.body.(string)
+		if !isText {
+			raw = encoded(t, c.body)
+		}
+		r, err := http.NewRequestWithContext(t.Context(), c.method, hub+c.path, strings.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.token != "" {
+			r.Header.Set("Authorization", "Bearer "+c.token)
+		}
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != c.status {
+			t.Errorf("%s %s answers %d and not %d: %s", c.method, c.path, resp.StatusCode, c.status, body)
+		}
+		at = append(at, string(body))
+	}
+	for what, holds := range map[string]string{"no event was found": `"did":"noted"`, "nothing says which part is not answered": "messages without where on item for a machine yet: ask satelle query without --server", "no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
+		if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, holds) }) {
+			t.Errorf("%s:\n%s", what, strings.Join(at, "\n"))
+		}
+	}
+}
+
+func TestTheServerSendsTheWorkOfAMachineToTheHub(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Idle = true
+	hub := s.StartHub().URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	token := signedIn(t, server, hub, s.SignIn(server, cloudtest.Ann)).Token
+	asked := map[string]float64{}
+	for _, call := range web.Calls() {
+		method, path, _ := strings.Cut(call, " ")
+		for who, bearer := range map[string]string{"a machine": token, "a machine with another sign-in": "wrong", "a machine without a sign-in": ""} {
+			r, err := http.NewRequestWithContext(t.Context(), method, server+strings.ReplaceAll(path, "{sum}", strings.Repeat("0a", 32))+"?factory=north", strings.NewReader("{}"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if c.token != "" {
-				r.Header.Set("Authorization", "Bearer "+c.token)
+			if bearer != "" {
+				r.Header.Set("Authorization", "Bearer "+bearer)
 			}
 			resp, err := http.DefaultClient.Do(r)
 			if err != nil {
 				t.Fatal(err)
 			}
-			body, err := io.ReadAll(resp.Body)
+			var said cloud.Fault
+			err = json.NewDecoder(resp.Body).Decode(&said)
 			resp.Body.Close()
-			if err != nil {
-				t.Fatal(err)
+			if err != nil || resp.StatusCode != http.StatusMisdirectedRequest || !strings.Contains(said.Text, hub) || !strings.Contains(said.Text, "update satelle") {
+				t.Errorf("%s is answered %d %q to %s: %v", who, resp.StatusCode, said.Text, call, err)
 			}
-			if resp.StatusCode != c.status {
-				t.Errorf("%s %s%s answers %d and not %d: %s", c.method, address, c.path, resp.StatusCode, c.status, body)
+		}
+		asked[strings.TrimSuffix(path, "{sum}")] += 3
+	}
+	report := &large{Stage: s, t: t}
+	testutil.Until(t, 10*time.Millisecond, "every call is in the metrics", func() bool {
+		text := report.metrics()
+		for route, calls := range asked {
+			if metricIn(t, text, "satelle_request_seconds_count", route) != calls {
+				return false
 			}
-			said := changing.ReplaceAllString(strings.ReplaceAll(string(body), factory, "FACTORY"), `"$1":0`)
-			got = append(got, fmt.Sprintf("%s %s %d %s %s", c.method, strings.ReplaceAll(c.path, factory, "FACTORY"), resp.StatusCode, resp.Header.Get("Content-Type"), said))
 		}
-		return got
-	}
-	of, at := answers(hub, "north"), answers(server, "south")
-	for i := range of {
-		if of[i] != at[i] {
-			t.Errorf("the hub answers\n%s\nand the server\n%s", of[i], at[i])
-		}
-	}
-	for what, holds := range map[string]string{"no event was found": `"did":"noted"`, "nothing says which part is not answered": "messages without where on item for a machine yet: ask satelle query without --server", "no machine was named prime": `"prime":true`, "the prime was given no command": `"commands":[{`, "the asker was given no exit code": `"exit":0`} {
-		if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, holds) }) {
-			t.Errorf("%s:\n%s", what, strings.Join(at, "\n"))
+		return true
+	}, report.metrics)
+	for route := range asked {
+		if n := metricIn(t, report.metrics(), "satelle_database_statements_total", route); n != 0 {
+			t.Errorf("for %s the server ran %g statements", route, n)
 		}
 	}
 }

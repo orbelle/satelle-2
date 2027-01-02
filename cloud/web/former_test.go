@@ -56,11 +56,11 @@ func TestAMachineGoesOnAtAFormerAddressWithItsSignIn(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
-	before := s.StartServer(cloudtest.Ann, "").URL
+	before := s.StartServer(cloudtest.Ann, hub).URL
 	machine := signedIn(t, before, hub, s.SignIn(before, cloudtest.Ann))
 	joined(t, machine, "north")
 	s.Former = []string{old}
-	server := s.StartServer(cloudtest.Ann, "").URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
 	f := front{t, server}
 	for _, c := range []struct {
 		method, path, token string
@@ -70,7 +70,7 @@ func TestAMachineGoesOnAtAFormerAddressWithItsSignIn(t *testing.T) {
 		{http.MethodGet, cloud.AddressPath, machine.Token, http.StatusOK, false},
 		{http.MethodGet, cloud.KeysPath, machine.Token, http.StatusOK, false},
 		{http.MethodGet, cloud.KeysPath, "", http.StatusUnauthorized, false},
-		{http.MethodGet, cloud.HeadPath + "?factory=north", machine.Token, http.StatusOK, false},
+		{http.MethodGet, cloud.HeadPath + "?factory=north", machine.Token, http.StatusMisdirectedRequest, false},
 		{http.MethodGet, cloud.ServicesPath + "?factory=north", machine.Token, http.StatusOK, true},
 		{http.MethodGet, "/v1/nothing", machine.Token, http.StatusNotFound, false},
 		{http.MethodPost, cloud.DevicePath, "", http.StatusOK, true},
@@ -83,8 +83,8 @@ func TestAMachineGoesOnAtAFormerAddressWithItsSignIn(t *testing.T) {
 		if wanted != c.status || status != c.status || header.Get("Location") != "" || got != want && !c.changes {
 			t.Errorf("%s %s is answered %d %s at the former address, and %d %s at the main one", c.method, c.path, status, got, wanted, want)
 		}
-		if c.path == cloud.AddressPath && !strings.Contains(got, server) {
-			t.Errorf("a machine at the former address is told %s, and not %s", got, server)
+		if c.path == cloud.AddressPath && !strings.Contains(got, hub) {
+			t.Errorf("a machine at the former address is told %s, and not %s", got, hub)
 		}
 	}
 }

@@ -18,7 +18,7 @@ import (
 func TestTheReportTellsPagesMachinesAIClientsAndVisitorsApart(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
-	server := s.StartServer(cloudtest.Ann, "").URL
+	server := s.StartServer(cloudtest.Ann, "https://hub.example").URL
 	visitor, ann := browsertest.New(t, nil), s.SignIn(server, cloudtest.Ann)
 	for _, path := range []string{"/", "/about", "/robots.txt", "/auth/login", assets.Path("css/pages.css"), "/v1/nothing", cloud.HeadPath, cloud.AddressPath, "/.well-known/oauth-authorization-server", "/mcp", "/nothing"} {
 		visitor.Open(server + path)
@@ -29,7 +29,7 @@ func TestTheReportTellsPagesMachinesAIClientsAndVisitorsApart(t *testing.T) {
 	want := map[[2]string]bool{
 		{"GET /{$}", "public"}: true, {"GET /about", "public"}: true, {"GET /robots.txt", "public"}: true,
 		{"GET /auth/login", "page"}: true, {"GET /auth/callback", "page"}: true, {"GET " + assets.Prefix, "page"}: true, {"GET /f/{$}", "page"}: true, {"GET /settings", "page"}: true,
-		{"/", "machine"}: true, {"GET " + cloud.HeadPath, "machine"}: true, {"GET " + cloud.AddressPath, "machine"}: true,
+		{"/v1/", "machine"}: true, {cloud.HeadPath, "machine"}: true, {"GET " + cloud.AddressPath, "machine"}: true,
 		{"GET /.well-known/oauth-authorization-server", "mcp"}: true, {"/mcp", "mcp"}: true, {"GET /oauth/authorize", "mcp"}: true,
 		{"/", "service"}: true,
 	}

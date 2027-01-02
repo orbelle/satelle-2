@@ -165,7 +165,7 @@ func grokLogs(home string, due map[string]*Left) (map[string][]string, error) {
 		pid, _, _ := strings.Cut(strings.TrimPrefix(daemon, "daemon-"), "-")
 		for _, o := range traces {
 			at, of, _ := strings.Cut(strings.TrimSuffix(o.Name(), ".jsonl"), "-")
-			if seconds, err := strconv.ParseInt(at, 10, 64); err == nil && of == pid && seconds >= due[id].Began.Unix() && seconds <= info.ModTime().Unix() {
+			if seconds, err := strconv.ParseInt(at, 10, 64); err == nil && of == pid && seconds >= due[id].Began.Unix() && seconds <= info.ModTime().Unix()+1 {
 				paths = append(paths, filepath.Join(home, "memtrace", o.Name()))
 			}
 		}

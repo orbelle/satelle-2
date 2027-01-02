@@ -39,6 +39,7 @@ type Facts struct {
 	Reads   func(item string) error
 	Worker  func(name string) string
 	Events  func(span ledger.Span, each func(ledger.Event) bool) error
+	Sorted  func(down []bool, fill func(add func(id int64, by []any) error) error, see func(id int64) (more bool, err error)) error
 	Fresh   []ledger.Event
 	Ended   func(talks bool) error
 	Find    func(Asked) (Found, error)

@@ -17,10 +17,10 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func TestAServerThatStopsDoesNotWaitForTheMachinesThatListen(t *testing.T) {
+func TestAHubThatStopsDoesNotWaitForTheMachinesThatListen(t *testing.T) {
 	d := cloudtest.Empty(t)
-	configured(t, d)
-	t.Setenv("SATELLE_SERVER_OIDC_NAMESPACE", d.Setup(cloudtest.Ann).Owner.Namespace)
+	t.Setenv("SATELLE_HUB_BASE_URL", "https://hub.example")
+	t.Setenv("SATELLE_HUB_DATABASE_URL", d.Hub)
 	held := d.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0))
 	token := cloudtest.Token(t, held, cloudtest.AccountOf(t, held, cloudtest.Ann))
 	held.Close()
@@ -30,11 +30,11 @@ func TestAServerThatStopsDoesNotWaitForTheMachinesThatListen(t *testing.T) {
 	defer stop()
 	ended := make(chan error, 1)
 	go func() {
-		ended <- service.Program{Name: cloud.ServerName, Open: open}.Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--drain", "25s"}, io.Discard, &logs)
+		ended <- service.Program{Name: cloud.HubName, Open: open}.Run(ctx, []string{"serve", "--addr", "127.0.0.1:0", "--drain", "25s"}, io.Discard, &logs)
 	}()
 	listening := regexp.MustCompile(`requests listening on (\S+)`)
 	var at string
-	testutil.Until(t, 20*time.Millisecond, "the server listens", func() bool {
+	testutil.Until(t, 20*time.Millisecond, "the hub listens", func() bool {
 		if found := listening.FindStringSubmatch(logs.String()); found != nil {
 			at = "http://" + found[1]
 		}
@@ -86,6 +86,6 @@ func TestAServerThatStopsDoesNotWaitForTheMachinesThatListen(t *testing.T) {
 			t.Error(err)
 		}
 	case <-late:
-		t.Fatal("5 seconds after the stop the server still runs")
+		t.Fatal("5 seconds after the stop the hub still runs")
 	}
 }

@@ -158,7 +158,9 @@ func IsBefore(until time.Time) bool {
 }
 
 func Says() cloud.Beat {
-	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Readers: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
+	b := cloud.Knowing()
+	b.Acts, b.Duties, b.Attachments, b.Commands = true, true, true, true
+	return b
 }
 
 func (f *Factory) Branched(ctx context.Context, s client.SignIn, j *Membership, last uint64, head cloud.Head) (mine, theirs []ledger.Event, same int, err error) {

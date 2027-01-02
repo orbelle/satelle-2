@@ -1,6 +1,7 @@
 package hosttest
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"reflect"
@@ -15,6 +16,16 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+func itemsOf(f *host.Factory) (items []engine.Item) {
+	f.EachItem(func(it engine.Item) error {
+		items = append(items, it)
+		return nil
+	})
+	return items
+}
+
+func (w *Trial) Items() []engine.Item { return itemsOf(w.Factory) }
+
 func (w *Trial) SaysAll(f *host.Factory) map[string]any {
 	w.T.Helper()
 	s, err := f.Status(w.T.Context())
@@ -23,7 +34,7 @@ func (w *Trial) SaysAll(f *host.Factory) map[string]any {
 	text, err := json.Marshal(s)
 	Must(w.T, err)
 	told := map[string]any{"status": string(text)}
-	for _, it := range f.Items() {
+	for _, it := range itemsOf(f) {
 		whole, err := f.Item(it.ID)
 		Must(w.T, err)
 		log, err := f.Log(it.ID)
@@ -35,14 +46,14 @@ func (w *Trial) SaysAll(f *host.Factory) map[string]any {
 	Must(w.T, err)
 	q := &factory.Inquiry{F: f.Base(), Store: &factory.Bounded{Store: f.Store, To: last}, Book: f.Book, Rights: factory.Rights{F: f.Base()}, At: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
 	Must(w.T, errors.Join(q.Meets(), q.Sees()))
-	line, err := question.Tell().Whole(&q.Facts)
-	Must(w.T, err)
+	var answer bytes.Buffer
+	Must(w.T, question.Tell().Whole(&q.Facts, false, &answer))
+	var line ToldLine
+	Must(w.T, json.Unmarshal(answer.Bytes(), &line))
 	if len(line.Parts["stories"].Rows) == 0 || len(line.Parts["actions"].Rows) == 0 || len(line.Parts["runs"].Rows) == 0 {
 		w.T.Fatalf("the question gets too little to compare: %+v", line.Parts)
 	}
-	answer, err := line.JSON()
-	Must(w.T, err)
-	told["the question"] = string(answer)
+	told["the question"] = answer.String()
 	return told
 }
 

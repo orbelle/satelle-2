@@ -82,7 +82,7 @@ func NewDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{Site: NewSite(t, cloudtest.Migrated(t))}
 	d.Store = blobtest.New(t)
-	d.Address = d.StartServer(cloudtest.Ann, "").URL
+	d.Address = d.StartHub().URL
 	w := NewLetters(t)
 	d.A, d.B = d.Member(w, false), d.Member(w.Clone(), false)
 	_, err := d.A.Join(t.Context(), d.A.Server, "")
@@ -193,4 +193,15 @@ manage = true
 	_, err := w.Apply(t.Context(), factory.Caller{Actor: Ann}, AsFirst)
 	Must(t, err)
 	return w
+}
+
+func (w *Trial) Carried(act string) ledger.Event {
+	w.T.Helper()
+	events, err := w.Log("")
+	Must(w.T, err)
+	events = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != act })
+	if len(events) != 1 {
+		w.T.Fatalf("%s left the events %+v", act, events)
+	}
+	return events[0]
 }

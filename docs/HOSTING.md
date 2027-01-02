@@ -19,7 +19,10 @@ The images are for Linux on amd64. Beside a machine with Docker you need:
 - a proxy on the machine that ends HTTPS for the address that people open, passes requests on to
   `127.0.0.1:8080`, and sends exactly one header `X-Forwarded-Proto: https`: [The network](#the-network).
 
-These steps start `satelle-server`. [The hub](#run-the-hub) comes after it.
+Both services are needed, so choose two addresses first: one that people open, such as `https://satelle.example`, and one that
+machines use, such as `https://hub.satelle.example`. Each leads to a proxy of its own. These steps start `satelle-server`, which
+makes the tables and the login of the hub. [The hub](#run-the-hub) comes after it, and only then do
+machines [sign in](RUN.md#sign-a-machine-in).
 
 1. Download the image of the newest release and check it. The last command must say `OK`:
 
@@ -50,6 +53,7 @@ These steps start `satelle-server`. [The hub](#run-the-hub) comes after it.
 
    ```
    SATELLE_SERVER_BASE_URL=https://satelle.example
+   SATELLE_SERVER_HUB_URL=https://hub.satelle.example
    SATELLE_SERVER_DATABASE_URL=postgres://USER:PASSWORD@DATABASE:5432/satelle
    SATELLE_SERVER_OIDC_ISSUER=https://sign-in.example
    SATELLE_SERVER_OIDC_CLIENT_ID=CLIENT
@@ -57,7 +61,14 @@ These steps start `satelle-server`. [The hub](#run-the-hub) comes after it.
    SATELLE_SERVER_OIDC_NAMESPACE=sign-in
    SATELLE_SERVER_OWNER_EMAIL=ann@example.com
    SATELLE_SERVER_OWNER_PRINCIPAL=ann
+   SATELLE_SERVER_HUB_LOGIN=HUB_LOGIN
+   SATELLE_SERVER_HUB_PASSWORD=HUB_PASSWORD
    ```
+
+   The server does not start without `SATELLE_SERVER_HUB_URL`, nor when that is the same address as
+   `SATELLE_SERVER_BASE_URL`, and says which setting is wrong. The last two are a name and a password of your choice for
+   [the login of the hub](#the-two-services), which the server makes. Take letters and digits, because both are also part of
+   an address below. The server can run without these two when the hub uses the login of the server.
 
    The namespace is a name of your choice, under which the accounts of that provider are kept, so
    do not change it later. The principal is the name of the owner. The settings for
@@ -95,7 +106,7 @@ machines use. That proxy ends HTTPS and sends the same header.
    SATELLE_HUB_DATABASE_URL=postgres://HUB_LOGIN:HUB_PASSWORD@DATABASE:5432/satelle
    ```
 
-   The login is the one that the [server makes for the hub](#the-two-services). The settings for
+   The login and the password are those in `server.env`. The settings for
    [files](#files-with-an-answer) go into the same file.
 3. Start it:
 
@@ -104,11 +115,19 @@ machines use. That proxy ends HTTPS and sends the same header.
      --env-file hub.env --publish 127.0.0.1:8080:8080 "satelle-2-hub:$COMMIT"
    ```
 
-4. Ask it with `curl -fsS http://127.0.0.1:8080/healthz`. Until the server of the same release has
-   started, it answers `503` and says that the database is not ready.
+4. Ask both services at the addresses that people and machines use. Each must answer `200`. The hub answers `503` until
+   the server of the same release has started:
 
-Then tell the machines of it: [Move machines to the hub](#move-machines-to-the-hub). Update the hub
-with each release, after the server.
+   ```sh
+   curl -fsS https://satelle.example/healthz
+   curl -fsS https://hub.satelle.example/healthz
+   ```
+
+5. Sign the machines in at the address of the server: [Sign a machine in](RUN.md#sign-a-machine-in). The server tells them
+   that of the hub.
+
+Update the hub with each release, after the server. Whoever still runs one service that does both goes
+[from one service to two](#from-one-service-to-two) first.
 
 ## The server
 
@@ -116,40 +135,12 @@ with each release, after the server.
   through the OpenID Connect provider (its redirect address is
   `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the factories at `/f/`,
   each as a tile that says how it stands, and the pages of each below it.
-- It signs machines in, and gives them their keys and git tokens. It also does the work of `satelle-hub` for
-  each machine that is not told of a hub, under `/v1/`: it takes the ledgers of the
-  factories that have joined, and names one machine of each factory prime, by the
-  clock of the database. Only the prime's events are taken. It keeps the lease of
-  each piece of work that the prime gives to another machine, and its result until
-  the prime has read it. After a schema update a program of the release before goes
-  on taking the events of a factory until its first prime is named.
-- A machine can keep one connection open, `GET /v1/notices?factory=NAME` with the sign-in that it uses for
-  `POST /v1/prime`. The server then tells it within a second that there is something for it, as the table below says. The
-  answer is a stream of events (`text/event-stream`), and `data: {}` is one notice. It holds no content: the machine fetches that with
-  `POST /v1/prime` as before, so a lost notice loses no work. The first notice comes at once after each connecting. The connection ends within
-  20 seconds after the machine is removed or its sign-in revoked, and at once when the server is stopped. A program that does not know
-  the connection works as before.
-
-  | What happened | Who is told |
-  |---|---|
-  | a lease is given, once the server also holds its event | the machine that has the lease |
-  | a lease is taken | the machine that had it |
-  | a result, an act, an answer, an order or a command | the prime |
-  | another machine begins or stops to serve, or its free places, its machine check, its role, or a tool, agent, repository, secret or commit that it has or lacks change | the prime |
-  | another prime, or none after it leaves | every machine that listens |
-  | an event of the ledger alone, or load figures and times alone | nobody |
-
-  A machine learns of every other event at its next ordinary call, so it goes on calling.
-- For these connections a copy of the server looks at the database: one statement four times a second, and one every 5
-  seconds that checks the sign-ins, for all of them together and only while one is open. It does so on one connection to the
-  database, however many machines listen, and does not use `LISTEN`, so it does not matter through which copy something came.
-  The metrics count these statements as the route `notices`.
-- Each machine that listens takes one of the requests that a proxy counts, for as long as it is connected. Add one for
-  each machine to the 184 named below. A proxy must pass this answer on without buffering it, and may cut a connection that is
-  silent for 60 seconds or longer: the server writes at least every 20 seconds.
+- It signs machines in, gives them their keys and git tokens, and tells them the address of [the hub](#the-hub), which does
+  their work. A machine that calls it for that work is answered `421`, with the address of the hub and the advice to update
+  satelle there. Nothing is asked of the database for it.
 - `SATELLE_SERVER_DATABASE_URL` may lead through a pooler in transaction mode, such as PgBouncer. That pooler must keep prepared statements
-  (`max_prepared_statements` above 0), or the address needs the parameter `default_query_exec_mode=exec`. The pages read
-  the live rows over connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
+  (`max_prepared_statements` above 0), or the address needs the parameter `default_query_exec_mode=exec`. The pages and `/healthz`
+  use connections that set `enable_seqscan` when they begin, which PgBouncer refuses unless its `ignore_startup_parameters` names it.
 - It keeps no data on its machine and can run as several copies. Every page of a factory, every answer to an AI client and to a
   service, and the page of a person who may only follow their own requests are read from [the live rows](#the-live-rows), with the
   ledger, and the tables of machines, acts and members. The live rows are derived from the ledger, so they need no backup.
@@ -165,8 +156,6 @@ with each release, after the server.
   bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
   limit and where it comes from. When the memory of the machine cannot be read there is no limit, and the log says so.
   `satelle-hub` sets none.
-- Of each machine that is there a copy keeps in memory what that machine last told of itself, so that it need not read and
-  write it anew at each call. It compares this with the database at every call, and loses nothing at a restart.
 - A factory whose live rows were never filled, because its server skipped the releases that did it, is filled from its ledger in the
   background, by one copy and with nothing to be done by hand. Until then each page of that factory keeps its head, its search, its
   menu without numbers, and its title. Where the data goes stands a skeleton, which says how many events of the ledger have been read,
@@ -184,8 +173,9 @@ with each release, after the server.
   cause. The other pages of the factory work.
 - It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
   arguments it lists its settings.
-- Pages cannot hold machines up. Machines have connections to the database of their
-  own, so a copy opens four pools of them: for machines, for the one connection of the notices, for people and for the live rows.
+- Pages cannot hold machines up, because those work at the hub. A copy opens two pools of connections to the database: one for
+  people, and one of at most 6 for the state of the factories, which also serves `/healthz` and what the copy
+  [tells of itself](#how-the-services-do). So both are answered while the pages use every connection for people.
   However many calls wait for the lock of one factory, only one connection of a pool waits for it, and the others stay free for
   the health check, the pages and the other factories. At most 8 requests of people, AI clients and visitors
   are at work at once, and up to 64 wait for their turn. One more, and one that has
@@ -193,9 +183,9 @@ with each release, after the server.
   `/v1/items/` and `/v1/requests` wait for a turn too. The others under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
-  48 downloads of [files that came with an answer](#files-with-an-answer). The machines that listen come on top.
-  Filling live rows does not take the processor from machines either: after each part the copy leaves it free for
-  twice as long. So machines and the health check are answered while a long ledger is read.
+  48 downloads of [files that came with an answer](#files-with-an-answer).
+  Filling live rows does not take the whole processor: after each part the copy leaves it free for
+  twice as long. So pages and the health check are answered while a long ledger is read.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
@@ -226,7 +216,7 @@ with each release, after the server.
   of an answer. Such a call holds none of the places for work while it waits, and is counted with the outcome `held`. When
   the server is stopped, it is answered at once.
 - `GET /healthz` says its name, version, commit, machine, whether the database
-  answers machines, and the version of the schema of that database (0 when it
+  answers, and the version of the schema of that database (0 when it
   cannot be read); it answers `503` when the database does not.
 - The tables are in the Postgres schema `cloud`; nothing is done to the database
   before the first start. Give `SATELLE_SERVER_DATABASE_URL` the administrator's login of
@@ -287,7 +277,7 @@ The move:
 What goes on at the former address:
 
 - Everything under `/v1/`, and `/healthz`, is answered there as at the main address, without a redirect. A machine goes on with
-  the sign-in that it has. When the server has no hub, it tells machines its main address, and they go there with the same sign-in.
+  the sign-in that it has, and is told the address of [the hub](#the-hub) there too, which does its work.
 - A new machine that has the former address in its configuration signs in there with its key, and so does a check.
 - Signed calls to `/hooks/resend`, `/hooks/github` and `/slack/events` are taken.
 - A link to a page leads to the same page at the main address, by a temporary redirect (`307`).
@@ -304,6 +294,87 @@ and AI clients need the address that then holds.
 
 Keep the domain of a former address for as long as it is in the setting, and take it out of the setting before you give the domain up.
 Whoever holds the domain could pass on what a machine signs for it, and so sign in as that machine.
+
+## An address that was version 1
+
+A `satelle-server` that takes the place of version 1 of Satelle can answer its old links and programs.
+One setting switches it on. A server that never was version 1 leaves it out.
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_VERSION_ONE_URLS` | The other addresses that version 1 had, with a space or a comma between them. Each is an https address with `=main` or `=ended` behind it. |
+
+```sh
+SATELLE_SERVER_BASE_URL=https://satelle.example
+SATELLE_SERVER_VERSION_ONE_URLS=https://www.satelle.example=main,https://api.satelle.example=ended
+```
+
+- At an address with `=main` every path leads to the same path at the main address, by a temporary redirect (`302`).
+- At an address with `=ended` every path is answered `410`, with the words that Satelle 1.x is parked.
+
+With at least one address in the setting, the main address answers the paths that only version 1 had. Each answer is for every method:
+
+| Path | Answer |
+|---|---|
+| `/app` and each path below it | `302` to `/` |
+| `/app/github/installed` | `410` |
+| `/login` | `302` to `/auth/login` |
+| `/logout` | `302` to `/` |
+| `/github/webhook` | `410` |
+| `/d/` and `/invites/`, with what follows them | `410` |
+| `/.well-known/oauth-protected-resource/api` | `410` |
+| what begins with `/satelle.` or `/satelleserver.`, the calls of the old program | `410` |
+
+A `410` is one sentence of plain text that says what has ended. Every other path is answered as without the setting.
+At [a former address](#another-address) a link to one of these paths leads to the main address first.
+
+Let the DNS of each address in the setting lead to the server, and give the proxy a certificate for each. The proxy must pass on
+unchanged the name that was asked for. `/healthz` at such an address is answered like every other path there, so probe it at another one.
+
+The server does not start, and names the setting and the number of the value, when a value is no https address with `=main` or `=ended`,
+is the main address, is also in `SATELLE_SERVER_FORMER_URLS`, or repeats an address.
+
+To go back, take the setting out and start every copy. It works at once, because no browser is told to keep these answers.
+
+## The hub
+
+- `satelle-hub` does the work of the machines under `/v1/`, and has no pages: it takes the ledgers of the
+  factories that have joined, and names one machine of each factory prime, by the
+  clock of the database. Only the prime's events are taken. It keeps the lease of
+  each piece of work that the prime gives to another machine, and its result until
+  the prime has read it. After a schema update a program of the release before goes
+  on taking the events of a factory until its first prime is named.
+- A machine can keep one connection open, `GET /v1/notices?factory=NAME` with the sign-in that it uses for
+  `POST /v1/prime`. The hub then tells it within a second that there is something for it, as the table below says. The
+  answer is a stream of events (`text/event-stream`), and `data: {}` is one notice. It holds no content: the machine fetches that with
+  `POST /v1/prime` as before, so a lost notice loses no work. The first notice comes at once after each connecting. The connection ends within
+  20 seconds after the machine is removed or its sign-in revoked, and at once when the hub is stopped. A program that does not know
+  the connection works as before.
+
+  | What happened | Who is told |
+  |---|---|
+  | a lease is given, once the hub also holds its event | the machine that has the lease |
+  | a lease is taken | the machine that had it |
+  | a result, an act, an answer, an order or a command | the prime |
+  | another machine begins or stops to serve, or its free places, its machine check, its role, or a tool, agent, repository, secret or commit that it has or lacks change | the prime |
+  | another prime, or none after it leaves | every machine that listens |
+  | an event of the ledger alone, or load figures and times alone | nobody |
+
+  A machine learns of every other event at its next ordinary call, so it goes on calling.
+- For these connections a copy of the hub looks at the database: one statement four times a second, and one every 5
+  seconds that checks the sign-ins, for all of them together and only while one is open. It does so on one connection to the
+  database, however many machines listen, and does not use `LISTEN`, so it does not matter through which copy something came.
+  The metrics count these statements as the route `notices`.
+- Each machine that listens takes one of the requests that a proxy counts, for as long as it is connected. A proxy that
+  limits the requests at once must let in clearly more than one for each machine. It must pass this answer on without buffering it, and may cut a connection that is
+  silent for 60 seconds or longer: the hub writes at least every 20 seconds.
+- It keeps no data on its machine and can run as several copies. Of each machine that is there a copy keeps in memory what
+  that machine last told of itself, so that it need not read and write it anew at each call. It compares this with the database
+  at every call, and loses nothing at a restart.
+- A copy opens two pools of connections to the database: one for the calls of the machines, and one connection for the notices.
+  However many calls wait for the lock of one factory, only one connection waits for it, and the others stay free for
+  the health check and the other factories.
+- `GET /healthz` says the same as [that of the server](#the-server). It takes the same arguments, and run with none it lists its settings.
 
 ## The live rows
 
@@ -325,8 +396,7 @@ the number of its event. [Live rows](LIVE.md) says why, and which page reads wha
 | `cloud.live_strays` | a commit that came past the workflows | when it was reached, whether it was seen, and its explanation |
 | `cloud.live_sections` | a part of a page, such as `active`, `stories` or `item:ID` for the page of one item | `version`, which rises with each change of what the part shows, `event`, the last event that changed it, and when. A program that reads the row by its key knows whether the part changed |
 
-**When they are written.** In the transaction that stores the event, by the program that stores it: `satelle-hub`, or
-`satelle-server` for a machine that was not told of a hub. Only the rows that the event touches are written. When the transaction
+**When they are written.** In the transaction that stores the event, by the program that stores it, `satelle-hub`. Only the rows that the event touches are written. When the transaction
 does not commit, neither the event nor its rows are there. The login of the hub may read, add and change live rows, and not
 delete them, but for those of `cloud.live_values`, where a tag that no story has any more goes.
 
@@ -344,7 +414,7 @@ or the next load of a page of the factory or of the list of factories, or the ne
 events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
 
 **Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
-the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
+the tool `read`. [Ask the hub](RUN.md#ask-the-hub) says how. The same code answers both. Postgres chooses, sorts and
 counts the rows of the first two lines, and sends only those that the answer needs:
 
 | Part | Where its rows are read |
@@ -354,12 +424,12 @@ counts the rows of the first two lines, and sends only those that the answer nee
 | `work` | `cloud.live_items` and `cloud.live_revisions` for the items that are named, and from `cloud.events` the events with the text and the revision |
 | `messages` with `where` on `item` | the same, with the events that hold the words |
 | `runs` | `cloud.live_items`, of the stories with work under way, or of those that `where` on `item` names |
-| `machines` | what the machines last told the server |
+| `machines` | what the machines last told the hub |
 | `item` | the row of the factory in `cloud.live`, the row of the item in `cloud.live_items`, its rows in `cloud.live_revisions` and `cloud.live_events`, from `cloud.events` the events with its texts and patches, and the `cloud.live_sets` that it names with their events |
 | `applied` | the row in `cloud.live`, the applied one in `cloud.live_sets`, and the event of that one |
 | `workflows` | the row in `cloud.live`, and for each version that is named its row in `cloud.live_sets` and the event of that |
 | `items` | `cloud.live_items` and `cloud.live_sets` |
-| `status` | `cloud.live`, the open items in `cloud.live_items`, and the ended ones that they name or that ended lately or have an open message, with their `cloud.live_revisions`, `cloud.live_schedules`, `cloud.live_sets`, what the machines last told the server, single events by their number, and the notes about results that were set aside |
+| `status` | `cloud.live`, the open items in `cloud.live_items`, and the ended ones that they name or that ended lately or have an open message, with their `cloud.live_revisions`, `cloud.live_schedules`, `cloud.live_sets`, what the machines last told the hub, single events by their number, and the notes about results that were set aside |
 | `record` | the row in `cloud.live`, and one of `cloud.events` for each number |
 | `actions`, and `messages` without `where` on `item` | `cloud.live_items` of the open items and of those with an open message, for an AI client only. A machine is refused with status 400, which names the part |
 
@@ -429,7 +499,7 @@ another meaning. A new key is added instead.
 ## How the services do
 
 The account of `SATELLE_SERVER_OWNER_EMAIL`, and nobody else, reads at `/logz` of `satelle-server` how each
-running copy of `satelle-server` does, and of `satelle-hub` where it runs. **Settings** leads there for that account.
+running copy of `satelle-server` and of `satelle-hub` does. **Settings** leads there for that account.
 Whoever is not signed in is led to the sign-in, and everybody else is refused. For each copy the page shows:
 
 - whether it answers, and when it was last heard.
@@ -473,7 +543,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" "https://satelle.example/v1/services?
 | `started`, `heard`, `silent` | since when it runs, when it was last heard, and whether that is a minute ago or more |
 | `database`, `database_ms` | whether its database answers, and how many milliseconds the last answer took |
 | `errors` | its errors since its start by kind, each with its number. A kind is the route or the task, and what the log at `/logz` shows of the error. A request that failed with nothing in the log is `status 503` or the like |
-| `hub` | whether `satelle-hub` answers `/healthz` at `SATELLE_SERVER_HUB_URL` now, and in how many milliseconds. One that takes longer than 3 seconds is given as `"answers": false`, and so is another program at that address. Where the server does the work of the hub, this is `"server_does_its_work": true` |
+| `hub` | whether `satelle-hub` answers `/healthz` at `SATELLE_SERVER_HUB_URL` now, and in how many milliseconds. One that takes longer than 3 seconds is given as `"answers": false`, and so is another program at that address. |
 | `live_rows` | by how many events the lists of the factory are behind its ledger, and the time in the first event that is missing |
 
 - **Who may ask:** a machine that is signed in, with its token; [a reader](RUN.md#let-a-check-read-the-pages) and
@@ -585,7 +655,7 @@ of them it is the same, and the log of the server names those that are missing.
 | `SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key that may read, write and delete in this bucket, and nothing else. |
 | `SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
 
-`satelle-hub` gives the files to the machines that use it, and needs all four of these for that:
+`satelle-hub` gives the files to the machines, and needs all four of these for that:
 
 | Setting | What it is |
 |---|---|
@@ -594,12 +664,11 @@ of them it is the same, and the log of the server names those that are missing.
 | `SATELLE_HUB_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key for this bucket. One that may only read is enough. |
 | `SATELLE_HUB_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
 
-Without them the hub does all else, and the forms of a factory offer no files while the machine that leads it uses
-this hub. With some of them it is the same, and the log of the hub names those that are missing.
+Without them the hub does all else, and the forms of a factory offer no files. With some of them it is the same, and the log of the hub names those that are missing.
 
 - Keep the bucket private, and give it no public address. Only the two services ask the store. People get a file
   from the server, which checks each time that they may see the story, or that the file came with a request of their own.
-  Machines get it from the service that they use, which checks each time that the machine belongs to the factory.
+  Machines get it from the hub, which checks each time that the machine belongs to the factory.
 - One answer or message takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole form has
   arrived, and is never held in memory as a whole. At most 4 forms with files arrive at once in a copy of the server, so
   `/tmp` needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
@@ -641,8 +710,7 @@ or is debugged. Run each on machines of its own.
 The server has these settings for the hub:
 
 - `SATELLE_SERVER_HUB_URL` is the address of the hub, which the server tells the
-  machines. Without it the server tells them its own address, and does the work of
-  the hub for them. Set it only once the hub answers, because the machines go there.
+  machines. The server requires it, and it is not the address of the server.
 - `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD`, both or neither: the
   server makes that login for the hub at its start and gives it only what the hub
   needs. The hub can also use the login of the server. A hub that starts first says
@@ -657,7 +725,7 @@ While `satelle-server` is away:
   git token that it has until that ends. Without a good one it asks again for 2 minutes before the call of git
   fails, see [Without a git token](RUN.md#without-a-git-token). The finished work of a step that cannot be pushed
   without one [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
-- Machines that use the hub go on: the prime stays, leases are renewed, events are
+- The machines go on: the prime stays, leases are renewed, events are
   taken and files are given. The pages show what came meanwhile soon after the server is back.
 
 While `satelle-hub` is away:
@@ -665,26 +733,26 @@ While `satelle-hub` is away:
 - The pages, the sign-in and `/healthz` of the server are answered as before. They show what
   came last, and that no machine is heard.
 - What people send waits for the prime. Once the time of the prime has ended, the forms offer no files.
-- The machines do what [When the server does not answer](RUN.md#when-the-server-does-not-answer) says.
+- The machines do what [When the hub does not answer](RUN.md#when-the-hub-does-not-answer) says.
 
-### Move machines to the hub
+### From one service to two
 
-Both services may answer machines at the same time: the database decides which machine
-is prime, whichever address each one uses. Move in this order. No machine signs in
-again, and no factory stops.
+A release before this one could do the work of the hub too. This one cannot, so the machines move while the release before still
+runs. In this order no machine signs in again, and no factory stops:
 
-1. Deploy the release to the server, with `SATELLE_SERVER_HUB_LOGIN` and
-   `SATELLE_SERVER_HUB_PASSWORD`.
-2. [Start the hub](#run-the-hub) with its settings, those for files too, and wait until its
-   `/healthz` answers `200`.
-3. Update the machines.
-4. Set `SATELLE_SERVER_HUB_URL` and deploy the server. The machines move as said below.
-5. Look at `satelle_requests_total` in the metrics of the server, for the route
-   `POST /v1/prime`. When it no longer grows, all machines have moved. Other routes of the
-   kind `machine`, such as those of the sign-in, go on there.
+1. Give the server that runs `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD`, and start it again.
+   [Start the hub](#run-the-hub) from the same release as that server, with its settings, those for files too, and wait until
+   its `/healthz` answers `200`. Until all have moved both answer machines, and the database decides which machine is prime.
+2. Update satelle on every machine.
+3. Set `SATELLE_SERVER_HUB_URL` on the server that runs, and start it again. The machines move as said below.
+4. Look at `satelle_requests_total` in the metrics of the server, for the route `POST /v1/prime`. While it
+   grows, a machine has not moved. Wait until it no longer grows.
+5. Only then deploy this release, first to the server and then to the hub.
 
-To move them back, take `SATELLE_SERVER_HUB_URL` away and deploy the server. Keep the hub until
-that route no longer grows in the metrics of the hub.
+The server then refuses the work of a machine that was not updated, and the log of its `satelle serve` names the address of the hub.
+What that machine has done stays in its own ledger. One that works alone for its factory goes on, and its events wait. One of
+several starts nothing new. Once satelle is updated there, the machine goes on at the hub with the same sign-in, and
+sends its events.
 
 Machines take the address that the server names with the same sign-in and without a restart:
 
@@ -698,8 +766,8 @@ Machines take the address that the server names with the same sign-in and withou
 - An address that is neither https nor a loopback address is not taken, and the machine
   says so.
 
-A machine with an older satelle that works at the address of the server stays there
-until it is updated or signs in again.
+A machine that was off while the others moved does the same: it works at the hub within 2 minutes after its `satelle serve`
+starts.
 
 ## The images
 
@@ -744,11 +812,11 @@ until it is updated or signs in again.
   | Kind | What it counts |
   |---|---|
   | `page` | the pages of people, their sign-in, `/github/connected`, and the route `look` |
-  | `machine` | everything under `/v1/` |
+  | `machine` | everything under `/v1/`. At the hub these are the calls of the machines, and the route `notices`. At the server they are the sign-in, the keys, the git tokens and the other calls that it answers itself, and the calls for the work of a machine that it refuses |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, the redirects from [a former address](#another-address), and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, the redirects from [a former address](#another-address), the answers for [version 1](#an-address-that-was-version-1), and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that

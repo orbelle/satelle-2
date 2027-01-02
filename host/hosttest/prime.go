@@ -64,6 +64,7 @@ type Site struct {
 	Grace   string
 
 	Moves   bool
+	Parted  bool
 	Unswept bool
 	Around  time.Duration
 	Deploys []func(hub string) (pages string)
@@ -296,17 +297,18 @@ func (s *Site) Movable(w *Trial, named string) (m *Member, deploy func(hub strin
 	m = &Member{Trial: w, Line: s.Line, Stop: func() {}}
 	m.Cut.wire = &m.Wire
 	w.Left(9, time.Now())
-	var next atomic.Pointer[httputil.ReverseProxy]
+	before := s.StartHub().URL
+	var next atomic.Pointer[http.Handler]
 	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == cloud.NoticesPath {
-			m.Wire.carry(w, r, &m.Cut, next.Load())
+			m.Wire.carry(w, r, &m.Cut, *next.Load())
 			return
 		}
 		if m.Cut.Load() && strings.HasPrefix(r.URL.Path, "/v1/") && r.URL.Path != cloud.AddressPath {
 			w.WriteHeader(http.StatusBadGateway)
 			return
 		}
-		next.Load().ServeHTTP(w, r)
+		(*next.Load()).ServeHTTP(w, r)
 	}))
 	s.T.Cleanup(front.Close)
 	deploy = func(hub string) string {
@@ -314,7 +316,11 @@ func (s *Site) Movable(w *Trial, named string) (m *Member, deploy func(hub strin
 		pages := s.StartServer(cloudtest.Ann, hub).URL
 		to, err := url.Parse(pages)
 		Must(s.T, err)
-		next.Store(httputil.NewSingleHostReverseProxy(to))
+		at := cloudtest.Both(pages, before)
+		if s.Parted {
+			at = httputil.NewSingleHostReverseProxy(to)
+		}
+		next.Store(&at)
 		return pages
 	}
 	m.Server = front.URL

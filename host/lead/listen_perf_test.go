@@ -161,8 +161,7 @@ func TestWhatTheCallsOfTwentyMachinesCost(t *testing.T) {
 	for _, n := range []int{few, many} {
 		t.Run(fmt.Sprintf("%d machines", n), func(t *testing.T) {
 			s := hosttest.NewSite(t, cloudtest.Migrated(t))
-			s.Address = s.StartServer(cloudtest.Ann, "").URL
-			report := s.Report
+			report := s.HubReport
 			fl := s.Fleet(n, fmt.Sprintf("[parallel]\nlimit = %d\n", n), map[string]string{"small.toml": onlyHolds}, map[string]string{"hold": "sleep $((15 + ${SATELLE_ITEM#sto_} * 7 % 11))\n"})
 			a, calls := fl.Hosts[0], []<-chan struct{}{}
 			fl.Ready()
@@ -232,7 +231,7 @@ func TestWhatTheCallsOfTwentyMachinesCost(t *testing.T) {
 					}
 				}
 				found[kind][n] = c
-				t.Logf("%d machines %s this story, %.1f of them with a step: in a minute the prime calls %.1f times and each other %.1f times, and the server runs %.0f statements, %.1f for each machine: %s",
+				t.Logf("%d machines %s this story, %.1f of them with a step: in a minute the prime calls %.1f times and each other %.1f times, and the hub runs %.0f statements, %.1f for each machine: %s",
 					n, kind, float64(busy)/float64(looks), c.prime, c.others, c.statements, c.statements/float64(n), strings.Join(routes, ", "))
 			}
 		})
@@ -242,7 +241,7 @@ func TestWhatTheCallsOfTwentyMachinesCost(t *testing.T) {
 		to := func(less, more float64) float64 { return more + (more-less)*(wanted-many)/(many-few) }
 		calls := to(less.prime+less.others*(few-1), more.prime+more.others*(many-1))
 		statements := to(less.statements, more.statements)
-		t.Logf("%d machines %s this story, calculated: %.1f calls a second in all, %.1f in a minute for each machine, and the server runs %.0f statements in a minute, %.1f for each machine",
+		t.Logf("%d machines %s this story, calculated: %.1f calls a second in all, %.1f in a minute for each machine, and the hub runs %.0f statements in a minute, %.1f for each machine",
 			wanted, kind, calls/60, calls/wanted, statements, statements/wanted)
 	}
 	before, after := found["at work before"][many], found["at work after"][many]

@@ -220,3 +220,62 @@ func TestAQuestionThatNeedsNoStateIsAnsweredAlikeWhateverBecameOfTheKeptState(t 
 		}
 	}
 }
+
+func TestTheEventsOfAnAnswerAreWrittenWhileTheyAreReadAndABreakLeavesNoWholeAnswer(t *testing.T) {
+	testutil.Beside(t)
+	w := hosttest.NewGated(t)
+	was, err := w.Store.Read(0)
+	hosttest.Must(t, err)
+	const rows = 12
+	all := slices.Clone(was)
+	for i := range rows + 1 {
+		all = ledger.Append(all, ledger.Event{At: fmt.Sprintf("2026-12-26T01:02:%02dZ", (i+5)%rows), Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: factory.OpChecked, Evidence: fmt.Sprintf(`{"Reason":%q}`, strings.Repeat("x", 20<<10))})
+	}
+	hosttest.Must(t, w.Store.Append(all[len(was):]))
+	first := len(was) + 1
+	last := first + rows - 1
+	breaks := func(sequence int) (mends func()) {
+		t.Helper()
+		changes := func(text string, args ...any) {
+			_, err := w.Store.DB.Exec("DROP TRIGGER IF EXISTS events_fixed")
+			hosttest.Must(t, err)
+			_, err = w.Store.DB.Exec(text, args...)
+			hosttest.Must(t, err)
+		}
+		changes("UPDATE events SET event = json_set(event, '$.At', 7) WHERE sequence = ?", sequence)
+		return func() {
+			text, err := json.Marshal(all[sequence-1])
+			hosttest.Must(t, err)
+			changes("UPDATE events SET event = ? WHERE sequence = ?", string(text), sequence)
+		}
+	}
+	for _, c := range []struct {
+		order          string
+		starts, breaks int
+		later          bool
+	}{{"id", first, last, false}, {"-id", last, first, false}, {"at", first + 7, first + 6, true}} {
+		mends := func() {}
+		if !c.later {
+			mends = breaks(c.breaks)
+		}
+		var told strings.Builder
+		question := hosttest.Asked(t, nil, fmt.Sprintf(`"events":{"where":{"id":{"min":%d,"max":%d}},"give":["at","evidence"],"order":[%q]}`, first, last, c.order))
+		err := factory.Query(t.Context(), w.Root, &factory.Opener{Form: "mine"}, question, factory.Going{}, func(text []byte) error {
+			if told.Len() == 0 && c.later {
+				mends = breaks(c.breaks)
+			}
+			told.Write(text)
+			return nil
+		})
+		mends()
+		if err == nil {
+			t.Errorf("in the order of %s an event that cannot be read is no error", c.order)
+		}
+		if !strings.Contains(told.String(), fmt.Sprintf(`"rows":[{"id":%d,`, c.starts)) || strings.Contains(told.String(), fmt.Sprintf(`{"id":%d,`, c.breaks)) {
+			t.Errorf("in the order of %s, before the last event is read, it has told %d bytes: %.200s", c.order, told.Len(), told.String())
+		}
+		if json.Valid([]byte(told.String())) {
+			t.Errorf("in the order of %s an answer that broke off is whole JSON", c.order)
+		}
+	}
+}

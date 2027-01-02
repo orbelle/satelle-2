@@ -2,10 +2,15 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"cmp"
+	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -13,8 +18,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type answer struct {
@@ -463,5 +471,174 @@ func TestAStreamThatWasKilledGoesOnWithAllThatCameSince(t *testing.T) {
 	}
 	if n := len(want); n < 6 {
 		t.Errorf("only %d lines came", n)
+	}
+}
+
+func TestEachAnswerHasTheSameBytesAsOneThatIsPutTogetherWhole(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t, "satelle.toml", "[people]", `[roles]
+user = ["ask", "follow"]
+admin = ["ask", "follow", "see", "change", "answer", "manage"]
+
+[people]
+boss = ["admin"]`, "satelle.toml", fmt.Sprintf("%q = [\"owner\", \"editor\"]\n", u.Username), "")
+	ids := []string{"sto_own", "sto_other", "sto_mine"}
+	titleOf := func(id string) string { return "<" + id + "> & \u2028 é\vthe\fend" }
+	w.grow(func(g *grown, b *engine.Book) {
+		g.must(b.Member(staff.Joined, staff.Membership{Who: u.Username, Role: "user"}, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}))
+		for _, id := range ids {
+			by := g.by
+			if id == "sto_other" {
+				by = engine.Actor{Name: "boss", Kind: ledger.KindPerson}
+			}
+			g.must(b.Create(id, engine.Created{Title: titleOf(id), Text: "a text", Repository: "child"}, by))
+		}
+		for i, at := range []string{"05Z", "05.5Z", "05.25Z", "04Z", "05.50Z", "05Z", "06Z", "05.123456789Z"} {
+			g.events = ledger.Append(g.events, ledger.Event{At: "2026-01-02T03:04:" + at, Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: []string{engine.OpTagged, "host.checked"}[i/2%2],
+				Subject: ids[i%3], Station: "draft", Evidence: "{\"Added\":[\"red\"],\"Reason\":\"<a> & \u2028 \\\"said\\\" é\\nmore " + strings.Repeat("x", i) + "\"}"})
+		}
+	})
+	w.ok("message", "tell", "sto_own", "Hold <it> & wait")
+	store, err := factory.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	events, err := store.Read(0)
+	w.must(errors.Join(err, store.Close()))
+	type given struct {
+		ID       uint64          `json:"id"`
+		At       time.Time       `json:"at"`
+		Actor    string          `json:"actor"`
+		Did      string          `json:"did"`
+		Item     string          `json:"item"`
+		Evidence json.RawMessage `json:"evidence"`
+	}
+	at := func(e ledger.Event) time.Time {
+		at, err := time.Parse(time.RFC3339Nano, e.At)
+		w.must(err)
+		return at.UTC()
+	}
+	type story struct {
+		ID         string    `json:"id"`
+		Title      string    `json:"title"`
+		Workflow   string    `json:"workflow"`
+		Step       string    `json:"step"`
+		Tags       []string  `json:"tags"`
+		Repository string    `json:"repository"`
+		Since      time.Time `json:"since"`
+		RaisedBy   string    `json:"raised_by"`
+	}
+	type message struct {
+		ID    uint64    `json:"id"`
+		Item  string    `json:"item"`
+		Title string    `json:"title"`
+		From  string    `json:"from"`
+		At    time.Time `json:"at"`
+		Text  string    `json:"text"`
+		State string    `json:"state"`
+	}
+	encoded := func(v any) json.RawMessage {
+		var text bytes.Buffer
+		encoder := json.NewEncoder(&text)
+		encoder.SetEscapeHTML(false)
+		w.must(encoder.Encode(v))
+		return text.Bytes()
+	}
+	tags := map[string][]string{"sto_own": {"red"}, "sto_other": {"red", "red"}, "sto_mine": {"red"}}
+	commit := strings.TrimSpace(w.git(w.factory, "rev-parse", "HEAD"))
+	last := events[len(events)-1]
+	did := func(e ledger.Event) string { return strings.TrimPrefix(e.Operation, "engine.") }
+	byID := func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) }
+	orders := []struct {
+		asks string
+		most int
+		by   func(a, b ledger.Event) int
+	}{
+		{``, 0, byID},
+		{`,"order":["id"]`, 0, byID},
+		{`,"order":["-id"]`, 0, func(a, b ledger.Event) int { return byID(b, a) }},
+		{`,"order":["-id"],"most":3`, 3, func(a, b ledger.Event) int { return byID(b, a) }},
+		{`,"order":["at"]`, 0, func(a, b ledger.Event) int { return at(a).Compare(at(b)) }},
+		{`,"order":["at"],"most":4`, 4, func(a, b ledger.Event) int { return at(a).Compare(at(b)) }},
+		{`,"order":["-at"]`, 0, func(a, b ledger.Event) int { return at(b).Compare(at(a)) }},
+		{`,"order":["did","-id"]`, 0, func(a, b ledger.Event) int { return cmp.Or(strings.Compare(did(a), did(b)), byID(b, a)) }},
+	}
+	same := func(who string, args []string, want string) {
+		t.Helper()
+		got, err := w.command(args...).Output()
+		w.must(err)
+		if string(got) != want {
+			t.Errorf("for %s %q prints\n%s\nand put together whole\n%s", who, args, got, want)
+		}
+	}
+	person := w.env
+	for _, c := range []struct {
+		who, more string
+		env       []string
+		sees      func(subject string) bool
+	}{
+		{"a session", `"machines":{},`, append(slices.Clone(person), "CLAUDECODE=1"), func(string) bool { return true }},
+		{"a person", "", person, func(subject string) bool { return subject == "sto_own" || subject == "sto_mine" }},
+	} {
+		w.env = c.env
+		var stories []json.RawMessage
+		var listed []row
+		for _, e := range events {
+			if e.Operation == engine.OpCreated && c.sees(e.Subject) {
+				id := e.Subject
+				stories = append(stories, encoded(story{id, titleOf(id), "delivery", "backlog", tags[id], "child", at(e), e.Actor}))
+				listed = append(listed, row{ID: id, Title: titleOf(id), Workflow: "delivery", Step: "backlog", Tags: tags[id], Repository: "child", Commit: commit, Source: "the terminal", SourceName: e.Actor})
+			}
+		}
+		for _, o := range orders {
+			seen := slices.DeleteFunc(slices.Clone(events), func(e ledger.Event) bool { return !c.sees(e.Subject) })
+			slices.SortStableFunc(seen, o.by)
+			if o.most != 0 {
+				seen = seen[:o.most]
+			}
+			rows := []json.RawMessage{}
+			for _, e := range seen {
+				rows = append(rows, encoded(given{e.Sequence, at(e), e.Actor, did(e), e.Subject, json.RawMessage(e.Evidence)}))
+			}
+			got, err := w.command("query", question(`"stories":{"give":["title","workflow","step","tags","repository","since","raised_by"]},`+c.more+`"messages":{"give":["item","title","from","at","text","state"]},"events":{"give":["at","actor","did","item","evidence"]`+o.asks+`}`)).Output()
+			w.must(err)
+			var said query.Line
+			w.must(json.Unmarshal(got, &said))
+			whole := query.Line{Version: 1, Last: query.Mark{Event: last.Sequence, Hash: last.Hash, At: said.Last.At}, Parts: map[string]query.Given{
+				"stories":  {Whole: true, Rows: stories},
+				"messages": {Whole: true, Rows: []json.RawMessage{encoded(message{last.Sequence, "sto_own", titleOf("sto_own"), last.Actor, at(last), "Hold <it> & wait", "open"})}},
+				"events":   {Whole: true, Rows: rows},
+			}}
+			if c.more != "" {
+				whole.Last.Rest = fmt.Sprintf("%.8x", sha256.Sum256(nil))
+				whole.Parts["machines"] = query.Given{Whole: true, Rows: []json.RawMessage{}}
+			}
+			want, err := whole.JSON()
+			w.must(err)
+			if !bytes.Equal(got, want) {
+				t.Errorf("for %s with %q the answer is\n%s\nand put together whole\n%s", c.who, o.asks, got, want)
+			}
+		}
+		var text bytes.Buffer
+		whole := call{out: &text}
+		said := func() string {
+			defer text.Reset()
+			return text.String()
+		}
+		of := entries(slices.DeleteFunc(slices.Clone(events), func(e ledger.Event) bool { return e.Subject != "sto_own" }))
+		w.must(whole.encode(of))
+		same(c.who, []string{"log", "sto_own", "--json"}, said())
+		whole.entries(of, othersIn(of, nil))
+		same(c.who, []string{"log", "sto_own"}, said())
+		w.must(whole.encode(listed))
+		same(c.who, []string{"story", "ls", "--json"}, said())
+		var lines [][]string
+		for _, r := range listed {
+			lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial(), r.news()})
+		}
+		whole.table(lines)
+		same(c.who, []string{"story", "ls"}, said())
 	}
 }

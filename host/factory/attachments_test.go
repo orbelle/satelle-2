@@ -189,7 +189,7 @@ func TestAMachineTellsTheServerThatItKnowsAttachments(t *testing.T) {
 	}
 	a.Asked.Store(&look)
 	a.ServeNow()
-	if b := <-beats; !b.Attachments || !b.AnswerAttachments {
+	if b := <-beats; !b.Attachments || !b.AnswerAttachments || !slices.Contains(b.Kinds, cloud.ActDetach) {
 		t.Errorf("the machine says %+v", b)
 	}
 }

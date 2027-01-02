@@ -52,13 +52,11 @@ func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	pages := s.StartServer(cloudtest.Ann, server.URL).URL
-	to, err := url.Parse(pages)
-	hosttest.Must(t, err)
-	next = httputil.NewSingleHostReverseProxy(to)
+	next = cloudtest.Both(pages, s.StartHub().URL)
 	login(t, s.SignIn(pages, cloudtest.Ann), server.URL, pages)
 	w := hosttest.NewTrial(t)
 	w.ApplyNow()
-	_, err = w.Join(t.Context(), "", "")
+	_, err := w.Join(t.Context(), "", "")
 	hosttest.Must(t, err)
 	found := func() (all []factory.Finding) {
 		d := &factory.Examination{F: w.Base()}

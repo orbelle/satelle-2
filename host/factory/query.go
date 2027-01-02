@@ -1,6 +1,7 @@
 package factory
 
 import (
+	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -58,6 +59,7 @@ type Inquiry struct {
 	telling *query.Telling
 	tell    func([]byte) error
 	told    bool
+	fault   error
 }
 
 func Query(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
@@ -165,7 +167,6 @@ func fromLedger(ctx context.Context, root string, question *query.Question, tell
 		return err
 	}
 	reads := func(string) error { return nil }
-	var fault error
 	if !all {
 		beside, err := OpenStoreAs(f.Runtime("ledger.db"), "ro")
 		if err != nil {
@@ -179,19 +180,15 @@ func fromLedger(ctx context.Context, root string, question *query.Question, tell
 			}
 			raised, found, err := beside.Raised(item)
 			if err != nil {
-				fault = err
+				q.fault = err
 				return err
 			}
 			known[item] = q.Rights.may(applied, raised, found)
 			return known[item]
 		}
 	}
-	q.Facts = query.Facts{Event: last.Sequence, Hash: last.Hash, At: time.Now(), Applied: applied, Hosts: q.hosts, Events: q.events, Reads: reads}
-	line, err := q.telling.Whole(&q.Facts)
-	if err = cmp.Or(fault, err); err != nil {
-		return err
-	}
-	return q.says(line)
+	q.Facts = query.Facts{Event: last.Sequence, Hash: last.Hash, At: time.Now(), Applied: applied, Hosts: q.hosts, Events: q.events, Sorted: q.sorted, Reads: reads}
+	return q.saysWhole(false)
 }
 
 func QueryServer(ctx context.Context, root string, question []byte, tell func([]byte) error) error {
@@ -309,11 +306,11 @@ func (q *Inquiry) begins(after *query.Mark, waits bool) error {
 	if after != nil {
 		return q.telling.From(&q.Facts, after.Rest)
 	}
-	line, err := q.telling.Whole(&q.Facts)
-	if err != nil || waits {
+	if waits {
+		_, err := q.telling.Stands(&q.Facts)
 		return err
 	}
-	return q.says(line)
+	return q.saysWhole(false)
 }
 
 func (q *Inquiry) Meets() error {
@@ -350,7 +347,7 @@ func (q *Inquiry) Sees() error {
 	if err != nil {
 		return err
 	}
-	q.Facts = query.Facts{Event: event, Hash: hash, At: q.At, Applied: applied, State: state, Hosts: q.hosts, Due: q.Book.Due, Item: q.Book.Item, Worker: q.machine, Events: q.events,
+	q.Facts = query.Facts{Event: event, Hash: hash, At: q.At, Applied: applied, State: state, Hosts: q.hosts, Due: q.Book.Due, Item: q.Book.Item, Worker: q.machine, Events: q.events, Sorted: q.sorted,
 		Reads: func(item string) error {
 			if all {
 				return nil
@@ -380,11 +377,44 @@ func (q *Inquiry) events(span ledger.Span, each func(ledger.Event) bool) error {
 	if text += " ORDER BY sequence"; span.Newest {
 		text += " DESC"
 	}
-	return q.Store.Each(each, text, args...)
+	var ended error
+	err := q.Store.Each(func(e ledger.Event) bool {
+		if ended = Ended(q.ctx); ended != nil {
+			return false
+		}
+		return each(e) && q.fault == nil
+	}, text, args...)
+	return cmp.Or(q.fault, ended, err)
+}
+
+func (q *Inquiry) sorted(down []bool, fill func(add func(id int64, by []any) error) error, see func(id int64) (more bool, err error)) error {
+	if err := sorted(down, fill, see); err != nil {
+		return err
+	}
+	if !q.Store.Holds(q.Facts.Event, q.Facts.Hash) {
+		return fmt.Errorf("the ledger changed while it was read: entry %d is no longer in it", q.Facts.Event)
+	}
+	return nil
+}
+
+type teller func([]byte) error
+
+func (t teller) Write(text []byte) (int, error) { return len(text), t(text) }
+
+func (q *Inquiry) saysWhole(anew bool) error {
+	out := bufio.NewWriterSize(teller(q.tell), 64<<10)
+	if err := q.telling.Whole(&q.Facts, anew, out); err != nil {
+		return err
+	}
+	if err := Ended(q.ctx); err != nil {
+		return err
+	}
+	q.told = true
+	return out.Flush()
 }
 
 func (q *Inquiry) says(line query.Line) error {
-	if err := Ended(q.ctx); err != nil && (!q.told || line.Anew) {
+	if err := Ended(q.ctx); err != nil && !q.told {
 		return err
 	}
 	text, err := line.JSON()
@@ -481,12 +511,7 @@ func (q *Inquiry) anew(why error) (err error) {
 	if err := q.Sees(); err != nil {
 		return err
 	}
-	line, err := q.telling.Whole(&q.Facts)
-	if err != nil {
-		return err
-	}
-	line.Anew = true
-	return q.says(line)
+	return q.saysWhole(true)
 }
 
 func (q *Inquiry) waits(ctx context.Context, l *listener, end time.Time) (rang bool, err error) {

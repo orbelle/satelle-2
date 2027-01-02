@@ -185,8 +185,8 @@ Two things are kept although the ledger has them:
 
 ## How an event reaches its rows
 
-`satelle-hub` stores the events of the machines, and `satelle-server` those of machines that were not told of a hub. Both do
-it through `add` in `cloud/store/hub.go`. One function that `add` calls, in `cloud/store/live.go`, writes the live rows, for both. The
+`satelle-hub` alone stores the events of the machines, through `add` in `cloud/store/hub.go`. One function that `add` calls, in
+`cloud/store/live.go`, writes the live rows. The
 login of the hub may read, add and change them.
 
 The function is Go and uses the rules in `engine`. In PL/pgSQL they would be there twice and could judge differently.
@@ -332,8 +332,11 @@ It asks each route, each tool of the AI clients, and each view and act of the to
 counts the rows and the bytes that Postgres sends for it. The bounds are in `cloud/web/testdata/bounds.txt`, one line for each
 request: rows, bytes, name. A route, a tool or a view without a line fails the test.
 
-A bound is at most a tenth above what was counted, also where that is far too much. These reads do not keep to the rule yet. The
-numbers are of the factory of the test, with 32 open items, 32 ended ones and three events of 280 KB:
+A bound is found by running the test several times on main. The bound of rows is what was counted, since it is the same in every run.
+The bound of bytes is the most that was counted, and on top of it the difference between the most and the least that the runs showed
+for that request, since some values vary in length. So a request that reads one row more for each open story fails.
+
+These reads are still far too much. The numbers are of the factory of the test, with 32 open items, 32 ended ones and three events of 280 KB:
 
 | Read | Where | What it reads too much |
 |---|---|---|
@@ -480,7 +483,7 @@ next changes by itself, and is asked for again then.
 
 | Story | What it builds on |
 |---|---|
-| sto_022d61a0 | one function works out a section, from rows on the server and from the local state on a machine |
+| sto_022d61a0 | one function works out a section, from rows in the database and from the local state on a machine |
 | sto_a541c921 | a refresh sends the versions that the page has, and fetches the sections with another one |
 | sto_e668fa87 | a copy keeps a section under its name, its version and the rights of the asker. It is not used after the moment at which it changes by itself |
 | sto_6ebea44d | a copy listens for the notice where the address gives it a session of its own. It finds that out by a notice to itself, so there is no setting. Else it looks at `live_sections` |
@@ -496,10 +499,10 @@ server and without one:
 
 - `state.db`, the state of the factory as this machine has worked it out, and `ledger.db`, the ledger, for the events after
   it and for texts;
-- with a server also `joined.json`, what the server said last, such as the other machines. `satelle serve` brings new
+- with a server also `joined.json`, what the hub said last, such as the other machines. `satelle serve` brings new
   events into `ledger.db`.
 
-`satelle query --server` has the server read live rows, and no other command does. `satelle services` asks only how far they are behind. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
+`satelle query --server` has the hub read live rows, and no other command does. `satelle services` asks only how far they are behind. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
 that works out a section, and not the store. `state.db` keeps its bytes and its form, so `internal/whole` stays, with what
 the machines need of it.
 

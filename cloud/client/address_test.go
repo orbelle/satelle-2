@@ -66,7 +66,9 @@ func (m *moving) deploy(hub string) (pages string) {
 	if err != nil {
 		m.t.Fatal(err)
 	}
-	m.next = httputil.NewSingleHostReverseProxy(to)
+	if m.next = httputil.NewSingleHostReverseProxy(to); hub == m.server {
+		m.next = cloudtest.Both(pages, m.hub.URL)
+	}
 	return pages
 }
 
@@ -173,16 +175,17 @@ func TestAMachineThatLogsOutWhileItAsksForTheAddressStaysSignedOut(t *testing.T)
 	}
 }
 
-func TestAMachineThatWasOffFindsTheServerWhenTheOldAddressIsGone(t *testing.T) {
+func TestAMachineThatWasOffFindsTheHubWhenItsOldAddressIsGone(t *testing.T) {
 	m, s := newMoving(t, false)
 	m.hub.Close()
 	if _, err := s.Head(t.Context(), "trial"); err == nil || !strings.Contains(err.Error(), "satelle-hub does not answer") {
 		t.Errorf("before the move, with the hub gone: %v", err)
 	}
-	m.deploy(m.server)
+	next := m.stage.StartHub().URL
+	m.deploy(next)
 	if head, err := s.Head(t.Context(), "trial"); err != nil || head.Sequence != 1 {
 		t.Errorf("with the old address gone the machine finds %+v: %v", head, err)
 	}
-	s.Hub = m.server
+	s.Hub = next
 	m.kept(s)
 }

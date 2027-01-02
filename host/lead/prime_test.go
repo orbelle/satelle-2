@@ -289,6 +289,42 @@ func TestAMachineThatServesSaysThatAnAddressIsNotSafeAndWorksOn(t *testing.T) {
 	m.Until("it works on", func() bool { return m.Ended("sto_1") })
 }
 
+func TestAMachineThatWasOffSinceBeforeTheHubWorksThereAndSendsWhatItHolds(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	m, deploy := s.Movable(w, "")
+	m.RaiseAt("sto_1")
+	want, err := client.SignedIn(m.Server)
+	hosttest.Must(t, err)
+	if j, err := m.Joined(); err != nil || j.Unsent == 0 || want.Hub != m.Server {
+		t.Fatalf("the machine works at %q and holds %+v: %v", want.Hub, j, err)
+	}
+
+	s.Parted = true
+	deploy(s.Address)
+	_, err = want.Head(t.Context(), "trial")
+	if client.Status(err) != http.StatusMisdirectedRequest || !strings.Contains(err.Error(), s.Address) {
+		t.Errorf("at the old address the machine is answered %v", err)
+	}
+	want.Hub = s.Address
+	m.ServeNow()
+	testutil.AwaitFor(t, 2*time.Minute, "the machine leads at the hub with its old sign-in, and the hub has every event", func() bool {
+		now, err := client.SignedIn(m.Server)
+		if err != nil || now != want {
+			return false
+		}
+		_, leads := m.Role.May()
+		j, err := m.Joined()
+		if err != nil || !leads || j.Unsent != 0 || !m.Ended("sto_1") {
+			return false
+		}
+		sent, err := want.Events(t.Context(), "trial", 0)
+		return err == nil && slices.Equal(sent, m.Events0())
+	}, m.Said.String)
+}
+
 func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(t *testing.T) {
 	testutil.Beside(t)
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
@@ -1187,4 +1223,26 @@ func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
 		return !slices.ContainsFunc(next.Role.Known(), func(h cloud.Host) bool { return !h.Serves || h.Making() })
 	})
 	s.StillLeads(lead, next)
+}
+
+func TestAMachineSaysEveryFlagThatEarlierServersKnow(t *testing.T) {
+	testutil.Beside(t)
+	text, err := json.Marshal(factory.Says())
+	hosttest.Must(t, err)
+	var said map[string]any
+	hosttest.Must(t, json.Unmarshal(text, &said))
+	for _, flag := range []string{"acts", "clients", "members", "mail", "letters", "services", "readers", "duties", "slack", "github", "machines", "issues", "keys", "commands", "questions", "attachments", "answer_attachments"} {
+		if said[flag] != true {
+			t.Errorf("a server of the release before is told %s: %v", flag, said[flag])
+		}
+	}
+	var kinds []string
+	for _, kind := range said["kinds"].([]any) {
+		kinds = append(kinds, kind.(string))
+	}
+	slices.Sort(kinds)
+	if want := []string{"alert", "answer", "carried", "change", "contributor", "decline", "detach", "github", "hand-in", "heard", "hold", "issue", "key", "letter", "machine", "mail", "member", "message", "move", "new",
+		"raise", "reply", "request", "schedule", "setting", "slack", "start", "take", "take-back", "talk", "tell", "unhold", "wording"}; !slices.Equal(kinds, want) {
+		t.Errorf("a machine says that it knows %q, and not %q", kinds, want)
+	}
 }

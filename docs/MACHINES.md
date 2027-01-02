@@ -42,7 +42,7 @@ one machine and joins no server needs neither the sign-in nor a git remote.
 | A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. The temporary folders of the runs need room on a disk too, see "Memory and disk" below. |
 | Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; or a key. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
 | Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither for the git server of its factory when it is given `SATELLE_GIT_TOKEN`, or when the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
-| Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
+| Addresses that it reaches | The server, over https unless it is on the machine itself; the hub, whose address the server names; and the git addresses of the factory and its repositories. Nothing has to come in. |
 
 On each machine that was started with `satelle worker --start`, Satelle gives `SATELLE_GIT_TOKEN` to git. It goes over
 https and only to the host of `SATELLE_FACTORY_URL`, and no credential helper is needed for it. A repository at another
@@ -244,7 +244,8 @@ for as long as the worktree does. In the folder of the factory and in a reposito
 - `agy`: the files `implicit/*.pb`, about 230 bytes each, whose name is not that of a session. And what a session left that
   was cut off before its first line of output, because its ID is not known.
 - `claude`: a file of `shell-snapshots` that a session left which was cut off. It names no session.
-- `grok`: a daemon log that names several sessions.
+- `grok`: a daemon log that names several sessions. And the log, the `remote-settings.json` and the trace of a daemon that
+  was cut off before its log named the session, because they name no session.
 - What the sessions of a program share: its databases, common logs and lists of folders.
 
 What cannot be removed stops no work. The log of `satelle serve` names it once, with the reason, and it is tried again every

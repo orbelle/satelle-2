@@ -149,6 +149,10 @@ func (c *club) carriesOut() {
 func (c *club) opensNothingElse(key string) {
 	c.t.Helper()
 	for path, method := range map[string]string{"/mcp": http.MethodPost, cloud.KeysPath: http.MethodGet, cloud.EventsPath + "?factory=north": http.MethodGet} {
+		want := http.StatusUnauthorized
+		if strings.HasPrefix(path, cloud.EventsPath) {
+			want = http.StatusMisdirectedRequest
+		}
 		r, _ := http.NewRequestWithContext(c.t.Context(), method, c.server+path, nil)
 		r.Header.Set("Authorization", "Bearer "+key)
 		resp, err := http.DefaultClient.Do(r)
@@ -156,8 +160,8 @@ func (c *club) opensNothingElse(key string) {
 			c.t.Fatal(err)
 		}
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			c.t.Errorf("%s takes the key of a service: %d", path, resp.StatusCode)
+		if resp.StatusCode != want {
+			c.t.Errorf("%s answers the key of a service with %d, and not %d", path, resp.StatusCode, want)
 		}
 	}
 }

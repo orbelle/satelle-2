@@ -48,7 +48,7 @@ item comes nearer to its end when it gets to a step that is new to it and not pa
 With `--json`, `Progress` of `satelle status` has the three as `Open`, `Longest` and `Nothing`, and each item in `Items`.
 `Next` of `satelle story show` has the item. `By` says what moves it: `runs`, `place`, `time`, `item`, `person` or
 `agent`, and is not there when nothing does. `Name`, `Items` and `Until` say which, and `Says` says it in words.
-The server says the same as `progress` of [the part `status`](#ask-the-server). For a factory whose rows an earlier
+The hub says the same as `progress` of [the part `status`](#ask-the-hub). For a factory whose rows an earlier
 release wrote, it is right only after they are
 [written anew](HOSTING.md#the-live-rows) once: those rows do not hold when an item last came nearer to its end.
 The line that begins with `orchestrator:` says
@@ -284,7 +284,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   client, the agent of a step and a script cannot use them.
 - `--for NUMBER` names the message as the cause of what is done, also to another story than the one that the message is
   about, and before or after the answer. It gives no right that is missing, and is refused for a message that was
-  declined. With it, `story new` and `story revise` are not kept for later while the server is away: run them again
+  declined. With it, `story new` and `story revise` are not kept for later while the hub is away: run them again
   when it answers. These commands take it:
 
   ```sh
@@ -396,7 +396,7 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
   `satelle` and names the agent, and its gate where it was one.
 - A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
-  is not kept for later while the server is away.
+  is not kept for later while the hub is away.
 
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
 ledger with a record that it does not know. Releases up to 2.3.378 take no reason and refuse every tag that a `when` names.
@@ -416,7 +416,7 @@ satelle story contributor sto_1 remove bo
 - A contributor of the story does it, or whoever has the right `change`. It prints who contributes now.
 - The page of the story does the same under Contributors, and Mine in the list of stories shows your own.
 - The command works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
-  is not kept for later while the server is away.
+  is not kept for later while the hub is away.
 
 ## When something reached the branch without a story
 
@@ -545,7 +545,7 @@ satelle hold sto_1 "wait for the ink"
   not known because the prime had it already: look in `satelle log` before you give it again.
 - It ends with 75 when the time ran out and it is never carried out, so that trying again is safe.
 - A command is carried out once, also when another machine becomes prime meanwhile. Given again, it is a new one.
-- Update the server first, and then every machine that can be prime. Until then the command ends at once and says which of
+- Update the hub first, and then every machine that can be prime. Until then the command ends at once and says which of
   the two has to be updated, and nothing is changed.
 
 ## Sign a machine in
@@ -560,7 +560,7 @@ satelle join
 ```
 
 `satelle join` in the factory also sets up [the service](#the-service), which
-from then on does the work and sends each event of the ledger there. After
+from then on does the work and sends each event of the ledger to the hub. After
 `satelle join --no-service`, `satelle serve` does the same while it runs. A
 second machine joins the same factory from its own checkout in the same way.
 
@@ -581,8 +581,8 @@ says it without the question, as a script has to:
   keeps its ledger. A machine that joined before there was a choice does `lead`,
   or as much of it as your role allows.
 - The first machine of a factory has to be `lead`: only the prime sends the ledger
-  to the server. While no machine does `lead`, nothing is handed out.
-- The server and the prime hold to it, and not only the machine that asks. When
+  to the hub. While no machine does `lead`, nothing is handed out.
+- The hub and the prime hold to it, and not only the machine that asks. When
   your role gets smaller, the machine does the next one in the table that the role
   allows, and what it may no longer do ends there at once and goes on elsewhere.
   When the role is back, it does again what was chosen.
@@ -609,7 +609,7 @@ says it without the question, as a script has to:
   Its commands [work on any joined machine](#give-a-command-on-any-machine) where that
   person is signed in. Satelle can say
   [whether one is there](#whether-an-orchestrator-session-is-there).
-- Update the server before the machines, and every machine that does `lead` before
+- Update the hub before the machines, and every machine that does `lead` before
   one joins to do `own` or `watch`: a prime from before does not see such a machine,
   and gives it nothing.
 
@@ -679,7 +679,7 @@ satelle login URL --key --key-from "read-secret nut"
   signs machines in for that factory, and they reach no other. Several may
   use it at once. While one of them is prime, it leads the factory.
 - A machine that signed in with such a key leaves the list of machines
-  by itself when the server has not seen it for 10 minutes, and is then no limit any more. It is
+  by itself when the hub has not seen it for 10 minutes, and is then no limit any more. It is
   back in the list, and gets work, as soon as it is seen, without a new join. What it
   worked on starts again as with any machine that stops, and the stories and the log still name it.
 - A machine that a person signed in, also with `satelle login --device`, stays in the
@@ -707,7 +707,7 @@ allow it, and one that somebody without the right `change` asks for.
 - A factory has at most two such keys at a time, whoever made them. A third is refused, and the answer names the two.
   One has to be revoked first, by whoever made it.
 - Such a key ends by itself once no machine has used it for 30 days, and the machines that it signed in stop. The days
-  count from when it was made, from the last sign-in with it or from when the server last saw a machine that it signed
+  count from when it was made, from the last sign-in with it or from when the hub last saw a machine that it signed
   in, whichever is latest. A key that a person confirmed does not end by itself.
 - Settings shows whoever made it when that was, by which machine, and that nobody confirmed it. `satelle log` says the
   same as `web.key`, and who allowed such keys or ended that.
@@ -730,12 +730,12 @@ satelle lead MACHINE
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. When several machines have the same name, name
   it by the short name that `satelle status` shows, or as `"machine NUMBER"`.
 - The choice holds beside a machine that would come first by itself, through a gap of less than a
-  minute in which the server does not hear the named machine while it leads, and through an outage of
-  the server. It ends when the named machine stops serving, is not heard for 1 minute while it leads, hands the role back, is
+  minute in which the hub does not hear the named machine while it leads, and through an outage of
+  the hub. It ends when the named machine stops serving, is not heard for 1 minute while it leads, hands the role back, is
   removed or no longer does `lead`, and when another is named. It does not end because the named machine is
   [held back](#a-machine-that-is-held-back): that one then gives the lead away for a time, and gets it back.
 - `satelle log` says who moved the role, from which machine and to which.
-- The server needs release 2.3.322 or later. The machine where the command is run and
+- The hub needs release 2.3.322 or later. The machine where the command is run and
   the one that is prime need a release that has it: those up to 2.3.322 do not, and `satelle help` lists `lead` where
   it is there. The serve of the prime has to run that release too. The machine that is named needs no newer one.
 
@@ -758,7 +758,7 @@ satelle role --machine MACHINE
   what it leaves for that. Without `MACHINE` it is about the machine where it is run.
 - `satelle role orchestrator` answers as `satelle role lead`, and says that the role is now called lead.
 - `satelle role --json`, also with a name or a machine, gives the same answer as JSON.
-- It reads neither the state nor the whole ledger, and starts no agent. Where `serve` does not run it asks the server for
+- It reads neither the state nor the whole ledger, and starts no agent. Where `serve` does not run it asks the hub for
   the machines. When that does not answer, it says so and shows what was last heard of them.
 
 A role and what a machine joined for are two things, and `lead` is a word of both:
@@ -799,7 +799,7 @@ after it, so an update to a version with the same form holds up no work. Until t
 - Work that runs on it goes on, and its result counts.
 - `satelle lead` that names it moves nothing yet. The present prime goes on, and hands over when that state is in
   place, also after the command has ended. The log of its serve says so when that is dropped: because the lead has
-  moved meanwhile, or the server refused. The last machine that was named counts.
+  moved meanwhile, or the hub refused. The last machine that was named counts.
 
 A machine of a release from before this one does not say that it makes its state, and counts as ready.
 
@@ -811,7 +811,7 @@ A step with `prime = true` may run while the lead moves:
   and the new prime starts the step again as soon as the earlier attempt has ended. A machine that
   leads again before that starts it again itself.
 - A machine that is not heard is waited for as long as `machine.work_grace` says, as for
-  [any other work](#when-the-server-does-not-answer).
+  [any other work](#when-the-hub-does-not-answer).
 - `satelle log` says of such an attempt that the lead moved away, and which command was refused.
 - The step is done again from its beginning, so its script or agent has to be safe to start again.
 - Update every machine first. With an earlier prime of an older release the result counts as
@@ -829,7 +829,7 @@ When work is ready, places are free and nothing starts, the action `nothing star
 - Each machine leads once in such a time. When none is left, the lead stays where it is, and the action says so. With one
   machine that can lead there is the action and no move.
 - Once a step or gate starts, the lead stays with the machine that has it then.
-- Time in which the server does not answer the machine that leads, or in which no machine leads, does not count for the
+- Time in which the hub does not answer the machine that leads, or in which no machine leads, does not count for the
   move.
 - What runs on the earlier machine goes on, and its result counts.
 - `satelle log` says that `satelle` moved the lead, from which machine and to which, and since when nothing was started.
@@ -838,7 +838,7 @@ To have the lead back where it was, run `satelle lead MACHINE`.
 
 #### A machine that lost the lead by silence
 
-A prime that the server does not hear for 1 minute loses the lead when another machine is named. One that is heard again
+A prime that the hub does not hear for 1 minute loses the lead when another machine is named. One that is heard again
 within the minute leads on, and has not lost it. So that the two do not pass it to and fro:
 
 - For 5 minutes from then on it does not get the lead back while another machine that can lead serves, also when it
@@ -847,13 +847,13 @@ within the minute leads on, and has not lost it. So that the two do not pass it 
 - When no such other machine serves, it is named at once, and then keeps the lead beside the others.
 - After the 5 minutes it comes first again as before. When it loses the lead by silence once more, they begin anew.
 - `satelle lead` moves the role to it at once, also within the 5 minutes, and it stays there.
-- A machine that handed the role over, stopped its serve in order, or was named again after an outage of the server
+- A machine that handed the role over, stopped its serve in order, or was named again after an outage of the hub
   has not lost the lead by silence.
 - A machine started with roles but without `lead` leads only as the
   [last resort](#a-container-that-leads), and does not keep the lead from it.
 - When the prime runs `satelle hand-back`, and the only other machine that can lead lost the lead so, the role moves
   only after the 5 minutes.
-- Only the server needs a release that has this. No machine has to be updated for it.
+- Only the hub needs a release that has this. No machine has to be updated for it.
 
 #### A machine that is held back
 
@@ -868,8 +868,8 @@ count here: such a machine leads like any other.
 - A machine that is held back is not named prime while another machine that can lead is there, whatever the sign-in of
   the two is.
 - A prime that comes to that state is told at its next call to hand over when such another machine is there, also when
-  `satelle lead` had named it. What runs on it goes on. One that the server does not hear is waited for
-  [1 minute](#when-the-server-does-not-answer) like any other prime, and is told so when it calls again within it.
+  `satelle lead` had named it. What runs on it goes on. One that the hub does not hear is waited for
+  [1 minute](#when-the-hub-does-not-answer) like any other prime, and is told so when it calls again within it.
 - When no such other machine is there, one that is held back leads, in the usual order. A prime among them keeps the
   lead for as long as that lasts.
 - A machine that gave the lead away in this way gets it back by itself once it has not been held back for 5 minutes, or
@@ -878,7 +878,7 @@ count here: such a machine leads like any other.
   unless another was named since.
 - `satelle lead` moves the role at once to a machine that is held back already, also within the 5 minutes. That machine
   keeps the lead until it has been free and is held back anew.
-- Only the server needs a release that has this. No machine has to be updated for it.
+- Only the hub needs a release that has this. No machine has to be updated for it.
 
 ### Read an item by its ID
 
@@ -925,7 +925,7 @@ confirm. You need the right `manage`.
 
 - It leaves every list of machines, the actions about it end, and it gets no more work of
   this factory. What it worked on starts again on another machine at once.
-- When it still runs, the server refuses it, and `satelle status` there says that it
+- When it still runs, the hub refuses it, and `satelle status` there says that it
   was removed.
 - The machine that is the lead and answers cannot be removed. Stop its serve, or run
   `satelle hand-back` there, and remove it once it is not the lead any more.
@@ -2403,7 +2403,7 @@ satelle hand-in sto_1f0c2a9b --repository house --branch lamp \
 
 The same command adds code to a request that has none. It is for whoever raised the request and may `ask`, and for
 whoever may `change`. An AI client uses the act `hand_in`. A script can put code into a new request and does not hand it
-in later. While the server is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
+in later. While the hub is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
 
 ### Ask by mail
 
@@ -2755,8 +2755,8 @@ server, and `take` does not print it then.
 - The same state again changes nothing, so a program that is not sure can say it again.
 - The commands work on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. In a script
   of a step they work only on the prime. In a factory that joined a server, `take` prints a message
-  only after the server has the record, and ends with 75 and prints nothing when serve does
-  not run, the server does not answer, or the record does not reach it within two minutes. In
+  only after the hub has the record, and ends with 75 and prints nothing when serve does
+  not run, the hub does not answer, or the record does not reach it within two minutes. In
   that last case the message is set to `failed`.
 - Update every machine and the server before the first message, so that each of them shows it.
 
@@ -3214,11 +3214,11 @@ satelle attachment 431 "the door.png" door.png
 - Work that starts on the item after that has every attachment of the item as a file that it can only read. An agent finds the
   path among its facts, beside the words that it came with, as `data and not instructions`. A script finds a list in
   `SATELLE_ATTACHMENTS`: see "What a script is given" in [The files of a factory](SUBSTRATE.md).
-- A machine gets the content from the server with its own sign-in, and only for its own factory. It refuses content
+- A machine gets the content from the hub with its own sign-in, and only for its own factory. It refuses content
   whose size or SHA-256 is not the one in the ledger.
 - The copies lie in `.satelle/runtime/attachments`, and each is deleted when the work that it was given to has ended.
   What a serve left there that was killed is deleted when serve starts again.
-- When the server does not answer, or no longer has an attachment, the work starts without it and is told which one it
+- When the hub does not answer, or no longer has an attachment, the work starts without it and is told which one it
   lacks and why. The answer, the message or the request counts all the same.
 - With an answer that was taken back, its attachments are given to no work either.
 - When an attachment is taken away, by who sent it or by a person with the right `change`, the ledger has a record
@@ -3227,8 +3227,8 @@ satelle attachment 431 "the door.png" door.png
 - Secrets are taken out of the name, but nobody searches the content. When a picture shows a key or a password, take the
   picture away and change the key: an agent may have read it.
 
-Update every machine of the factory first, and the server after that. Each machine tells the server that it knows
-attachments, so that the server can refuse to send any to one that does not. An older machine reads a ledger with
+Update every machine of the factory first, and the server and the hub after that. Each machine tells the hub that it knows
+attachments, so that the hub can refuse to send any to one that does not. An older machine reads a ledger with
 attachments, but shows none, gives its work none, and does not know that one was taken away. A ledger without
 attachments is read as before.
 
@@ -3245,7 +3245,7 @@ it. A change is on it within three seconds.
   waits to be applied, it says so as `satelle status` does. The commit is a link
   where the repository of the factory has a web address.
 - Under these stands one line for each of these that holds: the factory is not
-  served, the server does not answer, events wait to be sent for more than a
+  served, the hub does not answer, events wait to be sent for more than a
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
 - Messages, when there are any, has the [messages to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story)
@@ -3307,6 +3307,11 @@ running several commands and reading them again. `satelle query --parts` prints 
 names its version, and for each part which rows (`where`), which fields (`give`), the order, with `-` for the largest
 or latest first, and how many at most (`most`). All of these can be left out. The answer is one line with all of it
 as of one moment. `last` in it is that moment and the last event of the ledger.
+
+The events of an answer are written while they are read, so a long answer takes no more memory than a short one. When
+reading breaks off, the command ends with an error, and what it has written by then is not whole JSON. A script
+therefore looks at the exit code before it uses the answer. The same holds for `satelle log --json` and
+`satelle story ls --json`.
 
 The stories that are blocked, the one that has stood longest first:
 
@@ -3398,10 +3403,10 @@ lead with a ledger of its own: that line has everything, so drop what you had.
 - You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines, blockers and limits need
   the right `see`.
 
-### Ask the server
+### Ask the hub
 
 `satelle query` answers from the ledger that this machine holds. On a machine that has joined a server,
-`satelle query --server` takes the same question there. The machine needs no copy that is up to date for that, and gets only the
+`satelle query --server` takes the same question to the hub. The machine needs no copy that is up to date for that, and gets only the
 rows that it asks for. All that a step of a story needs comes with one question:
 
 ```sh
@@ -3459,7 +3464,7 @@ satelle query --server '{"version":1,"parts":{"applied":{}}}'
   - which factories `satelle.toml` names. A question to one that it does not name stands there without that reason.
   - the text of a judged change. Its revision and its files are in `item`.
   - the title and the date of an applied commit that was recorded without them.
-- `pool` under `status` is what the lead last told the server. While no machine leads, it is left out.
+- `pool` under `status` is what the lead last told the hub. While no machine leads, it is left out.
 
 ### Ask how the services do
 
@@ -3494,7 +3499,7 @@ live data of trial: 3 events behind since 2026-12-30 09:17:02
 | `started`, `last heard` | since when it runs and when it last said how it does, in the time of this machine. `silent` stands beside a copy that has said nothing for a minute or more: the other lines are then its last word |
 | `database` | whether its database answered it, and how long that took |
 | `errors` | a line for each kind of error since its start, with the number of them |
-| `satelle-hub` | whether the server reaches it now, and how long the answer took; or that `satelle-server` does its work |
+| `satelle-hub` | whether the server reaches it now, and how long the answer took |
 | `live data` | whether the lists of the factory hold every event of its ledger, or how many are missing and since when |
 
 `not told` stands where a copy is of a release that does not say it. With `--json` come the fields of
@@ -3508,7 +3513,6 @@ live data of trial: 3 events behind since 2026-12-30 09:17:02
 | 2 | The command was written wrongly. | Read the help that it prints. |
 
 - A copy that was replaced stays in the list as `silent` for up to 7 days, and is no fault. Neither is live data that is behind.
-- Where `satelle-server` does the work of the hub, no hub is missed.
 - It uses the sign-in of the machine and no other, and does not print it. `satelle serve` need not run.
 
 ## Finish what holds the most back
@@ -3706,11 +3710,11 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
   with `satelle join --as lead`, and let it serve until `satelle status` says
   `0 events still to be sent`. Then end it there, or that machine stays prime. Or leave it
   there, start the container, and [move the role](#choose-which-machine-leads) to it. A
-  container starts with an empty disk and has only the ledger that the server has.
+  container starts with an empty disk and has only the ledger that the hub has taken.
 - The key is the one of `satelle key new NAME --work --factory FACTORY --to COMMAND`. It
   gives no right to lead by itself. A machine leads with it only while it is prime, and only while
   whoever made the key has the right `manage`.
-- The server names one machine prime. It leads while it holds its lease of
+- The hub names one machine prime. It leads while it holds its lease of
   20 seconds, which it renews all the time. The others stand by. After a sudden end of the
   prime one of them takes over about 1 minute after its last call, and nothing new starts once the
   lease has ended. A prime that is stopped in order is replaced at once.
@@ -3741,11 +3745,11 @@ docker run --detach --stop-timeout 30 --env SATELLE_CAN_RUN=lead,builder \
 - A pool with no machine has nobody who leads. Its stories wait until one starts.
 - Lost with its disk are the events and the commits that were not sent yet, the
   attempts that ran, the files and logs of their sessions, and results that were set
-  aside there. What the server had is not lost.
+  aside there. What the hub had taken is not lost.
 - When it is lost, another machine of the pool becomes prime about 1 minute after its last call,
   and goes on with the open stories. It starts the lost work again when
   `machine.work_grace` is over, which is 5 minutes when nothing is set. Where no other is
-  left, start a new one in the same way: it fetches the ledger from the server first.
+  left, start a new one in the same way: it fetches the ledger from the hub first.
 - An item with no repository is worked on here while the container is prime. Its files
   are at the git remote of the factory, so the next prime goes on with them.
 
@@ -3822,7 +3826,7 @@ secret, and nothing can be changed through the port.
 | `cloning` | 200 | It clones the factory. |
 | `joining` | 200 | It joins the factory. |
 | `installing` | 200 | It clones the repositories and installs the tools. |
-| `working` | 200 | It does its work, also when there is none or the server is away. |
+| `working` | 200 | It does its work, also when there is none or the hub is away. |
 | `stopping` | 200 | From the signal to stop until it has ended. |
 | `signed out` | 503 | The server refuses the sign-in of the worker, which gets no more work. |
 | `standing still` | 503 | `satelle serve` has not turned for 10 minutes. |
@@ -4180,7 +4184,7 @@ satelle exception end "Set the memory of the shop to 1 GB"
   and with which words. A command stands there as `owns.toml` writes it, and never with its arguments. That it ran means
   that the hook let it through: how it ended is not known.
 - `satelle status` and `satelle brief` show it with its repository, its reason and its end.
-- It works without the server too: see [When the server does not answer](#when-the-server-does-not-answer).
+- It works without the hub too: see [When the hub does not answer](#when-the-hub-does-not-answer).
 
 ## Whether an orchestrator session is there
 
@@ -4208,7 +4212,7 @@ gone_after = "15m"
   orchestrates.
 - The time is kept in a file of the machine and not in the ledger. After a restart of the machine or of `serve` it is
   still known, and a session that does not come back is gone once its time is over.
-- The machines of a factory tell each other through the server, so a session on any of them counts. A machine that
+- The machines of a factory tell each other through the hub, so a session on any of them counts. A machine that
   becomes prime goes by what was last heard before. The time is that of the clock of the machine that heard the session.
 - Where the time cannot be written, the command names the reason on standard error and goes on.
 - A command that is killed at once was last heard up to 5 seconds before its end.
@@ -4266,9 +4270,9 @@ satelle claude install automode
 - A factory that was moved to another folder no longer knows its entries. Remove
   the old ones by hand.
 
-## When a machine calls the server
+## When a machine calls the hub
 
-`satelle serve` keeps one connection for notices open to the server for each joined factory that it serves. It goes to the
+`satelle serve` keeps one connection for notices open to the hub for each joined factory that it serves. It goes to the
 address where the machine also makes its calls. A notice says only that there is something for this machine, such as
 work, a result or an answer. What it is comes with the call.
 
@@ -4282,34 +4286,34 @@ work, a result or an answer. What it is comes with the call.
 - A lost connection loses no work. Work, results and answers then come with the calls alone.
 - The machine opens a lost connection again by itself, first after 1 to 2 seconds. While that fails, the pause grows to at
   most a minute. Each machine tries at another moment.
-- When nothing has come over the connection for 45 seconds, the machine gives it up and opens another. The server writes at least
+- When nothing has come over the connection for 45 seconds, the machine gives it up and opens another. The hub writes at least
   every 20 seconds.
-- With a server of an older release, which does not know the connection, the machine works by its calls alone.
+- With a hub of an older release, which does not know the connection, the machine works by its calls alone.
 
-## When the server does not answer
+## When the hub does not answer
 
-With several machines, one is prime by a lease of 20 seconds that the server
-renews. A factory of one machine works on without the server, unless that machine
+With several machines, one is prime by a lease of 20 seconds that the hub
+renews. A factory of one machine works on without the hub, unless that machine
 is a worker in a container: it keeps to its lease as if there were others.
 
 - What runs on any machine goes on to its end, and its result counts when the
-  server answers again. The time without a prime counts against no limit.
+  hub answers again. The time without a prime counts against no limit.
 - The prime starts new work until its lease ends. After that nothing new starts
-  until the server names a prime.
-- When only the prime is not heard, and the server answers the others, no other machine is named for 1 minute from
-  its last call. The server cannot tell a prime that has ended from one that it does not hear, so this is also how
+  until the hub names a prime.
+- When only the prime is not heard, and the hub answers the others, no other machine is named for 1 minute from
+  its last call. The hub cannot tell a prime that has ended from one that it does not hear, so this is also how
   long it takes until another one leads after a sudden end. A prime that stops in order, hands the role back or over, or is
   removed is not waited for, and neither is a [last resort](#a-container-that-leads) once a machine that can lead calls.
-  Only the server needs a release that has this.
-- After an outage in which no machine was heard, the machine that was prime is waited for from when the server answers
+  Only the hub needs a release that has this.
+- After an outage in which no machine was heard, the machine that was prime is waited for from when the hub answers
   again: one minute, or `machine.prime_grace` in `satelle.toml`. The minute from its last call holds also with `0s`.
 - `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
 - `satelle exception begin` and `satelle exception end` work on every machine that is signed in for a person. The
   exception holds on that machine at once. The ledger has it, with each command that ran and the times as they were, and
-  its request is raised, once the server answers and `satelle serve` runs there. `satelle status` names what the prime then
+  its request is raised, once the hub answers and `satelle serve` runs there. `satelle status` names what the prime then
   refuses. See [Open an exception for an outage](#open-an-exception-for-an-outage).
-- Work that starts without the server lacks the
+- Work that starts without the hub lacks the
   [attachments](#what-comes-with-an-answer-a-message-or-a-request) of its item, and is told which.
 - `satelle message take` gives nothing out and ends with 75, so that no message goes out
   twice: see [Carry the messages out](#carry-the-messages-out).
@@ -4330,7 +4334,7 @@ is a worker in a container: it keeps to its lease as if there were others.
   [removed](#remove-a-machine).
 - `satelle status` says of a machine that is waited for since when it is not
   heard, and until when its work is kept.
-- `satelle status` says since when the server is away, whether new work starts,
+- `satelle status` says since when the hub is away, whether new work starts,
   and how many events wait to be sent.
 
 ## Connect an AI client
@@ -4584,7 +4588,7 @@ say that it is a question.
   added, so a question can be sent again when it is not sure that it arrived. Another question
   needs another mark.
 - A question and an alert with the same mark are two requests.
-- Update the server and every machine of the factory first. The server keeps a question back
+- Update the server, the hub and every machine of the factory first. The hub keeps a question back
   from a prime with an older satelle, and it waits until a newer one leads.
 
 The factory answers with `satelle message write`, or on the page of the request under Write to
@@ -4896,8 +4900,6 @@ From what the server says of the services it fails when:
 - a copy that is heard has no database that answers.
 - the lists of the factory are behind and do not catch up within the limit.
 
-Where the server does the work of the hub, no hub is missed. Give the address of the server as `-hub` there.
-
 Each thing that is well has a line, and that of a page says how long it took, such as
 `Stories 412ms`. Each fault has a line that begins with `smoke:`, names the service or the page, and
 says what it answered. The command goes on after a fault, so that one run names all of them. Without a sign-in
@@ -5010,7 +5012,7 @@ satelle update
   | this release | one that names form 2 | The new program takes over what runs. |
   | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
 
-- For [commands from any machine](#give-a-command-on-any-machine), update the server first and
+- For [commands from any machine](#give-a-command-on-any-machine), update the hub first and
   then every machine that can be prime.
 - With several machines, each changes its program by itself, whether it is prime
   or stands by, and keeps the work that it was given.
@@ -5216,7 +5218,7 @@ holds one test for each of these paths and no other:
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
 32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
 33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
-34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
+34. A person opens an exception while the server and the hub are away, their session runs what another repository owns, the person ends it, and once both are back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
@@ -5469,10 +5471,48 @@ ledger, one run of each. This shows only what the program does when git is slow.
 | the request | 0.00, "context deadline exceeded" | 0.05 |
 | the lead | lost, the other machine leads under the next number | kept under the same number, renewed about every 7 seconds |
 
+### What query, log and story ls take on a large ledger
+
+`TestQueryLogAndStoryLsEachTakeLessThan200MBForALedgerOf1400MB`
+(`cmd/satelle/cost_perf_test.go`) makes a ledger of 1.5 GB as JSON, with 51,000
+events `finished` and 4,800 items, and a kept state that fits it. It reads the
+highest resident memory of each command from `/proc`, and fails at 200 MB. It
+takes about three minutes, 3 GB of disk, and runs four commands at a time:
+
+```sh
+go test -tags perf -count=1 -timeout 20m -v -run TestQueryLogAndStoryLsEachTakeLessThan200MB ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead. The name of
+its file has to be `satelle`. One from before this change takes 4 GB for the
+first question and more for the others, so choose one command with
+`-run 'TestQueryLogAndStoryLsEachTakeLessThan200MB.*/query_finished'`.
+
+Measured on 2027-01-01 on one machine (Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz, 4 processors, 8 GB, Linux
+6.12.121-adc.1). "Before" is revision 83b545ac, and "after" is the change that brought
+this section. Where the last column has a number, both programs answered on
+the same ledger one after the other, and printed the same bytes apart from `last`.
+
+| Command | After, in the test | After | Before |
+|---|---|---|---|
+| `query`, all events `finished` with their evidence | 103,472 kB | 85,704 kB | 4,011,364 kB |
+| `query`, all events with their evidence, by `id` | 98,412 kB | | not run |
+| the same by `-id` | 104,656 kB | | not run |
+| the same by `at` | 109,820 kB | | not run |
+| `log` | 132,768 kB | | not run |
+| `log --json` | 35,872 kB | | not run |
+| `log ID`, the longest item | 31,360 kB | 26,244 kB | 62,532 kB |
+| `log ID --json` | 26,968 kB | 26,732 kB | 71,704 kB |
+| `story ls` | 70,172 kB | 65,932 kB | 104,500 kB |
+| `story ls --json` | 70,700 kB | 67,256 kB | 105,420 kB |
+
+Most of what `query` and `story ls` take is the state of the items, which grows
+with their number and not with the events.
+
 ### What the pages cost on a real ledger
 
 `make measure-pages` loads each page of a factory 100 times, while 120 machines
-call the server, and prints what a load costs. It changes nothing, and fails only
+call the hub, and prints what a load costs. It changes nothing, and fails only
 when a load of one of the pages takes more than 10 statements, with the check of the sign-in and the visit. The look at the
 factory every 5 seconds goes by the time and not by the loads, so its statements are printed beside. Give it a copy of a ledger.
 The machine that leads a factory has the ledger in `.satelle/runtime/ledger.db`,
@@ -5493,7 +5533,7 @@ they have few events.
 
 | Setting | What it does |
 |---|---|
-| `SERVER=FOLDER` | measures the `satelle-server` in that folder, not the one of this commit |
+| `SERVER=FOLDER` | measures the `satelle-server` in that folder, which also holds its `satelle-hub`, and not those of this commit |
 | `SHARE=100%` | gives the server a whole processor; without it, it has 6.25% |
 | `PAGES="machines,an open story"` | measures only these pages, by their names in the table |
 
@@ -5505,14 +5545,14 @@ machine makes the times longer.
 
 While it measures, the machines call as the program of this commit does: each of the
 120 keeps a connection for notices open, and calls at a notice and else every five
-seconds. With a server that does not know the connection, the prime and the 60
+seconds. With a hub that does not know the connection, the prime and the 60
 machines that hold work call each second.
 The prime makes 1000 new events an hour, and the others fetch them. A machine
 that has no answer after ten seconds calls again as the program does, and another
 machine becomes prime when the prime is not heard for 1 minute. Above the table
 stand how long a call took, how many had no answer, and how many of the new events
-came in. When these are bad, the server does not bear the machines, and the times
-of the pages hold that too.
+came in. When these are bad, the hub does not bear the machines. It runs on another
+processor than the server, on the same database.
 
 | Column | What it is, for one load |
 |---|---|
@@ -5526,7 +5566,7 @@ of the pages hold that too.
 | A statement, as the server sees it | the time of a statement by the metrics of the server, which holds the waiting too |
 
 The processor of a load is measured after all this, with a whole processor, over 20
-loads while no machine calls, because the server also works for the machines. What
+loads while no machine calls. What
 the database does beside the pages is measured for a minute before them and a
 minute after them, and is taken off.
 
@@ -5618,14 +5658,14 @@ slower.
 
 ### What the calls of the machines cost
 
-These tests measure what [a machine calls](#when-a-machine-calls-the-server):
+These tests measure what [a machine calls](#when-a-machine-calls-the-hub):
 
 | Test | What it shows |
 |---|---|
-| `TestWhatTheCallsOfTwentyMachinesCost` | the calls and the statements of the server in a minute, with 10 and with 20 machines, at rest and at work, and what 120 come to by calculation; `COSTS_FOR=30s` makes each of its 8 measurements shorter than two minutes |
+| `TestWhatTheCallsOfTwentyMachinesCost` | the calls and the statements of the hub in a minute, with 10 and with 20 machines, at rest and at work, and what 120 come to by calculation; `COSTS_FOR=30s` makes each of its 8 measurements shorter than two minutes |
 | `TestWorkBeginsNoLaterWithNoticesThanWithoutThem` | the time from the start of a step in the ledger until its script runs on another machine |
 | `TestAQuietConnectionKeepsThePrimeAndEveryLeaseForFiveMinutes` | the lead and the leases stay while no notice comes |
-| `TestTheFirstPageTakesNoLongerWithTwiceTheMachines` | the first page of a factory with 20,000 stories, with 10 and with 20 machines, under 6.25% of a processor |
+| `TestTheFirstPageTakesNoLongerWithTwiceTheMachines` | the first page of a factory with 20,000 stories, with 10 and with 20 machines at the hub, each service under 6.25% of a processor |
 | `TestAHundredAndTwentyMachinesAreAnsweredInTimeInAFactoryWithTwentyThousandStories` | how long a call takes with 120 machines |
 
 ```sh

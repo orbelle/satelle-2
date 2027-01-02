@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -68,15 +69,37 @@ func (c call) encode(v any) error {
 
 func (c call) table(rows [][]string) {
 	w := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
-	flat := strings.NewReplacer("\n", " ", "\t", " ")
 	for _, row := range rows {
-		var cells []string
-		for _, cell := range row {
-			cells = append(cells, flat.Replace(cell))
-		}
-		fmt.Fprintln(w, "  "+strings.TrimRight(strings.Join(cells, "\t"), "\t"))
+		fmt.Fprintln(w, lineOf(row))
 	}
 	w.Flush()
+}
+
+type jsonList struct {
+	out   io.Writer
+	begun bool
+}
+
+func (l *jsonList) add(v any) error {
+	text, err := json.MarshalIndent(v, "  ", "  ")
+	if err != nil {
+		return err
+	}
+	before := ",\n  "
+	if !l.begun {
+		before, l.begun = "[\n  ", true
+	}
+	_, err = fmt.Fprintf(l.out, "%s%s", before, text)
+	return err
+}
+
+func (l *jsonList) end() error {
+	end := "[]\n"
+	if l.begun {
+		end = "\n]\n"
+	}
+	_, err := fmt.Fprint(l.out, end)
+	return err
 }
 
 type row struct {
@@ -166,24 +189,33 @@ func (c call) storyList(f *host.Factory) error {
 	if err := f.Book.Follow(); err != nil {
 		return err
 	}
-	rows := []row{}
-	var lines [][]string
-	for _, it := range f.Items() {
-		if it.Run.Nothing() || reads(it.ID) != nil {
-			continue
-		}
-		r := rowOf(f, it)
-		if commit != "" && (r.Trial == nil || !strings.HasPrefix(r.Trial.Commit, commit)) {
-			continue
-		}
-		rows = append(rows, r)
-		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial(), r.news()})
-	}
+	return c.stories(func(see func(row) error) error {
+		return f.EachItem(func(it engine.Item) error {
+			if it.Run.Nothing() || reads(it.ID) != nil {
+				return nil
+			}
+			r := rowOf(f, it)
+			if commit != "" && (r.Trial == nil || !strings.HasPrefix(r.Trial.Commit, commit)) {
+				return nil
+			}
+			return see(r)
+		})
+	})
+}
+
+func (c call) stories(each func(see func(row) error) error) error {
 	if c.json {
-		return c.encode(rows)
+		all := jsonList{out: c.out}
+		if err := each(func(r row) error { return all.add(r) }); err != nil {
+			return err
+		}
+		return all.end()
 	}
-	c.table(lines)
-	return nil
+	return c.tableOf(func(see func([]string) error) error {
+		return each(func(r row) error {
+			return see([]string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial(), r.news()})
+		})
+	})
 }
 
 type shown struct {
@@ -1686,27 +1718,53 @@ func entries(events []ledger.Event) []entry {
 	return out
 }
 
-func (c call) logAll(f *host.Factory) error {
-	before, end := "[\n  ", "[]\n"
-	err := f.EachEvent(func(e ledger.Event) error {
-		text, err := json.MarshalIndent(entryOf(e), "  ", "  ")
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(c.out, "%s%s", before, text)
-		before, end = ",\n  ", "\n]\n"
+type eachEvent func(see func(ledger.Event) error) error
+
+func (c call) logJSON(each eachEvent, none func() error) error {
+	all := jsonList{out: c.out}
+	if err := each(func(e ledger.Event) error { return all.add(entryOf(e)) }); err != nil {
 		return err
+	}
+	if !all.begun && none != nil {
+		return none()
+	}
+	return all.end()
+}
+
+func (c call) logOne(each eachEvent, hosts []cloud.Host, none func() error) error {
+	o, found := othersIn(nil, hosts), false
+	err := each(func(e ledger.Event) error {
+		o.learn(entryOf(e))
+		found = true
+		return nil
 	})
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprint(c.out, end)
-	return err
+	if !found {
+		return none()
+	}
+	evens := false
+	if c.colours {
+		err := each(func(e ledger.Event) error {
+			evens = evens || wordsOf(entryOf(e), o).marked
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return c.tableOf(func(see func([]string) error) error {
+		return each(func(e ledger.Event) error {
+			of := entryOf(e)
+			return see(c.cells(of, wordsOf(of, o), evens))
+		})
+	})
 }
 
 const aPart = 1000
 
-func (c call) logInParts(each func(see func(ledger.Event) error) error, hosts []cloud.Host) error {
+func (c call) logInParts(each eachEvent, hosts []cloud.Host) error {
 	o, last := othersIn(nil, hosts), uint64(0)
 	err := each(func(e ledger.Event) error {
 		o.learn(entryOf(e))
@@ -1744,24 +1802,20 @@ func (c call) log(f *host.Factory) error {
 		return err
 	}
 	if id == "" && c.json {
-		return c.logAll(f)
+		return c.logJSON(f.EachEvent, nil)
 	}
 	if id == "" {
 		return c.logInParts(f.EachEvent, machinesOf(f.Joined()))
 	}
-	events, err := f.Log(id)
+	each, err := f.EachOf(id)
 	if err != nil {
 		return err
 	}
-	if len(events) == 0 {
-		return c.elsewhere(f, id, call.logIn)
-	}
+	none := func() error { return c.elsewhere(f, id, call.logIn) }
 	if c.json {
-		return c.encode(entries(events))
+		return c.logJSON(each, none)
 	}
-	list := entries(events)
-	c.entries(list, othersIn(list, machinesOf(f.Joined())))
-	return nil
+	return c.logOne(each, machinesOf(f.Joined()), none)
 }
 
 type others struct {
@@ -2137,12 +2191,15 @@ func (c call) entries(list []entry, o *others) {
 	evens := c.colours && slices.ContainsFunc(all, func(w words) bool { return w.marked })
 	var rows [][]string
 	for i, e := range list {
-		said := all[i]
-		did := c.coloured(said.did, said.marked)
-		if evens && !said.marked {
-			did += magenta + usual
-		}
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.who(), said.item, e.Step, did, said.reason})
+		rows = append(rows, c.cells(e, all[i], evens))
 	}
 	c.table(rows)
+}
+
+func (c call) cells(e entry, said words, evens bool) []string {
+	did := c.coloured(said.did, said.marked)
+	if evens && !said.marked {
+		did += magenta + usual
+	}
+	return []string{fmt.Sprint(e.Sequence), clock(said.at), e.who(), said.item, e.Step, did, said.reason}
 }

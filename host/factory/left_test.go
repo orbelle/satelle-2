@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
@@ -86,6 +87,12 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 			m.TalkAnswered("sto_talk", 2)
 			m.Until("the story ends", func() bool { return m.Ended("sto_left") })
 			m.Until("its worktree is gone", func() bool { return !factory.Exists(m.Runtime("work", "sto_left")) })
+			for _, name := range []string{"coder", "adviser", "judge"} {
+				m.Until("the questions to "+name+" have ended", func() bool {
+					defer m.OnlyAsker(name)()
+					return m.KeptOf(name).State == cloud.Working
+				})
+			}
 			m.Stop()
 			c, err := m.Config(t.Context())
 			hosttest.Must(t, err)
@@ -100,7 +107,8 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 				}
 			}
 			before := filesOf(t, home)
-			if said := m.DropsLeft(hosttest.Week - 10*time.Minute); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
+			first := slices.MinFunc(m.RecordsLeft(), func(a, b *factory.Left) int { return a.Began.Compare(b.Began) })
+			if said := m.DropsLeftAt(first.Began.Add(hosttest.Week - 10*time.Minute)); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
 				t.Errorf("before the time something is removed: %q", said)
 			}
 			for _, id := range ids {
@@ -170,6 +178,34 @@ func TestWhatARunLeftInAHomeThatAPersonHasSetGoes(t *testing.T) {
 				t.Errorf("after the time there is %v", after)
 			}
 		})
+	}
+}
+
+func TestATraceOfGrokGoesWhenTheTimeOfItsLogIsASecondBehind(t *testing.T) {
+	home := leaving(t)
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	w.AsksIn("grok", w.Root)
+	logs, err := filepath.Glob(filepath.Join(home, ".grok/agent-host/daemon-logs/*.log"))
+	hosttest.Must(t, err)
+	traces, err := filepath.Glob(filepath.Join(home, ".grok/memtrace/*.jsonl"))
+	hosttest.Must(t, err)
+	if len(logs) != 1 || len(traces) != 1 {
+		t.Fatalf("it left the logs %v and the traces %v", logs, traces)
+	}
+	info, err := os.Stat(logs[0])
+	hosttest.Must(t, err)
+	_, pid, _ := strings.Cut(filepath.Base(traces[0]), "-")
+	trace := func(after int64) string {
+		return fmt.Sprintf(".grok/memtrace/%d-%s", info.ModTime().Unix()+after, pid)
+	}
+	hosttest.Must(t, os.Rename(traces[0], filepath.Join(home, trace(1))))
+	hosttest.Write(t, filepath.Join(home, trace(2)), "later")
+	if said := w.DropsLeft(hosttest.Week); len(said) != 0 {
+		t.Errorf("%q", said)
+	}
+	if after := filesOf(t, home); !maps.Equal(after, map[string]string{trace(2): "later"}) {
+		t.Errorf("after the time there is %v", after)
 	}
 }
 

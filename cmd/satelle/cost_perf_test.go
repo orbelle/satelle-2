@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -320,5 +321,97 @@ func TestThreeCommandsThatWaitTakeLessThan200MBTogetherForALedgerOf100000Events(
 	t.Logf("those that waited had peaks of %d kB", peaks)
 	if slices.Min(peaks) == 0 || peaks[0]+peaks[1]+peaks[2] >= most {
 		t.Errorf("those that waited take %d kB of memory", peaks)
+	}
+}
+
+const (
+	longest                     = "sto_00000000"
+	itemsEnded, itemsOpen       = 4400, 400
+	batches, batch              = 154, 1000
+	ofFinished, ofOther, ofText = 14_000, 6_800, 15 << 10
+)
+
+func newOfRealSize(t *testing.T) (w *world, finished int) {
+	t.Helper()
+	w = newNoted(t)
+	t.Cleanup(func() { w.must(os.RemoveAll(w.path("runtime"))) })
+	w.grow(func(g *grown, b *engine.Book) {
+		g.notes(b, "old", itemsEnded, strings.Repeat("z", ofText), true)
+		g.notes(b, "sto", itemsOpen, strings.Repeat("z", ofText), false)
+	})
+	w.inLedger(func(store *factory.Store) {
+		last, err := store.Read(0)
+		w.must(err)
+		head, began := last[len(last)-1], time.Now().Add(-24*time.Hour).UTC()
+		for i := range batches {
+			more := []ledger.Event{head}
+			for n := range batch {
+				at := began.Add(time.Duration((i*batch+n)*7919%(batches*batch)) * time.Millisecond * 500)
+				e := ledger.Event{At: at.Format(time.RFC3339Nano), Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: "host.checked"}
+				text := ofOther
+				switch {
+				case n%3 == 0:
+					e.Operation, e.Subject, text = engine.OpFinished, fmt.Sprintf("old_%08d", (i*batch+n)%itemsEnded), ofFinished
+					finished++
+				case n%100 == 1:
+					e.Operation, e.Subject, e.Station = engine.OpTagged, longest, "first"
+				}
+				e.Evidence = fmt.Sprintf(`{"Reason":"%d %s"}`, n, strings.Repeat("x", text))
+				more = ledger.Append(more, e)
+			}
+			w.must(store.Append(more[1:]))
+			head = more[batch]
+		}
+	})
+	return w, finished
+}
+
+func TestQueryLogAndStoryLsEachTakeLessThan200MBForALedgerOf1400MB(t *testing.T) {
+	const size, most, ofLongest, ofList = 1_400_000_000, 200_000_000, batches * 7 * ofOther, (itemsEnded + itemsOpen) * len(longest)
+	w, finished := newOfRealSize(t)
+	if finished < 50_000 {
+		t.Fatalf("the ledger has only %d events finished", finished)
+	}
+	if other := os.Getenv("MEASURED_SATELLE"); other != "" {
+		w.program = other
+	}
+	w.losesItsState()
+	w.ok("status")
+	all := func(order string) []string {
+		return []string{"query", question(`"events":{"give":["at","actor","did","item","evidence"],"order":["` + order + `"]}`)}
+	}
+	turn := make(chan struct{}, 4)
+	for _, c := range []struct {
+		name  string
+		args  []string
+		least int
+	}{
+		{"query finished", []string{"query", question(`"events":{"where":{"did":"finished"},"give":["at","item","evidence"]}`)}, finished * ofFinished},
+		{"query by id", all("id"), size},
+		{"query by id, latest first", all("-id"), size},
+		{"query by at", all("at"), size},
+		{"log", []string{"log"}, size},
+		{"log --json", []string{"log", "--json"}, size},
+		{"log ID", []string{"log", longest}, ofLongest},
+		{"log ID --json", []string{"log", longest, "--json"}, ofLongest},
+		{"story ls", []string{"story", "ls"}, ofList},
+		{"story ls --json", []string{"story", "ls", "--json"}, ofList},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			turn <- struct{}{}
+			defer func() { <-turn }()
+			one := *w
+			one.t = t
+			var printed counter
+			peak, took := one.costsInto(&printed, one.env, c.args...)
+			t.Logf("%-26s %11d bytes, a peak of %7d kB in %6s of the processor", c.name, printed, peak, took.Round(time.Second/10))
+			if int(printed) < c.least {
+				t.Errorf("it prints only %d bytes, and not %d", printed, c.least)
+			}
+			if peak*1024 >= most {
+				t.Errorf("it takes %d kB of memory", peak)
+			}
+		})
 	}
 }

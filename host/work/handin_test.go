@@ -9,12 +9,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -372,6 +374,7 @@ func TestWhatTheCoderKeptAndChangedOfADraftIsRecordedWithTheReason(t *testing.T)
 func TestACommitPushedLaterIsNotTakenUntilItIsHandedIn(t *testing.T) {
 	testutil.Beside(t)
 	h := newHanding(t, "child")
+	h.Put(map[string]string{factory.ConfigFile: hosttest.Read(t, h.Root, filepath.Join(factory.Folder, factory.ConfigFile)) + hosttest.People})
 	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
 	h.raises("")
 	later := h.pushes("Ann", map[string]string{"lamp.go": "a better lamp\n"})
@@ -384,7 +387,11 @@ func TestACommitPushedLaterIsNotTakenUntilItIsHandedIn(t *testing.T) {
 	if text := hosttest.Read(t, h.WorkDir("sto_1"), "lamp.go"); text != "lamp\n" {
 		t.Errorf("the story holds %q, which was pushed after the hand-in", text)
 	}
-	hosttest.Must(t, h.Book.HandIn("req_1", h.code(later), hosttest.Ann))
+	code := cloud.Code(h.code(later))
+	hosttest.Must(t, h.Obey(t.Context(), []cloud.Act{{ID: "act_again", By: "ann", What: cloud.ActHandIn, About: "req_1", Code: &code}}))
+	if e := h.Carried("act_again"); e.Operation != engine.OpHanded || e.Subject != "req_1" || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web {
+		t.Errorf("the act is in the ledger as %+v", e)
+	}
 	h.hears()
 	h.Does("sto_1", h.asCoder)
 	dir := h.WorkDir("sto_1")

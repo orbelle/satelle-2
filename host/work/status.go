@@ -3,6 +3,7 @@ package work
 import (
 	"cmp"
 	"encoding/json"
+	"math"
 	"slices"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -106,10 +107,28 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if id == "" {
 		return f.Store.Read(0)
 	}
-	of, err := f.Store.About(id)
-	if err == nil && f.Reads == nil {
-		err = f.Book.Follow()
+	each, err := f.EachOf(id)
+	if err != nil {
+		return nil, err
 	}
+	var of []ledger.Event
+	err = each(func(e ledger.Event) error {
+		of = append(of, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return of, nil
+}
+
+func (f *Factory) EachOf(id string) (each func(see func(ledger.Event) error) error, err error) {
+	if f.Reads == nil {
+		if err := f.Book.Follow(); err != nil {
+			return nil, err
+		}
+	}
+	last, err := f.Store.Last()
 	if err != nil {
 		return nil, err
 	}
@@ -117,6 +136,7 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if err != nil {
 		return nil, err
 	}
+	var made []ledger.Event
 	for _, story := range born.Stories {
 		e, err := f.Store.Born(story)
 		if err != nil {
@@ -128,9 +148,29 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 				return nil, err
 			}
 			e.Evidence = string(alone)
-			of = append(of, e)
+			made = append(made, e)
 		}
 	}
-	slices.SortFunc(of, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	return of, nil
+	slices.SortFunc(made, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	return func(see func(ledger.Event) error) error {
+		left := made
+		upTo := func(sequence uint64) error {
+			for ; len(left) != 0 && left[0].Sequence < sequence; left = left[1:] {
+				if err := see(left[0]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		err := f.Store.Through(func(e ledger.Event) error {
+			if err := upTo(e.Sequence); err != nil {
+				return err
+			}
+			return see(e)
+		}, "SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND sequence <= ? ORDER BY sequence", id, int64(last))
+		if err != nil {
+			return err
+		}
+		return upTo(math.MaxUint64)
+	}, nil
 }

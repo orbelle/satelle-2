@@ -50,8 +50,60 @@ func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.Send("ann", cloud.Act{ID: "act_start", What: cloud.ActStart, About: "post"})
 	is(d.Settled("act_start"), engine.OpCreated, "")
 	d.A.Until("the letter is sent", func() bool { return d.A.Ended("sto_1") })
-	d.Send("ann", cloud.Act{ID: "act_burn", What: "burn", About: "sto_1"})
-	d.Refused("act_burn", "does not know the act burn")
+}
+
+func TestThePrimeCarriesOutEveryKindOfAct(t *testing.T) {
+	testutil.Beside(t)
+	w := hosttest.NewLetters(t)
+	const unknown = "burn"
+	for _, kind := range append(slices.Clone(cloud.Kinds), cloud.Kind{Name: unknown}) {
+		what := kind.Name
+		a := cloud.Act{ID: "act_" + what, By: "ann", What: what}
+		if what == cloud.ActMember {
+			a.To, a.About, a.At = "joined", "cy", "reader"
+		}
+		hosttest.Must(t, w.Obey(t.Context(), []cloud.Act{a}))
+		e := w.Carried(a.ID)
+		actor, kind := "ann", ledger.KindPerson
+		if slices.Contains([]string{cloud.ActLetter, cloud.ActCarried, cloud.ActIssue}, what) {
+			actor, kind = factory.Satelle.Name, factory.Satelle.Kind
+		}
+		if e.Actor != actor || e.ActorKind != kind || e.Host != cloud.Web {
+			t.Errorf("the act %s is in the ledger as %+v", what, e)
+		}
+		if refused := strings.Contains(e.Evidence, "does not know the act"); refused != (what == unknown) {
+			t.Errorf("the act %s is refused as unknown: %t, %s", what, refused, e.Evidence)
+		}
+	}
+}
+
+func TestThePrimeRecordsATalkAndAScheduleAsThePersonOnTheWeb(t *testing.T) {
+	testutil.Beside(t)
+	m := hosttest.Advising(t)
+	m.Put(map[string]string{"workflows/tidy.toml": hosttest.Tidy + "on = \"factory\"\n", "scripts/tidy": hosttest.Tidies})
+	m.Wishes("sto_bell", hosttest.Cy, "A bell")
+	obeys := func(a cloud.Act, operation, subject string) ledger.Event {
+		t.Helper()
+		hosttest.Must(t, m.Obey(t.Context(), []cloud.Act{a}))
+		e := m.Carried(a.ID)
+		if e.Operation != operation || e.Subject != subject && subject != "" || e.Actor != a.By || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web {
+			t.Errorf("the act %s is in the ledger as %+v", a.ID, e)
+		}
+		return e
+	}
+	obeys(cloud.Act{ID: "act_hold", By: "ann", What: cloud.ActSchedule, About: "tidy", To: cloud.ScheduleHold, Reason: "wait"}, engine.OpScheduleHeld, "tidy")
+	obeys(cloud.Act{ID: "act_unhold", By: "ann", What: cloud.ActSchedule, About: "tidy", To: cloud.ScheduleUnhold}, engine.OpScheduleReleased, "tidy")
+	task := obeys(cloud.Act{ID: "act_start", By: "ann", What: cloud.ActSchedule, About: "tidy", To: cloud.ScheduleStart}, engine.OpCreated, "").Subject
+	if run := m.RunOf(task); run == nil || run.Schedule != "tidy" {
+		t.Errorf("the schedule started %s with the run %+v", task, run)
+	}
+
+	word := obeys(cloud.Act{ID: "act_talk", By: "cy", What: cloud.ActTalk, About: "sto_bell", Reason: "It rings."}, engine.OpTalkSaid, "sto_bell").Sequence
+	turn, err := m.Book.TalkBegin("sto_bell", word, "", "adviser", factory.Satelle)
+	hosttest.Must(t, err)
+	hosttest.Must(t, m.Book.TalkAnswer("sto_bell", turn, "One.", []engine.NewStory{{ID: "sto_gong", Created: engine.Created{Title: "a gong", Repository: "child"}}}, factory.Satelle))
+	worded := obeys(cloud.Act{ID: "act_wording", By: "cy", What: cloud.ActWording, About: "sto_bell", To: "sto_gong", For: m.TalkOf("sto_bell").Drafts[0].Worded, Story: &cloud.Story{Title: "a loud gong"}}, engine.OpTalkWorded, "sto_bell").Sequence
+	obeys(cloud.Act{ID: "act_raise", By: "ann", What: cloud.ActRaise, About: "sto_bell", To: "sto_gong", For: worded}, engine.OpCreated, "sto_gong")
 }
 
 func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {

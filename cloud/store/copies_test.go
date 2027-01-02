@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"reflect"
@@ -65,12 +66,14 @@ func TestTheNewestLinesOfEachCopyAreKeptAndNoneTwice(t *testing.T) {
 func TestACopyThatIsNotHeardForAMinuteIsSilentAndTheOthersAreNot(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	tell := func(id string) {
+	tell := func(by interface {
+		Tell(context.Context, cloud.Copy) error
+	}, id string) {
 		t.Helper()
-		must(t, s.hub.Tell(t.Context(), cloud.Copy{Health: cloud.Health{Name: cloud.HubName}, ID: id, Lines: linesOf(time.Now(), 1, 1)}))
+		must(t, by.Tell(t.Context(), cloud.Copy{Health: cloud.Health{Name: cloud.HubName}, ID: id, Lines: linesOf(time.Now(), 1, 1)}))
 	}
 	for _, id := range []string{"late", "lost", "gone"} {
-		tell(id)
+		tell(s.hub, id)
 	}
 	before := s.copies(t)["lost"].Heard
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.copies SET heard = heard - CASE copy WHEN 'late' THEN interval '50 seconds' WHEN 'lost' THEN interval '61 seconds' ELSE interval '8 days' END")
@@ -78,7 +81,7 @@ func TestACopyThatIsNotHeardForAMinuteIsSilentAndTheOthersAreNot(t *testing.T) {
 	if late, lost := all["late"], all["lost"]; late.Silent || !lost.Silent || !lost.Heard.Equal(before.Add(-61*time.Second)) || len(lost.Lines) != 1 {
 		t.Errorf("after 50 seconds a copy is %+v, and after 61 it is %+v", late, lost)
 	}
-	tell("lost")
+	tell(s.server, "lost")
 	all = s.copies(t)
 	if all["lost"].Silent {
 		t.Error("a copy that is heard again is still silent")

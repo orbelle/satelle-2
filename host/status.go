@@ -353,20 +353,19 @@ func (f *Factory) Awaits(id string) (awaits string) {
 	return awaits
 }
 
-func (f *Factory) Items() []engine.Item {
-	items := []engine.Item{}
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
-			items = append(items, *state.Items[id])
+func (f *Factory) EachItem(see func(engine.Item) error) error {
+	var order []string
+	f.Book.View(func(_ engine.Applied, state engine.State) { order = slices.Clone(state.Order) })
+	for _, id := range order {
+		var it engine.Item
+		f.Book.View(func(_ engine.Applied, state engine.State) { it = *state.Items[id] })
+		if err := see(it); err != nil {
+			return err
 		}
-	})
-	return items
+	}
+	return nil
 }
 
-func (f *Factory) EachEvent(see func(ledger.Event) error) (err error) {
-	failed := f.Store.Each(func(e ledger.Event) bool {
-		err = see(e)
-		return err == nil
-	}, "SELECT event FROM events ORDER BY sequence")
-	return cmp.Or(err, failed)
+func (f *Factory) EachEvent(see func(ledger.Event) error) error {
+	return f.Store.Through(see, "SELECT event FROM events ORDER BY sequence")
 }

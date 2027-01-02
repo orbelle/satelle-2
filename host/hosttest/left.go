@@ -41,7 +41,12 @@ func (w *Trial) AgesLeft() {
 
 func (w *Trial) DropsLeft(after time.Duration) (said []string) {
 	w.T.Helper()
-	w.DropLeft(w.T.Context(), time.Now().Add(after), func(s string) { said = append(said, s) })
+	return w.DropsLeftAt(time.Now().Add(after))
+}
+
+func (w *Trial) DropsLeftAt(now time.Time) (said []string) {
+	w.T.Helper()
+	w.DropLeft(w.T.Context(), now, func(s string) { said = append(said, s) })
 	return said
 }
 

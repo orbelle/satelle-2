@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -73,3 +74,12 @@ func ToldTo(t *testing.T, session, what string) string {
 }
 
 var Cy = engine.Actor{Name: "cy", Kind: ledger.KindPerson, Roles: []string{"user"}}
+
+func Advising(t *testing.T) *Member {
+	t.Helper()
+	m := Alone(t, AgentWork("workflows/wish.toml", Wishes, "workflows/rules.toml", WishRules, "skills/advise.md", "Help them.\n", factory.AgentsFile, Coder+Adviser,
+		"scripts/split", "#!/bin/sh\ncp \"$SATELLE_DRAFTS\"/*.toml \"$SATELLE_RAISE\"\n"))
+	m.Edit(factory.ConfigFile, "[machine]", Roster+"[machine]")
+	m.Put(nil)
+	return m
+}
