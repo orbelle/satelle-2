@@ -178,6 +178,7 @@ type shift struct {
 	followed bool
 	*change
 	answers []cloud.Answer
+	duties  []duty
 }
 
 func (s *shift) run(ctx context.Context) error {
@@ -310,7 +311,7 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.noteLimits(ctx, []cloud.Host{{Machine: machine, This: true}}, time.Now()), f.noteTroubles(ctx, []cloud.Host{{Machine: machine, This: true}}), f.noteGivens([]cloud.Host{{Machine: machine, This: true}}), f.takeSettings(ctx), f.notePace(ctx), f.carryExceptions())
+		return s.leads(ctx, []cloud.Host{{Machine: machine, This: true}}, nil)
 	}
 	s.next = time.Now().Add(again)
 	s.soon = s.next
@@ -366,7 +367,7 @@ func (s *shift) take(ctx context.Context) error {
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.noteLimits(ctx, j.Hosts, time.Now()), f.noteTroubles(ctx, j.Hosts), f.noteGivens(j.Hosts), f.takeSettings(ctx), f.notePace(ctx), f.carryExceptions())
+				err = errors.Join(err, s.leads(ctx, j.Hosts, nil))
 			}
 		}
 		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
@@ -505,7 +506,7 @@ func (s *shift) take(ctx context.Context) error {
 		if len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteGivens(n.Hosts), f.exceptionsOf(n.Hosts, n.Head), f.noteAgents(ctx, n.Hosts, true), f.noteLimits(ctx, n.Hosts, time.Now()), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, s.leads(ctx, n.Hosts, &n))
 	}
 	who := "no machine is prime now"
 	if named {

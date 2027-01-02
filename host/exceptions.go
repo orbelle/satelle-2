@@ -364,7 +364,7 @@ func (f *Factory) exceptionsOf(hosts []cloud.Host, head cloud.Head) (faults erro
 			faults = errors.Join(faults, f.takeExceptions(h.Offer.Said().Exceptions, hosts, head, h.ID, h.Principal))
 		}
 	}
-	return errors.Join(faults, f.carryExceptions())
+	return faults
 }
 
 func (f *Factory) takeExceptions(list []keptException, hosts []cloud.Host, head cloud.Head, host int64, account string) (faults error) {

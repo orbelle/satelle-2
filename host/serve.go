@@ -366,7 +366,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	for kind, local := range f.runners {
 		spreads[kind] = spread{f, local}
 	}
-	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
+	s := &shift{f: f, ctx: ctx, tell: tell, change: c, duties: duties}
 	asks := map[string]piece{}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named, Tags: f.tagsAt, Seeks: seeks, Overdue: f.overdue, Overstays: f.overstays,
