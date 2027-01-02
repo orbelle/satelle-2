@@ -202,8 +202,10 @@ with each release, after the server.
   takes nothing but the check of the sign-in. In the place of the content it says `Loading.` The script of the page then sends one
   request to the same address with the header `Satelle-Sections: content,menu`, and puts in the content and the numbers of the menu.
   `content` is the heavier section of each page, and `menu` the numbers and the tags beside it. Only the first answer counts as a visit. Each
-  request checks again that the person may see the page. When a section cannot be read its place says so, and the script asks for it again after
-  10 seconds, and after longer pauses while that goes on. A browser without scripts is sent on once to the same address with `whole=1`. That leaves the
+  request checks again that the person may see the page. When a section cannot be read its place says so, and the script asks for it again: after
+  2 seconds on a page that the browser has just loaded, and after 20 seconds on one that was reached by a click within the pages or that
+  had its content already. Each further pause is twice as long, up to 5 minutes. A hidden tab waits until it is seen again.
+  A browser without scripts is sent on once to the same address with `whole=1`. That leaves the
   cookie `satelle-plain` and leads back, and from then on this browser gets each page whole. The script deletes the cookie. A page for who may not see the factory, a page for a reader, and a page of a factory that is still being read come whole too.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   what has changed. It sends the version of each of its two sections, `content=` and `menu=`, as the page had them in `data-version`. A version
