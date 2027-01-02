@@ -129,6 +129,24 @@ func (m *member) did(id, operation string) (found []engine.Action) {
 	return found
 }
 
+func (m *member) went(id, step string) string {
+	m.t.Helper()
+	var parts []string
+	for _, e := range m.events0() {
+		if e.Subject != id || e.Station != step || e.Operation != engine.OpStarted && e.Operation != engine.OpLapsed {
+			continue
+		}
+		var a engine.Action
+		must(m.t, json.Unmarshal([]byte(e.Evidence), &a))
+		if e.Operation == engine.OpStarted {
+			parts = append(parts, "given to "+a.Worker)
+		} else {
+			parts = append(parts, "given back by "+a.Worker+": "+a.Reason)
+		}
+	}
+	return id + " was " + strings.Join(parts, ", ")
+}
+
 func column(t *testing.T, address, query string) []string {
 	t.Helper()
 	conn, err := pgx.Connect(t.Context(), address)
@@ -622,7 +640,7 @@ func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *t
 		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
 	}
 	if a.runs("sto_1") != "host 1" || a.runs("sto_2") != "host 2" || a.runs("sto_3") != "host 3" {
-		t.Fatalf("AC1: the work is with %s, %s and %s", a.runs("sto_1"), a.runs("sto_2"), a.runs("sto_3"))
+		t.Fatalf("AC1: the work is with %s, %s and %s\n%s\n%s\n%s", a.runs("sto_1"), a.runs("sto_2"), a.runs("sto_3"), a.went("sto_1", "first"), a.went("sto_2", "first"), a.went("sto_3", "first"))
 	}
 	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
 	a.stop()
