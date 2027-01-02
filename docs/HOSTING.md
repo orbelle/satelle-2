@@ -323,7 +323,7 @@ or the next load of a page of the factory or of the list of factories, or the ne
 events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
 
 **Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
-the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
+the tool `read`. [Ask the hub](RUN.md#ask-the-hub) says how. The same code answers both. Postgres chooses, sorts and
 counts the rows of the first two lines, and sends only those that the answer needs:
 
 | Part | Where its rows are read |

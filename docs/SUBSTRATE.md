@@ -3369,7 +3369,7 @@ test -z "$SATELLE_ATTACHMENTS" || jq -r '.[] | select(.File) | .File' "$SATELLE_
 ```
 
 Work goes on without an attachment that it lacks. A script that needs one ends with a reason of its own. Update every
-machine first and the server after that: an older machine gives its work no attachments and sets no such variable.
+machine first, and the server and the hub after that: an older machine gives its work no attachments and sets no such variable.
 
 ## An action for the operator
 

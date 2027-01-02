@@ -480,7 +480,7 @@ next changes by itself, and is asked for again then.
 
 | Story | What it builds on |
 |---|---|
-| sto_022d61a0 | one function works out a section, from rows on the server and from the local state on a machine |
+| sto_022d61a0 | one function works out a section, from rows in the database and from the local state on a machine |
 | sto_a541c921 | a refresh sends the versions that the page has, and fetches the sections with another one |
 | sto_e668fa87 | a copy keeps a section under its name, its version and the rights of the asker. It is not used after the moment at which it changes by itself |
 | sto_6ebea44d | a copy listens for the notice where the address gives it a session of its own. It finds that out by a notice to itself, so there is no setting. Else it looks at `live_sections` |
@@ -496,10 +496,10 @@ server and without one:
 
 - `state.db`, the state of the factory as this machine has worked it out, and `ledger.db`, the ledger, for the events after
   it and for texts;
-- with a server also `joined.json`, what the server said last, such as the other machines. `satelle serve` brings new
+- with a server also `joined.json`, what the hub said last, such as the other machines. `satelle serve` brings new
   events into `ledger.db`.
 
-`satelle query --server` has the server read live rows, and no other command does. `satelle services` asks only how far they are behind. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
+`satelle query --server` has the hub read live rows, and no other command does. `satelle services` asks only how far they are behind. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
 that works out a section, and not the store. `state.db` keeps its bytes and its form, so `internal/whole` stays, with what
 the machines need of it.
 

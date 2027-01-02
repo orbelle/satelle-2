@@ -3151,8 +3151,8 @@ satelle attachment 431 "the door.png" door.png
 - Secrets are taken out of the name, but nobody searches the content. When a picture shows a key or a password, take the
   picture away and change the key: an agent may have read it.
 
-Update every machine of the factory first, and the server after that. Each machine tells the hub that it knows
-attachments, so that the server can refuse to send any to one that does not. An older machine reads a ledger with
+Update every machine of the factory first, and the server and the hub after that. Each machine tells the hub that it knows
+attachments, so that the hub can refuse to send any to one that does not. An older machine reads a ledger with
 attachments, but shows none, gives its work none, and does not know that one was taken away. A ledger without
 attachments is read as before.
 
@@ -3312,7 +3312,7 @@ lead with a ledger of its own: that line has everything, so drop what you had.
 - You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines, blockers and limits need
   the right `see`.
 
-### Ask the server
+### Ask the hub
 
 `satelle query` answers from the ledger that this machine holds. On a machine that has joined a server,
 `satelle query --server` takes the same question to the hub. The machine needs no copy that is up to date for that, and gets only the
@@ -4494,7 +4494,7 @@ say that it is a question.
   added, so a question can be sent again when it is not sure that it arrived. Another question
   needs another mark.
 - A question and an alert with the same mark are two requests.
-- Update the server and every machine of the factory first. The server keeps a question back
+- Update the server, the hub and every machine of the factory first. The hub keeps a question back
   from a prime with an older satelle, and it waits until a newer one leads.
 
 The factory answers with `satelle message write`, or on the page of the request under Write to
@@ -5122,7 +5122,7 @@ holds one test for each of these paths and no other:
 31. A person and their agent session change the factory from a machine that stands by, the prime carries it out, the person applies one commit and tries another that the prime did not have, and moves the lead to their machine from there.
 32. An owner adds a reader to a factory without roles, a browser signs in with its key and opens the live pages, and none opens any more once the reader is taken out.
 33. A check signs in to the server with a private key and nobody present, opens a story of its factory and reads the head of its ledger at the hub, and is refused once the server has started without its key.
-34. A person opens an exception while the server is away, their session runs what another repository owns, the person ends it, and once the server is back its request goes on with what ran and what was changed.
+34. A person opens an exception while the server and the hub are away, their session runs what another repository owns, the person ends it, and once both are back its request goes on with what ran and what was changed.
 35. An operator tests the services with one command, which signs in with a private key and opens the main pages in a browser, and reads how long each page took.
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
