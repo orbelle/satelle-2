@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -101,4 +102,12 @@ func (w *Trial) OnlyAsk() engine.Asked {
 		w.T.Fatalf("status lists %d questions and not one: %+v", len(s.Asks), s.Asks)
 	}
 	return s.Asks[0]
+}
+
+func NewNorth(t *testing.T) *North {
+	t.Helper()
+	o := &North{Key: OtherKey, Became: cloud.Became{State: "open"}}
+	o.Server = httptest.NewServer(o)
+	t.Cleanup(o.Close)
+	return o
 }

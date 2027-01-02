@@ -2,11 +2,9 @@ package share_test
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -83,12 +81,12 @@ func TestAResultThatAnotherMachineCannotPushSaysWhatTheGitServerSaid(t *testing.
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.Beside(t)
-			h := newAhead(t)
+			h := hosttest.NewAhead(t)
 			bare := h.Remote("")
 			if hosttest.RefusesPushes(t, bare, "may not write"); !c.refuses {
 				hosttest.Must(t, os.Rename(bare, bare+".away"))
 			}
-			p := h.BringBack(t.Context(), h.Place, engine.Action{Kind: c.kind, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-c.since))
+			p := h.BringBack(t.Context(), h.Place, engine.Action{Kind: c.kind, Item: "sto_1", Step: "first", Revision: h.Old}, engine.Report{Verdict: engine.Passed}, h.Now, time.Now().Add(-c.since))
 			if p.Lost == "" || !p.Unfit || (p.Report.Lacks != "") != (c.want != "") || !strings.Contains(p.Report.Lacks, c.want) {
 				t.Errorf("%+v came back", p)
 			}
@@ -106,7 +104,7 @@ func TestAMachineThatGotNoGitTokenInTimeIsNotRecordedAsLackingSomething(t *testi
 		"the server cannot be reached":           {true, factory.NoToken},
 	} {
 		t.Run(name, func(t *testing.T) {
-			g, h := hosttest.GivesTokens(t), newAhead(t)
+			g, h := hosttest.GivesTokens(t), hosttest.NewAhead(t)
 			bare := h.Remote("")
 			address := g.Serves(filepath.Dir(bare), func(string, *http.Request) {})
 			hosttest.Git(t, h.Child, "remote", "set-url", "--push", "origin", address+"/"+filepath.Base(bare))
@@ -114,7 +112,7 @@ func TestAMachineThatGotNoGitTokenInTimeIsNotRecordedAsLackingSomething(t *testi
 				hosttest.WaitsForToken(t, time.Second)
 				g.Ends()
 			}
-			p := h.BringBack(t.Context(), h.Place, engine.Action{Kind: engine.KindCommand, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-factory.PushesOn))
+			p := h.BringBack(t.Context(), h.Place, engine.Action{Kind: engine.KindCommand, Item: "sto_1", Step: "first", Revision: h.Old}, engine.Report{Verdict: engine.Passed}, h.Now, time.Now().Add(-factory.PushesOn))
 			if p.Report.Lacks != "" || !strings.Contains(p.Lost, c.want) || !strings.Contains(p.Lost, "stays on") {
 				t.Errorf("%+v came back", p)
 			}
@@ -197,49 +195,5 @@ func TestAStepWhoseMachineLacksWhatAGateBeforeThePushNeedsBeginsAgainElsewhere(t
 	}
 	if why := w.KeptAway(engine.Action{Item: "sto_1", Step: "first"}, w.Here()); !strings.Contains(why, "gate clean: a scanner") {
 		t.Errorf("the step is kept away because %q", why)
-	}
-}
-
-func TestEachProgramCanSayWhatItsMachineLacks(t *testing.T) {
-	w := hosttest.NewTrial(t)
-	for _, c := range []struct{ verdict, want string }{{"cannot", "a pen"}, {"passed", ""}} {
-		t.Run(c.verdict, func(t *testing.T) {
-			output := `{"verdict":"` + c.verdict + `","reason":"I looked","lacks":" a pen "}`
-			quoted, err := json.Marshal(output)
-			hosttest.Must(t, err)
-			hosttest.StandIns(t, map[string]string{
-				"claude": `printf '%s\n' '{"type":"result","structured_output":` + output + `}'`,
-				"grok":   `printf '%s\n' '{"type":"result","result":` + string(quoted) + `}'`,
-				"agy":    `printf '%s\n' '{"event":"result","result":{"structured_output":` + output + `}}'`,
-			})
-			for program := range factory.Adapters {
-				for _, offered := range []bool{true, false} {
-					s := factory.AgentSession{ID: factory.NewUUID(), Dir: t.TempDir(), Prompt: factory.Question, Lacks: offered}
-					r := w.Runner(func(ctx context.Context, _ engine.Action) (engine.Report, error) {
-						return w.AskAgent(ctx, factory.Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil), nil
-					}).Run(t.Context(), engine.Action{Kind: engine.KindCold, Item: "sto_1", Gate: "g", Revision: engine.Revision{ID: "a"}})
-					if string(r.Verdict) != c.verdict || r.Lacks != c.want {
-						t.Errorf("%s: %+v", program, r)
-					}
-					told := strings.Join(factory.Adapters[program].Args(s), " ")
-					if program == "grok" {
-						told = hosttest.Read(t, w.SessionDir(s.ID), "prompt.md")
-					}
-					if strings.Contains(told, `"lacks"`) != offered || strings.Contains(told, factory.LacksOf) != offered {
-						t.Errorf("%s: offered %t, it is told %s", program, offered, told)
-					}
-				}
-			}
-		})
-	}
-	for _, s := range []factory.AgentSession{{Lacks: true}, {Lacks: true, Actions: true, Criteria: []string{"AC1"}}, {Lacks: true, Answers: []string{"keep"}}} {
-		var schema struct {
-			Properties map[string]any
-			Required   []string
-		}
-		hosttest.Must(t, json.Unmarshal([]byte(s.Schema()), &schema))
-		if schema.Properties["lacks"] == nil || slices.Contains(schema.Required, "lacks") {
-			t.Errorf("%+v", schema)
-		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -111,5 +112,36 @@ func TestANewWorkerWithoutWorkOfAnAgentIsJudgedForNone(t *testing.T) {
 	hosttest.Must(t, n.Agents(ctx))
 	if len(said) != 0 || n.Wrong != 0 || ctx.Err() != nil {
 		t.Errorf("it says %+v, and ends with %v", said, ctx.Err())
+	}
+}
+
+func TestAFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "factory")
+	path := filepath.Join(home, factory.Agy.Trust.File)
+	now := time.Now()
+	a := factory.Agent{Program: "agy", Model: "one"}
+	failing := cloud.Agent{Program: "agy", Model: "one", State: cloud.Failing, Reason: "it stopped", Checked: now}
+	expired := cloud.Agent{Program: "agy", Model: "one", State: cloud.AtLimit, Until: now.Add(-time.Minute), Checked: now.Add(-time.Hour)}
+	const again = "satelle worker nut"
+	for _, c := range []struct {
+		name, settings, root string
+		kept                 cloud.Agent
+		now                  bool
+		fault, fix           string
+	}{
+		{"not in the list", "{}", root, failing, true, "agy does not trust the folder " + root + ": it stopped", again + " --trust"},
+		{"settings that are not plain JSON", "{ // a note\n}", root, failing, true, "agy does not work: it stopped; " + path + " is not plain JSON", "ssh -t nut 'cd " + root + " && agy'"},
+		{"the home folder", "{}", home, failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
+		{"a folder that holds the home folder", "{}", filepath.Dir(home), failing, true, "the factory is the home folder", "move the factory to a folder of its own"},
+		{"a limit that is over", "{}", root, expired, false, "it is not checked yet: it was at its limit until ", again},
+	} {
+		hosttest.Write(t, path, c.settings)
+		var said []host.Step
+		w := &host.NewWorker{HandedTo: host.HandedTo{Machine: "nut"}, Steps: host.Steps{Say: func(s host.Step) { said = append(said, s) }}, Home: home, AtRoot: c.root}
+		w.Judge("coder", a, c.kept, c.now, "")
+		if len(said) != 1 || !strings.Contains(said[0].Fault, c.fault) || said[0].Fix != c.fix {
+			t.Errorf("%s: it says %+v", c.name, said)
+		}
 	}
 }

@@ -16,8 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
-	"github.com/orbelle/satelle/v2/host/share"
-	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -88,51 +86,6 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 		w.Reported("sto_1", engine.Report{Verdict: engine.Passed})
 		if _, _, made, err = w.Session(t.Context(), w.NextOf("sto_1")); err != nil || strings.Contains(made.Prompt, "the author may do it") {
 			t.Errorf("a gate of the step is told of the review: %v\n%s", err, made.Prompt)
-		}
-	}
-}
-
-func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewRouted(t)
-	w.Put(map[string]string{factory.AgentsFile: hosttest.Reader, "skills/do.md": "Is it for a person?\n",
-		factory.ConfigFile: strings.Replace(hosttest.Read(t, w.Root, factory.Folder+"/"+factory.ConfigFile), "[machine]\n", "[machine]\n[people]\nann = []\n[actions.do]\nagent = \"reader\"\nskill = \"do\"\nrefusals = 1\n", 1)})
-	hosttest.Must(t, w.Book.Create("sto_2", engine.Created{Title: "sto_2", Repository: "child"}, hosttest.Ann))
-	hosttest.Must(t, w.Book.Revise("sto_2", engine.Revision{ID: "r1"}, factory.Satelle))
-	call := engine.Call{Kind: "do", Title: "Approve it", Reason: "only a person may", Steps: []string{"Open the link"}}
-	asks := func(w *hosttest.Trial) {
-		t.Helper()
-		_, err := w.Book.Ask("sto_2", call, hosttest.Conductor)
-		hosttest.Must(t, err)
-	}
-	before := w.Newest()
-	asks(w)
-	common, err := w.Store.Read(0)
-	hosttest.Must(t, err)
-	w.Reported("sto_2", engine.Report{Verdict: engine.Passed, Reason: "only a person can"})
-	if found := w.LostAfter(before); len(found) != 2 || found[1].Result != nil || !strings.Contains(found[1].Why, "an action that was set aside too") {
-		t.Errorf("the review of an action that is not in the ledger of the others is kept as %+v", found)
-	}
-	for name, another := range map[string]bool{"the same action": false, "another action": true} {
-		next := w.Clone()
-		hosttest.Must(t, next.Store.Append(common))
-		hosttest.Must(t, next.Book.Follow())
-		hosttest.Must(t, next.Book.Note(factory.OpAside, "", share.SetAside{Host: "nut", File: "one", Events: 2, Results: w.LostAfter(len(common))}, factory.Satelle))
-		if another {
-			hosttest.Must(t, next.Book.Move("sto_2", "last", "", "it is done", hosttest.Ann))
-			hosttest.Must(t, next.Book.Note(engine.OpDeclined, "sto_2", engine.Action{}, factory.Satelle))
-			asks(next)
-		}
-		a := next.NextOf("sto_2")
-		r, _, _ := next.Had(t.Context(), a)
-		if a.Gate != engine.ReviewGate || (r != nil) == another || r != nil && r.Reason != "only a person can" {
-			t.Errorf("%s: for %+v the review that was set aside gives %+v", name, a, r)
-		}
-		hosttest.Must(t, next.SettleAsides())
-		list, err := next.Missed()
-		hosttest.Must(t, err)
-		if (len(list) == 1) != another || another && !strings.Contains(list[0].Reason, "the result of reviewing the action was set aside on nut and is not taken: the action that it judged is not open any more") {
-			t.Errorf("%s: it is named as %+v", name, list)
 		}
 	}
 }

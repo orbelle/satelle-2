@@ -1,4 +1,4 @@
-package work_test
+package factory_test
 
 import (
 	"errors"

@@ -3,9 +3,7 @@ package share_test
 import (
 	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -172,34 +170,46 @@ func TestFilesThatAreSentAndFetchedSeveralTimesAtOnceArrive(t *testing.T) {
 	})
 }
 
-func TestNothingThatCarriedFilesStaysWhenAnotherGitHoldsTheRefsForLong(t *testing.T) {
+func TestAnItemWithoutCommitsThatComesBackHasItsFiles(t *testing.T) {
 	testutil.Beside(t)
 	w := hosttest.NewSmall(t)
+	w.Put(map[string]string{"workflows/small.toml": hosttest.Looks + "command = \"small\"\n"})
 	w.Published()
-	w.ApplyNow()
+	bare := hosttest.Git(t, w.Root, "remote", "get-url", "origin")
 	p := w.Story("sto_1", "")
-	hosttest.Write(t, filepath.Join(p.Dir, "paper"), "made\n")
-	files := w.RevisionOf("sto_1").ID
-	hosttest.Git(t, w.Root, "config", "core.packedRefsTimeout", "0")
-	held := filepath.Join(w.Root, ".git", "packed-refs.lock")
-	hosttest.Write(t, held, "")
-	ended := make(chan error, 1)
-	go func() { ended <- w.SendFiles(t.Context(), p, files) }()
-	removes := func() bool {
-		locks, err := filepath.Glob(filepath.Join(w.Root, ".git", "refs", "satelle", "files", "sto_1", "*.lock"))
+	paper, tool := filepath.Join(p.Dir, "parts/paper"), filepath.Join(p.Dir, "tool")
+	hosttest.Write(t, paper, "written\n")
+	hosttest.Write(t, tool, "#!/bin/sh\n")
+	hosttest.Must(t, os.Chmod(tool, 0o755))
+	made := w.Recorded("sto_1")
+	has := func(when string) {
+		t.Helper()
+		if missing := w.FilesMissing(t.Context(), []string{"sto_1"}); len(missing) != 0 {
+			t.Errorf("%s this machine says that it lacks the files", when)
+		}
+		if got := w.RevisionOf("sto_1"); got.ID != made.ID {
+			t.Errorf("%s it is at %s and not at %s", when, got.ID, made.ID)
+		}
+		about, err := os.Stat(tool)
 		hosttest.Must(t, err)
-		return slices.ContainsFunc(locks, func(lock string) bool { return factory.Exists(strings.TrimSuffix(lock, ".lock")) })
+		if hosttest.Read(t, p.Dir, "parts/paper") != "written\n" || about.Mode().Perm()&0o100 == 0 {
+			t.Errorf("%s the files are not the same", when)
+		}
 	}
-	testutil.Until(t, time.Millisecond, "what carried the files is being removed", func() bool { return removes() || len(ended) == 1 }, nil)
-	if out, err := exec.Command("git", "-C", w.Root, "-c", "core.packedRefsTimeout=1000", "pack-refs").CombinedOutput(); err == nil || !strings.Contains(string(out), "packed-refs.lock") {
-		t.Fatalf("a git that waits a second for the refs did not give up: %v %s", err, out)
+	hosttest.Must(t, w.SendFiles(t.Context(), p, made.ID))
+	hosttest.Must(t, w.Book.Move("sto_1", "dropped", "", "not wanted", hosttest.Ann))
+	hosttest.Must(t, w.SweepFiles(t.Context()))
+	if left := hosttest.Git(t, bare, "for-each-ref", "refs/heads/satelle/"); left != "" {
+		t.Fatalf("the remote still holds %s", left)
 	}
-	if len(ended) == 1 || !removes() {
-		t.Error("what carried the files is not waited for while another git holds the refs")
+	w.Tidy(t.Context(), func(s string) { t.Error(s) })
+	if factory.Exists(p.Dir) {
+		t.Fatal("the folder stays")
 	}
-	hosttest.Must(t, os.Remove(held))
-	hosttest.Must(t, <-ended)
-	if left := hosttest.Git(t, w.Root, "for-each-ref", "refs/satelle/files/"); left != "" {
-		t.Errorf("the factory still has %s", left)
-	}
+	hosttest.Must(t, w.Book.Move("sto_1", "first", "", "wanted", hosttest.Ann))
+	has("once it goes on")
+	hosttest.Must(t, os.Remove(p.Dir+".ready"))
+	hosttest.Must(t, os.Remove(tool))
+	hosttest.Write(t, filepath.Join(p.GitDir, "index.lock"), "")
+	has("after a making that was cut off")
 }

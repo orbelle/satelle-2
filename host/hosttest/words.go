@@ -110,3 +110,5 @@ func (w *Trial) Rest(items []string) bool {
 		return err != nil || !it.Rests
 	})
 }
+
+const KilnIsThere = "#!/bin/sh\ntest -e ../kiln || { echo no kiln here; exit 1; }\n"

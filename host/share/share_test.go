@@ -292,8 +292,8 @@ func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.
 
 func TestAMachineBeginsNoWorkUnderALeaseThatHasRunOut(t *testing.T) {
 	testutil.Beside(t)
-	h := newAhead(t)
-	h.begin("host 1")
+	h := hosttest.NewAhead(t)
+	h.BeginsAs("host 1")
 	begun := h.Book.Begun(func(engine.Action) bool { return true })
 	l := cloud.Lease{ID: 7, Event: begun[0].Event(), Host: 1}
 	t.Cleanup(h.Share.Stop)
@@ -470,66 +470,6 @@ func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *t
 	}
 }
 
-func TestAWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewTrial(t)
-	w.ApplyNow()
-	p := w.Story("sto_1", "child")
-	commit := func(name string) string {
-		hosttest.Write(t, filepath.Join(p.Dir, name), "x\n")
-		hosttest.Git(t, p.Dir, "add", "--all")
-		hosttest.Git(t, p.Dir, "commit", "--quiet", "-m", name)
-		return hosttest.Git(t, p.Dir, "rev-parse", "HEAD")
-	}
-	old := w.RevisionOf("sto_1")
-	hosttest.Must(t, w.Book.Revise("sto_1", old, hosttest.Ann))
-	w.RevisionOf("sto_1")
-	here := commit("here")
-	if r := w.RevisionOf("sto_1"); r.ID != here || r.Base != old.ID {
-		t.Fatalf("what is done here does not count: %+v", r)
-	}
-	hosttest.Must(t, w.Book.Revise("sto_1", w.RevisionOf("sto_1"), hosttest.Ann))
-	w.RevisionOf("sto_1")
-	there := commit("there")
-	hosttest.Git(t, p.Dir, "reset", "--quiet", "--hard", here)
-	hosttest.Write(t, filepath.Join(p.Dir, "left"), "x\n")
-	hosttest.Must(t, w.Book.Revise("sto_1", engine.Revision{ID: there, Base: old.ID}, hosttest.Ann))
-	if r := w.RevisionOf("sto_1"); r.ID != there || !factory.Exists(filepath.Join(p.Dir, "there")) || factory.Exists(filepath.Join(p.Dir, "left")) {
-		t.Errorf("a worktree that is behind is taken for new work: %+v, and the ledger is at %s", r, there)
-	}
-}
-
-func TestWhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails(t *testing.T) {
-	a := factory.Able{Found: map[string]factory.Found{}, Items: 1}
-	looks := 0
-	look := func(err error) func() error { return func() error { looks++; return err } }
-	a.Learn("one", time.Hour, 0, look(fmt.Errorf("no")))
-	if o := a.Offer(nil); o.Lacks["one"] != "no" || len(o.Has) != 0 {
-		t.Errorf("%+v", o)
-	}
-	a.Learn("one", time.Hour, 0, look(nil))
-	a.Learn("one", time.Hour, 0, look(nil))
-	if o := a.Offer(nil); looks != 2 || !slices.Equal(o.Has, []string{"one"}) || len(o.Lacks) != 0 {
-		t.Errorf("after %d looks %+v", looks, o)
-	}
-	a.Forget("one")
-	if o := a.Offer(nil); len(o.Has) != 0 {
-		t.Errorf("an old answer is given: %+v", o)
-	}
-	a.Learn("one", time.Hour, 0, func() error {
-		a.Fails("one", fmt.Errorf("gone since"))
-		return nil
-	})
-	if o := a.Offer(nil); o.Lacks["one"] != "gone since" {
-		t.Errorf("a look that began before the failure counts: %+v", o)
-	}
-	hosttest.Ages(&a, "one")
-	a.Learn("one", time.Hour, 0, look(nil))
-	if o := a.Offer(nil); !slices.Equal(o.Has, []string{"one"}) || len(o.Lacks) != 0 {
-		t.Errorf("the next look does not count: %+v", o)
-	}
-}
-
 func TestAnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits(t *testing.T) {
 	testutil.Beside(t)
 	hosttest.Virtually(t, func(t *testing.T) {
@@ -635,138 +575,12 @@ func TestAnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.T) {
 	a.Until("the story ends", func() bool { return a.Ended("sto_1") })
 }
 
-type ahead struct {
-	*hosttest.Trial
-	factory.Place
-	old, now engine.Revision
-}
-
-func newAhead(t *testing.T) *ahead {
-	t.Helper()
-	w := hosttest.NewSmall(t)
-	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "small.toml"), strings.NewReplacer("\"hold\"\n", "\"small\"\ngates = [\"seen\"]\n").Replace(hosttest.TwoSteps))
-	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "rules.toml"), strings.Replace(hosttest.Seen, "\"look\"", "\"small\"", 1))
-	hosttest.Git(t, w.Root, "commit", "--quiet", "-am", "A gate")
-	w.ApplyNow()
-	w.Role.Know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
-	h := &ahead{Trial: w, Place: w.Story("sto_1", "child")}
-	h.old = w.RevisionOf("sto_1")
-	hosttest.Must(t, w.Book.Revise("sto_1", h.old, hosttest.Ann))
-	w.RevisionOf("sto_1")
-	w.Commit(h.Place, "recorded")
-	h.now = w.RevisionOf("sto_1")
-	hosttest.Must(t, w.Book.Revise("sto_1", h.now, hosttest.Ann))
-	return h
-}
-
-func (h *ahead) begin(who string) engine.Action {
-	h.T.Helper()
-	due, err := h.Book.Due()
-	hosttest.Must(h.T, err)
-	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" })
-	if i < 0 {
-		h.T.Fatal("nothing is due")
-	}
-	hosttest.Must(h.T, h.Book.Do(due[i], factory.Satelle, who))
-	return due[i]
-}
-
-func (h *ahead) stopped(who string) {
-	h.T.Helper()
-	h.begin(who)
-	hosttest.Must(h.T, h.Book.Lapse("sto_1", who, "stopped", factory.Satelle))
-}
-
-func (h *ahead) finished(who string) {
-	h.T.Helper()
-	r := h.begin(who).Answer(engine.Passed, "")
-	r.After = &h.now
-	hosttest.Must(h.T, h.Book.Finish(r, factory.Satelle))
-}
-
-func (h *ahead) again() {
-	h.T.Helper()
-	hosttest.Must(h.T, h.Close())
-	hosts := h.Role.Known()
-	f, err := host.Open(h.Root)
-	hosttest.Must(h.T, err)
-	f.Role.Know(hosts)
-	h.Factory = f
-}
-
-func (h *ahead) head() string { return hosttest.Git(h.T, h.Dir, "rev-parse", "HEAD") }
-
-func TestAWorktreeIsResetOnlyWhenItIsNotAheadOrAnotherHostWorkedSince(t *testing.T) {
-	testutil.Beside(t)
-	for what, c := range map[string]struct {
-		do    func(h *ahead) string
-		stays bool
-	}{
-		"ahead of a revision that it was not seen at": {func(h *ahead) string {
-			h.stopped("host 1")
-			return h.Commit(h.Place, "last")
-		}, true},
-		"ahead, and another host finished since": {func(h *ahead) string {
-			h.RevisionOf("sto_1")
-			h.stopped("host 1")
-			last := h.Commit(h.Place, "last")
-			h.finished("host 2")
-			return last
-		}, false},
-		"ahead, and another host finished since, and a gate was started here": {func(h *ahead) string {
-			h.RevisionOf("sto_1")
-			h.stopped("host 1")
-			last := h.Commit(h.Place, "last")
-			h.finished("host 2")
-			if a := h.begin("host 1"); a.Gate != "seen" {
-				h.T.Fatalf("%+v was started", a)
-			}
-			return last
-		}, false},
-		"ahead by what was done after another host finished": {func(h *ahead) string {
-			h.RevisionOf("sto_1")
-			h.finished("host 2")
-			h.RevisionOf("sto_1")
-			return h.Commit(h.Place, "last")
-		}, true},
-		"on another line": {func(h *ahead) string {
-			hosttest.Git(h.T, h.Dir, "reset", "--quiet", "--hard", h.old.ID)
-			return h.Commit(h.Place, "last")
-		}, false},
-	} {
-		for _, reopened := range []bool{false, true} {
-			for _, given := range []bool{false, true} {
-				t.Run(fmt.Sprintf("%s, reopened %v, given %v", what, reopened, given), func(t *testing.T) {
-					testutil.Beside(t)
-					h := newAhead(t)
-					last := c.do(h)
-					if reopened {
-						h.again()
-					}
-					want := h.now.ID
-					if c.stays {
-						want = last
-					}
-					if given {
-						hosttest.Must(t, h.Bring(t.Context(), h.Place, engine.Action{Item: "sto_1", Revision: h.now}))
-					} else if got := h.RevisionOf("sto_1").ID; got != want {
-						t.Errorf("the revision is %s and not %s", got, want)
-					}
-					if got := h.head(); got != want {
-						t.Errorf("the worktree is at %s and not at %s", got, want)
-					}
-				})
-			}
-		}
-	}
-}
-
 func TestAGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 	testutil.Beside(t)
 	for _, kind := range []engine.Kind{engine.KindCommand, engine.KindAsk, engine.KindCheck, engine.KindCold} {
 		t.Run(string(kind), func(t *testing.T) {
 			testutil.Beside(t)
-			h := newAhead(t)
+			h := hosttest.NewAhead(t)
 			bare := filepath.Join(t.TempDir(), "child.git")
 			hosttest.Git(t, h.Child, "clone", "--quiet", "--bare", h.Child, bare)
 			hosttest.Git(t, h.Child, "remote", "add", "origin", bare)
@@ -775,12 +589,12 @@ func TestAGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 				ran++
 				return engine.Report{Verdict: engine.Passed}, nil
 			})}
-			h.stopped("host 1")
+			h.StoppedAs("host 1")
 			last := h.Commit(h.Place, "last")
-			a := engine.Action{Item: "sto_1", Kind: kind, Gate: "seen", Revision: h.now, Session: "none"}
+			a := engine.Action{Item: "sto_1", Kind: kind, Gate: "seen", Revision: h.Now, Session: "none"}
 			p := h.CarryOut(t.Context(), a)
-			if ran != 0 || p.Lost != "" || p.Now == nil || p.Now.ID != last || !p.Barred || p.Report.Verdict != engine.Cannot || h.head() != last {
-				t.Fatalf("the gate ran %d times, the worktree is at %s, and %+v came back", ran, h.head(), p)
+			if ran != 0 || p.Lost != "" || p.Now == nil || p.Now.ID != last || !p.Barred || p.Report.Verdict != engine.Cannot || h.Tip() != last {
+				t.Fatalf("the gate ran %d times, the worktree is at %s, and %+v came back", ran, h.Tip(), p)
 			}
 			if got := hosttest.Git(t, bare, "rev-parse", factory.Shared("sto_1", last)); got != last {
 				t.Errorf("the git remote has %s", got)
@@ -804,12 +618,12 @@ func TestAGateDoesNotRunWhenItsWorktreeIsMovedAsItBegins(t *testing.T) {
 			}
 			t.Run(string(kind)+", "+name, func(t *testing.T) {
 				testutil.Beside(t)
-				h := newAhead(t)
+				h := hosttest.NewAhead(t)
 				h.Upstream("origin", "main")
-				given := h.now
+				given := h.Now
 				if earlier {
-					hosttest.Git(t, h.Dir, "reset", "--quiet", "--hard", h.old.ID)
-					given = engine.Revision{ID: h.Commit(h.Place, "other"), Base: h.now.Base}
+					hosttest.Git(t, h.Dir, "reset", "--quiet", "--hard", h.Old.ID)
+					given = engine.Revision{ID: h.Commit(h.Place, "other"), Base: h.Now.Base}
 					hosttest.Must(t, h.Book.Revise("sto_1", given, hosttest.Ann))
 				}
 				ran, moved := 0, ""
@@ -819,16 +633,16 @@ func TestAGateDoesNotRunWhenItsWorktreeIsMovedAsItBegins(t *testing.T) {
 				})
 				h.Runners = map[engine.Kind]engine.Runner{kind: hosttest.StoodIn(func(ctx context.Context, a engine.Action) engine.Report {
 					if earlier {
-						hosttest.Must(t, h.Bring(ctx, h.Place, engine.Action{Item: "sto_1", Revision: h.now}))
+						hosttest.Must(t, h.Bring(ctx, h.Place, engine.Action{Item: "sto_1", Revision: h.Now}))
 					} else {
 						h.Commit(h.Place, "next")
 						hosttest.Must(t, h.Book.Revise("sto_1", h.RevisionOf("sto_1"), hosttest.Ann))
 					}
-					moved = h.head()
+					moved = h.Tip()
 					return real.Run(ctx, a)
 				})}
 				p := h.CarryOut(t.Context(), engine.Action{Item: "sto_1", Kind: kind, Gate: "seen", Revision: given, Session: "none"})
-				if moved == given.ID || earlier && moved != h.now.ID {
+				if moved == given.ID || earlier && moved != h.Now.ID {
 					t.Fatalf("the worktree was moved from %s to %s", given.ID, moved)
 				}
 				if ran != 0 {
@@ -857,7 +671,7 @@ func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun
 		t.Run(name, func(t *testing.T) {
 			testutil.Beside(t)
 			const gates = 4
-			h := newAhead(t)
+			h := hosttest.NewAhead(t)
 			bare := h.Upstream("origin", "main")
 			main := hosttest.Git(t, bare, "rev-parse", "main")
 			commit := hosttest.Lands(t, bare, "main", "elsewhere")
@@ -900,42 +714,6 @@ func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun
 				t.Errorf("%d of %d gates ran", count, gates)
 			}
 		})
-	}
-}
-
-func TestALateCommitOfALostAttemptDoesNotCount(t *testing.T) {
-	testutil.Beside(t)
-	h := newAhead(t)
-	h.RevisionOf("sto_1")
-	h.stopped("host 1")
-	found, _ := h.Turns.LoadOrStore("sto_1", &work.Turn{})
-	held := found.(*work.Turn)
-	held.Work.Lock()
-	h.finished("host 2")
-	if got := h.RevisionOf("sto_1").ID; got != h.now.ID {
-		t.Fatalf("the revision is %s", got)
-	}
-	late := h.Commit(h.Place, "late")
-	held.Work.Unlock()
-	if got := h.RevisionOf("sto_1").ID; got != h.now.ID {
-		t.Errorf("the late commit %s counts: the revision is %s", late, got)
-	}
-	if got := hosttest.Git(t, h.Child, "for-each-ref", "--format=%(objectname)", "refs/satelle/left/sto_1/"); got != late {
-		t.Errorf("%q is kept and not the late commit %s", got, late)
-	}
-}
-
-func TestWorkGivenToAHostThatStandsByIsKeptWhenItsMarkIsOld(t *testing.T) {
-	testutil.Beside(t)
-	h := newAhead(t)
-	h.stopped("host 1")
-	last := h.Commit(h.Place, "last")
-	h.again()
-	h.Role.Set(true, true, 1, time.Now().Add(time.Hour))
-	a := h.begin("host 1")
-	hosttest.Must(t, h.Bring(t.Context(), h.Place, a))
-	if got := h.head(); got != last {
-		t.Errorf("the work goes on from %s and not from %s", got, last)
 	}
 }
 
@@ -1091,88 +869,6 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 			}
 		})
 	}
-}
-
-func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *testing.T) {
-	testutil.Beside(t)
-	inPlace := func(do func()) { do() }
-	begin := func(t *testing.T) (h *ahead, bare string, said *cloudtest.Log, tell func(string)) {
-		h = newAhead(t)
-		bare = h.Upstream("origin", "main")
-		h.Role.Set(true, true, 1, time.Time{})
-		said = &cloudtest.Log{}
-		return h, bare, said, func(s string) { said.Write([]byte(s + "\n")) }
-	}
-	missing := func(h *ahead) []string { return h.OfferWith(h.T.Context(), nil).Said().Missing }
-	at := func(h *ahead, bare string) string {
-		return hosttest.Git(h.T, bare, "for-each-ref", "--format=%(objectname)", "refs/heads/satelle/*.*")
-	}
-	refuse := func(h *ahead) {
-		hosttest.Git(h.T, h.Child, "remote", "set-url", "--push", "origin", filepath.Join(h.T.TempDir(), "away.git"))
-	}
-	t.Run("the push is refused", func(t *testing.T) {
-		testutil.Beside(t)
-		h, bare, said, tell := begin(t)
-		refuse(h)
-		h.ShareWork(t.Context(), tell, inPlace)
-		until, ok := h.Factory.Paused.Load(factory.Shared("sto_1", h.now.ID))
-		if !ok || time.Until(until.(time.Time)) > time.Minute || !slices.Equal(missing(h), []string{"sto_1"}) || !strings.Contains(said.String(), "is not shared with the git remote") {
-			t.Fatalf("the next try is at %v, %v is missing, and it says %q", until, missing(h), said.String())
-		}
-		hosttest.Git(t, h.Child, "remote", "set-url", "--push", "origin", bare)
-		h.Factory.Paused.Clear()
-		h.ShareWork(t.Context(), tell, inPlace)
-		if got := at(h, bare); got != h.now.ID || len(missing(h)) != 0 {
-			t.Errorf("the git remote has %q, and %v is missing", got, missing(h))
-		}
-	})
-	t.Run("a push hangs", func(t *testing.T) {
-		testutil.Beside(t)
-		h, bare, said, tell := begin(t)
-		dir := t.TempDir()
-		hangs, opens, slow := filepath.Join(dir, "hangs"), filepath.Join(dir, "opens"), filepath.Join(dir, "slow")
-		hosttest.Write(t, slow, "#!/bin/sh\nmkdir "+hangs+" 2> /dev/null || exec git-receive-pack \"$@\"\nwhile [ ! -e "+opens+" ]; do sleep 0.1; done\nexit 1\n")
-		hosttest.Must(t, os.Chmod(slow, 0o755))
-		hosttest.Git(t, h.Child, "config", "remote.origin.receivepack", slow)
-		var first sync.WaitGroup
-		h.ShareWork(t.Context(), tell, first.Go)
-		testutil.Until(t, 20*time.Millisecond, "the first push hangs", func() bool { return factory.Exists(hangs) }, said.String)
-		h.Factory.Paused.Clear()
-		h.ShareWork(t.Context(), tell, inPlace)
-		if got := at(h, bare); got != h.now.ID {
-			t.Errorf("while one push hangs the git remote has %q", got)
-		}
-		hosttest.Write(t, opens, "")
-		first.Wait()
-		if len(missing(h)) != 0 || said.String() != "" {
-			t.Errorf("after the commit was pushed %v is missing, and it says %q", missing(h), said.String())
-		}
-	})
-	t.Run("the ledger names another", func(t *testing.T) {
-		testutil.Beside(t)
-		h, bare, _, tell := begin(t)
-		refuse(h)
-		h.ShareWork(t.Context(), tell, inPlace)
-		h.Commit(h.Place, "next")
-		next := h.RevisionOf("sto_1")
-		hosttest.Must(t, h.Book.Revise("sto_1", next, hosttest.Ann))
-		hosttest.Git(t, h.Child, "remote", "set-url", "--push", "origin", bare)
-		h.ShareWork(t.Context(), tell, inPlace)
-		if got := at(h, bare); got != next.ID || len(missing(h)) != 0 {
-			t.Errorf("the git remote has %q and not %s, and %v is missing", got, next.ID, missing(h))
-		}
-	})
-	t.Run("another machine holds the commit", func(t *testing.T) {
-		testutil.Beside(t)
-		h, bare, said, tell := begin(t)
-		there := hosttest.Lands(t, bare, "main", "there")
-		hosttest.Git(t, bare, "update-ref", factory.Shared("sto_1", there), there)
-		hosttest.Must(t, h.Book.Revise("sto_1", engine.Revision{ID: there, Base: h.old.ID}, hosttest.Ann))
-		h.ShareWork(t.Context(), tell, inPlace)
-		if got := at(h, bare); got != there || h.Repository.Tree().Commit(t.Context(), there) != "" || len(missing(h)) != 0 || said.String() != "" {
-			t.Errorf("the git remote has %q, %v is missing, and it says %q", got, missing(h), said.String())
-		}
-	})
 }
 
 func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
@@ -2067,17 +1763,17 @@ func TestAStepForThePrimeEndsOnTheEarlierPrimeBeforeTheNextOneDoesIt(t *testing.
 
 func TestAStepForThePrimeIsNotRunUnderALease(t *testing.T) {
 	testutil.Beside(t)
-	h := newAhead(t)
+	h := hosttest.NewAhead(t)
 	ran := 0
 	h.Runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.Runner(func(context.Context, engine.Action) (engine.Report, error) {
 		ran++
 		return engine.Report{Verdict: engine.Passed}, nil
 	})}
-	a := engine.Action{Item: "sto_1", Kind: engine.KindCommand, Revision: h.now, Prime: true}
+	a := engine.Action{Item: "sto_1", Kind: engine.KindCommand, Revision: h.Now, Prime: true}
 	if p := h.CarryOut(t.Context(), a); ran != 0 || p.Unfit || !strings.Contains(p.Lost, "only the lead does this step") {
 		t.Errorf("AC3: it ran %d times, and %+v came back", ran, p)
 	}
-	made := &factory.Hand{F: h.Factory.Base(), Parcel: &factory.Parcel{Report: engine.Report{Verdict: engine.Passed}, Now: &h.now}}
+	made := &factory.Hand{F: h.Factory.Base(), Parcel: &factory.Parcel{Report: engine.Report{Verdict: engine.Passed}, Now: &h.Now}}
 	if p := h.CarryOut(context.WithValue(t.Context(), factory.InHand{}, made), a); ran != 0 || p.Lost != "" || p.Report.Verdict != engine.Passed {
 		t.Errorf("AC3: what it had made as the prime does not count: it ran %d times, and %+v came back", ran, p)
 	}
@@ -2193,28 +1889,28 @@ func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 
 func TestAHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {
 	testutil.Beside(t)
-	h := newAhead(t)
+	h := hosttest.NewAhead(t)
 	hosttest.Git(t, h.Child, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone.git"))
 	ran := 0
 	h.Runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.Runner(func(context.Context, engine.Action) (engine.Report, error) {
 		ran++
 		return engine.Report{Verdict: engine.Passed}, nil
 	})}
-	p := h.CarryOut(t.Context(), h.begin("host 1"))
+	p := h.CarryOut(t.Context(), h.BeginsAs("host 1"))
 	if ran != 0 || !p.Unfit || !strings.Contains(p.Lost, "the newest commit of branch main of repository child is not known") {
 		t.Fatalf("the step ran %d times, and %+v came back", ran, p)
 	}
 
 	const absent = "0123456789abcdef0123456789abcdef01234567"
 	for name, c := range map[string]struct {
-		breaks func(t *testing.T, h *ahead, bare string)
+		breaks func(t *testing.T, h *hosttest.Ahead, bare string)
 		says   string
 	}{
-		"a gate, and the remote is gone": {func(t *testing.T, _ *ahead, bare string) {
+		"a gate, and the remote is gone": {func(t *testing.T, _ *hosttest.Ahead, bare string) {
 			hosttest.Must(t, os.RemoveAll(bare))
 		}, "does not appear to be a git repository"},
-		"a gate, and the remote lacks the commit": {func(*testing.T, *ahead, string) {}, "couldn't find remote ref " + factory.Shared("sto_1", absent)},
-		"a gate, and the remote stays silent": {func(t *testing.T, h *ahead, _ string) {
+		"a gate, and the remote lacks the commit": {func(*testing.T, *hosttest.Ahead, string) {}, "couldn't find remote ref " + factory.Shared("sto_1", absent)},
+		"a gate, and the remote stays silent": {func(t *testing.T, h *hosttest.Ahead, _ string) {
 			pack := filepath.Join(t.TempDir(), "pack")
 			hosttest.Write(t, pack, "#!/bin/sh\nexec sleep 60\n")
 			hosttest.Must(t, os.Chmod(pack, 0o755))
@@ -2223,7 +1919,7 @@ func TestAHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			testutil.Beside(t)
-			h := newAhead(t)
+			h := hosttest.NewAhead(t)
 			c.breaks(t, h, h.Upstream("origin", "main"))
 			ran := 0
 			h.Runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.Runner(func(context.Context, engine.Action) (engine.Report, error) {
@@ -2256,13 +1952,13 @@ func (l loses) Run(context.Context, engine.Action) engine.Report {
 
 func TestThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
 	testutil.Beside(t)
-	h := newAhead(t)
+	h := hosttest.NewAhead(t)
 	bare := h.Upstream("origin", "main")
 	h.Able.Items = 1
 	for _, need := range []string{factory.RepositoryOf("child"), factory.RemoteOf("child")} {
 		h.HoldsAll(need)
 	}
-	a := h.begin("host 1")
+	a := h.BeginsAs("host 1")
 	a.Worker = "host 1"
 	if r := (share.Spread{F: h.Factory.Factory.Factory, Local: loses("no answer")}).Run(t.Context(), a); r.Lost != "no answer" {
 		t.Fatalf("%+v", r)
@@ -2339,8 +2035,8 @@ func TestAnotherMachineWorksFromTheChosenBranch(t *testing.T) {
 
 func TestAStepThatIsBegunAsTheLeadIsHandedBackIsNotRun(t *testing.T) {
 	testutil.Beside(t)
-	h := newAhead(t)
-	a := h.begin("host 1")
+	h := hosttest.NewAhead(t)
+	a := h.BeginsAs("host 1")
 	a.Worker = "host 1"
 	h.Role.Drain(1, true)
 	ran := 0
@@ -2819,5 +2515,100 @@ func TestServeStartsAndStopsNoMachineHoweverLongWorkWaits(t *testing.T) {
 	}
 	if now, err := a.Status(t.Context()); err != nil || now.Pool != nil {
 		t.Errorf("without a pool status shows %+v: %v", now.Pool, err)
+	}
+}
+
+func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
+	testutil.Beside(t)
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	w.Starts(factory.Begun{})
+	bare := w.Remote("")
+	hosttest.Git(t, w.Child, "remote", "set-url", "origin", bare+".away")
+	p := w.Story("sto_1", "child")
+	old := w.RevisionOf("sto_1")
+	hosttest.Must(t, w.Book.Revise("sto_1", old, hosttest.Ann))
+	made := w.Commit(p, "made")
+	w.Able.Found = map[string]factory.Found{factory.RemoteOf("child"): {}}
+	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: old}
+	done := engine.Report{Verdict: engine.Passed}
+	r := w.Safe(t.Context(), a, done, time.Now().Add(-factory.Stubborn))
+	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, bare+".away") || r.Now != nil {
+		t.Errorf("AC6: a commit that is only here counts: %+v", r)
+	}
+	if got := hosttest.Git(t, p.Dir, "rev-parse", "HEAD"); got != old.ID {
+		t.Errorf("AC6: the worktree stays at %s and not at %s", got, old.ID)
+	}
+	if _, kept := w.Able.Found[factory.RemoteOf("child")]; kept {
+		t.Error("AC6: the remote is not looked at again")
+	}
+	if _, kept := w.GaveBack.Load(share.Refusal{Item: "sto_1", Step: "first", Worker: "host 1"}); !kept {
+		t.Error("AC6: the step is given to the same machine at once")
+	}
+	if r.Lacks != "" {
+		t.Errorf("a server that is away counts as one that refuses: %s", r.Lacks)
+	}
+	w.GaveBack.Clear()
+	hosttest.Git(t, w.Child, "remote", "set-url", "origin", bare)
+	hosttest.Git(t, p.Dir, "reset", "--quiet", "--hard", made)
+	hosttest.RefusesPushes(t, bare, "the token may not write a workflow")
+	if r = w.Safe(t.Context(), a, done, time.Now().Add(-factory.PushesOn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
+		t.Errorf("a refusal of the git server is not told apart: %+v", r)
+	}
+	if _, kept := w.GaveBack.Load(share.Refusal{Item: "sto_1", Step: "first", Worker: "host 1"}); kept {
+		t.Error("a refusal of the git server ends after a time")
+	}
+	hosttest.Must(t, os.Remove(filepath.Join(bare, "hooks", "pre-receive")))
+	hosttest.Git(t, p.Dir, "reset", "--quiet", "--hard", made)
+	if r = w.Safe(t.Context(), a, done, time.Now()); r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made || !strings.Contains(hosttest.Git(t, bare, "show-ref"), made) {
+		t.Errorf("AC6: %+v", r)
+	}
+}
+
+func TestAResultWhoseRepositoryIsNotKnownDoesNotCount(t *testing.T) {
+	testutil.Beside(t)
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	w.Starts(factory.Begun{})
+	hosttest.Must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "away", Workflow: "small"}, hosttest.Ann))
+	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: engine.Revision{ID: "abc"}}
+	r := w.Safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now())
+	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, "targets repository away") || r.Now != nil {
+		t.Errorf("AC6: a result that nobody could push counts: %+v", r)
+	}
+	if _, kept := w.GaveBack.Load(share.Refusal{Item: "sto_1", Step: "first", Worker: "host 1"}); !kept {
+		t.Error("AC6: the step is given to the same machine at once")
+	}
+}
+
+func TestAResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
+	testutil.Beside(t)
+	w := hosttest.NewSmall(t)
+	w.ApplyNow()
+	w.CheckPasses()
+	s := &w.Share
+	const tasks = 300
+	s.Mu.Lock()
+	for id := range int64(tasks) {
+		w.Factory.CarryAction(t.Context(), cloud.Lease{ID: id + 1, Event: uint64(id) + 1}, engine.Action{Item: "sto_none", Visit: 1, Attempt: int(id) + 1, Kind: engine.KindCommand})
+	}
+	s.Mu.Unlock()
+	for done, end := 0, time.Now().Add(testutil.Patience); done != tasks; {
+		s.Mu.Lock()
+		done = 0
+		for id, one := range s.Tasks {
+			if one.Result == "" {
+				continue
+			}
+			done++
+			if slices.ContainsFunc(s.Hands, func(h *factory.Hand) bool { return h.Lease.ID == id }) {
+				s.Mu.Unlock()
+				t.Fatalf("task %d has its result, and its work can still be handed over", id)
+			}
+		}
+		s.Mu.Unlock()
+		if time.Now().After(end) {
+			t.Fatalf("%d of %d tasks have a result", done, tasks)
+		}
 	}
 }

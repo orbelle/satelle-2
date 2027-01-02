@@ -1,14 +1,21 @@
 package hosttest
 
 import (
+	"database/sql/driver"
+	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"modernc.org/sqlite"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -98,3 +105,45 @@ func CountsGit(t *testing.T) (started func() []string) {
 		return strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")[:strings.Count(string(data), "\n")]
 	}
 }
+
+var eventsRead atomic.Int64
+
+var sequenceRead atomic.Pointer[func(sequence uint64)]
+
+func init() {
+	sqlite.MustRegisterDeterministicScalarFunction("counted", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
+		eventsRead.Add(1)
+		if sees := sequenceRead.Load(); sees != nil {
+			var e struct{ Sequence uint64 }
+			if err := json.Unmarshal([]byte(args[0].(string)), &e); err != nil {
+				return nil, err
+			}
+			(*sees)(e.Sequence)
+		}
+		return args[0], nil
+	})
+}
+
+func EventsBy(do func()) int64 {
+	before := eventsRead.Load()
+	do()
+	return eventsRead.Load() - before
+}
+
+func SequencesBy(do func()) (read map[uint64]int) {
+	read = map[uint64]int{}
+	var mu sync.Mutex
+	sees := func(sequence uint64) {
+		mu.Lock()
+		defer mu.Unlock()
+		read[sequence]++
+	}
+	sequenceRead.Store(&sees)
+	defer sequenceRead.Store(nil)
+	do()
+	mu.Lock()
+	defer mu.Unlock()
+	return maps.Clone(read)
+}
+
+const FewStories, MoreStories = 2, 60

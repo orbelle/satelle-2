@@ -448,38 +448,6 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 	}
 }
 
-func TestAResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.ApplyNow()
-	w.CheckPasses()
-	s := &w.Share
-	const tasks = 300
-	s.Mu.Lock()
-	for id := range int64(tasks) {
-		w.Factory.CarryAction(t.Context(), cloud.Lease{ID: id + 1, Event: uint64(id) + 1}, engine.Action{Item: "sto_none", Visit: 1, Attempt: int(id) + 1, Kind: engine.KindCommand})
-	}
-	s.Mu.Unlock()
-	for done, end := 0, time.Now().Add(testutil.Patience); done != tasks; {
-		s.Mu.Lock()
-		done = 0
-		for id, one := range s.Tasks {
-			if one.Result == "" {
-				continue
-			}
-			done++
-			if slices.ContainsFunc(s.Hands, func(h *factory.Hand) bool { return h.Lease.ID == id }) {
-				s.Mu.Unlock()
-				t.Fatalf("task %d has its result, and its work can still be handed over", id)
-			}
-		}
-		s.Mu.Unlock()
-		if time.Now().After(end) {
-			t.Fatalf("%d of %d tasks have a result", done, tasks)
-		}
-	}
-}
-
 func TestWorkThatTheNextProgramTakesOverGoesOnWhenItYieldsAtOnce(t *testing.T) {
 	testutil.Beside(t)
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
@@ -534,33 +502,5 @@ func TestWorkGoesOnWhileItsMachineMakesItsState(t *testing.T) {
 			fl.Begins(id, 1)
 			a.Opens("sto_1")
 		})
-	}
-}
-
-func TestWhetherASessionHadStartedIsKnownAfterAChangeOfTheProgram(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewTrial(t)
-	for name, c := range map[string]struct{ began, older, want bool }{
-		"it had started":                        {true, false, true},
-		"it had not started":                    {false, false, false},
-		"the earlier program did not record it": {false, true, true},
-	} {
-		c0 := &factory.Child{Session: factory.NewUUID(), Agent: factory.Agent{Program: "claude"}, Exited: true, Answer: factory.Answer{Began: c.began}}
-		hosttest.Must(t, os.MkdirAll(w.SessionDir(c0.Session), 0o755))
-		p, err := c0.Recorded(w.Base(), &factory.Loans{})
-		hosttest.Must(t, err)
-		text, err := json.Marshal(p)
-		hosttest.Must(t, err)
-		if c.older {
-			text = []byte(strings.Replace(string(text), `"Unbegun":true`, `"Unheard":true`, 1))
-		}
-		var kept factory.Process
-		hosttest.Must(t, json.Unmarshal(text, &kept))
-		again, err := kept.Child(w.Base())
-		hosttest.Must(t, err)
-		again.Log.Close()
-		if again.Answer.Began != c.want {
-			t.Errorf("%s: after the change the session had started: %t", name, again.Answer.Began)
-		}
 	}
 }

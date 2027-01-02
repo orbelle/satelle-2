@@ -19,7 +19,6 @@ import (
 
 const (
 	wordTable = "[offers]\ntag = \"needs\"\n[offers.scripts]\nkiln = \"has-kiln\"\nscanner = \"has-scanner\"\n"
-	hasKiln   = "#!/bin/sh\ntest -e ../kiln || { echo no kiln here; exit 1; }\n"
 	noScanner = "#!/bin/sh\necho no scanner here\nexit 1\n"
 
 	wordFlow = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"asked\"]\npass = \"ready\"\n[steps.ready]\nqueue = \"train\"\npass = \"last\"\n[steps.last]\nend = true\n"
@@ -28,7 +27,7 @@ const (
 )
 
 func withWords(more map[string]string) map[string]string {
-	files := map[string]string{"scripts/has-kiln": hasKiln, "scripts/has-scanner": noScanner, "workflows/offers.toml": wordTable}
+	files := map[string]string{"scripts/has-kiln": hosttest.KilnIsThere, "scripts/has-scanner": noScanner, "workflows/offers.toml": wordTable}
 	for name, text := range more {
 		files[name] = text
 	}
@@ -145,7 +144,7 @@ func TestAStoryWaitsWhereItIsUntilAMachineOffersItsWord(t *testing.T) {
 	testutil.Beside(t)
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	fl := s.Fleet(2, "", map[string]string{"small.toml": hosttest.TwoSteps, "rules.toml": hosttest.Seen, "offers.toml": wordTable},
-		map[string]string{"hold": hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n", "has-kiln": strings.TrimPrefix(hasKiln, "#!/bin/sh\n"), "has-scanner": "echo no scanner here\nexit 1\n"})
+		map[string]string{"hold": hosttest.Hold, "look": "test -e made-$SATELLE_ITEM\n", "has-kiln": strings.TrimPrefix(hosttest.KilnIsThere, "#!/bin/sh\n"), "has-scanner": "echo no scanner here\nexit 1\n"})
 	a, b := fl.Hosts[0], fl.Hosts[1]
 	fl.Ready()
 	tag := func(add, remove []string) {
@@ -329,20 +328,6 @@ func TestAWordThatCannotBeHadIsNamedAtOnce(t *testing.T) {
 	named("while the factory runs as many as it may")
 }
 
-func TestAWordWhoseScriptIsNotThereIsRefused(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "offers.toml"), "[offers]\ntag = \"needs\"\nscripts = { kiln = \"has-kiln\" }\n")
-	refused := func(want string) {
-		t.Helper()
-		_, err := factory.Check(w.Root)
-		hosttest.Holds(t, err, want)
-	}
-	refused(`offers.toml: offers.scripts.kiln names script "has-kiln", and scripts/ does not hold it`)
-	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "scripts", "has-kiln"), hasKiln)
-	refused(`offers.toml: offers.scripts.kiln names script "has-kiln", which is not executable`)
-}
-
 const plainOnPrime = "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nprime = true\npass = \"last\"\n[steps.last]\nend = true\n"
 
 func TestAStepOfThePrimeWaitsUntilThePrimeOffersItsWords(t *testing.T) {
@@ -444,7 +429,7 @@ func TestAStepWaitsWhileAPrimeWithoutItsWordLeadsAndGoesOnWithTheNext(t *testing
 	fl := s.Fleet(2, "", map[string]string{
 		"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"small\"\nprime = true\nprime_offers = [\"kiln\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"plain.toml": plainOnPrime, "rules.toml": hosttest.OnlyRule, "offers.toml": wordTable,
-	}, map[string]string{"has-kiln": strings.TrimPrefix(hasKiln, "#!/bin/sh\n"), "has-scanner": "exit 1\n"})
+	}, map[string]string{"has-kiln": strings.TrimPrefix(hosttest.KilnIsThere, "#!/bin/sh\n"), "has-scanner": "exit 1\n"})
 	a, b := fl.Hosts[0], fl.Hosts[1]
 	fl.Ready()
 	a.HasKiln(true)

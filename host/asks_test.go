@@ -3,9 +3,6 @@ package host_test
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -19,14 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func newNorth(t *testing.T) *hosttest.North {
-	t.Helper()
-	o := &hosttest.North{Key: hosttest.OtherKey, Became: cloud.Became{State: "open"}}
-	o.Server = httptest.NewServer(o)
-	t.Cleanup(o.Close)
-	return o
-}
-
 type inquirer struct {
 	*hosttest.Trial
 	other *hosttest.North
@@ -37,7 +26,7 @@ type inquirer struct {
 
 func newInquirer(t *testing.T) *inquirer {
 	t.Helper()
-	q := &inquirer{Trial: hosttest.NewSmall(t), other: newNorth(t), now: time.Now()}
+	q := &inquirer{Trial: hosttest.NewSmall(t), other: hosttest.NewNorth(t), now: time.Now()}
 	q.key = q.Names(q.other)
 	q.ApplyNow()
 	return q
@@ -48,29 +37,6 @@ func (q *inquirer) after(d time.Duration) engine.Asked {
 	q.now = q.now.Add(d)
 	hosttest.Must(q.T, q.AskAround(q.T.Context(), q.now, factory.Once(func(s string) { q.said.WriteString(s + "\n") })))
 	return q.OnlyAsk()
-}
-
-func TestCheckRefusesAnotherFactoryWithoutAddressOrKey(t *testing.T) {
-	w := hosttest.NewSmall(t)
-	w.Names(newNorth(t))
-	if _, err := factory.Check(w.Root); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(w.Root, factory.Folder, factory.ConfigFile)
-	whole, err := os.ReadFile(path)
-	hosttest.Must(t, err)
-	at := string(whole)[strings.Index(string(whole), "address = "):]
-	address, _, _ := strings.Cut(at, "\n")
-	for _, x := range []struct{ from, to, want string }{
-		{address, "", "satelle.toml: factories.north has no address, which is that of its server"},
-		{address, `address = "north"`, `satelle.toml: factories.north.address is "north": it is not the address of a server`},
-		{`secret = "NORTH"`, "", "satelle.toml: factories.north has no secret, which is the one that holds the key it gave this factory"},
-		{`secret = "NORTH"`, `secret = "SOUTH"`, `satelle.toml: factories.north names secret "SOUTH", and satelle.toml does not hold it`},
-	} {
-		hosttest.Write(t, path, strings.Replace(string(whole), x.from, x.to, 1))
-		_, err := factory.Check(w.Root)
-		hosttest.Holds(t, err, x.want)
-	}
 }
 
 func TestAQuestionToAFactoryThatIsNotNamedIsRefused(t *testing.T) {
@@ -112,7 +78,7 @@ func TestAQuestionIsSentAgainAsTheSameOne(t *testing.T) {
 
 func TestTheNextPrimeSendsTheSameQuestion(t *testing.T) {
 	testutil.Beside(t)
-	s, o, w := hosttest.NewSite(t, cloudtest.Migrated(t)), newNorth(t), hosttest.NewSmall(t)
+	s, o, w := hosttest.NewSite(t, cloudtest.Migrated(t)), hosttest.NewNorth(t), hosttest.NewSmall(t)
 	w.Names(o)
 	o.Set(func() { o.Status, o.Fault = http.StatusBadGateway, "away" })
 	a, b := s.PairOf(w)

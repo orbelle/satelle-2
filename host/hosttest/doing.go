@@ -26,3 +26,5 @@ func (w *Trial) AgentIs(program string) *factory.Child {
 	w.T.Helper()
 	return &factory.Child{Session: factory.NewUUID(), Agent: factory.Agent{Program: program}, Answer: factory.Answer{Calls: map[string]string{}}}
 }
+
+func Prints(c *factory.Child, line string) { c.Outs[0].Lines.Write([]byte(line + "\n")) }

@@ -20,7 +20,6 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
-	"github.com/orbelle/satelle/v2/host/share"
 	"github.com/orbelle/satelle/v2/host/work"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/staff"
@@ -700,67 +699,4 @@ func TestAStartedMachineThatLeadsWorksOnAnItemWithNoRepository(t *testing.T) {
 	m.ServeNow()
 	hosttest.Must(t, m.Book.Create("sto_1", engine.Created{Title: "one"}, hosttest.Ann))
 	m.Until("the item ends", func() bool { return m.Ended("sto_1") })
-}
-
-func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.ApplyNow()
-	w.Starts(factory.Begun{})
-	bare := w.Remote("")
-	hosttest.Git(t, w.Child, "remote", "set-url", "origin", bare+".away")
-	p := w.Story("sto_1", "child")
-	old := w.RevisionOf("sto_1")
-	hosttest.Must(t, w.Book.Revise("sto_1", old, hosttest.Ann))
-	made := w.Commit(p, "made")
-	w.Able.Found = map[string]factory.Found{factory.RemoteOf("child"): {}}
-	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: old}
-	done := engine.Report{Verdict: engine.Passed}
-	r := w.Safe(t.Context(), a, done, time.Now().Add(-factory.Stubborn))
-	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, bare+".away") || r.Now != nil {
-		t.Errorf("AC6: a commit that is only here counts: %+v", r)
-	}
-	if got := hosttest.Git(t, p.Dir, "rev-parse", "HEAD"); got != old.ID {
-		t.Errorf("AC6: the worktree stays at %s and not at %s", got, old.ID)
-	}
-	if _, kept := w.Able.Found[factory.RemoteOf("child")]; kept {
-		t.Error("AC6: the remote is not looked at again")
-	}
-	if _, kept := w.GaveBack.Load(share.Refusal{Item: "sto_1", Step: "first", Worker: "host 1"}); !kept {
-		t.Error("AC6: the step is given to the same machine at once")
-	}
-	if r.Lacks != "" {
-		t.Errorf("a server that is away counts as one that refuses: %s", r.Lacks)
-	}
-	w.GaveBack.Clear()
-	hosttest.Git(t, w.Child, "remote", "set-url", "origin", bare)
-	hosttest.Git(t, p.Dir, "reset", "--quiet", "--hard", made)
-	hosttest.RefusesPushes(t, bare, "the token may not write a workflow")
-	if r = w.Safe(t.Context(), a, done, time.Now().Add(-factory.PushesOn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
-		t.Errorf("a refusal of the git server is not told apart: %+v", r)
-	}
-	if _, kept := w.GaveBack.Load(share.Refusal{Item: "sto_1", Step: "first", Worker: "host 1"}); kept {
-		t.Error("a refusal of the git server ends after a time")
-	}
-	hosttest.Must(t, os.Remove(filepath.Join(bare, "hooks", "pre-receive")))
-	hosttest.Git(t, p.Dir, "reset", "--quiet", "--hard", made)
-	if r = w.Safe(t.Context(), a, done, time.Now()); r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made || !strings.Contains(hosttest.Git(t, bare, "show-ref"), made) {
-		t.Errorf("AC6: %+v", r)
-	}
-}
-
-func TestAResultWhoseRepositoryIsNotKnownDoesNotCount(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.ApplyNow()
-	w.Starts(factory.Begun{})
-	hosttest.Must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "away", Workflow: "small"}, hosttest.Ann))
-	a := engine.Action{Item: "sto_1", Step: "first", Worker: "host 1", Revision: engine.Revision{ID: "abc"}}
-	r := w.Safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now())
-	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, "targets repository away") || r.Now != nil {
-		t.Errorf("AC6: a result that nobody could push counts: %+v", r)
-	}
-	if _, kept := w.GaveBack.Load(share.Refusal{Item: "sto_1", Step: "first", Worker: "host 1"}); !kept {
-		t.Error("AC6: the step is given to the same machine at once")
-	}
 }

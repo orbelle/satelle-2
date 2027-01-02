@@ -265,3 +265,12 @@ func (a *Member) LetsWait(shelf *Shelf, others ...*Following) {
 		Holding(a.T, o.Path, shelf.Older, "")
 	}
 }
+
+func NewShelf() *Shelf {
+	Shelves.Mu.Lock()
+	defer Shelves.Mu.Unlock()
+	Shelves.Last++
+	s := &Shelf{Major: Shelves.Last}
+	s.Older, s.Newer = s.Line("9.1 commit 0123abcd release"), s.Line("9.2 commit 4567cdef release")
+	return s
+}

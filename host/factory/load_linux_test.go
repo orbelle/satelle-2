@@ -1,4 +1,4 @@
-package work_test
+package factory_test
 
 import (
 	"path/filepath"
@@ -12,7 +12,7 @@ import (
 func TestTheFullestMemoryDiskCounts(t *testing.T) {
 	temporary := filepath.Join(t.TempDir(), "in memory", "deep")
 	measures := factory.FullOf
-	disks(t)
+	hosttest.Disks(t)
 	at := filepath.Dir(temporary)
 	hosttest.Write(t, filepath.Join(temporary, "a"), "")
 	t.Setenv("TMPDIR", temporary)

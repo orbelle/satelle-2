@@ -2,6 +2,7 @@ package factory_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,10 +12,12 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/work"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -190,4 +193,56 @@ end = true
 			t.Errorf("nobody was asked at %s, but at %q", at, asked)
 		}
 	}
+}
+
+func TestAMachineForWorkDoesNothingThatIsLeftToAPerson(t *testing.T) {
+	testutil.Beside(t)
+	s := hosttest.NewSite(t, cloudtest.Migrated(t))
+	w := hosttest.NewSmall(t)
+	user, err := factory.Username()
+	hosttest.Must(t, err)
+	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "asks.toml"), "name = \"asks\"\nstart = \"first\"\n[steps.first]\ngates = [\"liked\"]\npass = \"last\"\n[steps.last]\nend = true\n")
+	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "rules.toml"), "[gates.liked]\nperson = \"owner\"\n"+hosttest.OnlyRule)
+	w.ConfigWith(fmt.Sprintf("[people]\n%q = [\"owner\"]\n[actions]\nfirst = \"orchestrator\"\n[apply]\nworkflow = \"small\"\nby = [\"owner\"]\n", user))
+	person := engine.Actor{Name: user, Kind: ledger.KindPerson, Roles: []string{"owner", engine.Orchestrator}}
+	_, err = w.Apply(t.Context(), factory.Caller{Actor: person}, hosttest.AsFirst)
+	hosttest.Must(t, err)
+	m := s.Member(w, false)
+	_, err = m.Join(t.Context(), m.Server, "")
+	hosttest.Must(t, err)
+	hosttest.Must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, person))
+	action, err := w.Book.Ask("sto_1", engine.Call{Kind: engine.CallDo, Title: "Pay", Reason: "it costs", Steps: []string{"pay"}}, person)
+	hosttest.Must(t, err)
+	hosttest.Must(t, w.Book.Release(action, "the card", person))
+	hosttest.Must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "asks"}, person))
+	_, err = w.Made(t.Context(), "sto_2")
+	hosttest.Must(t, err)
+	w.Recorded("sto_2")
+	w.Begin("sto_2", factory.Worker)
+
+	s.WithOneKey(true, m)
+	for _, act := range []string{"reply", "answer", "apply"} {
+		_, err := m.Commanded(act)
+		hosttest.Holds(t, err, act+" is refused here: ")
+	}
+	by, err := m.Caller(t.Context(), "answer")
+	hosttest.Must(t, err)
+	hosttest.Holds(t, w.Reply(action, engine.ReplyDone, "paid", by.Actor), "is only for the operator")
+	for _, yes := range []bool{true, false} {
+		hosttest.Holds(t, w.Answer("sto_2", "liked", yes, "it reads well", by.Actor), "gate liked is for the person owner to answer, and orchestrator is not")
+	}
+	by, err = m.Caller(t.Context(), "apply")
+	hosttest.Must(t, err)
+	_, err = w.Apply(t.Context(), by, hosttest.AsFirst)
+	hosttest.Holds(t, err, "is applied, so this is not the first one")
+	fresh := w.Clone()
+	_, err = fresh.Apply(t.Context(), by, hosttest.AsFirst)
+	hosttest.Holds(t, err, "in person, and orchestrator is not that person")
+	_, err = fresh.Apply(t.Context(), factory.Caller{Actor: person}, hosttest.AsFirst)
+	hosttest.Must(t, err)
+	source, err := w.Source()
+	hosttest.Must(t, err)
+	hosttest.Must(t, os.Remove(filepath.Join(w.Runtime("commits", source), factory.ConfigFile)))
+	_, err = w.Apply(t.Context(), by, factory.Exception{As: engine.AsRepair, Reason: "it cannot be read"})
+	hosttest.Holds(t, err, "in person, and orchestrator is not that person")
 }

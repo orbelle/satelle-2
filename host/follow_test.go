@@ -1,7 +1,6 @@
 package host_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/host/factory"
@@ -21,18 +19,9 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func newShelf() *hosttest.Shelf {
-	hosttest.Shelves.Mu.Lock()
-	defer hosttest.Shelves.Mu.Unlock()
-	hosttest.Shelves.Last++
-	s := &hosttest.Shelf{Major: hosttest.Shelves.Last}
-	s.Older, s.Newer = s.Line("9.1 commit 0123abcd release"), s.Line("9.2 commit 4567cdef release")
-	return s
-}
-
 func TestEachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	s.Line = shelf.Newer
 	a, b := s.Pair()
@@ -53,7 +42,7 @@ func TestEachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
 
 func TestWithoutTheKeyNothingIsFetchedOrChanged(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	shelf.Ship("9.2", hosttest.Says(shelf.Newer))
 	w := hosttest.NewTrial(t)
 	w.ApplyNow()
@@ -102,7 +91,7 @@ func TestTheKeyIsReadFromAFileWithAnUnknownKey(t *testing.T) {
 
 func TestWorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	shelf.Ship("9.2", hosttest.Says(shelf.Newer))
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	s.Line = shelf.Newer
@@ -136,7 +125,7 @@ func TestWorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
 
 func TestAnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	w := hosttest.NewTrial(t)
 	w.FollowKey()
 	for _, c := range []struct{ name, prime, here, want string }{
@@ -180,7 +169,7 @@ func TestAnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T)
 
 func TestAHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	w := hosttest.NewTrial(t)
 	w.FollowKey()
 	path := hosttest.Installed(t, shelf.Older)
@@ -243,7 +232,7 @@ func TestAHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 
 func TestAProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	w := hosttest.NewTrial(t)
 	w.FollowKey()
 	r := w.Replaceable(0)
@@ -272,7 +261,7 @@ func TestAProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *test
 
 func TestAnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	w := hosttest.NewTrial(t)
 	w.FollowKey()
 	r := w.Replaceable(0)
@@ -322,7 +311,7 @@ func TestAnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing.T)
 
 func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	s.Line = shelf.Newer
 	fl := s.Held()
@@ -348,7 +337,7 @@ func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
 	testutil.Beside(t)
 	hosttest.Virtually(t, func(t *testing.T) {
-		shelf := newShelf()
+		shelf := hosttest.NewShelf()
 		s := hosttest.MemorySite(t)
 		s.Line = shelf.Newer
 		fl := s.Held()
@@ -383,24 +372,12 @@ func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T
 	})
 }
 
-func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
-	testutil.Beside(t)
-	shelf := newShelf()
-	w := hosttest.NewTrial(t)
-	w.ApplyNow()
-	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: offertest.Of(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.Major))}, {ID: 2, Machine: "attic", Serves: true}})
-	want := "it does not say what it can do, nor which satelle it runs, and the lead runs " + shelf.Newer
-	if why, _ := w.Unfit(t.Context(), w.Role.Known()[1], engine.Action{}, "child", nil); why != want {
-		t.Errorf("it says %q", why)
-	}
-}
-
 func TestAHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
 	testutil.Beside(t)
 	for name, before := range map[string]int64{"as the prime": 1, "as a worker": 2} {
 		t.Run(name, func(t *testing.T) {
 			testutil.Beside(t)
-			shelf := newShelf()
+			shelf := hosttest.NewShelf()
 			lines := []string{shelf.Newer, shelf.Older}
 			lines[before-1] = hosttest.Silent
 			s := hosttest.NewSite(t, cloudtest.Migrated(t))
@@ -428,37 +405,6 @@ func TestAHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
 	}
 }
 
-func TestTheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
-	testutil.Beside(t)
-	shelf := newShelf()
-	var before struct {
-		Items  int               `json:"items"`
-		Full   string            `json:"full,omitempty"`
-		Ends   bool              `json:"ends,omitempty"`
-		Has    []string          `json:"has,omitempty"`
-		Lacks  map[string]string `json:"lacks,omitempty"`
-		Waits  map[string]string `json:"waits,omitempty"`
-		Load   *cloud.Load       `json:"load,omitempty"`
-		Places []string          `json:"places,omitempty"`
-		Behind bool              `json:"behind,omitempty"`
-	}
-	w := hosttest.NewTrial(t)
-	w.ApplyNow()
-	w.Program.Starts(shelf.Older)
-	if err := json.Unmarshal([]byte(offertest.Text(w.Offer(t.Context()))), &before); err != nil || before.Items != 0 {
-		t.Errorf("a host that knows only its program is read as %+v %v", before, err)
-	}
-	w.CheckPasses()
-	w.Able.Items, w.Able.Found["one"], w.Able.Found["two"] = 3, factory.Found{}, factory.Found{Fault: "no"}
-	text := offertest.Text(w.Offer(t.Context()))
-	if err := json.Unmarshal([]byte(text), &before); err != nil || before.Items != 3 || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
-		t.Errorf("%s is read as %+v %v", text, before, err)
-	}
-	if !strings.Contains(text, fmt.Sprintf(`"runs":{"version":"%d.9.1","commit":"0123abcd","build":"release"}`, shelf.Major)) {
-		t.Errorf("the offer is %s", text)
-	}
-}
-
 func TestStatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *testing.T) {
 	testutil.Beside(t)
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
@@ -477,7 +423,7 @@ func TestStatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *testin
 
 func TestAPrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	w := hosttest.NewTrial(t)
 	w.FollowKey()
 	path := hosttest.Installed(t, shelf.Older)
@@ -504,7 +450,7 @@ func TestMachinesTakeTheReleaseOfThePrimeOneAfterTheOther(t *testing.T) {
 	testutil.Beside(t)
 	begins := func(t *testing.T) (*hosttest.Shelf, *hosttest.Member, func(), []*hosttest.Following) {
 		t.Helper()
-		shelf := newShelf()
+		shelf := hosttest.NewShelf()
 		shelf.Ship("9.2", hosttest.Says(shelf.Newer))
 		a, letGo, others := hosttest.NewSite(t, cloudtest.Migrated(t)).Followed(shelf)
 		return shelf, a, letGo, others
@@ -576,7 +522,7 @@ func TestMachinesTakeTheReleaseOfThePrimeOneAfterTheOther(t *testing.T) {
 
 func TestAMachineThatWaitsForItsTurnGoesOnWorking(t *testing.T) {
 	testutil.Beside(t)
-	shelf := newShelf()
+	shelf := hosttest.NewShelf()
 	shelf.Ship("9.2", hosttest.Says(shelf.Newer))
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
 	s.Hands = true

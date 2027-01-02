@@ -378,3 +378,64 @@ func (w *Trial) GoesAs(what string, a engine.Action, want, because string) {
 		w.T.Errorf("%s goes to %q, and not to %q because %q: %s", what, who, want, because, why)
 	}
 }
+
+type Ahead struct {
+	*Trial
+	factory.Place
+	Old, Now engine.Revision
+}
+
+func NewAhead(t *testing.T) *Ahead {
+	t.Helper()
+	w := NewSmall(t)
+	Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "small.toml"), strings.NewReplacer("\"hold\"\n", "\"small\"\ngates = [\"seen\"]\n").Replace(TwoSteps))
+	Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "rules.toml"), strings.Replace(Seen, "\"look\"", "\"small\"", 1))
+	Git(t, w.Root, "commit", "--quiet", "-am", "A gate")
+	w.ApplyNow()
+	w.Role.Know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+	h := &Ahead{Trial: w, Place: w.Story("sto_1", "child")}
+	h.Old = w.RevisionOf("sto_1")
+	Must(t, w.Book.Revise("sto_1", h.Old, Ann))
+	w.RevisionOf("sto_1")
+	w.Commit(h.Place, "recorded")
+	h.Now = w.RevisionOf("sto_1")
+	Must(t, w.Book.Revise("sto_1", h.Now, Ann))
+	return h
+}
+
+func (h *Ahead) BeginsAs(who string) engine.Action {
+	h.T.Helper()
+	due, err := h.Book.Due()
+	Must(h.T, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" })
+	if i < 0 {
+		h.T.Fatal("nothing is due")
+	}
+	Must(h.T, h.Book.Do(due[i], factory.Satelle, who))
+	return due[i]
+}
+
+func (h *Ahead) StoppedAs(who string) {
+	h.T.Helper()
+	h.BeginsAs(who)
+	Must(h.T, h.Book.Lapse("sto_1", who, "stopped", factory.Satelle))
+}
+
+func (h *Ahead) FinishedAs(who string) {
+	h.T.Helper()
+	r := h.BeginsAs(who).Answer(engine.Passed, "")
+	r.After = &h.Now
+	Must(h.T, h.Book.Finish(r, factory.Satelle))
+}
+
+func (h *Ahead) OpensAgain() {
+	h.T.Helper()
+	Must(h.T, h.Close())
+	hosts := h.Role.Known()
+	f, err := host.Open(h.Root)
+	Must(h.T, err)
+	f.Role.Know(hosts)
+	h.Factory = f
+}
+
+func (h *Ahead) Tip() string { return Git(h.T, h.Dir, "rev-parse", "HEAD") }

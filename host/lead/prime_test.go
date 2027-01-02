@@ -421,40 +421,6 @@ func TestAHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithout
 	m.Until("it goes on", func() bool { return m.Ended("sto_2") })
 }
 
-func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.ApplyNow()
-	c := w.Clone()
-	p := w.Story("sto_1", "child")
-	hosttest.Write(t, filepath.Join(p.Dir, "new"), "x\n")
-	hosttest.Git(t, p.Dir, "add", "--all")
-	hosttest.Git(t, p.Dir, "commit", "--quiet", "-m", "New")
-	hosttest.Must(t, w.Book.Revise("sto_1", w.RevisionOf("sto_1"), hosttest.Ann))
-	events, err := w.Store.Read(0)
-	hosttest.Must(t, err)
-	hosttest.Must(t, c.Store.Append(events))
-	hosttest.Must(t, c.Book.Follow())
-	_, err = c.Revision(t.Context(), "sto_1")
-	hosttest.Holds(t, err, "which this machine does not hold")
-	due, err := c.Book.Due()
-	hosttest.Must(t, err)
-	for _, others := range []int{0, 1} {
-		c.Count("sto_2", others)
-		c.Count("sto_3", others)
-		if why, full := c.Room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the machine") {
-			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
-		}
-		c.Count("sto_2", -others)
-		c.Count("sto_3", -others)
-	}
-	hosttest.Git(t, c.Child, "fetch", "--quiet", w.Child, "satelle/sto_1")
-	why, _ := c.Room(t.Context(), due[0])
-	if r, err := c.Revision(t.Context(), "sto_1"); err != nil || r.ID != w.RevisionOf("sto_1").ID || why != "" {
-		t.Errorf("the work does not go on from its commits: %+v %v %q", r, err, why)
-	}
-}
-
 func TestAHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	testutil.Beside(t)
 	s := hosttest.NewSite(t, cloudtest.Migrated(t))
@@ -768,58 +734,6 @@ func TestAMachineForWorkActsAsTheOrchestratorOnlyWhileItIsPrime(t *testing.T) {
 	person.ServeNow()
 	person.Says("this machine is prime under number")
 	work.IsRefusedForThePrime()
-}
-
-func TestAMachineForWorkDoesNothingThatIsLeftToAPerson(t *testing.T) {
-	testutil.Beside(t)
-	s := hosttest.NewSite(t, cloudtest.Migrated(t))
-	w := hosttest.NewSmall(t)
-	user, err := factory.Username()
-	hosttest.Must(t, err)
-	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "asks.toml"), "name = \"asks\"\nstart = \"first\"\n[steps.first]\ngates = [\"liked\"]\npass = \"last\"\n[steps.last]\nend = true\n")
-	hosttest.Write(t, filepath.Join(w.Root, factory.Folder, "workflows", "rules.toml"), "[gates.liked]\nperson = \"owner\"\n"+hosttest.OnlyRule)
-	w.ConfigWith(fmt.Sprintf("[people]\n%q = [\"owner\"]\n[actions]\nfirst = \"orchestrator\"\n[apply]\nworkflow = \"small\"\nby = [\"owner\"]\n", user))
-	person := engine.Actor{Name: user, Kind: ledger.KindPerson, Roles: []string{"owner", engine.Orchestrator}}
-	_, err = w.Apply(t.Context(), factory.Caller{Actor: person}, hosttest.AsFirst)
-	hosttest.Must(t, err)
-	m := s.Member(w, false)
-	_, err = m.Join(t.Context(), m.Server, "")
-	hosttest.Must(t, err)
-	hosttest.Must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, person))
-	action, err := w.Book.Ask("sto_1", engine.Call{Kind: engine.CallDo, Title: "Pay", Reason: "it costs", Steps: []string{"pay"}}, person)
-	hosttest.Must(t, err)
-	hosttest.Must(t, w.Book.Release(action, "the card", person))
-	hosttest.Must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "asks"}, person))
-	_, err = w.Made(t.Context(), "sto_2")
-	hosttest.Must(t, err)
-	w.Recorded("sto_2")
-	w.Begin("sto_2", factory.Worker)
-
-	s.WithOneKey(true, m)
-	for _, act := range []string{"reply", "answer", "apply"} {
-		_, err := m.Commanded(act)
-		hosttest.Holds(t, err, act+" is refused here: ")
-	}
-	by, err := m.Caller(t.Context(), "answer")
-	hosttest.Must(t, err)
-	hosttest.Holds(t, w.Reply(action, engine.ReplyDone, "paid", by.Actor), "is only for the operator")
-	for _, yes := range []bool{true, false} {
-		hosttest.Holds(t, w.Answer("sto_2", "liked", yes, "it reads well", by.Actor), "gate liked is for the person owner to answer, and orchestrator is not")
-	}
-	by, err = m.Caller(t.Context(), "apply")
-	hosttest.Must(t, err)
-	_, err = w.Apply(t.Context(), by, hosttest.AsFirst)
-	hosttest.Holds(t, err, "is applied, so this is not the first one")
-	fresh := w.Clone()
-	_, err = fresh.Apply(t.Context(), by, hosttest.AsFirst)
-	hosttest.Holds(t, err, "in person, and orchestrator is not that person")
-	_, err = fresh.Apply(t.Context(), factory.Caller{Actor: person}, hosttest.AsFirst)
-	hosttest.Must(t, err)
-	source, err := w.Source()
-	hosttest.Must(t, err)
-	hosttest.Must(t, os.Remove(filepath.Join(w.Runtime("commits", source), factory.ConfigFile)))
-	_, err = w.Apply(t.Context(), by, factory.Exception{As: engine.AsRepair, Reason: "it cannot be read"})
-	hosttest.Holds(t, err, "in person, and orchestrator is not that person")
 }
 
 func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
@@ -1223,26 +1137,4 @@ func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
 		return !slices.ContainsFunc(next.Role.Known(), func(h cloud.Host) bool { return !h.Serves || h.Making() })
 	})
 	s.StillLeads(lead, next)
-}
-
-func TestAMachineSaysEveryFlagThatEarlierServersKnow(t *testing.T) {
-	testutil.Beside(t)
-	text, err := json.Marshal(factory.Says())
-	hosttest.Must(t, err)
-	var said map[string]any
-	hosttest.Must(t, json.Unmarshal(text, &said))
-	for _, flag := range []string{"acts", "clients", "members", "mail", "letters", "services", "readers", "duties", "slack", "github", "machines", "issues", "keys", "commands", "questions", "attachments", "answer_attachments"} {
-		if said[flag] != true {
-			t.Errorf("a server of the release before is told %s: %v", flag, said[flag])
-		}
-	}
-	var kinds []string
-	for _, kind := range said["kinds"].([]any) {
-		kinds = append(kinds, kind.(string))
-	}
-	slices.Sort(kinds)
-	if want := []string{"alert", "answer", "carried", "change", "contributor", "decline", "detach", "github", "hand-in", "heard", "hold", "issue", "key", "letter", "machine", "mail", "member", "message", "move", "new",
-		"raise", "reply", "request", "schedule", "setting", "slack", "start", "take", "take-back", "talk", "tell", "unhold", "wording"}; !slices.Equal(kinds, want) {
-		t.Errorf("a machine says that it knows %q, and not %q", kinds, want)
-	}
 }

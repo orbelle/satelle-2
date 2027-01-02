@@ -2,10 +2,7 @@ package work_test
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,21 +21,6 @@ const (
 )
 
 var strains = map[string]hosttest.Strain{swapIsFull: {Swap: 60}, diskIsFull: {Disk: 85}, loadIsHigh: {Load: 52}}
-
-func disks(t *testing.T) {
-	t.Helper()
-	hosttest.Proc(t)
-	was := factory.FullOf
-	factory.FullOf = func(at string) (float64, bool, error) {
-		text, err := os.ReadFile(filepath.Join(factory.ProcDir, "full", at))
-		if err != nil {
-			return 0, false, nil
-		}
-		percent, err := strconv.ParseFloat(string(text), 64)
-		return percent, true, err
-	}
-	t.Cleanup(func() { factory.FullOf = was })
-}
 
 func TestNoFactoryOfABalancedMachineBeginsAnItemBelowThirtyPercentFreeMemory(t *testing.T) {
 	hosttest.OwnFolder(t)
@@ -77,7 +59,7 @@ func TestAMachineWithFullSwapOrMemoryDiskTakesNoFurtherItemUntilAMinuteWithinBot
 	for _, most := range []int{3, -1} {
 		t.Run(fmt.Sprintf("max_stories %d", most), func(t *testing.T) {
 			hosttest.OwnFolder(t)
-			disks(t)
+			hosttest.Disks(t)
 			w := hosttest.NewSmall(t)
 			w.Stories(most)
 			w.Parallel("", "")
@@ -123,7 +105,7 @@ func TestAHighLoadHoldsBackOnlyAMachineWhoseLoadDecides(t *testing.T) {
 	for _, most := range []int{3, -1} {
 		t.Run(fmt.Sprintf("max_stories %d", most), func(t *testing.T) {
 			hosttest.OwnFolder(t)
-			disks(t)
+			hosttest.Disks(t)
 			w := hosttest.NewSmall(t)
 			w.Stories(most)
 			w.Parallel("", "")
@@ -162,7 +144,7 @@ func TestAMachineHeldBackThatWorksOnNothingBeginsOneItem(t *testing.T) {
 	hosttest.OwnFolder(t)
 	for why, s := range strains {
 		t.Run(why, func(t *testing.T) {
-			disks(t)
+			hosttest.Disks(t)
 			now, p := time.Now(), &factory.Places{}
 			both := []*hosttest.Trial{hosttest.NewSmall(t), hosttest.NewSmall(t)}
 			hosttest.Must(t, p.Joins([]string{both[0].Root, both[1].Root}, now))
@@ -375,7 +357,7 @@ func TestStatusNamesWhatHoldsTheMachineBackAtEachItemThatWaits(t *testing.T) {
 				continue
 			}
 			t.Run(name+", "+why, func(t *testing.T) {
-				disks(t)
+				hosttest.Disks(t)
 				w := hosttest.NewSmall(t)
 				w.Stories(c.most)
 				w.Parallel("[machine]\n", "[machine]\n"+c.config)
@@ -409,7 +391,7 @@ func TestStatusNamesWhatHoldsTheMachineBackAtEachItemThatWaits(t *testing.T) {
 }
 
 func TestAMachineHeldBackByRoomIsOneLimitForTheOrchestratorUntilItIsFree(t *testing.T) {
-	disks(t)
+	hosttest.Disks(t)
 	hosttest.Strain{}.Write(t)
 	m := hosttest.Alone(t, nil)
 	m.ServeNow()
@@ -433,42 +415,5 @@ func TestAMachineHeldBackByRoomIsOneLimitForTheOrchestratorUntilItIsFree(t *test
 	}
 	if !slices.Equal(did, []string{engine.OpTroubleRaised, engine.OpTroubleEnded}) {
 		t.Errorf("the ledger has %q", did)
-	}
-}
-
-func TestAnItemKeepsItsPlaceFromAFactoryThatWaitsWhileTheMachineIsHeldBack(t *testing.T) {
-	for name, back := range map[string]map[string]string{
-		"for both factories":         {"busy": "it is so", "small": "it is so"},
-		"for the one with the place": {"busy": "it is so"},
-		"for the one that waits":     {"small": "it is so"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			hosttest.OwnFolder(t)
-			p := newPool(t, map[string]int{"busy": 1, "small": 1}).joined("busy", "small")
-			turns := func(back map[string]string) {
-				t.Helper()
-				p.back = back
-				p.speak("busy")
-				p.speak("small")
-			}
-			if !p.takes("busy", "1") || p.takes("small", "a") {
-				t.Fatal("the first item does not have the only place")
-			}
-			turns(back)
-			if p.takes("small", "a") || p.runEnds("busy", "1") {
-				t.Error("the item loses its place while the machine is held back")
-			}
-			if _, _, why, _ := p.Could("small", p.now); !strings.Contains(why, "none passes on while the machine is held back") {
-				t.Errorf("the factory that waits is told %q", why)
-			}
-			turns(nil)
-			if p.takes("small", "a") || !p.runEnds("busy", "1") {
-				t.Fatal("no place passes on once the machine is held back no more")
-			}
-			turns(back)
-			if !p.takes("small", "a") {
-				t.Error("with nothing at work no item begins, for a turn from before counts as work")
-			}
-		})
 	}
 }

@@ -1,4 +1,4 @@
-package factory_test
+package share_test
 
 import (
 	"fmt"

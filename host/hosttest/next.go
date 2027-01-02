@@ -27,3 +27,5 @@ func (w *Trial) MoveOn(id string) {
 		}
 	}
 }
+
+const Rushed = "[workflows]\nurgent = 1\n[[workflows.rule]]\ntag = \"now\"\nworkflow = \"small\"\nurgent = true\n[[workflows.rule]]\nworkflow = \"small\"\n"

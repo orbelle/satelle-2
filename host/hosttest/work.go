@@ -1,6 +1,7 @@
 package hosttest
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func (w *Trial) FileOf(id, path string) engine.FileChange {
@@ -122,4 +124,16 @@ func StartsNone(t *testing.T, started func() []string, look func()) {
 		asks = started()
 		return len(asks) == 0
 	}, func() string { return fmt.Sprintf("it starts %q", asks) })
+}
+
+func WithCreated(t *testing.T, events []ledger.Event, id string, c engine.Created) []ledger.Event {
+	t.Helper()
+	applied, _, err := engine.Fold(events)
+	Must(t, err)
+	c.Version = applied.Current
+	text, err := json.Marshal(c)
+	Must(t, err)
+	last := events[len(events)-1]
+	return ledger.Append(events, ledger.Event{At: last.At, Host: last.Host, Actor: factory.Satelle.Name, ActorKind: factory.Satelle.Kind, Subject: id,
+		Station: applied.Sets[c.Version].Workflows[c.Workflow].Start, Operation: engine.OpCreated, Evidence: string(text)})
 }

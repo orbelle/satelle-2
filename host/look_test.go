@@ -1,16 +1,13 @@
 package host_test
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
-	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestALookReadsTheCodeOfThatMoment(t *testing.T) {
@@ -70,84 +67,4 @@ func TestAScriptReadsTheCodeOfThatMoment(t *testing.T) {
 	if it.Step != "dropped" || it.Last.Reason != "done by sto_done, and sto_next goes on beside sto_next" || it.Look.Because[0] != "sto_done" || it.Look.Commit != tip {
 		t.Errorf("%+v\n%+v", it.Last, it.Look)
 	}
-}
-
-func TestAStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.Put(map[string]string{"workflows/small.toml": hosttest.Looks + "command = \"small\"\n"})
-	bare := filepath.Join(t.TempDir(), "child.git")
-	hosttest.Git(t, w.Child, "clone", "--quiet", "--bare", w.Child, bare)
-	hosttest.Git(t, w.Child, "remote", "add", "origin", bare)
-	p := w.Story("sto_1", "child")
-	commit := w.Commit(p, "work")
-	hosttest.Must(t, w.Book.Revise("sto_1", w.RevisionOf("sto_1"), factory.Satelle))
-	published := func(want bool) {
-		t.Helper()
-		w.Swept = time.Time{}
-		w.ShareWork(t.Context(), func(s string) { t.Error(s) }, func(do func()) { do() })
-		w.Exchange(t.Context(), func(s string) { t.Error(s) })
-		if got := strings.Contains(hosttest.Git(t, bare, "for-each-ref", "--format=%(objectname) %(refname)"), commit+" "+factory.Shared("sto_1", commit)); got != want {
-			t.Fatalf("the commit is at the remote: %t", got)
-		}
-	}
-	published(true)
-	hosttest.Must(t, w.Book.Move("sto_1", "dropped", "", "not wanted", hosttest.Ann))
-	published(false)
-	w.Tidy(t.Context(), func(s string) { t.Error(s) })
-	if factory.Exists(p.Dir) {
-		t.Fatal("the worktree stays")
-	}
-	hosttest.Must(t, w.Book.Move("sto_1", "first", "", "wanted", hosttest.Ann))
-	if got := w.RevisionOf("sto_1").ID; got != commit {
-		t.Errorf("it is at %s and not at %s", got, commit)
-	}
-	if _, err := os.Stat(filepath.Join(p.Dir, "work")); err != nil {
-		t.Error(err)
-	}
-	published(true)
-}
-
-func TestAnItemWithoutCommitsThatComesBackHasItsFiles(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.Put(map[string]string{"workflows/small.toml": hosttest.Looks + "command = \"small\"\n"})
-	w.Published()
-	bare := hosttest.Git(t, w.Root, "remote", "get-url", "origin")
-	p := w.Story("sto_1", "")
-	paper, tool := filepath.Join(p.Dir, "parts/paper"), filepath.Join(p.Dir, "tool")
-	hosttest.Write(t, paper, "written\n")
-	hosttest.Write(t, tool, "#!/bin/sh\n")
-	hosttest.Must(t, os.Chmod(tool, 0o755))
-	made := w.Recorded("sto_1")
-	has := func(when string) {
-		t.Helper()
-		if missing := w.FilesMissing(t.Context(), []string{"sto_1"}); len(missing) != 0 {
-			t.Errorf("%s this machine says that it lacks the files", when)
-		}
-		if got := w.RevisionOf("sto_1"); got.ID != made.ID {
-			t.Errorf("%s it is at %s and not at %s", when, got.ID, made.ID)
-		}
-		about, err := os.Stat(tool)
-		hosttest.Must(t, err)
-		if hosttest.Read(t, p.Dir, "parts/paper") != "written\n" || about.Mode().Perm()&0o100 == 0 {
-			t.Errorf("%s the files are not the same", when)
-		}
-	}
-	hosttest.Must(t, w.SendFiles(t.Context(), p, made.ID))
-	hosttest.Must(t, w.Book.Move("sto_1", "dropped", "", "not wanted", hosttest.Ann))
-	hosttest.Must(t, w.SweepFiles(t.Context()))
-	if left := hosttest.Git(t, bare, "for-each-ref", "refs/heads/satelle/"); left != "" {
-		t.Fatalf("the remote still holds %s", left)
-	}
-	w.Tidy(t.Context(), func(s string) { t.Error(s) })
-	if factory.Exists(p.Dir) {
-		t.Fatal("the folder stays")
-	}
-	hosttest.Must(t, w.Book.Move("sto_1", "first", "", "wanted", hosttest.Ann))
-	has("once it goes on")
-	hosttest.Must(t, os.Remove(p.Dir+".ready"))
-	hosttest.Must(t, os.Remove(tool))
-	hosttest.Write(t, filepath.Join(p.GitDir, "index.lock"), "")
-	has("after a making that was cut off")
 }

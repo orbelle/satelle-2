@@ -3,7 +3,6 @@ package share_test
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -218,38 +217,6 @@ func TestWhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 	}
 }
 
-func TestAResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) {
-	testutil.Beside(t)
-	w := hosttest.NewSmall(t)
-	w.ApplyNow()
-	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-		hosttest.Must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, hosttest.Ann))
-		hosttest.Must(t, w.Book.Revise(id, engine.Revision{ID: "r1"}, factory.Satelle))
-	}
-	common, err := w.Store.Read(0)
-	hosttest.Must(t, err)
-	for n, reason := range []string{"short", "a \x00 in it", strings.Repeat("long ", factory.OfferSize)} {
-		id := fmt.Sprintf("sto_%d", n+1)
-		due, err := w.Book.Due()
-		hosttest.Must(t, err)
-		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
-		hosttest.Must(t, w.Book.Do(due[i], factory.Satelle, factory.Worker))
-		result := due[i].Answer(engine.Passed, reason)
-		result.After = &engine.Revision{ID: "r2"}
-		hosttest.Must(t, w.Book.Finish(result, factory.Satelle))
-	}
-	lost, err := w.Store.Read(uint64(len(common)))
-	hosttest.Must(t, err)
-	found, unsent, err := factory.Outcomes(common, lost, "host 1")
-	hosttest.Must(t, err)
-	if len(unsent) != 1 || unsent[0].Item != "sto_1" {
-		t.Errorf("AC3: a file waits for the commits %+v, and only that of sto_1 is offered", unsent)
-	}
-	if len(found) != 3 || found[0].Result == nil || found[0].Start.Worker != "host 1" || found[1].Result != nil || found[2].Result != nil || found[2].Why == "" {
-		t.Errorf("AC3: the results are offered as %+v", found)
-	}
-}
-
 func TestAResultThatWasSetAsideSaysThatItsPlaceWentToAnotherFactory(t *testing.T) {
 	testutil.Beside(t)
 	w := hosttest.NewSmall(t)
@@ -362,24 +329,47 @@ func TestAResultForAMoveThatIsNotAskedAnyMoreIsNamed(t *testing.T) {
 	}
 }
 
-func TestAResultKnowsTheMoveThatWasAskedWhenItWasJudged(t *testing.T) {
+func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
 	testutil.Beside(t)
 	w := hosttest.NewRouted(t)
-	turn := w.RequestAction()
-	hosttest.Must(t, w.Book.Note(engine.OpReworded, "sto_1", engine.Created{Title: "other words"}, factory.Satelle))
-	common := w.Newest()
-	w.Finish("sto_1", engine.KindCommand, "")
-	if found := w.LostAfter(common); len(found) != 1 || found[0].For != turn {
-		t.Errorf("AC3: after new words the move at %d is still asked, and the result is for %+v", turn, found)
+	w.Put(map[string]string{factory.AgentsFile: hosttest.Reader, "skills/do.md": "Is it for a person?\n",
+		factory.ConfigFile: strings.Replace(hosttest.Read(t, w.Root, factory.Folder+"/"+factory.ConfigFile), "[machine]\n", "[machine]\n[people]\nann = []\n[actions.do]\nagent = \"reader\"\nskill = \"do\"\nrefusals = 1\n", 1)})
+	hosttest.Must(t, w.Book.Create("sto_2", engine.Created{Title: "sto_2", Repository: "child"}, hosttest.Ann))
+	hosttest.Must(t, w.Book.Revise("sto_2", engine.Revision{ID: "r1"}, factory.Satelle))
+	call := engine.Call{Kind: "do", Title: "Approve it", Reason: "only a person may", Steps: []string{"Open the link"}}
+	asks := func(w *hosttest.Trial) {
+		t.Helper()
+		_, err := w.Book.Ask("sto_2", call, hosttest.Conductor)
+		hosttest.Must(t, err)
 	}
-
-	w = hosttest.NewRouted(t)
-	hosttest.Must(t, w.Book.Note(engine.OpStayed, "sto_1", engine.Action{Reason: "it waits"}, factory.Satelle))
-	w.RequestAction()
-	hosttest.Must(t, w.Book.Revise("sto_1", engine.Revision{ID: "r2"}, factory.Satelle))
-	common = w.Newest()
-	w.Finish("sto_1", engine.KindCommand, "")
-	if found := w.LostAfter(common); len(found) != 1 || found[0].For != 0 {
-		t.Errorf("AC3: a new revision ended the move, and the result is for %+v", found)
+	before := w.Newest()
+	asks(w)
+	common, err := w.Store.Read(0)
+	hosttest.Must(t, err)
+	w.Reported("sto_2", engine.Report{Verdict: engine.Passed, Reason: "only a person can"})
+	if found := w.LostAfter(before); len(found) != 2 || found[1].Result != nil || !strings.Contains(found[1].Why, "an action that was set aside too") {
+		t.Errorf("the review of an action that is not in the ledger of the others is kept as %+v", found)
+	}
+	for name, another := range map[string]bool{"the same action": false, "another action": true} {
+		next := w.Clone()
+		hosttest.Must(t, next.Store.Append(common))
+		hosttest.Must(t, next.Book.Follow())
+		hosttest.Must(t, next.Book.Note(factory.OpAside, "", share.SetAside{Host: "nut", File: "one", Events: 2, Results: w.LostAfter(len(common))}, factory.Satelle))
+		if another {
+			hosttest.Must(t, next.Book.Move("sto_2", "last", "", "it is done", hosttest.Ann))
+			hosttest.Must(t, next.Book.Note(engine.OpDeclined, "sto_2", engine.Action{}, factory.Satelle))
+			asks(next)
+		}
+		a := next.NextOf("sto_2")
+		r, _, _ := next.Had(t.Context(), a)
+		if a.Gate != engine.ReviewGate || (r != nil) == another || r != nil && r.Reason != "only a person can" {
+			t.Errorf("%s: for %+v the review that was set aside gives %+v", name, a, r)
+		}
+		hosttest.Must(t, next.SettleAsides())
+		list, err := next.Missed()
+		hosttest.Must(t, err)
+		if (len(list) == 1) != another || another && !strings.Contains(list[0].Reason, "the result of reviewing the action was set aside on nut and is not taken: the action that it judged is not open any more") {
+			t.Errorf("%s: it is named as %+v", name, list)
+		}
 	}
 }

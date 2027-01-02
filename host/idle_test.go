@@ -1,21 +1,14 @@
 package host_test
 
 import (
-	"database/sql/driver"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
-
-	"modernc.org/sqlite"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
@@ -24,117 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 	"github.com/orbelle/satelle/v2/host/hosttest"
 	"github.com/orbelle/satelle/v2/host/work"
-	"github.com/orbelle/satelle/v2/internal/testutil"
 )
-
-var eventsRead atomic.Int64
-
-var sequenceRead atomic.Pointer[func(sequence uint64)]
-
-func init() {
-	sqlite.MustRegisterDeterministicScalarFunction("counted", 1, func(_ *sqlite.FunctionContext, args []driver.Value) (driver.Value, error) {
-		eventsRead.Add(1)
-		if sees := sequenceRead.Load(); sees != nil {
-			var e struct{ Sequence uint64 }
-			if err := json.Unmarshal([]byte(args[0].(string)), &e); err != nil {
-				return nil, err
-			}
-			(*sees)(e.Sequence)
-		}
-		return args[0], nil
-	})
-}
-
-func eventsBy(do func()) int64 {
-	before := eventsRead.Load()
-	do()
-	return eventsRead.Load() - before
-}
-
-func sequencesBy(do func()) (read map[uint64]int) {
-	read = map[uint64]int{}
-	var mu sync.Mutex
-	sees := func(sequence uint64) {
-		mu.Lock()
-		defer mu.Unlock()
-		read[sequence]++
-	}
-	sequenceRead.Store(&sees)
-	defer sequenceRead.Store(nil)
-	do()
-	mu.Lock()
-	defer mu.Unlock()
-	return maps.Clone(read)
-}
-
-const few, more = 2, 60
-
-func TestOneMoreEventCostsTheSameWithALongLedger(t *testing.T) {
-	cost := map[int][]int64{}
-	for _, old := range []int{few, more} {
-		w := hosttest.NewSmall(t)
-		w.Put(hosttest.AgentWork())
-		w.HasFinished(old)
-		w.Story("sto_1", "child")
-		w.Recorded("sto_1")
-		w.CountsEvents()
-		if all := eventsBy(func() { w.Store.Read(0) }); all < int64(4*old) {
-			t.Fatalf("the ledger of %d old stories counts %d events", old, all)
-		}
-		var a engine.Action
-		for _, does := range []func(){
-			func() { a = w.Begin("sto_1", factory.Worker) },
-			func() {
-				a.Family = "one"
-				_, _, _, err := w.Session(t.Context(), a)
-				hosttest.Must(t, err)
-			},
-			func() {
-				_, err := w.Fixed("sto_1")
-				hosttest.Must(t, err)
-			},
-			func() { hosttest.Must(t, w.Book.Finish(a.Answer(engine.Passed, "done"), factory.Satelle)) },
-			func() { w.Begin("sto_1", factory.Worker) },
-		} {
-			cost[old] = append(cost[old], eventsBy(does))
-		}
-		if it, err := w.Item("sto_1"); err != nil || !it.Ended {
-			t.Error("the story has not ended")
-		}
-	}
-	if !slices.Equal(cost[few], cost[more]) {
-		t.Errorf("the start, the session, the renewal, the finish and the move read %d events after %d old stories, and %d after %d", cost[few], few, cost[more], more)
-	}
-}
-
-func TestAPrimeStartsNoGitForFilesThatItHolds(t *testing.T) {
-	started := hosttest.CountsGit(t)
-	w := hosttest.NewSmall(t)
-	w.ApplyNow()
-	p := w.Story("sto_1", "")
-	hosttest.Write(t, filepath.Join(p.Dir, "a.txt"), "x\n")
-	made := w.RevisionOf("sto_1")
-	past, err := engine.Open(w.Store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
-	hosttest.Must(t, err)
-	hosttest.Must(t, past.Revise("sto_1", made, factory.Satelle))
-	hosttest.Must(t, w.Book.Follow())
-	w.Role.Know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
-	offers := func() factory.Offer { return w.OfferWith(t.Context(), nil).Said() }
-	testutil.Until(t, factory.FileTick, "files that are there are not asked for again", func() bool {
-		started()
-		if o := offers(); len(o.Files) != 0 {
-			t.Fatalf("the prime lacks %v", o.Files)
-		}
-		return !slices.ContainsFunc(started(), func(did string) bool { return strings.Contains(did, made.ID) })
-	}, func() string { return "git is asked each time" })
-	object := filepath.Join(p.GitDir, "objects", made.ID[:2], made.ID[2:])
-	hosttest.Must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
-	before := time.Now().Add(-time.Hour)
-	hosttest.Must(t, os.Chtimes(filepath.Dir(object), before, before))
-	if o := offers(); !slices.Equal(o.Files, []string{"sto_1"}) {
-		t.Errorf("once they are gone the prime lacks %v", o.Files)
-	}
-}
 
 func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 	started := hosttest.CountsGit(t)
@@ -143,7 +26,7 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 		git    int
 	}
 	cost := map[int][]job{}
-	for _, old := range []int{few, more} {
+	for _, old := range []int{hosttest.FewStories, hosttest.MoreStories} {
 		s := hosttest.NewSite(t, cloudtest.Migrated(t))
 		w := hosttest.NewSmall(t)
 		w.Edit(factory.ConfigFile, "[machine]", "[secrets.ONE]\ncommand = \"one\"\n[machine]")
@@ -197,7 +80,7 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 		m.Compared, m.Swept = time.Time{}, time.Time{}
 		started()
 		for _, does := range parts {
-			events := eventsBy(does)
+			events := hosttest.EventsBy(does)
 			cost[old] = append(cost[old], job{events, len(started())})
 		}
 		for _, id := range []string{"sto_rests", "sto_lacks"} {
@@ -209,8 +92,8 @@ func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
 			t.Errorf("a look at two worktrees in which nothing changed starts git %d times", n)
 		}
 	}
-	if !slices.Equal(cost[few], cost[more]) {
-		t.Errorf("the parts of an idle turn read these events and start git so often: %v after %d old stories, and %v after %d", cost[few], few, cost[more], more)
+	if !slices.Equal(cost[hosttest.FewStories], cost[hosttest.MoreStories]) {
+		t.Errorf("the parts of an idle turn read these events and start git so often: %v after %d old stories, and %v after %d", cost[hosttest.FewStories], hosttest.FewStories, cost[hosttest.MoreStories], hosttest.MoreStories)
 	}
 }
 
@@ -271,7 +154,7 @@ func TestAServeWithAStateThatFitsReadsOnlyTheLaterEventsUntilItsFirstStep(t *tes
 		t.Run(what, func(t *testing.T) {
 			w := hosttest.NewSmall(t)
 			w.ApplyNow()
-			w.HasFinished(more)
+			w.HasFinished(hosttest.MoreStories)
 			m := member(w)
 			f, err := host.Read(w.Root, &factory.Opener{Form: "mine"})
 			hosttest.Must(t, errors.Join(err, f.Close()))
@@ -285,10 +168,10 @@ func TestAServeWithAStateThatFitsReadsOnlyTheLaterEventsUntilItsFirstStep(t *tes
 			base.Store = store
 			m.Factory = host.Around(base)
 			m.CountsEvents()
-			if all := sequencesBy(func() { store.Newest(1) }); all[kept.Sequence+1] == 0 {
+			if all := hosttest.SequencesBy(func() { store.Newest(1) }); all[kept.Sequence+1] == 0 {
 				t.Fatalf("what is read is not counted: %v", all)
 			}
-			read := sequencesBy(func() {
+			read := hosttest.SequencesBy(func() {
 				opened, err := base.Opened(store, factory.GoesOnOrReads(&factory.Opener{Form: "mine"}))
 				hosttest.Must(t, err)
 				m.Factory = host.Around(opened)
