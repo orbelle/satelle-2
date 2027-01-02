@@ -5336,6 +5336,16 @@ revision c3e6ef43, and "after" is the change that brought this section.
 |---|---|---|
 | from the update to the start of the next step | 86.7 s | 2.1 s, 7.1 s |
 
+### How soon doctor answers
+
+`TestDoctorEndsInTimeWhateverDoesNotAnswer` (`cmd/satelle/doctor_perf_linux_test.go`) runs `satelle doctor` with a server
+that never answers. It fails when doctor takes 10 seconds or more with a ledger whose reading does not end, or 30 seconds
+or more with an agent that does not answer. It takes less than a minute:
+
+```sh
+go test -tags perf -count=1 -v -run TestDoctorEndsInTimeWhateverDoesNotAnswer ./cmd/satelle
+```
+
 ### What serve takes around the script of a step
 
 `TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger`
