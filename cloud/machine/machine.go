@@ -83,6 +83,13 @@ func check(w http.ResponseWriter, r *http.Request, held Held, pattern, secret st
 	return nil
 }
 
+type calls struct{ *http.ServeMux }
+
+func (c calls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	service.Mark(r.Context(), service.KindMachine)
+	c.ServeMux.ServeHTTP(w, r)
+}
+
 func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler {
 	return Over(s, stored{held}, contents)
 }
@@ -326,8 +333,5 @@ func Over(s *service.Service, held Held, contents *blob.Store) http.Handler {
 			return nil
 		})
 	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		service.Mark(r.Context(), service.KindMachine)
-		mux.ServeHTTP(w, r)
-	})
+	return calls{mux}
 }

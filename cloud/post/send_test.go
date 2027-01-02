@@ -50,6 +50,7 @@ type bureau struct {
 	hub    *store.Hub
 	mail   *posttest.Resend
 	office *post.Office
+	ann    int64
 	prime  store.Machine
 	term   uint64
 	kept   kept
@@ -79,6 +80,7 @@ func newBureau(t *testing.T) *bureau {
 	must(t, err)
 	who, err := b.held.Session(t.Context(), session)
 	must(t, err)
+	b.ann = who.ID
 	code := store.Secret()
 	must(t, b.held.Ask(t.Context(), code, code[:8], "nut", cloud.ByPerson))
 	_, err = b.held.Decide(t.Context(), code[:8], who.ID, true)
@@ -242,7 +244,8 @@ func (b *bureau) is(what string, n uint64, state, reason string) engine.Message 
 
 func (b *bureau) later(by string) {
 	b.t.Helper()
-	cloudtest.Exec(b.t, b.Owner, "UPDATE cloud.outgoing SET next = next - interval '"+by+"', unsure = unsure - interval '"+by+"'", "UPDATE cloud.post SET pause = pause - interval '"+by+"'")
+	cloudtest.Exec(b.t, b.Owner, "UPDATE cloud.outgoing SET next = next - interval '"+by+"', unsure = unsure - interval '"+by+"'",
+		"UPDATE cloud.invitations SET next = next - interval '"+by+"', unsure = unsure - interval '"+by+"'", "UPDATE cloud.post SET pause = pause - interval '"+by+"'")
 }
 
 func TestAnAnswerGoesOutFromTheFactoryIntoTheExchangeOfItsLastMail(t *testing.T) {
@@ -463,4 +466,128 @@ func TestAMailAboveTheQuotaWaitsForTheTimeThatResendNames(t *testing.T) {
 	goesOnce("a quota that is reported later", n, 5)
 	b.hears(report)
 	b.is("the same report again", n, engine.MessageSent, "")
+
+	b.mail.Refuses(posttest.Refusal{Status: http.StatusTooManyRequests, Name: "daily_quota_exceeded", Message: "You have reached your quota."})
+	b.invites("bo")
+	b.carries()
+	b.stands("an invitation above the quota", "bo", engine.MessageWaits, "the daily quota of Resend is reached")
+	posted := b.mail.Posted()
+	cloudtest.Exec(t, b.Owner, "UPDATE cloud.invitations SET next = clock_timestamp()")
+	b.carries()
+	if b.mail.Posted() != posted {
+		t.Error("Resend is asked for an invitation before the time")
+	}
+	b.mail.Refuses(posttest.Refusal{})
+	b.later("25 hours")
+	b.carries()
+	b.stands("an invitation after the time", "bo", engine.MessageSent, "")
+	all := b.mail.Sent()
+	b.hears(b.mail.Report("email.failed", all[len(all)-1], time.Now(), map[string]any{"failed": map[string]string{"reason": "reached_daily_quota"}}))
+	b.stands("an invitation whose quota is reported later", "bo", engine.MessageFailed, "the quota of Resend was reached after it took the mail. Send it again")
+}
+
+func (b *bureau) invites(name string) (secret string) {
+	b.t.Helper()
+	secret, err := b.held.Invite(b.t.Context(), b.ann, "north", name+"@example.org", name, "patron", true)
+	must(b.t, err)
+	return secret
+}
+
+func (b *bureau) invitation(name string) cloud.Invitation {
+	b.t.Helper()
+	crew, err := b.held.Members(b.t.Context(), b.ann, "north")
+	must(b.t, err)
+	i := slices.IndexFunc(crew.Invitations, func(i cloud.Invitation) bool { return i.Name == name })
+	if i < 0 {
+		b.t.Fatalf("no invitation of %s is open: %+v", name, crew.Invitations)
+	}
+	return crew.Invitations[i]
+}
+
+func (b *bureau) stands(what, name, state, why string) {
+	b.t.Helper()
+	if i := b.invitation(name); i.State != state || !strings.Contains(i.Why, why) || why == "" && i.Why != "" {
+		b.t.Errorf("%s: its mail is %q for %q, and not %q for %q", what, i.State, i.Why, state, why)
+	}
+}
+
+func TestAnInvitationIsMailedWithNothingOfTheFactoryButItsNameAndWhoInvites(t *testing.T) {
+	t.Parallel()
+	b := newBureau(t)
+	for i, c := range []struct {
+		name   string
+		before func()
+	}{
+		{"bo", func() {}},
+		{"cy", func() { must(t, b.held.SwitchMail(t.Context(), b.ann, "north", false)) }},
+		{"dee", func() { cloudtest.Exec(t, b.Owner, "DELETE FROM cloud.addresses") }},
+	} {
+		c.before()
+		secret := b.invites(c.name)
+		must(t, b.office.Send(t.Context()))
+		all := b.mail.Sent()
+		if len(all) != i+1 {
+			t.Fatalf("%d mails went out for %d invitations: %+v", len(all), i+1, b.invitation(c.name))
+		}
+		sent := all[i]
+		want := "ann invites you to the factory north.\n\nJoin with this link. It holds until " + b.invitation(c.name).Expires.UTC().Format("2006-01-02 15:04") + " UTC:\n" + base + "/invitation/" + secret + "\n"
+		if !slices.Equal(sent.To, []string{c.name + "@example.org"}) || sent.From != "Satelle <no-reply@"+b.mail.Domain+">" || sent.Subject != "ann invites you to the factory north" || sent.Text != want ||
+			len(sent.Headers) != 0 || len(sent.Tags) != 1 || sent.Tags[0].Value != sent.Key {
+			t.Errorf("the invitation of %s goes out as %+v", c.name, sent)
+		}
+	}
+}
+
+func TestAnInvitationShowsWhatBecameOfItsMailAndGoesAgainToAnAddressThatCameBack(t *testing.T) {
+	t.Parallel()
+	b := newBureau(t)
+	send := func() posttest.Sent {
+		t.Helper()
+		before := len(b.mail.Sent())
+		must(t, b.office.Send(t.Context()))
+		all := b.mail.Sent()
+		if len(all) != before+1 {
+			t.Fatalf("%d mails went out, and not one: %+v", len(all)-before, b.invitation("bo"))
+		}
+		return all[before]
+	}
+	bounces := func(sent posttest.Sent) {
+		t.Helper()
+		b.hears(b.mail.Report("email.bounced", sent, time.Now(), map[string]any{"bounce": map[string]string{"message": "The mailbox of bo@example.org is full"}}))
+		b.mail.Suppresses("bo@example.org")
+		b.stands("after a bounce", "bo", engine.MessageBounced, "The mailbox of (address) is full")
+	}
+	again := func() {
+		t.Helper()
+		_, err := b.office.Again(t.Context(), b.ann, "north", b.invitation("bo").ID)
+		must(t, err)
+		if left := b.mail.Suppressed(); len(left) != 0 {
+			t.Errorf("Resend still sends nothing to %q", left)
+		}
+	}
+	b.invites("bo")
+	b.stands("before it goes out", "bo", engine.MessageWaits, "")
+	first := send()
+	b.stands("once it went out", "bo", engine.MessageSent, "")
+	bounces(first)
+	open := b.invitation("bo").ID
+	b.mail.Away(true)
+	if _, err := b.office.Again(t.Context(), b.ann, "north", open); err == nil || b.invitation("bo").ID != open {
+		t.Errorf("while Resend is away the invitation is replaced: %v", err)
+	}
+	b.mail.Away(false)
+	again()
+	bounces(send())
+
+	must(t, b.held.Withdraw(t.Context(), b.ann, "north", b.invitation("bo").ID))
+	b.invites("bo")
+	posted := b.mail.Posted()
+	must(t, b.office.Send(t.Context()))
+	b.stands("a new invitation of an address that came back", "bo", engine.MessageWaits, "The mailbox of (address) is full")
+	if b.mail.Posted() != posted {
+		t.Error("a new invitation goes to an address that came back")
+	}
+	again()
+	b.hears(b.mail.Report("email.delivered", send(), time.Now(), nil))
+	b.stands("once it arrived", "bo", engine.MessageDelivered, "")
 }

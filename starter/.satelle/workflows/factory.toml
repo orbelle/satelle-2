@@ -1,0 +1,64 @@
+[can_run.roles]
+lead = ["request", "upkeep"]
+worker = ["delivery", "substrate", "release", "upkeep"]
+
+[gates.scope]
+command = "scope"
+no_place = true
+when = { paths = [".satelle/**"] }
+
+[gates.test]
+command = "test"
+limit = "60m"
+
+[gates.validate]
+command = "validate"
+
+[gates.review]
+review = "review"
+agents = ["reviewer"]
+other_family = true
+no_place = true
+
+[queues.release]
+workflow = "release"
+start = "auto"
+min = 1
+max = 1
+at_once = 1
+
+[workflows]
+default = "delivery"
+
+[[workflows.rule]]
+category = "substrate"
+workflow = "substrate"
+
+[depends]
+tag = "after"
+met_by = ["done"]
+
+[requests]
+workflow = "request"
+
+[inbox]
+workflow = "request"
+
+[[inbox.status]]
+name = "new"
+steps = ["read", "aside"]
+new = true
+
+[[inbox.status]]
+name = "processed"
+steps = ["processed"]
+
+[[inbox.status]]
+name = "closed"
+steps = ["closed", "dropped", "cancelled"]
+
+[schedules.upkeep]
+workflow = "upkeep"
+every = "6h"
+on = "machine"
+repository = "fill-in"

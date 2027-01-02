@@ -20,6 +20,8 @@ import (
 const (
 	onlyYou     = "only you"
 	unmarkedYet = "waits for the orchestrator"
+	roleUnknown = "its role is not known yet"
+	wasRemoved  = "removed from the factory, and satelle join brings it back"
 )
 
 type detail struct {
@@ -664,11 +666,8 @@ func head(s host.Status) []string {
 	}
 	j := s.Joined
 	if j == nil {
-		can := host.CanRun{}
-		if s.CanRun != nil {
-			can = *s.CanRun
-		}
-		lines = append(lines, "no server: this machine works alone", "this machine: "+roleOf(cloud.Host{This: true, Prime: true}, can))
+		h, can, _ := ownRole(s)
+		lines = append(lines, "no server: this machine works alone", "this machine: "+roleOf(h, can))
 		if s.CanRun != nil {
 			lines = append(lines, "this machine: "+can.String())
 		}
@@ -688,11 +687,10 @@ func head(s host.Status) []string {
 	if s.Unread != "" {
 		lines = append(lines, fmt.Sprintf("this program is %s, which cannot read %s, and %s", s.Version, s.Unread, cloud.PrimeRuns(j.Hosts)))
 	}
-	role, takes := "its role is not known yet", []string(nil)
-	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
-		can := j.CanRun[j.Hosts[i].ID]
-		role, takes = roleOf(j.Hosts[i], can)+", "+dutyOf(j.Hosts[i]), []string{"this machine: " + takesOf(can)}
-		at := j.Hosts[i].Compared(j.Hosts)
+	role, takes := roleUnknown, []string(nil)
+	if h, can, known := ownRole(s); known {
+		role, takes = roleOf(h, can)+", "+dutyOf(h), []string{"this machine: " + takesOf(can)}
+		at := h.Compared(j.Hosts)
 		if at.Differs {
 			lines = append(lines, fmt.Sprintf("serve on this machine runs %s, and %s", at.Program, cloud.PrimeRuns(j.Hosts)))
 		}
@@ -702,16 +700,31 @@ func head(s host.Status) []string {
 		if at.Waits {
 			lines = append(lines, "this machine: "+waitsForTurn(at))
 		}
-		if j.Hosts[i].Making() {
-			lines = append(lines, "this machine: "+makes(j.Hosts[i]))
+		if h.Making() {
+			lines = append(lines, "this machine: "+makes(h))
 		}
 	}
 	if j.Removed {
-		role, takes = "removed from the factory, and satelle join brings it back", nil
+		role, takes = wasRemoved, nil
 	}
 	lines = append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role)
 	return append(append(lines, takes...), "page "+j.Page)
+}
+
+func ownRole(s host.Status) (h cloud.Host, can host.CanRun, known bool) {
+	if s.Joined == nil {
+		if s.CanRun != nil {
+			can = *s.CanRun
+		}
+		return cloud.Host{This: true, Prime: true}, can, true
+	}
+	for _, h := range s.Joined.Hosts {
+		if h.This {
+			return h, s.Joined.CanRun[h.ID], true
+		}
+	}
+	return h, can, false
 }
 
 func ownStories(s host.Status) (of host.Stories, known bool) {

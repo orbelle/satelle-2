@@ -179,8 +179,7 @@ func (f *Factory) runMemory(c Config) (m RunMemory) {
 	return m
 }
 
-func (f *Factory) limited(through []string, c Config) []string {
-	limit := f.runMemory(c).Most
+func limited(through []string, limit int64) []string {
 	if limit == 0 {
 		return through
 	}

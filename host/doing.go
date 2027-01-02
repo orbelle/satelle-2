@@ -45,13 +45,6 @@ func (a *activity) hears(did string) {
 	}
 }
 
-type Doing struct {
-	Event uint64 `json:"event"`
-	What  string `json:"what,omitempty"`
-	Ago   int64  `json:"ago"`
-	Heard int64  `json:"heard"`
-}
-
 type Did struct {
 	What      string
 	At, Heard time.Time
@@ -83,7 +76,7 @@ func firstOf(text string, most int) string {
 	return string(all[:min(len(all), most)])
 }
 
-func (f *Factory) printed(path string) (a activity, err error) {
+func (f *Factory) printed(path string, hide func(string) string) (a activity, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return a, err
@@ -102,7 +95,7 @@ func (f *Factory) printed(path string) (a activity, err error) {
 		text = text[bytes.IndexAny(text, "\r\n")+1:]
 	}
 	text = text[:bytes.LastIndexAny(text, "\r\n")+1]
-	whole := veil(terminalCodes.ReplaceAllString(string(text), ""))
+	whole := hide(terminalCodes.ReplaceAllString(string(text), ""))
 	a = activity{At: about.ModTime(), Heard: about.ModTime()}
 	for _, line := range slices.Backward(strings.FieldsFunc(whole, func(r rune) bool { return r == '\r' || r == '\n' })) {
 		if a.Did = f.shown(line); a.Did != "" {
@@ -135,7 +128,7 @@ func (f *Factory) doing(now time.Time) (all []Doing) {
 		r.child.saying.Unlock()
 		if r.child.session == "" {
 			var err error
-			if did, err = f.printed(filepath.Join(r.child.scratch, "out")); err != nil {
+			if did, err = f.printed(filepath.Join(r.child.scratch, "out"), hidesIn(r.child.signIn)); err != nil {
 				continue
 			}
 		}
@@ -171,9 +164,7 @@ func (f *Factory) did(h cloud.Host, here bool) map[uint64]Did {
 		data, _ := os.ReadFile(f.runtime(doingFile))
 		json.Unmarshal(data, &now)
 	} else {
-		var said offer
-		json.Unmarshal(h.Offer, &said)
-		now.Does = said.Does
+		now.Does = h.Offer.Said().Does
 	}
 	all := map[uint64]Did{}
 	for _, d := range now.Does {

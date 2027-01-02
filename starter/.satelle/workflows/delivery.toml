@@ -1,0 +1,36 @@
+name = "delivery"
+start = "code"
+stuck = "blocked"
+
+[steps.code]
+agent = "coder"
+skill = "code"
+writes = ["**"]
+commands = ["update", "test"]
+gates = ["scope", "test", "review"]
+pass = "approved"
+fail = "code"
+hold = { rounds = 3, to = "blocked" }
+
+[steps.approved]
+queue = "release"
+pass = "done"
+fail = "code"
+
+[steps.done]
+end = true
+
+[steps.blocked]
+park = true
+for = "orchestrator"
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"

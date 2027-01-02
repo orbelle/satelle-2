@@ -59,6 +59,12 @@ func TestEachCommandPrintsItsOwnHelpAlsoOutsideOfAFactory(t *testing.T) {
 		}
 	}
 	whole, _, _ := run("help")
+	if first := strings.Index(whole, "satelle help factory"); first < 0 || first > strings.Index(whole, "\n  ") {
+		t.Errorf("the help does not name the page to read first before the commands:\n%s", whole)
+	}
+	if out, fault, code := run("help", "factory"); code != 0 || fault != "" || out != page(t, "docs/FACTORY.md") {
+		t.Errorf("satelle help factory ends with %d and prints %q %q, which is not docs/FACTORY.md", code, out, fault)
+	}
 	for _, line := range strings.Split(whole, "\n") {
 		if strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "  satelle without a command") && !slices.Contains(printed, line) {
 			t.Errorf("no command prints this line of its help: %q", line)

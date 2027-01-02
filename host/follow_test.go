@@ -19,6 +19,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -139,11 +141,11 @@ func (w *trial) followKey() {
 
 func (w *trial) besides(prime string) {
 	w.t.Helper()
-	var offer json.RawMessage
+	var offer offertest.Received
 	if prime != silent {
-		text, err := json.Marshal(map[string]any{"items": 1, "runs": programOf(prime), "turn": cloud.Turn{Host: 2, Release: prime}})
+		var err error
+		offer, err = offers.Write(offers.Offer{Items: 1, Runs: programOf(prime), Turn: &cloud.Turn{Host: 2, Release: prime}})
 		must(w.t, err)
-		offer = text
 	}
 	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true, Offer: offer}, {ID: 2, Machine: "attic", This: true, Serves: true}})
 }
@@ -553,7 +555,7 @@ func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
 	shelf := newShelf()
 	w := newTrial(t)
 	w.apply()
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: json.RawMessage(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.major))}, {ID: 2, Machine: "attic", Serves: true}})
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", Prime: true, This: true, Offer: offertest.Of(fmt.Sprintf(`{"runs":{"version":"%d.9.2","commit":"4567cdef","build":"release"}}`, shelf.major))}, {ID: 2, Machine: "attic", Serves: true}})
 	want := "it does not say what it can do, nor which satelle it runs, and the lead runs " + shelf.newer
 	if why, _ := w.unfit(t.Context(), w.role.known()[1], engine.Action{}, "child", nil); why != want {
 		t.Errorf("it says %q", why)
@@ -610,16 +612,16 @@ func TestTheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	w.program.starts(shelf.older)
-	if err := json.Unmarshal(w.offer(t.Context()), &before); err != nil || before.Items != 0 {
+	if err := json.Unmarshal([]byte(offertest.Text(w.offer(t.Context()))), &before); err != nil || before.Items != 0 {
 		t.Errorf("a host that knows only its program is read as %+v %v", before, err)
 	}
 	w.checkPasses()
 	w.able.items, w.able.found["one"], w.able.found["two"] = 3, finding{}, finding{fault: "no"}
-	text := w.offer(t.Context())
-	if err := json.Unmarshal(text, &before); err != nil || before.Items != 3 || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
+	text := offertest.Text(w.offer(t.Context()))
+	if err := json.Unmarshal([]byte(text), &before); err != nil || before.Items != 3 || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {
 		t.Errorf("%s is read as %+v %v", text, before, err)
 	}
-	if !strings.Contains(string(text), fmt.Sprintf(`"runs":{"version":"%d.9.1","commit":"0123abcd","build":"release"}`, shelf.major)) {
+	if !strings.Contains(text, fmt.Sprintf(`"runs":{"version":"%d.9.1","commit":"0123abcd","build":"release"}`, shelf.major)) {
 		t.Errorf("the offer is %s", text)
 	}
 }

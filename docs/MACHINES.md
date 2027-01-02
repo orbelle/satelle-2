@@ -124,6 +124,17 @@ Where Landlock and one of the other two are missing, an agent can read `satelle 
 the machine under "machines lack" with "agents kept from secrets" and the call or the file that was refused. It is looked at
 again within a minute.
 
+An action `agents kept from secrets: missing` says that no work stops, and what can be read on which machine:
+
+- When only Landlock is refused, it is raised only where the work of the machine names a secret that the machine can read. It
+  then says that an agent there can read the environment of a script, a step or a gate with a secret that runs beside it. In
+  a factory with one machine, a secret that was not tried yet counts as one that can be read.
+- When one of the other two is refused, it is raised whatever the work of the machine is. It says that a script there can read
+  `satelle serve`, or that an agent can where Landlock is refused too.
+
+An action `secret NAME: missing` is raised for a machine whose work names a secret that it cannot read. See
+[What holds the factory back](RUN.md#what-holds-the-factory-back) for both.
+
 Two more things are not looked at, and open `satelle serve` to a script, but not to an agent: that `satelle serve` runs as
 root, and that `/proc/sys/fs/suid_dumpable` is 1.
 
@@ -224,7 +235,8 @@ These are the places, looked at with claude 2.1.358, grok 2.0.25 and agy 1.6.4. 
 
 A checkout or a worktree of Satelle has a folder of its own in `projects` of claude, and in `sessions` and
 `agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
-when nobody else has a session or a prompt there. The files in `agent-host/projects` of grok name no session, so they stay
+when nobody else has a session or a prompt there. A reader on grok starts in a folder of its own, `start` in the folder of its
+run, which goes in the same way as a checkout. The files in `agent-host/projects` of grok name no session, so they stay
 for as long as the worktree does. In the folder of the factory and in a repository they always stay.
 
 **What stays because it cannot be told whose it is:**

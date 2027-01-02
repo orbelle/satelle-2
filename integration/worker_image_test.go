@@ -397,7 +397,7 @@ func (s *started) diskHolds(secret string) (files string) {
 	return files
 }
 
-func gitHost(t *testing.T, repositories string, good func(path, token string) bool, statuses chan<- string) *httptest.Server {
+func gitHost(t *testing.T, repositories string, good func(path, token string) bool, api http.Handler) *httptest.Server {
 	t.Helper()
 	at, err := fixtureCommand(t, "git", "--exec-path").Output()
 	if err != nil {
@@ -405,13 +405,8 @@ func gitHost(t *testing.T, repositories string, good func(path, token string) bo
 	}
 	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/"); ok {
-			if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); r.Method != http.MethodPost || !signed || !good(r.URL.Path, word) {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			statuses <- at + " " + r.FormValue("context") + " " + r.FormValue("state")
-			w.WriteHeader(http.StatusCreated)
+		if api != nil && strings.HasPrefix(r.URL.Path, "/api/v3/") {
+			api.ServeHTTP(w, r)
 			return
 		}
 		if _, word, _ := r.BasicAuth(); !good(r.URL.Path, word) {
@@ -484,13 +479,22 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	t.Cleanup(tools.Close)
 	statuses := make(chan string, 8)
 	watch := &lineWatch{}
-	host := gitHost(t, w.remotes, func(_, token string) bool {
+	good := func(_, token string) bool {
 		if token != gitToken {
 			return false
 		}
 		watch.looks("/child.git", token)
 		return true
-	}, statuses)
+	}
+	host := gitHost(t, w.remotes, good, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/")
+		if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); !ok || r.Method != http.MethodPost || !signed || !good(r.URL.Path, word) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		statuses <- at + " " + r.FormValue("context") + " " + r.FormValue("state")
+		w.WriteHeader(http.StatusCreated)
+	}))
 	repositories, downloads := gateTo(t, host.Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
 	gitURL, toolURL := "https://"+repositories.address, "https://"+downloads.address
 	tool := func(name, file, more string) string {

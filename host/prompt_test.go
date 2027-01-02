@@ -22,9 +22,10 @@ func TestAnAgentAndAReviewerGetAMessageAsTheWordsOfTheMemberWithTheirRole(t *tes
 		return engine.Report{Verdict: engine.Passed, Reason: "fine", Session: newUUID()}, nil
 	}
 	w.does("sto_1", passes)
+	session := newUUID()
 	told := func(ctx context.Context, a engine.Action) string {
 		t.Helper()
-		a.Family = "gemini"
+		a.Family, a.Session = "gemini", session
 		_, _, made, err := w.session(ctx, a)
 		must(t, err)
 		return made.prompt

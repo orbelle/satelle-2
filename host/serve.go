@@ -161,7 +161,8 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	f.dropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	repositories, _ := filepath.Glob(f.runtime("sessions", "*", "repositories"))
-	for _, dir := range append(checkouts, repositories...) {
+	starts, _ := filepath.Glob(f.runtime("sessions", "*", startFolder))
+	for _, dir := range slices.Concat(checkouts, repositories, starts) {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
 			os.RemoveAll(dir)
 		}

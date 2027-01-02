@@ -235,6 +235,7 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	saidAt  atomic.Pointer[told]
 	talks   talks
 	asides  asides
 	abroad  otherAsks
@@ -298,6 +299,7 @@ type Factory struct {
 	begun     begun
 	trusting  sync.Mutex
 	untrusted map[string]string
+	gathering gathering
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -375,8 +377,12 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 	return open(root, readsInTurn(ctx))
 }
 
+func newFactory(root string) *Factory {
+	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+}
+
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	f := newFactory(root)
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

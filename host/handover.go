@@ -409,6 +409,9 @@ type process struct {
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
 	Activity *activity `json:",omitempty"`
+
+	Again []int           `json:",omitempty"`
+	First json.RawMessage `json:",omitempty"`
 }
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
@@ -445,6 +448,22 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 		}
 		p.Pipes, p.Rests = append(p.Pipes, fd), append(p.Rests, rest)
 	}
+	if c.first != nil {
+		first, err := json.Marshal(c.first)
+		if err != nil {
+			return nil, err
+		}
+		p.First = json.RawMessage(veil(string(first)))
+	}
+	if c.again != nil {
+		again, err := json.Marshal(c.again)
+		if err != nil {
+			return nil, err
+		}
+		if p.Again, err = l.text(again); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -468,6 +487,13 @@ func (p *process) child(f *Factory) (*child, error) {
 	}
 	outs, rests := make([]*os.File, 2), make([][]byte, 2)
 	var faults []error
+	if len(p.Again) != 0 {
+		again, err := poured(p.Again)
+		faults = append(faults, err, json.Unmarshal(again, &c.again))
+	}
+	if len(p.First) != 0 {
+		faults = append(faults, json.Unmarshal(p.First, &c.first))
+	}
 	for i := range min(len(p.Pipes), len(p.Rests), 2) {
 		rest, err := poured(p.Rests[i])
 		outs[i], rests[i] = inherited(p.Pipes[i]), rest

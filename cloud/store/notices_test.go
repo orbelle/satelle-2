@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -14,6 +13,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
@@ -164,29 +165,39 @@ func TestThePrimeIsToldWhenWhatAMachineCanTakeChanges(t *testing.T) {
 		all := d.allListen(tokens)
 		worker, other := of(all, "worker"), of(all, "other")
 		heard(all)
-		offers := func(who store.Machine, offer string) func() {
-			return func() { d.with(t, who, cloud.Beat{Offer: json.RawMessage(offer)}) }
+		said := offers.Offer{}
+		now := func(change func(o *offers.Offer)) func() {
+			return func() {
+				change(&said)
+				offer, err := offers.Write(said)
+				must(t, err)
+				d.with(t, worker, cloud.Beat{Offer: offer})
+			}
+		}
+		checks := func(state string, part cloud.Part) func(o *offers.Offer) {
+			return func(o *offers.Offer) { o.Check = &cloud.Check{State: state, Parts: []cloud.Part{part}} }
 		}
 		for _, one := range []struct {
 			what string
 			do   func()
 		}{
-			{"it begins to serve", offers(worker, `{"items":1}`)},
-			{"it has more places", offers(worker, `{"items":3}`)},
-			{"it has fewer places", offers(worker, `{"items":2}`)},
-			{"it is full", offers(worker, `{"items":2,"full":"no memory is free"}`)},
-			{"it has room again", offers(worker, `{"items":2}`)},
-			{"its check runs", offers(worker, `{"items":2,"check":{"state":"running","parts":[{"name":"git","passed":false}]}}`)},
-			{"a part of its check passes", offers(worker, `{"items":2,"check":{"state":"running","parts":[{"name":"git","passed":true}]}}`)},
-			{"its check passes", offers(worker, `{"items":2,"check":{"state":"passed","parts":[{"name":"git","passed":true}]}}`)},
-			{"its check fails", offers(worker, `{"items":2,"check":{"state":"failed","parts":[{"name":"git","passed":false,"why":"gone"}]}}`)},
-			{"it gets a tool", offers(worker, `{"items":2,"has":["tool go"]}`)},
-			{"it lacks a commit", offers(worker, `{"items":2,"has":["tool go"],"lacks":{"commit 1234":"not fetched"}}`)},
-			{"another gives an offer of an odd form", offers(other, `{"lacks":5,"check":[]}`)},
-			{"it has the commit", offers(worker, `{"items":2,"has":["commit 1234","tool go"],"lacks":{}}`)},
-			{"it starts nothing new", offers(worker, `{"items":2,"has":["commit 1234","tool go"],"ends":true}`)},
+			{"it begins to serve", now(func(o *offers.Offer) { o.Items = 1 })},
+			{"it has more places", now(func(o *offers.Offer) { o.Items = 3 })},
+			{"it has fewer places", now(func(o *offers.Offer) { o.Items = 2 })},
+			{"it is full", now(func(o *offers.Offer) { o.Full = "no memory is free" })},
+			{"it has room again", now(func(o *offers.Offer) { o.Full = "" })},
+			{"its check runs", now(checks(cloud.CheckRuns, cloud.Part{Name: "git"}))},
+			{"a part of its check passes", now(checks(cloud.CheckRuns, cloud.Part{Name: "git", Passed: true}))},
+			{"another part passes in its place", now(checks(cloud.CheckRuns, cloud.Part{Name: "tool go", Passed: true}))},
+			{"its check passes", now(checks(cloud.CheckPassed, cloud.Part{Name: "tool go", Passed: true}))},
+			{"its check fails", now(checks(cloud.CheckFailed, cloud.Part{Name: "tool go", Passed: true}))},
+			{"it gets a tool", now(func(o *offers.Offer) { o.Has = []string{"tool go"} })},
+			{"it lacks a commit", now(func(o *offers.Offer) { o.Lacks = map[string]string{"commit 1234": "not fetched"} })},
+			{"another gives an offer of an odd form", func() { d.with(t, other, cloud.Beat{Offer: offertest.Of(`{"lacks":5,"check":[]}`)}) }},
+			{"it has the commit", now(func(o *offers.Offer) { o.Lacks = nil })},
+			{"it starts nothing new", now(func(o *offers.Offer) { o.Ends = true })},
 			{"it leaves", func() { d.beat(t, worker, true) }},
-			{"it serves again", offers(worker, `{"items":2}`)},
+			{"it serves again", now(func(o *offers.Offer) { o.Ends = false })},
 			{"it falls silent", func() { d.unseen(t, time.Second, worker) }},
 		} {
 			one.do()
@@ -212,9 +223,9 @@ func TestARenewalTellsNobody(t *testing.T) {
 		worker, hears := d.listens(t, first)
 		asker, _ := d.listens(t, second)
 		_, prime := d.listens(t, leads)
-		offer := func(n int) json.RawMessage {
+		offer := func(n int) offertest.Received {
 			at := time.Date(2026, 12, 28, 1, 2, n, 0, time.UTC).Format(time.RFC3339)
-			return json.RawMessage(fmt.Sprintf(`{"items":2,"full":"%d MB are free","has":["tool go"],"lacks":{"commit 1234":"tried %[1]d times"},
+			return offertest.Of(fmt.Sprintf(`{"items":2,"full":"%d MB are free","has":["tool go"],"lacks":{"commit 1234":"tried %[1]d times"},
 				"load":{"at":"%[2]s","number":2,"measures":[{"name":"cpu","value":%[1]d}]},
 				"check":{"state":"passed","at":"%[2]s","parts":[{"name":"git","passed":true,"at":"%[2]s"}]}}`, n, at))
 		}

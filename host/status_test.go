@@ -16,6 +16,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -159,9 +161,9 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 	among := func(prime bool, roles ...string) {
 		t.Helper()
 		why := map[string]string{"sto_one": "no place", "sto_two": "no place", "sto_asked": "no place", "sto_plain": "no place"}
-		waits, err := json.Marshal(offer{Items: 1, Waits: why, CanRun: []string{engine.Orchestrator}})
+		waits, err := offers.Write(offer{Items: 1, Waits: why, CanRun: []string{engine.Orchestrator}})
 		must(t, err)
-		can, err := json.Marshal(offer{Items: 1, CanRun: roles})
+		can, err := offers.Write(offer{Items: 1, CanRun: roles})
 		must(t, err)
 		must(t, w.setJoined(func(*joined) *joined {
 			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true}, {ID: 2, Machine: "prime", Prime: prime, Serves: true, Offer: waits}, {ID: 3, Machine: "box", Serves: true, Offer: can}}}
@@ -216,7 +218,7 @@ func TestStatusNamesEachMachineThatStillSaidOrchestratorAtItsStart(t *testing.T)
 			if name == "worker" {
 				said = []string{name}
 			}
-			text, err := json.Marshal(offer{Items: 1, CanRun: said})
+			text, err := offers.Write(offer{Items: 1, CanRun: said})
 			must(t, err)
 			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
 		}
@@ -295,12 +297,12 @@ func TestStatusNamesTheRolesThatHaveTheWorkflowOfWaitingWork(t *testing.T) {
 
 	among := func(others ...cloud.Host) {
 		t.Helper()
-		prime, err := json.Marshal(offer{Items: 9, CanRun: []string{engine.Orchestrator}})
+		prime, err := offers.Write(offer{Items: 9, CanRun: []string{engine.Orchestrator}})
 		must(t, err)
 		hosts := append([]cloud.Host{{ID: 1, Machine: hostname(), This: true, Does: staff.Watch}, {ID: 2, Machine: "prime", Prime: true, Serves: true, Offer: prime}}, others...)
 		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
 	}
-	judge, err := json.Marshal(offer{Items: 9, CanRun: []string{"judge"}})
+	judge, err := offers.Write(offer{Items: 9, CanRun: []string{"judge"}})
 	must(t, err)
 	among()
 	says("beside a machine that lacks the role", waits)
@@ -348,15 +350,15 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 		t.Errorf("a machine alone runs %d heavy gates at once, and not 3", s.HeavyGates)
 	}
 	w.sets("", "heavy_gates=")
-	offers := func(n int) json.RawMessage {
-		text, err := json.Marshal(offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
+	offers := func(n int) offertest.Received {
+		text, err := offers.Write(offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
 		must(t, err)
 		return text
 	}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true},
 			{ID: 2, Machine: "attic", Serves: true, Offer: offers(3)}, {ID: 3, Machine: "work", Serves: true, Offer: offers(5)}, {ID: 4, Machine: "bare", Offer: offers(2)}, {ID: 5, Machine: "desk", Serves: true, Offer: offers(2)},
-			{ID: 6, Machine: "box", Serves: true, Offer: json.RawMessage(`{"items":2,"max_stories":3}`)}}}
+			{ID: 6, Machine: "box", Serves: true, Offer: offertest.Of(`{"items":2,"max_stories":3}`)}}}
 	}))
 	w.sets("work", "max_stories=-1")
 	w.sets("desk", "max_stories=2")
@@ -440,11 +442,11 @@ func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
 	w.sets("", "machine_type=balanced")
 	alone(engine.Balanced)
 	w.sets("", "machine_type=")
-	said := json.RawMessage(`{"items":2,"type":"dedicated"}`)
+	said := offertest.Of(`{"items":2,"type":"dedicated"}`)
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
-			{ID: 2, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":2}`)}, {ID: 3, Machine: "work", Serves: true, Offer: said},
-			{ID: 4, Machine: "box", Serves: true, Offer: said}, {ID: 5, Machine: "desk", Serves: true, Offer: said}, {ID: 6, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+			{ID: 2, Machine: "attic", Serves: true, Offer: offertest.Of(`{"items":2}`)}, {ID: 3, Machine: "work", Serves: true, Offer: said},
+			{ID: 4, Machine: "box", Serves: true, Offer: said}, {ID: 5, Machine: "desk", Serves: true, Offer: said}, {ID: 6, Machine: "old", Serves: true, Offer: offertest.Of(`{"items":2}`)}}}
 	}))
 	w.sets("desk", "machine_type=balanced")
 	s, err := w.Status(t.Context())
@@ -471,10 +473,10 @@ func TestStatusHasTheTagsOfEveryMachineThatHasSome(t *testing.T) {
 	alone("a", "b")
 	w.sets(hostname(), "machine_tags=c")
 	alone("c")
-	said := json.RawMessage(`{"items":2,"tags":["machine:container","a"]}`)
+	said := offertest.Of(`{"items":2,"tags":["machine:container","a"]}`)
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
-			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+			{ID: 2, Machine: "attic", Serves: true, Offer: said}, {ID: 3, Machine: "work", Serves: true, Offer: said}, {ID: 4, Machine: "old", Serves: true, Offer: offertest.Of(`{"items":2}`)}}}
 	}))
 	w.sets("work", "machine_tags=d")
 	s, err := w.Status(t.Context())
@@ -674,13 +676,13 @@ func TestStatusNamesWhoRunsAndWhere(t *testing.T) {
 	}
 	joins(cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("not listed", "desk", "")
-	joins(cloud.Host{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"desk"}`)})
+	joins(cloud.Host{ID: 2, Machine: "elsewhere", Offer: offertest.Of(`{"short":"desk"}`)})
 	says("not listed, with a name that another one has", name, "")
-	joins(cloud.Host{ID: 1, Machine: name, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	joins(cloud.Host{ID: 1, Machine: name, Offer: offertest.Of(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("not listed, with its full name on another one", name, "")
 	joins(cloud.Host{ID: 1, Machine: name}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("not listed, with its full name on another one that has sent no short name", name, "")
-	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: offertest.Of(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("listed", "desk", name+" (host 1)")
 	joins(cloud.Host{ID: 53, Machine: name, This: true}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("listed without an alias", "m53", name+" (host 53)")

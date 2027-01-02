@@ -85,6 +85,14 @@ func TestTheSameValueIsWrittenAsTheSameBytes(t *testing.T) {
 	}
 }
 
+func TestTheFormOfAValueChangesWithItsFields(t *testing.T) {
+	type one struct{ Parts map[string][]*part }
+	type two struct{ Pieces map[string][]*part }
+	if Form(one{}) != Form(one{}) || Form(one{}) == Form(two{}) || Form(sample{}) == Form(full().Parts) {
+		t.Errorf("the forms are %q, %q", Form(one{}), Form(two{}))
+	}
+}
+
 func TestAValueThatWasCutOrDamagedIsRefusedAndNotGuessed(t *testing.T) {
 	data, err := Write(full())
 	if err != nil {

@@ -1,0 +1,10 @@
+name = "upkeep"
+start = "look"
+
+[steps.look]
+command = "disk"
+no_place = true
+pass = "done"
+
+[steps.done]
+end = true

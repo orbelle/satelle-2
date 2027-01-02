@@ -563,10 +563,10 @@ func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	if len(r.Work) != 1 || r.Work[0].Item != two || r.Work[0].Kind != engine.KindCold || r.Work[0].Session == "" {
 		t.Fatalf("%+v was handed over", r.Work)
 	}
-	over, reads := b.runtime("sessions", "over", "repositories"), filepath.Join(b.sessionDir(r.Work[0].Session), "repositories")
-	must(t, os.MkdirAll(over, 0o700))
+	over, empty, reads := b.runtime("sessions", "over", "repositories"), b.runtime("sessions", "over", "start"), filepath.Join(b.sessionDir(r.Work[0].Session), "repositories")
+	must(t, errors.Join(os.MkdirAll(over, 0o700), os.MkdirAll(empty, 0o700)))
 	b.serveNext(takes)
-	b.until("the files of a reader that is over are removed", func() bool { return !exists(over) })
+	b.until("the files of a reader that is over are removed", func() bool { return !exists(over) && !exists(empty) })
 	if !exists(filepath.Join(reads, "child")) {
 		t.Error("the reader that goes on has lost the files of the repositories")
 	}

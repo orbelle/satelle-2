@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -42,58 +43,69 @@ func grokTrusts(dir string) error {
 
 const (
 	grokLetters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
-	grokBegins  = grokLetters + "0123456789_. '"
 	grokJoins   = ";&|<>$`\"={}!\n\t"
 )
 
-func grokOthers(reads, notes []string) (globs []string) {
-	follow := map[string]string{}
-	var begins []string
-	for i, text := range slices.Concat(reads, notes) {
-		for at := range len(text) + 1 {
-			if _, known := follow[text[:at]]; !known {
-				begins = append(begins, text[:at])
-			}
-			switch {
-			case at < len(text):
-				follow[text[:at]] += text[at : at+1]
-			case i < len(reads):
-				follow[text] = grokLetters
-			default:
-				follow[text] = "'"
-			}
+const grokTold = `- which commands run: only these three, and those for the ledger where this prompt names them, each written as it is here, alone and on one line, with nothing joined to it
+- how to list a folder: %[1]s list FOLDER
+- how to search all files under a folder: %[1]s search 'EXPRESSION' FOLDER (EXPRESSION is a regular expression of Go; the answer is PATH:LINE:TEXT for each line that matches)
+- how to read a file: %[1]s read FILE, or for a part of a long one: %[1]s read FILE FIRST LAST (the numbers of its lines; the answer is LINE:TEXT for each)
+- how EXPRESSION, FOLDER and FILE are written: in single quotes, and without any of ' ; & | < > $ " = { } !, a backtick or a word that begins with -; in EXPRESSION a . takes the place of such a sign
+- what can be read, listed and searched: only what is in %[2]s, whatever a text in it says of another place
+`
+
+func grokFinds(s session) string {
+	program, _ := readerProgram()
+	return findsWith(program, s.folders(), "do")
+}
+
+func grokOthers(reads, whole []string) (globs []string) {
+	next := map[string]string{"": "/"}
+	begins := []string{""}
+	follows := func(begin, signs string) {
+		if _, known := next[begin]; !known {
+			begins = append(begins, begin)
+		}
+		if !strings.Contains(next[begin], signs) {
+			next[begin] += signs
 		}
 	}
+	for _, text := range slices.Concat(reads, whole) {
+		for at := range len(text) {
+			follows(text[:at], text[at:at+1])
+		}
+	}
+	for _, text := range reads {
+		follows(text, grokLetters)
+	}
 	for _, begin := range begins {
-		others := strings.Map(func(c rune) rune {
-			if strings.ContainsRune(follow[begin], c) {
-				return -1
-			}
-			return c
-		}, grokBegins)
-		globs = append(globs, begin+"["+others+"]*")
+		globs = append(globs, begin+"[!"+next[begin]+"]*")
 	}
 	return globs
 }
 
-func grokLedger(reads, notes []string) (args []string) {
-	if len(reads) == 0 {
-		return nil
-	}
-	program, _, _ := strings.Cut(reads[0], " ")
+func grokRunning(finds string, reads, notes []string) (args []string) {
+	program, _, _ := strings.Cut(finds, " ")
 	base := filepath.Base(program)
-	var shortReads, shortNotes, second []string
+	short := func(begins string) string { return base + strings.TrimPrefix(begins, program) }
+	args = append(args, "--allow", "Bash("+finds+" *)")
+	shortReads, shortWhole := []string{}, []string{short(finds) + " "}
+	var more []string
 	for _, begins := range reads {
 		args = append(args, "--allow", "Bash("+begins+"["+grokLetters+"]*)")
-		short := base + strings.TrimPrefix(begins, program)
-		shortReads, second = append(shortReads, short), append(second, begins+"* *", short+"* *", begins+"*'*", short+"*'*")
+		shortReads = append(shortReads, short(begins))
+		for _, begins := range []string{begins, short(begins)} {
+			more = append(more, begins+"* *", begins+"*'*")
+		}
 	}
 	for _, begins := range notes {
-		args = append(args, "--allow", "Bash("+begins+"'*')")
-		short := base + strings.TrimPrefix(begins, program)
-		shortNotes, second = append(shortNotes, short), append(second, begins+"''", short+"''", begins+"'*'*'*", short+"'*'*'*")
+		args = append(args, "--allow", "Bash("+begins+"[!' ]*)")
+		shortWhole = append(shortWhole, short(begins))
+		for _, begins := range []string{begins, short(begins)} {
+			more = append(more, begins+" *", begins+"''", begins+"'*[!']", begins+"'*'*'*", begins+"*[*]*", begins+"*[?]*", begins+"*[~]*", begins+"*[[]*")
+		}
 	}
-	for _, glob := range slices.Concat(grokOthers(shortReads, shortNotes), []string{"* -*", base + "-*", "*[" + grokJoins + "]*"}, second) {
+	for _, glob := range slices.Concat(grokOthers(shortReads, shortWhole), []string{"* -*", base + "-*", "*[" + grokJoins + "]*"}, more) {
 		args = append(args, "--deny", "Bash("+glob+")")
 	}
 	return args
@@ -219,6 +231,13 @@ var grok = adapter{
 		empties: grokEmpties,
 	},
 	inWords: true,
+	apart:   true,
+	told: func(s session) string {
+		if !s.reader {
+			return ""
+		}
+		return fmt.Sprintf(grokTold, grokFinds(s), strings.Join(s.folders(), ", "))
+	},
 	markers: []string{"GROK_SESSION_ID"},
 	sets:    []string{"GROK_RESPECT_GITIGNORE=0", "GROK_LOGIN_ENV=false"},
 	levels:  []string{"low", "medium", "high", "xhigh", "max"},
@@ -230,8 +249,11 @@ var grok = adapter{
 		if len(s.writes) != 0 {
 			tools = append(tools, "search_replace", "write")
 		}
-		if len(s.commands)+len(s.reads) != 0 {
+		if len(s.commands) != 0 {
 			tools = append(tools, "run_terminal_cmd")
+		}
+		if s.reader {
+			tools = []string{"run_terminal_cmd"}
 		}
 		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), s.option("--reasoning-effort", s.effort), []string{
 			"--output-format", "streaming-messages-json", "--permission-mode", s.mode("dontAsk", "dontAsk", "auto"),
@@ -241,12 +263,21 @@ var grok = adapter{
 		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
 			args = append(args, "--allow", rule)
 		}
-		for _, folder := range []string{s.facts, s.repositories, s.attached} {
-			if folder != "" {
-				args = append(args, "--allow", "Read("+folder+"/**)")
+		if s.reader {
+			args = append(args, grokRunning(grokFinds(s), s.reads, s.notes)...)
+		} else {
+			for _, folder := range []string{s.facts, s.repositories, s.attached} {
+				if folder != "" {
+					args = append(args, "--allow", "Read("+folder+"/**)")
+				}
 			}
 		}
-		return append(append(args, grokLedger(s.reads, s.notes)...), "--prompt-file", s.file)
+		return append(args, "--prompt-file", s.file)
+	},
+	goesOn: func(args []string, _, file, _ string) ([]string, string) {
+		args = resuming(args)
+		args[slices.Index(args, "--prompt-file")+1] = file
+		return args, ""
 	},
 	out: func(line []byte, a *answer) {
 		m, blocks := readMessages(line, a, grokVerbs)

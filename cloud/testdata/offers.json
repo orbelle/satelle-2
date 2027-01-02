@@ -1,0 +1,600 @@
+{
+  "a limit that an earlier release named": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "no memory is free",
+    "Given": "",
+    "HeldBack": "held back: no memory is free",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": {
+      "at": "0001-01-01T00:00:00Z",
+      "measures": null,
+      "most": 3,
+      "number": 2,
+      "why": "calm"
+    },
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 3,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      0,
+      3,
+      "memory",
+      true
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "a place less than it has": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "",
+    "HeldBack": "held back by io some avg60: busy",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": {
+      "at": "0001-01-01T00:00:00Z",
+      "by": "io some avg60",
+      "measures": null,
+      "most": 3,
+      "number": 2,
+      "why": "busy"
+    },
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 3,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      2,
+      3,
+      "disk",
+      true
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "all places, as they change": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "",
+    "HeldBack": "dynamic: calm",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": {
+      "at": "0001-01-01T00:00:00Z",
+      "dynamic": true,
+      "measures": [
+        {
+          "name": "cpu",
+          "value": 4
+        }
+      ],
+      "most": 3,
+      "number": 3,
+      "why": "calm"
+    },
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 3,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      3,
+      3,
+      "",
+      true
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "every field": {
+    "CanRun": [
+      "CanRun"
+    ],
+    "Cannot": "Cannot",
+    "Check": {
+      "answered": [
+        "Check.Answered"
+      ],
+      "at": "2026-12-31T21:26:16Z",
+      "parts": [
+        {
+          "at": "2026-12-31T22:23:30Z",
+          "due": true,
+          "name": "Check.Parts.Name",
+          "narrow": true,
+          "passed": true,
+          "why": "Check.Parts.Why"
+        }
+      ],
+      "state": "Check.State"
+    },
+    "Full": "Full",
+    "Given": "Short",
+    "HeldBack": "held back: short of memory: Load.Short.Why; it takes at most 23321 until 2027-01-01T08:22:05Z, because Load.Fewer.For.Item ran out of the limit of Load.Fewer.For.Limit of Load.Fewer.For.Of while other work ran here",
+    "Lacks": [
+      {
+        "What": "Lacks key",
+        "Why": "Lacks"
+      }
+    ],
+    "LastResort": true,
+    "Load": {
+      "at": "2026-12-31T17:30:22Z",
+      "by": "Load.By",
+      "dynamic": true,
+      "fewer": {
+        "for": [
+          {
+            "factory": "Load.Fewer.For.Factory",
+            "item": "Load.Fewer.For.Item",
+            "limit": "Load.Fewer.For.Limit",
+            "of": "Load.Fewer.For.Of"
+          }
+        ],
+        "most": 23321,
+        "until": "2027-01-01T08:22:05Z",
+        "was": 53495
+      },
+      "held": [
+        {
+          "measure": "Load.Held.Measure",
+          "since": "2026-12-31T15:30:36Z",
+          "why": "Load.Held.Why"
+        }
+      ],
+      "measures": [
+        {
+          "fault": "Load.Measures.Fault",
+          "name": "Load.Measures.Name",
+          "of": "Load.Measures.Of",
+          "value": 66913.5
+        }
+      ],
+      "most": 9727,
+      "number": 64863,
+      "short": {
+        "measure": "Load.Short.Measure",
+        "since": "2027-01-01T00:27:32Z",
+        "why": "Load.Short.Why"
+      },
+      "why": "Load.Why"
+    },
+    "Making": false,
+    "MaxStories": 969,
+    "Nowhere": [
+      "Nowhere"
+    ],
+    "Places": 9727,
+    "Room": {
+      "full": [
+        60022
+      ],
+      "items": 74470,
+      "since": "2027-01-01T05:07:37Z"
+    },
+    "Runs": {
+      "build": "Runs.Build",
+      "commit": "Runs.Commit",
+      "stays": "Runs.Stays",
+      "unread": "Runs.Unread",
+      "version": "Runs.Version",
+      "waits": true
+    },
+    "SessionHeard": "2027-01-01T06:10:48Z",
+    "Stopped": true,
+    "Tags": [
+      "Tags"
+    ],
+    "Takes": [
+      0,
+      9727,
+      "load",
+      true
+    ],
+    "TakesLess": [
+      "cannot work: Cannot"
+    ],
+    "Turn": {
+      "host": 274,
+      "release": "Turn.Release",
+      "since": "2026-12-31T21:46:30Z"
+    },
+    "Type": "Type",
+    "Waits": {
+      "Waits key": "Waits"
+    }
+  },
+  "every field, of a machine that does not lead": {
+    "Room": null
+  },
+  "every field, of a machine that does not serve": {
+    "HeldBack": "",
+    "Load": null,
+    "Places": 0,
+    "Room": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ]
+  },
+  "every field, of a machine that is gone": {
+    "HeldBack": "",
+    "Lacks": null,
+    "Load": null,
+    "Places": 0,
+    "Room": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ],
+    "TakesLess": [
+      "its serve does not run"
+    ]
+  },
+  "every field, of a machine that only watches": {
+    "HeldBack": "",
+    "Load": null,
+    "Places": 0,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ]
+  },
+  "fields that nobody knows, at the top and inside": {
+    "HeldBack": "held back by cpu: busy; held back: Full",
+    "Load": {
+      "at": "0001-01-01T00:00:00Z",
+      "by": "cpu",
+      "measures": null,
+      "most": 3,
+      "number": 1,
+      "why": "busy"
+    },
+    "Places": 3,
+    "Takes": [
+      0,
+      3,
+      "load",
+      true
+    ]
+  },
+  "names in another case": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "nut",
+    "HeldBack": "",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": null,
+    "MaxStories": 3,
+    "Nowhere": null,
+    "Places": 4,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "no absent": {},
+  "no aside": {},
+  "no asks": {},
+  "no can_run": {
+    "CanRun": null,
+    "LastResort": false
+  },
+  "no cannot": {
+    "Cannot": "",
+    "TakesLess": null
+  },
+  "no check": {
+    "Check": null
+  },
+  "no cut": {},
+  "no does": {},
+  "no drains": {},
+  "no ends": {},
+  "no exceptions": {},
+  "no field": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "",
+    "HeldBack": "",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": null,
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 0,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "no files": {},
+  "no full": {
+    "Full": ""
+  },
+  "no has": {},
+  "no heard": {},
+  "no heavy": {},
+  "no items": {},
+  "no kept": {},
+  "no lacks": {
+    "Lacks": null
+  },
+  "no load": {
+    "HeldBack": "",
+    "Load": null,
+    "Places": 16201,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ]
+  },
+  "no making": {},
+  "no max_stories": {
+    "MaxStories": 0
+  },
+  "no missing": {},
+  "no notes": {},
+  "no nowhere": {
+    "Nowhere": null
+  },
+  "no others": {},
+  "no overrun": {},
+  "no places": {},
+  "no places_at": {},
+  "no pool": {},
+  "no refused": {},
+  "no room": {
+    "Room": null
+  },
+  "no runs": {
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    }
+  },
+  "no scripts": {},
+  "no session": {
+    "SessionHeard": "0001-01-01T00:00:00Z"
+  },
+  "no short": {
+    "Given": ""
+  },
+  "no still": {},
+  "no stops": {
+    "Making": true,
+    "Stopped": false
+  },
+  "no tags": {
+    "Tags": null
+  },
+  "no turn": {
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    }
+  },
+  "no turns": {},
+  "no type": {
+    "Type": ""
+  },
+  "no unbrought": {},
+  "no unsent": {},
+  "no waits": {
+    "Waits": null
+  },
+  "nothing": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "",
+    "HeldBack": "",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": null,
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 0,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "null": {
+    "CanRun": null,
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "",
+    "HeldBack": "",
+    "Lacks": null,
+    "LastResort": false,
+    "Load": null,
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 0,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  },
+  "work as a last resort": {
+    "CanRun": [
+      "work"
+    ],
+    "Cannot": "",
+    "Check": null,
+    "Full": "",
+    "Given": "",
+    "HeldBack": "",
+    "Lacks": null,
+    "Load": null,
+    "MaxStories": 0,
+    "Nowhere": null,
+    "Places": 1,
+    "Room": null,
+    "Runs": {
+      "build": "",
+      "commit": "",
+      "version": "v1"
+    },
+    "SessionHeard": "0001-01-01T00:00:00Z",
+    "Stopped": false,
+    "Tags": null,
+    "Takes": [
+      0,
+      0,
+      "",
+      false
+    ],
+    "TakesLess": null,
+    "Turn": {
+      "host": 0,
+      "release": "",
+      "since": "0001-01-01T00:00:00Z"
+    },
+    "Type": "",
+    "Waits": null
+  }
+}

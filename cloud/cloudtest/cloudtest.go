@@ -204,13 +204,16 @@ type Stage struct {
 
 	Version string
 
-	Fills  time.Duration
-	Still  bool
-	Settle func()
-	Stop   func()
-	Issuer *oidctest.Issuer
-	Mail   *posttest.Resend
-	Store  *blobtest.Store
+	Fills    time.Duration
+	Still    bool
+	Idle     bool
+	Settle   func()
+	Site     web.Site
+	Stop     func()
+	Answered func()
+	Issuer   *oidctest.Issuer
+	Mail     *posttest.Resend
+	Store    *blobtest.Store
 
 	Slack    *slacktest.Slack
 	Carriers []*slack.Carrier
@@ -270,6 +273,9 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Fills: s.Fills, Still: s.Still}
 	running, stop := context.WithCancel(context.Background())
+	if s.Idle {
+		stop()
+	}
 	var works sync.WaitGroup
 	s.Stop = func() {
 		stop()
@@ -291,6 +297,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 		c.GitHub = s.GitHub.App()
 	}
 	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts, c.Contents))
+	s.Site = site
 	works.Go(func() { site.Run(running) })
 	s.Settle = func() {
 		s.t.Helper()
@@ -309,7 +316,17 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 			}
 		}
 	}
-	server.Config.Handler = at.Report.Watch(site)
+	var asked sync.RWMutex
+	s.Answered = func() {
+		asked.Lock()
+		defer asked.Unlock()
+	}
+	watched := at.Report.Watch(site)
+	server.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.RLock()
+		defer asked.RUnlock()
+		watched.ServeHTTP(w, r)
+	})
 	server.Start()
 	s.t.Cleanup(func() {
 		server.Close()

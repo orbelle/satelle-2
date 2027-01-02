@@ -1,8 +1,10 @@
 package integration
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,4 +91,62 @@ func TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected(t *testi
 			t.Error("a secret of the App is in the ledger or in what a service says")
 		}
 	}
+}
+
+func TestAnAgentConnectsASecondFactoryWithCommandsAlone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.github = githubtest.New(t)
+	w.github.Installs(7, "acme", []string{"ann-at-github"}, githubtest.Repository{ID: 71, Name: "acme/trial"}, githubtest.Repository{ID: 72, Name: "acme/barn"}, githubtest.Repository{ID: 73, Name: "acme/press"})
+	w.github.SignsIn("ann-at-github")
+	w.serveThePages()
+	m := w.machine("laptop", w.newer)
+	m.makeFactory("trial", nil)
+	m.login()
+	m.ok("join", "--as", "lead", "--no-service")
+	const page = "/f/trial/github"
+	offered := w.browser.Follow(w.browser.Click(w.browser.Open(w.server+page), "Choose an installation at GitHub"))
+	if connected := w.browser.Follow(w.browser.Submit(offered, page, url.Values{"do": {"connect"}})); connected.Status != http.StatusOK {
+		t.Fatalf("the first factory is not connected: %d\n%s", connected.Status, connected.Body)
+	}
+
+	more := ""
+	for _, name := range []string{"acme/barn", "strangers/vault"} {
+		_, short, _ := strings.Cut(name, "/")
+		more += fmt.Sprintf("[repositories.%s]\npath = \"../%s\"\nurl = \"https://github.com/%s.git\"\nbranch = \"main\"\n", short, short, name)
+	}
+	m.makeFactory("press", map[string]string{"satelle.toml": settings("press", "") + more})
+	m.ok("join", "--as", "lead", "--no-service")
+	git(t, m.factory, "remote", "set-url", "origin", "https://github.com/acme/press.git")
+	type stands struct {
+		Connected    bool
+		Repositories []struct{ Name, Is, Why, Run, Open string }
+	}
+	is := func(connected bool, want ...string) (now stands) {
+		t.Helper()
+		m.reads(&now, "github")
+		var got []string
+		for _, r := range now.Repositories {
+			got = append(got, r.Name+" "+r.Is)
+		}
+		if now.Connected != connected || !slices.Equal(got, want) {
+			t.Fatalf("connected is %t, and the repositories are %q, not %q", now.Connected, got, want)
+		}
+		return now
+	}
+	is(false, "acme/press missing", "acme/barn missing", "strangers/vault missing")
+	said := m.ok("github", "connect")
+	vault := is(true, "acme/press connected", "acme/barn connected", "strangers/vault missing").Repositories[2]
+	if !strings.Contains(vault.Why, "acme") || vault.Open != "https://github.com/strangers/vault/settings" || !strings.Contains(said, vault.Why) {
+		t.Errorf("of the repository of another organisation it says %+v, and connect\n%s", vault, said)
+	}
+	if again := m.ok("github", "connect"); again != said || m.ok("github") != said {
+		t.Errorf("connect said\n%s\nand again\n%s", said, again)
+	}
+	m.ok("github", "remove", "acme/barn")
+	if barn := is(true, "acme/press connected", "acme/barn missing", "strangers/vault missing").Repositories[1]; barn.Run != "satelle github connect" {
+		t.Errorf("for the repository that was taken out the next command is %q", barn.Run)
+	}
+	m.ok("github", "disconnect")
+	is(false, "acme/press missing", "acme/barn missing", "strangers/vault missing")
 }

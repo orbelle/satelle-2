@@ -46,6 +46,7 @@ type Book struct {
 	host  string
 	f     *folder
 	shelf Shelf
+	past  func() ([]byte, error)
 	later []ledger.Event
 	short *folder
 	lost  func(why error) (done func(), err error)
@@ -388,16 +389,16 @@ func (d decider) open(id string) (view, error) {
 	return v, nil
 }
 
-func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
+func (b *Book) Apply(set *Set, by Actor) (stuck []string, err error) {
 	return b.Bring(set, Brought{}, "", by)
 }
 
-func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []string, err error) {
-	if notes, err = Check(set); err != nil {
-		return notes, err
+func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (stuck []string, err error) {
+	if _, err := Check(set); err != nil {
+		return nil, err
 	}
 	version := set.Version()
-	return notes, b.recordAll(by, RightManage, func() ([]entry, error) {
+	err = b.recordAll(by, RightManage, func() ([]entry, error) {
 		applied := b.f.applied
 		if over != "" && over != applied.Current {
 			return nil, ErrOvertaken
@@ -416,12 +417,17 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []stri
 			return nil, err
 		}
 		how.Cannot = cannot
+		stuck = b.deciding().sticks(version, set, by)
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
 		if ended := applied.Running.endedBy(applied.set(applied.Current), set); len(ended) != 0 {
 			all = append(all, entry{op: OpRunningSet, payload: runningEvent{ended, fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile)}})
 		}
 		return all, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return stuck, nil
 }
 
 func (b *Book) MayBring(set *Set, how Brought, by Actor) (err error) {

@@ -17,11 +17,6 @@ type scripts struct {
 	seen map[uint64]engine.Script
 }
 
-type scriptAt struct {
-	Event uint64 `json:"event"`
-	Ended bool   `json:"ended,omitempty"`
-}
-
 func (s *scripts) notes(event uint64, ended bool) {
 	if event == 0 {
 		return
@@ -38,7 +33,7 @@ func (s *scripts) list() (all []scriptAt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, event := range slices.Sorted(maps.Keys(s.here)) {
-		all = append(all, scriptAt{event, s.here[event]})
+		all = append(all, scriptAt{Event: event, Ended: s.here[event]})
 	}
 	return all
 }
@@ -85,10 +80,11 @@ func (f *Factory) scriptsOf(who string) []scriptAt {
 		return nil
 	}
 	o, _ := offered(hosts[i])
+	all := slices.Clone(o.Scripts)
 	for _, d := range o.Does {
-		o.Scripts = append(o.Scripts, scriptAt{Event: d.Event})
+		all = append(all, scriptAt{Event: d.Event})
 	}
-	return o.Scripts
+	return all
 }
 
 func (s *scripts) putsOff(event uint64, now time.Time) {
