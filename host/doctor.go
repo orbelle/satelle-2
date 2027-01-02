@@ -239,7 +239,7 @@ func (d *doctor) serve(ctx context.Context) {
 	if !d.f.Serving() {
 		return
 	}
-	again := `pgrep -fl "satelle serve"`
+	again := `pgrep -fl "satelle.* (serve|service run)"`
 	now, err := d.f.served()
 	if now.Process != 0 {
 		again = fmt.Sprintf("kill %d", now.Process)
@@ -260,8 +260,11 @@ func (d *doctor) serve(ctx context.Context) {
 	}
 	said, err := versionOf(ctx, now.Program)
 	if err != nil {
-		d.found("serve", fmt.Errorf("it runs %s, and the program on the disk cannot take its place: %w", now.Version, err),
-			fmt.Sprintf("mv %s.prev %s", now.Program, now.Program))
+		again = "mv " + word(now.Program+kept) + " " + word(now.Program)
+		if own, err := os.Executable(); err == nil && !exists(now.Program+kept) {
+			again = "install -m 755 " + word(own) + " " + word(now.Program)
+		}
+		d.found("serve", fmt.Errorf("it runs %s, and the program on the disk cannot take its place: %w", now.Version, err), again)
 		return
 	}
 	if said != now.Version {

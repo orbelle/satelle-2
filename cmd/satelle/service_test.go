@@ -673,6 +673,10 @@ func TestTheServiceDoesNotTakeAProgramThatDoesNotRun(t *testing.T) {
 	if said := f.finding("serve"); said.Works || said.Fix != "satelle service remove && satelle service install" {
 		t.Errorf("doctor says of a service of another version %+v", said)
 	}
+	out, err := f.does(f.finding("serve").Fix)
+	if err != nil || !strings.Contains(out, "stopped the service") || !strings.Contains(out, "started the service") {
+		t.Errorf("the service is not started again: %v\n%s", err, out)
+	}
 }
 
 func (w *world) faults() map[string]string {

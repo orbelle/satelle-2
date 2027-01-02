@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -151,15 +153,16 @@ func TestOnlyOneCommandOfAUserReadsAWholeLedgerAtATime(t *testing.T) {
 		follows := other.starts("query", "--follow", stories)
 		other.wait(follows)
 		other.losesItsState()
-		doctor := other.starts("doctor")
+		doctor := other.starts("doctor", "--json")
 		rest := []*testutil.Program{other.starts("story", "ls"), other.starts("brief"), other.starts("check")}
 		other.wait(append(rest, doctor, follows)...)
 		first.Alive()
 		first.Kill()
 		other.succeed(rest...)
 		doctor.Wait()
-		if said := doctor.Said(); strings.Contains(said, "fault  ledger") {
-			t.Errorf("doctor waited for %v and says\n%s", args, said)
+		var found []host.Finding
+		if err := json.NewDecoder(strings.NewReader(doctor.Said())).Decode(&found); err != nil || !slices.ContainsFunc(found, func(n host.Finding) bool { return n.What == "ledger" && n.Works && !n.Missed }) {
+			t.Errorf("doctor waited for %v, and does not say that the ledger works: %v\n%s", args, err, doctor.Said())
 		}
 		other.until("the question that follows is answered", func() bool {
 			follows.Alive()

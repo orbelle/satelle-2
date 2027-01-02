@@ -136,7 +136,12 @@ func given(root string) (lacks error, fix string) {
 	const add = "satelle service add"
 	roots, err := Factories()
 	if err != nil {
-		return err, add
+		dir, unknown := client.Folder("factories")
+		if unknown != nil {
+			return err, givesFolder()
+		}
+		list := word(filepath.Join(dir, listFile))
+		return err, "mv " + list + " " + list + ".old && " + add
 	}
 	at := slices.Index(roots, root)
 	before := roots

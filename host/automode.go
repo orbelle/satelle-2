@@ -297,11 +297,18 @@ func (d *doctor) automodes(asked map[string]string) {
 			fix, _, _ := strings.Cut(u.fix, ", and ")
 			d.found(what, u.err, fix)
 		case err != nil:
-			d.found(what, err, "export XDG_CONFIG_HOME=FOLDER")
+			d.found(what, err, givesFolder())
 		case m.counts:
 			d.found(what, m.differs(), "satelle "+program+" install automode")
 		}
 	}
+}
+
+func givesFolder() string {
+	if _, err := os.UserHomeDir(); err != nil {
+		return "export HOME=FOLDER"
+	}
+	return "export XDG_CONFIG_HOME=FOLDER"
 }
 
 func (m *Automode) differs() error {

@@ -413,8 +413,19 @@ func TestAProgramThatDoesNotRunIsNotTaken(t *testing.T) {
 	})
 	w.program = kept
 	w.at("done", w.story("Part one", part("one", "2", "2")))
-	if said := w.finding("serve"); said.Works || said.Fix != fmt.Sprintf("mv %s.prev %s", strings.TrimSuffix(kept, ".kept"), strings.TrimSuffix(kept, ".kept")) {
-		t.Errorf("doctor says %+v", said)
+	w.runsAs(older)
+	at := strings.TrimSuffix(kept, ".kept")
+	for _, before := range []bool{true, false} {
+		if before {
+			w.must(os.Link(kept, at+".prev"))
+		} else {
+			w.write(at+".broken", "this is no program")
+			w.must(os.Rename(at+".broken", at))
+		}
+		if said := w.finding("serve"); said.Works || !strings.Contains(said.Fault, "the program on the disk cannot take its place") || strings.HasPrefix(said.Fix, "mv "+at+".prev ") != before {
+			t.Errorf("doctor says %+v", said)
+		}
+		w.mends("serve", nil)
 	}
 	w.runsAs(older)
 	w.stop()
@@ -433,11 +444,12 @@ func TestDoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
 	if f := w.finding("serve"); !f.Works {
 		t.Errorf("doctor says of a serve of the same version %+v", f)
 	}
-	w.ok("update")
+	w.mends("release", nil)
 	w.until("serve waits", func() bool { return w.status().Change != nil })
 	if f := w.finding("serve"); f.Works || f.Fix != "satelle status" || !strings.Contains(f.Fault, line(older)) || !strings.Contains(f.Fault, line(newer)) {
 		t.Errorf("doctor says of serve %+v", f)
 	}
+	w.fixShows("serve", nil, "satelle "+newer)
 	if f := w.finding("release"); !f.Works {
 		t.Errorf("doctor says of the newest release %+v", f)
 	}
@@ -447,9 +459,10 @@ func TestDoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
 		t.Errorf("doctor says of the changed serve %+v", f)
 	}
 	w.must(os.Remove(w.path("runtime/serve.json")))
-	if f := w.finding("serve"); f.Works || f.Fix != `pgrep -fl "satelle serve"` {
+	if f := w.finding("serve"); f.Works || f.Fix != `pgrep -fl "satelle.* (serve|service run)"` {
 		t.Errorf("doctor says of a serve from before %+v", f)
 	}
+	w.fixShows("serve", nil, fmt.Sprint(w.serving.Process.Pid))
 	w.stop()
 }
 

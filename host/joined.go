@@ -460,7 +460,8 @@ const (
 func (d *doctor) joined(ctx context.Context) {
 	j, err := d.f.joined()
 	if err != nil {
-		d.found("joined", err, "satelle join")
+		path := word(d.f.runtime("joined.json"))
+		d.found("joined", err, "mv "+path+" "+path+".old && satelle join --as DUTY")
 	}
 	if j == nil {
 		return
