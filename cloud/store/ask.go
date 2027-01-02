@@ -287,14 +287,10 @@ func (l *Live) finds(q query.Asked, own *string) (found query.Found, err error) 
 }
 
 func storedFor(give []string) (what string, reads func(row pgx.CollectableRow) (any, error)) {
+	all := query.StoredFor(give)
 	var exprs []string
-	var all []query.Stored
-	for _, name := range give {
-		for _, p := range query.ItemStored[name] {
-			if !slices.Contains(exprs, p.Expr) {
-				exprs, all = append(exprs, p.Expr), append(all, p)
-			}
-		}
+	for _, p := range all {
+		exprs = append(exprs, p.Expr)
 	}
 	return strings.Join(exprs, ", "), func(row pgx.CollectableRow) (any, error) {
 		it := &engine.Item{}

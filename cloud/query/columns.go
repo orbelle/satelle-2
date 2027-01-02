@@ -2,6 +2,7 @@ package query
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -37,9 +38,11 @@ func listed(name, each string) string {
 	return "ARRAY(SELECT " + each + " FROM " + rowsOf(name) + " e (v, n) ORDER BY n)"
 }
 
+const raisedAt = "SELECT i.state->'Raised'->>'Host'"
+
 func cameFrom() (source, name string) {
 	source, name = "CASE", "CASE"
-	onPage := "SELECT i.state->'Raised'->>'Host' = '" + cloud.Web + "'"
+	onPage := raisedAt + " = '" + cloud.Web + "'"
 	for _, way := range []struct {
 		when, name string
 		like       engine.Item
@@ -86,56 +89,57 @@ var ItemColumns = func() map[string]Column {
 type Stored struct {
 	Expr string
 	Into func(it *engine.Item) any
+	of   []string
+}
+
+func stored(declared string, into func(it *engine.Item) any) Stored {
+	names, expr, _ := strings.Cut(declared, ": ")
+	return Stored{expr, into, strings.Fields(names)}
 }
 
 func stateOf(name string) string { return "i.state->'" + name + "'" }
 
-var (
-	itsEnd    = Stored{"i.ended", func(it *engine.Item) any { return &it.Ended }}
-	itsFlow   = Stored{"i.flow", func(it *engine.Item) any { return &it.Workflow }}
-	itsStep   = Stored{"i.stands", func(it *engine.Item) any { return &it.Step }}
-	itsPause  = Stored{stateOf("Paused"), func(it *engine.Item) any { return &it.Paused }}
-	itsQueue  = Stored{Key("Queue"), func(it *engine.Item) any { return &it.Queue }}
-	itsRaiser = Stored{Key("Raised", "By"), func(it *engine.Item) any { return &it.Raised.By }}
-	itsSource = []Stored{itsQueue, itsRaiser,
-		{stateOf("Run"), func(it *engine.Item) any { return &it.Run }},
-		{Key("Raised", "Kind"), func(it *engine.Item) any { return &it.Raised.Kind }},
-		{Key("Raised", "Host"), func(it *engine.Item) any { return &it.Raised.Host }},
-		{Key("Raised", "Item"), func(it *engine.Item) any { return &it.Raised.Item }},
-		{Key("Origin", "Source"), func(it *engine.Item) any { return &it.Origin.Source }},
-		{Key("Origin", "Name"), func(it *engine.Item) any { return &it.Origin.Name }},
-		{Key("Origin", "Link"), func(it *engine.Item) any { return &it.Origin.Link }}}
-)
+var itemStored = []Stored{
+	stored("id: i.id", func(it *engine.Item) any { return &it.ID }),
+	stored("title: i.title", func(it *engine.Item) any { return &it.Title }),
+	stored("parked ended on_hold reason release: i.ended", func(it *engine.Item) any { return &it.Ended }),
+	stored("parked workflow: i.flow", func(it *engine.Item) any { return &it.Workflow }),
+	stored("parked step: i.stands", func(it *engine.Item) any { return &it.Step }),
+	stored("parked: i.version", func(it *engine.Item) any { return &it.Version }),
+	stored("category: i.category", func(it *engine.Item) any { return &it.Category }),
+	stored("tags: i.tags", func(it *engine.Item) any { return &it.Tags }),
+	stored("repository: i.repository", func(it *engine.Item) any { return &it.Repository }),
+	stored("since: i.entered", func(it *engine.Item) any { return &it.Entered }),
+	stored("raised: i.raised", func(it *engine.Item) any { return &it.Raised.At }),
+	stored("release: i.carrier", func(it *engine.Item) any { return &it.Task }),
+	stored("on_hold reason: "+stateOf("Paused"), func(it *engine.Item) any { return &it.Paused }),
+	stored("reason: "+Key("Stay"), func(it *engine.Item) any { return &it.Stay }),
+	stored("reason: "+Key("Last", "Reason"), func(it *engine.Item) any { return &it.Last.Reason }),
+	stored("cause: "+Key("Last", "Cause"), func(it *engine.Item) any { return &it.Last.Cause }),
+	stored("branch: "+stateOf("Branch"), func(it *engine.Item) any { return &it.Branch }),
+	stored("trial: "+stateOf("Trial"), func(it *engine.Item) any { return &it.Trial }),
+	stored("from: "+stateOf("From"), func(it *engine.Item) any { return &it.From }),
+	stored("stories: "+stateOf("Stories"), func(it *engine.Item) any { return &it.Stories }),
+	stored("process: ("+Key("Process")+" = 'true')", func(it *engine.Item) any { return &it.Process }),
+	stored("carries: (SELECT jsonb_agg(jsonb_build_object('Item', e.v->'Item') ORDER BY e.n) FROM "+rowsOf("Carries")+" e (v, n))", func(it *engine.Item) any { return &it.Carries }),
+	stored("queue source source_name source_link: "+Key("Queue"), func(it *engine.Item) any { return &it.Queue }),
+	stored("raised_by source source_name source_link: "+Key("Raised", "By"), func(it *engine.Item) any { return &it.Raised.By }),
+	stored("source source_name source_link: "+stateOf("Run"), func(it *engine.Item) any { return &it.Run }),
+	stored("source source_name source_link: "+Key("Raised", "Kind"), func(it *engine.Item) any { return &it.Raised.Kind }),
+	stored("source source_name source_link: coalesce(("+raisedAt+"), '')", func(it *engine.Item) any { return &it.Raised.Host }),
+	stored("source source_name source_link: "+Key("Raised", "Item"), func(it *engine.Item) any { return &it.Raised.Item }),
+	stored("source source_name source_link: "+Key("Origin", "Source"), func(it *engine.Item) any { return &it.Origin.Source }),
+	stored("source source_name source_link: "+Key("Origin", "Name"), func(it *engine.Item) any { return &it.Origin.Name }),
+	stored("source source_name source_link: "+Key("Origin", "Link"), func(it *engine.Item) any { return &it.Origin.Link }),
+}
 
-var ItemStored = map[string][]Stored{
-	"id":         {{"i.id", func(it *engine.Item) any { return &it.ID }}},
-	"title":      {{"i.title", func(it *engine.Item) any { return &it.Title }}},
-	"workflow":   {itsFlow},
-	"step":       {itsStep},
-	"parked":     {itsEnd, itsFlow, itsStep, {"i.version", func(it *engine.Item) any { return &it.Version }}},
-	"ended":      {itsEnd},
-	"on_hold":    {itsEnd, itsPause},
-	"category":   {{"i.category", func(it *engine.Item) any { return &it.Category }}},
-	"tags":       {{"i.tags", func(it *engine.Item) any { return &it.Tags }}},
-	"repository": {{"i.repository", func(it *engine.Item) any { return &it.Repository }}},
-	"branch":     {{stateOf("Branch"), func(it *engine.Item) any { return &it.Branch }}},
-	"since":      {{"i.entered", func(it *engine.Item) any { return &it.Entered }}},
-	"raised":     {{"i.raised", func(it *engine.Item) any { return &it.Raised.At }}},
-	"raised_by":  {itsRaiser},
-	"reason": {itsEnd, itsPause,
-		{Key("Stay"), func(it *engine.Item) any { return &it.Stay }},
-		{Key("Last", "Reason"), func(it *engine.Item) any { return &it.Last.Reason }}},
-	"source":      itsSource,
-	"source_name": itsSource,
-	"source_link": itsSource,
-	"from":        {{stateOf("From"), func(it *engine.Item) any { return &it.From }}},
-	"stories":     {{stateOf("Stories"), func(it *engine.Item) any { return &it.Stories }}},
-	"release":     {itsEnd, {"i.carrier", func(it *engine.Item) any { return &it.Task }}},
-	"trial":       {{stateOf("Trial"), func(it *engine.Item) any { return &it.Trial }}},
-	"process":     {{"(" + Key("Process") + " = 'true')", func(it *engine.Item) any { return &it.Process }}},
-	"queue":       {itsQueue},
-	"cause":       {{Key("Last", "Cause"), func(it *engine.Item) any { return &it.Last.Cause }}},
-	"carries":     {{"(SELECT jsonb_agg(jsonb_build_object('Item', e.v->'Item') ORDER BY e.n) FROM " + rowsOf("Carries") + " e (v, n))", func(it *engine.Item) any { return &it.Carries }}},
+func StoredFor(give []string) (all []Stored) {
+	for _, s := range itemStored {
+		if slices.ContainsFunc(s.of, func(name string) bool { return slices.Contains(give, name) }) {
+			all = append(all, s)
+		}
+	}
+	return all
 }
 
 func rowsOf(name string) string {
