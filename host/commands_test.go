@@ -459,7 +459,7 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 		}
 	})
 	take := func() (cloud.Answer, error) {
-		return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, enough)
+		return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, 2*time.Minute)
 	}
 	var answer cloud.Answer
 	done := make(chan error, 1)
