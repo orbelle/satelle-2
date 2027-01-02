@@ -308,7 +308,7 @@ func TestAnAgentIsGivenThePrinciplesOfItsStepOrGateAndNoOther(t *testing.T) {
 			}
 			got, a, session := told("plan/")
 			want := "Say how the story will be built.\n\n" + c.planner + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
-				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n" + w.toldOthers(session, "child")
+				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n" + toldAlone() + w.toldOthers(session, "child")
 			if got != want {
 				t.Errorf("the agent of the step was told\n%s\nand not\n%s", got, want)
 			}

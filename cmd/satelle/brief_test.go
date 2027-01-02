@@ -512,6 +512,9 @@ func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	if said := w.read("briefed"); said != strings.Repeat("ended with 0\n", 4) {
 		t.Errorf("the agent of a step was told\n%s", said)
 	}
+	if steps, readers := w.prompts("- machine: "), w.prompts("- gate: ", "- machine: "); steps == 0 || readers != 0 {
+		t.Errorf("%d agents and %d readers of a gate are told of the machine", steps, readers)
+	}
 	if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {
 		t.Errorf("a session that a person opens is told\n%s", said)
 	}

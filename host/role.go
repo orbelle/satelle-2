@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
@@ -242,6 +243,62 @@ func (f *Factory) machineAs(ctx context.Context, applied engine.Applied, c Confi
 	at.From, at.Leaves = applied.RolesFrom(machine, said), applied.NotTaken(*at.CanRun.Takes)
 	at.Kind, at.Leads, at.HandedBack, at.Gone = h.Kind(at.CanRun.Roles), h.Prime, h.HandedBack, h.Gone
 	return at, nil
+}
+
+const machineFactsLimit = 2000
+
+func (f *Factory) machineFacts() (facts []fact) {
+	add := func(name, value string) { facts = append(facts, fact{name, indented(value)}) }
+	f.crew(false, func(c query.Crew) {
+		if len(c.Hosts) == 0 {
+			c.Hosts = []cloud.Host{{This: true, Prime: true, Machine: c.Own.Machine}}
+		}
+		h, name, kind := thisOf(c.Hosts), c.Own.Machine, staff.Worker
+		if h.This {
+			name = cloud.NameOf(c.Hosts, h.ID)
+		}
+		if h.Prime {
+			kind = staff.Lead
+		}
+		h.This = true
+		can, _ := c.ShowsRoles(h)
+		add("machine", name+", "+kind)
+		if len(can.Roles) == 0 {
+			add("roles of the machine", "none, it takes "+can.Takes.String())
+		} else {
+			add("roles of the machine", strings.Join(can.Roles, ", "))
+		}
+		about, _ := staff.AboutRole(kind)
+		add(kind, about.Line)
+		for _, not := range about.Not {
+			add(kind+" does not", not)
+		}
+		if len(can.Roles) != 0 {
+			add("left to other machines by its roles", c.Applied.NotTaken(*can.Takes).String())
+		}
+		for _, role := range can.Roles {
+			add("role "+role, cmp.Or(c.Applied.About(role), "takes "+c.Applied.Takes([]string{role}, nil).String()))
+		}
+	})
+	return fitting(facts, machineFactsLimit, fact{"more about the machine", "left out here, and satelle role says it"})
+}
+
+func fitting(facts []fact, limit int, rest fact) (kept []fact) {
+	size := func(f fact) int { return utf8.RuneCountInString(f.line()) }
+	all := 0
+	for _, f := range facts {
+		all += size(f)
+	}
+	if all <= limit {
+		return facts
+	}
+	left := limit - size(rest)
+	for _, f := range facts {
+		if n := size(f); n <= left {
+			kept, left = append(kept, f), left-n
+		}
+	}
+	return append(kept, rest)
 }
 
 func joinedAs(h cloud.Host) *JoinedAs {

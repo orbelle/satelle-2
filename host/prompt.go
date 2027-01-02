@@ -22,6 +22,13 @@ var (
 
 type fact struct{ name, value string }
 
+func (f fact) line() string {
+	if f.value == "" {
+		return ""
+	}
+	return fmt.Sprintf("- %s: %s\n", f.name, f.value)
+}
+
 func prompt(skill string, principles []string, it engine.Item, evidence []string, sent string, facts []fact) string {
 	var b strings.Builder
 	if skill != "" {
@@ -88,9 +95,7 @@ func prompt(skill string, principles []string, it engine.Item, evidence []string
 func writeFacts(b *strings.Builder, facts []fact) {
 	b.WriteString("# Facts\n\n")
 	for _, f := range facts {
-		if f.value != "" {
-			fmt.Fprintf(b, "- %s: %s\n", f.name, f.value)
-		}
+		b.WriteString(f.line())
 	}
 }
 

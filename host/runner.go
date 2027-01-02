@@ -809,6 +809,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		{"commands that may be run", strings.Join(called, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
+	if a.Kind == engine.KindAgent {
+		facts = append(facts, f.machineFacts()...)
+	}
 	if len(made.reads) != 0 {
 		facts = append(facts, ledgerFacts(made.reads, made.notes)...)
 	}
