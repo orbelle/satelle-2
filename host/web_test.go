@@ -2,10 +2,12 @@ package host
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1382,4 +1384,31 @@ func TestAnAnswerFromTheWebThatCameSecondIsToldWhoWasFirst(t *testing.T) {
 	if !strings.HasSuffix(said.Reason, "is closed: claude as orchestrator answered it first, with yes") || events[len(events)-1].Operation != cloud.OpRefused {
 		t.Errorf("the late answer is told %+v", said)
 	}
+}
+
+func TestThePageStatusHasTheSameNumbersOfItemsAsSatelleStatus(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	lead := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		d.a.raise(id)
+		must(t, d.a.Book.Pause(id, "", time.Now().Add(time.Hour), "no paper", lead))
+	}
+	must(t, d.a.Book.Unpause("sto_2", "there is paper", lead))
+	must(t, d.a.Book.Pause("sto_2", "", time.Time{}, "no ink", lead))
+	d.a.serve()
+	s, err := d.a.Status(t.Context())
+	must(t, err)
+	p := s.Progress
+	if p.Open != 3 || p.Nothing != 1 || p.Longest == nil || p.Longest.ID != "sto_1" {
+		t.Fatalf("satelle status has %+v", p)
+	}
+	want := []string{fmt.Sprint(p.Open), p.Longest.ID, p.Longest.Since.UTC().Format("2006-01-02T15:04:05Z"), fmt.Sprint(p.Nothing)}
+	b, form := d.SignIn(d.a.server, cloudtest.Ann), regexp.MustCompile(`(?s)<dt>Not ended</dt><dd>(\d+)</dd>.*?/stories/([^"]+)">.*?datetime="([^"]+)".*?<dt>Nothing moves</dt><dd[^>]*><a [^>]*>(\d+)</a>`)
+	var body string
+	d.a.until("the page has the numbers of satelle status", func() bool {
+		body = b.Open(d.a.server + "/f/trial/status").Body
+		m := form.FindStringSubmatch(body)
+		return m != nil && slices.Equal(m[1:], want)
+	})
 }

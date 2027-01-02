@@ -1762,7 +1762,8 @@ holds something. A filter shows its view alone, together with the words, categor
 tags and other filters that are chosen, and its number counts what those leave. The
 filter is in the address as `show`, so it can be kept and sent. The filter Backlog,
 `show=start`, has all that waits to start and is not in Next. It is reached from the tile of the factory, and
-is listed only while it is chosen, in place of the filters of the single steps where stories start. Items that ended are in
+is listed only while it is chosen, in place of the filters of the single steps where stories start. The filter Nothing
+moves, `show=unmoved`, is listed only while it is chosen too, and the page Status leads there. Items that ended are in
 no view, unless a message about them waits: they are listed under All, when they are
 switched on. The filter of a queue also shows the queue with the form that starts it. The addresses that the views had
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
@@ -1796,6 +1797,14 @@ and all its tags in the same colours, and a click opens it. Its view names the a
 the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that
 is in trouble, and an agent that cannot work, stands first with its trouble as `state:`, and an agent at its limit says
 until when in `until:`. Status sets nothing.
+
+Above the machines, Status has the three numbers of the line `not done:` of `satelle status`: how many items have not ended,
+which one has gone longest without coming nearer to its end and for how long, and how many have nothing that moves them.
+The second leads to that item. The third is shown also when it is 0, says that it is a fault when it is more, and leads
+to the list of those items, which is the filter `show=unmoved` of the page Stories. The view of an item that has not ended
+has at Moves it next what moves it, with a link to each item that it waits for, and since when it has come no nearer to its
+end, which a further hold does not change. A dash stands for the time, and the view leaves it out, where the rows of an
+earlier release do not hold it, until they are [written anew](HOSTING.md#the-live-rows).
 
 Every list on the pages of a factory has the same row, and every list of a page has its columns at the same edges:
 actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels. The lists of
