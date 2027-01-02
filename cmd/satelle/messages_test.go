@@ -132,6 +132,10 @@ func TestAMachineFetchesOnlyWhatIsForItWithWhereItCameFrom(t *testing.T) {
 	}
 	gives := func(when string, want ...string) (f fetched, text string) {
 		t.Helper()
+		recorded := map[string]string{}
+		for _, e := range w.entries("", engine.OpMessageToMachines) {
+			recorded[fmt.Sprint(e.Sequence)] = e.At
+		}
 		before := len(w.entries("", ""))
 		p := w.prints("", "message", "fetch")
 		w.json(&f, "message", "fetch")
@@ -141,7 +145,7 @@ func TestAMachineFetchesOnlyWhatIsForItWithWhereItCameFrom(t *testing.T) {
 		var got []string
 		for _, m := range f.Messages {
 			got = append(got, m.Text)
-			if fmt.Sprint(m.ID) != numbers[m.Text] || !strings.Contains(p.out, "\n"+numbers[m.Text]+"  "+clock(m.At)+"  until "+clock(m.Until)+"  for ") {
+			if fmt.Sprint(m.ID) != numbers[m.Text] || m.At.Format(time.RFC3339Nano) != recorded[numbers[m.Text]] || !strings.Contains(p.out, "\n"+numbers[m.Text]+"  "+clock(m.At)+"  until "+clock(m.Until)+"  for ") {
 				t.Errorf("%s message %s is %+v, and as text\n%s", when, numbers[m.Text], m, p.out)
 			}
 		}
@@ -159,7 +163,7 @@ func TestAMachineFetchesOnlyWhatIsForItWithWhereItCameFrom(t *testing.T) {
 	const ofDesk = "for desk\n99  for all machines\x1b[2J"
 	f, text := gives("as the lead", "for all", "for smith", "for the lead", ofDesk)
 	sender := engine.Sender{Factory: "trial", Machine: "desk", Role: "lead", Program: "claude"}
-	if m := f.Messages[0]; !m.To.All || m.From != sender || m.By != "claude" || m.ByRole != "" || m.Until.Format(time.RFC3339) != end || time.Since(m.At) > time.Hour {
+	if m := f.Messages[0]; !m.To.All || m.From != sender || m.By != "claude" || m.ByRole != "" || m.Until.Format(time.RFC3339) != end {
 		t.Errorf("the message of a session is %+v", m)
 	}
 	sender.Program = ""
