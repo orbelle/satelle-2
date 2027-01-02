@@ -458,36 +458,31 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 			}
 		}
 	})
-	asks, err := b.signedIn(t.Context(), b.server)
-	must(t, err)
-	takes := func(id string) {
-		t.Helper()
-		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
-		_, err := asks.Command(t.Context(), "trial", cloud.Command{ID: id, Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson})
-		must(t, err)
-		cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
+	take := func() (cloud.Answer, error) {
+		return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, enough)
 	}
-	prints := func(id string) (answer cloud.Answer) {
-		t.Helper()
-		b.until("command "+id+" has its answer", func() bool {
-			var err error
-			answer, err = asks.Commanded(t.Context(), "trial", id)
-			must(t, err)
-			cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
-			return settled(answer)
-		})
-		return answer
-	}
-	takes("cmd_first")
+	var answer cloud.Answer
+	done := make(chan error, 1)
+	go func() {
+		var err error
+		answer, err = take()
+		done <- err
+	}()
 	a.until("the prime gives the message out", func() bool { return !a.message("sto_1", first).Given.IsZero() })
-	n := beats.Load()
+	lead := func() string {
+		return strings.Join(column(t, s.Owner, "SELECT until::text FROM cloud.primes WHERE host = 1"), "")
+	}
+	before, n := lead(), beats.Load()
 	a.until("the machine still asks the server as the prime", func() bool { return beats.Load() >= n+2 })
+	if now := lead(); now == "" || now == before {
+		t.Errorf("the server did not renew the lead while the prime could not send what it gave out: until %q, and before until %q", now, before)
+	}
 	held.Store(false)
 	given := a.events0()
 	a.until("the server has what the prime gave out", func() bool { return a.at().Sent >= given[len(given)-1].Sequence })
 	a.stop()
 	b.serve()
-	answer := prints("cmd_first")
+	must(t, <-done)
 	if said := string(answer.Out) + string(answer.Err); !strings.Contains(said, "message take was carried out: it is entry ") || !strings.Contains(said, "about sto_1") {
 		t.Errorf("under the next prime it prints %q", said)
 	}
@@ -497,9 +492,8 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 	if m := b.message("sto_1", second); !m.Given.IsZero() {
 		t.Errorf("one command gave out another message too: %+v", m)
 	}
-	takes("cmd_second")
-	if answer := prints("cmd_second"); string(answer.Out) != "two" {
-		t.Errorf("the next command prints %q", answer.Out)
+	if answer, err := take(); err != nil || string(answer.Out) != "two" {
+		t.Errorf("the next command prints %q %v", answer.Out, err)
 	}
 }
 
