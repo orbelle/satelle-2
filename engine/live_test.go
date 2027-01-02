@@ -555,7 +555,7 @@ func TestALimitThatBecameABlockerKeepsTheEventOfItsChange(t *testing.T) {
 	w.raisesAs(orchestrator, blockerOn("sto_2"), raised)
 	joined := now()
 	keeps("once a blocker joined what was raised by hand", map[uint64]uint64{found: became, raised: joined})
-	w.must(w.book.Resolve(raised, "a faster disk", orchestrator))
+	w.must(w.book.Resolve(raised, "a faster disk", time.Time{}, orchestrator))
 	keeps("once what was raised by hand is resolved", map[uint64]uint64{found: became})
 	w.finds()
 	keeps("once nothing is open", nil)

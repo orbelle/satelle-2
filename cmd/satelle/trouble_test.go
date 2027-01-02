@@ -217,3 +217,41 @@ func TestTheScreenShowsABlockerWithItsNumberAndForWhomItIs(t *testing.T) {
 		t.Errorf("one is in the colour of the operator, or leads to a story:\n%q", drawn)
 	}
 }
+
+func TestAStoryPutOffThreeTimesIsListedForTheOperatorWhoAnswersIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Later", "a text")
+	w.ok("hold", id, "no", "money")
+	w.serve()
+	action := ""
+	w.until("the hold is an action", func() bool {
+		for _, t := range w.status().Troubles {
+			if slices.Equal(t.Items, []string{id}) {
+				action = fmt.Sprint(t.ID)
+			}
+		}
+		return action != ""
+	})
+	w.contains(w.brief(w.factory), "- action "+action+", limit: "+id+": nothing moves it: next: satelle unhold "+id+"; ")
+	until := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	at, local := until.Format(time.RFC3339), until.Local().Format(time.DateTime)
+	person := w.env
+	w.env = append(slices.Clone(person), "CLAUDECODE=1")
+	w.refused("closed only by a move, an end, or an answer with a reason and a time: next: satelle unhold "+id, "action", "resolve", action, "no", "paper")
+	w.refused("is not a time such as", "action", "resolve", action, "--until", "soon", "no", "paper")
+	for _, reason := range []string{"no paper", "no ink"} {
+		w.contains(w.ok("action", "resolve", action, "--until", at, reason), "is closed until "+local)
+	}
+	w.says(w.ok("status"), `(?s)\nActions 1\n  `+action+` +nobody .*it is closed until `+local)
+	w.contains(w.ok("action", "resolve", action, "no light", "--until", at), "it is with the operator now")
+	w.refused("is answered by the operator", "action", "resolve", action, "--until", at, "no quill")
+	w.env = person
+	w.says(w.ok("status"), `(?s)\nPut off three times, for the operator 1\n  `+action+` +operator +limit: `+id+`: nothing moves it .*    next: satelle unhold `+id+`; .*    `+id+
+		` has come no nearer to its end for \d+[sm]\n.*until `+local+`: no paper\n.*: no ink\n    put off by [^\n]*, until `+local+`: no light\n    satelle action resolve `+action+` --until TIME REASON\n`)
+	w.contains(w.ok("action", "resolve", action, "--until", at, "it", "is", "ordered"), "is closed until "+local)
+	if out := w.ok("status"); strings.Contains(out, "Put off three times") {
+		t.Errorf("once the operator answered it is still listed:\n%s", out)
+	}
+	w.inOrder(w.ok("log", action), "raised ", "put off limit: "+id+": nothing moves it until "+local, "no paper", "no ink", "until "+local+" and it went to the operator", "no light", "put off limit", "it is ordered")
+}

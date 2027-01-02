@@ -970,6 +970,10 @@ func (c call) views(s host.Status) {
 	lists, others := listsOf(s.Views, engine.InActions, engine.InStopped, engine.InRunning)
 	views := []engine.View{}
 	for _, l := range lists {
+		if out, left := putOffOut(l.Entries); len(out) != 0 {
+			views = append(views, engine.View{Kind: l.Kind, Label: "Put off three times, for the operator", Entries: out})
+			l.Entries = left
+		}
 		if len(l.Entries) != 0 {
 			views = append(views, l.View)
 		}
@@ -1017,6 +1021,17 @@ func (c call) views(s host.Status) {
 		lines = lines[len(v.Entries):]
 	}
 	c.apart(s, placed)
+}
+
+func putOffOut(entries []engine.Entry) (out, left []engine.Entry) {
+	for _, e := range entries {
+		if e.Trouble != nil && e.Trouble.Passed() && !e.Trouble.Asked() {
+			out = append(out, e)
+		} else {
+			left = append(left, e)
+		}
+	}
+	return out, left
 }
 
 func (c call) under(lines ...detail) {
@@ -1077,7 +1092,10 @@ func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
 			under = append(under, mendedBy(r))
 		}
 	}
-	if t.Done != nil {
+	if len(t.Still) != 0 {
+		under = append(under, answersOf(t)...)
+	}
+	if t.Done != nil && t.Done.Until.IsZero() {
 		stays := "it stays until its cause is gone"
 		if t.Done.Past {
 			stays = "it got worse or was raised again since"
@@ -1096,6 +1114,26 @@ func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
 		return append(append(lines, textOf(question)...), plainly(t.Call.NoRoom())...)
 	}
 	return append(lines, asked(question)...)
+}
+
+func answersOf(t engine.Trouble) (lines []string) {
+	for _, s := range t.Still {
+		lines = append(lines, s.ID+" has come no nearer to its end for "+age(time.Since(s.Since)))
+	}
+	for _, p := range t.PutOff {
+		of := ""
+		if len(p.Items) != len(t.Still) {
+			of = " for " + strings.Join(p.Items, ", ")
+		}
+		lines = append(lines, fmt.Sprintf("put off%s by %s, %s, until %s: %s", of, p.By, clock(p.At), clock(p.Until), p.Reason))
+	}
+	if !t.Closed() {
+		return append(lines, t.PutsOff())
+	}
+	if !t.Done.Until.IsZero() {
+		lines = append(lines, "it is closed until "+clock(t.Done.Until)+", and comes back then if it still waits")
+	}
+	return lines
 }
 
 func answeredBy(r engine.Replied) string {
@@ -2062,6 +2100,11 @@ func wordsOf(e entry, o *others) words {
 		switch {
 		case t.Ends:
 			what = append(what, "and ended", t.Kind+":", plain(t.Title))
+		case e.Did == engine.OpTroubleResolved && !t.Until.IsZero():
+			what = []string{"put off", t.Kind + ":", plain(t.Title), "until", clock(t.Until)}
+			if t.Passes {
+				what = append(what, "and it went to the operator")
+			}
 		case e.Did == engine.OpTroubleResolved:
 			what = append(what, t.Kind+":", plain(t.Title))
 		case e.Did == engine.OpTroubleAsked:

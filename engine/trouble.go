@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strconv"
@@ -27,6 +28,8 @@ const (
 	OpTroubleResolved = "trouble.resolved"
 	OpTroubleAsked    = "trouble.asked"
 	OpTroubleAnswered = "trouble.answered"
+
+	putOffMost = 3
 )
 
 type Trouble struct {
@@ -43,10 +46,20 @@ type Trouble struct {
 	Items    []string  `json:",omitempty"`
 	Queue    string    `json:",omitempty"`
 	Still    []Still   `json:",omitempty"`
+	PutOff   []PutOff  `json:",omitempty"`
 	Rests    bool      `json:",omitempty"`
 	By       string
 	Raised   []Raising `json:",omitempty"`
 	Told
+}
+
+type PutOff struct {
+	ID     uint64
+	By     string
+	At     time.Time
+	Reason string
+	Until  time.Time
+	Items  []string `json:",omitempty"`
 }
 
 type Raising struct {
@@ -71,18 +84,21 @@ type Handled struct {
 	By     string
 	At     time.Time
 	Reason string
-	Past   bool `json:",omitempty"`
+	Until  time.Time `json:",omitzero"`
+	Past   bool      `json:",omitempty"`
 }
 
 type TroubleAct struct {
 	ID     uint64
 	Kind   string
 	Title  string
-	Reason string `json:",omitempty"`
-	Ends   bool   `json:",omitempty"`
-	Call   *Call  `json:",omitempty"`
-	Answer string `json:",omitempty"`
-	Note   string `json:",omitempty"`
+	Reason string    `json:",omitempty"`
+	Until  time.Time `json:",omitzero"`
+	Passes bool      `json:",omitempty"`
+	Ends   bool      `json:",omitempty"`
+	Call   *Call     `json:",omitempty"`
+	Answer string    `json:",omitempty"`
+	Note   string    `json:",omitempty"`
 }
 
 func (a TroubleAct) Replied() Replied {
@@ -176,13 +192,81 @@ func (t Trouble) laterThan(o Trouble) bool {
 
 func (t Trouble) Asked() bool { return t.Call != nil && t.Call.For == ForPerson }
 
+func (t Trouble) Closed() bool { return t.Done != nil && !t.Done.Past }
+
+func (t Trouble) PutOffOut() bool {
+	return slices.ContainsFunc(t.Still, func(s Still) bool {
+		answers := 0
+		for _, p := range t.PutOff {
+			if slices.Contains(p.Items, s.ID) {
+				answers++
+			}
+		}
+		return answers >= putOffMost
+	})
+}
+
+func (t Trouble) Passed() bool { return t.Asked() || t.PutOffOut() && !t.Closed() }
+
+func (t Trouble) samePutOff(o Trouble) bool {
+	return slices.EqualFunc(t.PutOff, o.PutOff, func(a, b PutOff) bool { return a.ID == b.ID })
+}
+
+func (t Trouble) standing() (ids []string) {
+	for _, s := range t.Still {
+		ids = append(ids, s.ID)
+	}
+	return ids
+}
+
+func (h *Handled) over(now time.Time) bool {
+	return h != nil && !h.Past && !h.Until.IsZero() && !h.Until.After(now)
+}
+
+func (f *folder) putOff(still []Still) (all []PutOff) {
+	for _, s := range still {
+		it := f.item(s.ID)
+		if it == nil {
+			continue
+		}
+		for _, p := range it.PutOff {
+			i := slices.IndexFunc(all, func(o PutOff) bool { return o.ID == p.ID })
+			if i < 0 {
+				i = len(all)
+				all = append(all, p)
+			}
+			all[i].Items = append(all[i].Items, s.ID)
+		}
+	}
+	slices.SortFunc(all, func(a, b PutOff) int { return cmp.Compare(a.ID, b.ID) })
+	return all
+}
+
+func (f *folder) putsOff(t *Trouble, p PutOff) {
+	for _, id := range t.standing() {
+		if it := f.item(id); it != nil {
+			it.PutOff = append(slices.Clone(it.PutOff), p)
+		}
+	}
+	p.Items = t.standing()
+	t.PutOff = append(slices.Clone(t.PutOff), p)
+}
+
+func (f *folder) trouble(action uint64) (Trouble, bool) {
+	t, open := f.state.trouble(action)
+	if open {
+		t.PutOff = f.putOff(t.Still)
+	}
+	return t, open
+}
+
 func (t Trouble) Whose() string {
 	switch {
-	case t.Asked():
+	case t.Passed():
 		return ForPerson
 	case t.Call != nil, t.Answered != nil:
 		return ForOrchestrator
-	case t.Done != nil && !t.Done.Past:
+	case t.Closed():
 		return ForNobody
 	}
 	return t.For
@@ -205,22 +289,34 @@ func (t Trouble) noAnswer() error {
 	if t.Call != nil {
 		return refuse("%s, and it %s", says, t.Call.awaits())
 	}
-	says += ", and is for " + map[string]string{ForOrchestrator: "the orchestrator", ForNobody: "nobody"}[t.Whose()]
+	says += ", and is for " + map[string]string{ForOrchestrator: "the orchestrator", ForPerson: "the operator", ForNobody: "nobody"}[t.Whose()]
 	if t.Answered != nil {
 		says += fmt.Sprintf(" since %s answered it with %s", t.Answered.By, t.Answered.Says())
 	}
-	says += fmt.Sprintf(": satelle ask %d FILE puts a question about it to the operator, and satelle action resolve %d REASON says what became of it", t.ID, t.ID)
+	says += ": "
+	if !t.PutOffOut() {
+		says += fmt.Sprintf("satelle ask %d FILE puts a question about it to the operator, and ", t.ID)
+	}
+	if len(t.Still) != 0 {
+		says += t.PutsOff() + " says why it still waits and until when"
+	} else {
+		says += fmt.Sprintf("satelle action resolve %d REASON says what became of it", t.ID)
+	}
 	if t.byHand() && !slices.ContainsFunc(t.Raised, func(r Raising) bool { return r.Item == "" }) {
 		says += "; it ends by itself when no story that it is about is open: " + strings.Join(t.Stories(), ", ")
 	}
 	return refuse("%s", says)
 }
 
+func (t Trouble) PutsOff() string {
+	return fmt.Sprintf("satelle action resolve %d --until TIME REASON", t.ID)
+}
+
 func (b *Book) openTrouble(action uint64, by Actor) (Trouble, error) {
 	if !by.is(Orchestrator) {
 		return Trouble{}, refuse("a blocker or a limit is dealt with by a person of the factory or the orchestrator, and %s is neither", by.Name)
 	}
-	if t, open := b.f.state.trouble(action); open {
+	if t, open := b.f.trouble(action); open {
 		return t, nil
 	}
 	it, _, err := b.asking(action)
@@ -235,8 +331,17 @@ func (t Trouble) act(op string, v TroubleAct) entry {
 	return entry{op: op, item: strconv.FormatUint(t.ID, 10), payload: v}
 }
 
-func (b *Book) Resolve(action uint64, reason string, by Actor) error {
-	return b.record(by, RightChange, func() (entry, error) {
+func (b *Book) Resolve(action uint64, reason string, until time.Time, by Actor) error {
+	may := func() (string, error) {
+		if t, open := b.f.trouble(action); !open || !t.PutOffOut() {
+			return b.f.applied.role(by, RightChange)
+		}
+		if _, err := b.f.mayAnswer(fmt.Sprintf("action %d was put off %d times, and is answered", action, putOffMost), false, by); err != nil {
+			return "", err
+		}
+		return b.f.applied.role(by, RightAnswer)
+	}
+	return b.judged(by, may, one(func() (entry, error) {
 		t, err := b.openTrouble(action, by)
 		switch {
 		case err != nil:
@@ -245,9 +350,23 @@ func (b *Book) Resolve(action uint64, reason string, by Actor) error {
 			return entry{}, refuse("a %s is resolved with a reason that says what became of it", t.Kind)
 		case t.Asked():
 			return entry{}, refuse("action %d is not resolved while the operator is asked: %s", action, t.Call.Title)
+		case len(t.Still) == 0 && !until.IsZero():
+			return entry{}, refuse("action %d takes no time: only one about an item that stands still is closed until a time", action)
+		case len(t.Still) != 0 && until.IsZero():
+			ways := strings.Trim(fmt.Sprintf("%s; %s", NextMoves(t.Still), t.PutsOff()), "; ")
+			return entry{}, refuse("action %d is about an item that stands still, and is closed only by a move, an end, or an answer with a reason and a time: %s", action, ways)
+		case !until.IsZero() && !until.After(b.now()):
+			return entry{}, refuse("%s has already passed", until.UTC().Format(time.RFC3339))
 		}
-		return t.act(OpTroubleResolved, TroubleAct{Reason: strings.TrimSpace(reason), Ends: t.byHand()}), nil
-	})
+		v := TroubleAct{Reason: strings.TrimSpace(reason), Ends: t.byHand()}
+		if !until.IsZero() {
+			v.Until = until.UTC()
+			before := t.PutOffOut()
+			t.PutOff = append(t.PutOff, PutOff{Items: t.standing()})
+			v.Passes = !before && t.PutOffOut()
+		}
+		return t.act(OpTroubleResolved, v), nil
+	}))
 }
 
 func (b *Book) AskAbout(action uint64, c Call, by Actor) error {
@@ -263,6 +382,8 @@ func (b *Book) AskAbout(action uint64, c Call, by Actor) error {
 			return entry{}, wrong("a question about a %s is a %s or a %s", t.Kind, CallDo, CallDecide)
 		case len(c.Moves) != 0:
 			return entry{}, wrong("a %s has no item that an answer could move", t.Kind)
+		case t.PutOffOut():
+			return entry{}, refuse("action %d was put off %d times and is with the operator already: %s", action, putOffMost, t.PutsOff())
 		case t.Call != nil:
 			return entry{}, refuse("action %d has an open question already: %s", action, t.Call.Title)
 		}
@@ -308,7 +429,7 @@ func (b *Book) Troubled(found []Trouble, stays func(Trouble) bool, by Actor) err
 		}
 		open := b.f.state.Troubles
 		for _, t := range found {
-			t.By = by.Name
+			t.By, t.PutOff = by.Name, b.f.putOff(t.Still)
 			i := slices.IndexFunc(open, func(o Trouble) bool { return o.Key == t.Key })
 			if i < 0 {
 				t.ID = b.f.head.Sequence + 1 + uint64(len(entries))
@@ -320,7 +441,7 @@ func (b *Book) Troubled(found []Trouble, stays func(Trouble) bool, by Actor) err
 			}
 			was := open[i]
 			t.ID, t.Since, t.Raised = was.ID, was.Since, b.f.state.stillRaised(was.Raised)
-			if t = t.weighed(); !t.same(was) {
+			if t = t.weighed(); !t.same(was) || !t.samePutOff(was) || was.Done.over(b.now()) {
 				add(OpTroubleChanged, t, was.Kind)
 			}
 		}
@@ -430,7 +551,7 @@ func (f *folder) troubled(e ledger.Event) error {
 		err = with(e, func(v troubleEvent) {
 			was := all[i]
 			v.ID, v.Told = id, was.Told
-			if was.Done != nil && (v.Added != nil || v.laterThan(was) || was.Kind == KindLimit && v.Kind == KindBlocker) {
+			if was.Done != nil && (v.Added != nil || was.Done.Until.IsZero() && v.laterThan(was) || was.Done.over(at) || was.Kind == KindLimit && v.Kind == KindBlocker) {
 				done := *was.Done
 				done.Past = true
 				v.Done = &done
@@ -446,7 +567,13 @@ func (f *folder) troubled(e ledger.Event) error {
 			case e.Operation == OpTroubleResolved && t.byHand():
 				all = slices.Delete(all, i, i+1)
 			case e.Operation == OpTroubleResolved:
-				t.Call, t.Answered, t.Done = nil, nil, &Handled{By: e.Actor, At: at, Reason: v.Reason}
+				t.Call, t.Answered, t.Done = nil, nil, nil
+				if !v.Passes {
+					t.Done = &Handled{By: e.Actor, At: at, Reason: v.Reason, Until: v.Until}
+				}
+				if !v.Until.IsZero() {
+					f.putsOff(t, PutOff{ID: e.Sequence, By: e.Actor, At: at, Reason: v.Reason, Until: v.Until})
+				}
 			case e.Operation == OpTroubleAsked && v.Call != nil:
 				t.Call, t.Answered = &OpenCall{Call: *v.Call, ID: id, At: at, For: ForOrchestrator, Added: true, Waits: e.Sequence, Mark: v.Call.Only}, nil
 			case e.Operation == OpTroubleAnswered:

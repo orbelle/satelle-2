@@ -444,10 +444,45 @@ func TestALimitThatTheOperatorIsAskedAboutNeedsTheOperatorAlsoWhereItWasCleared(
 	w.sees("after the answer", true, row, "bo")
 	w.equal("the number after the answer", textsOf(viewsOf(w.pageOf("bo", home)))[1:2], "Actions 0")
 	w.equal("who has it after the answer", []string{whoIn(rowsOf(w.pageOf("bo", home))[row])}, "orchestrator")
-	w.must(w.book.Resolve(number, "it is on its way", keeper))
+	w.must(w.book.Resolve(number, "it is on its way", time.Time{}, keeper))
 	w.equal("who has it once it is resolved", []string{whoIn(rowsOf(w.pageOf("bo", home))[row])}, "nobody")
 	w.finds()
 	w.has("the ended action", words(viewIn(w.page(fmt.Sprintf("%s/%d", needs, number)))), "This action is over, since 20", "put a question to the operator: Which quill", "answered 1: The grey one: by noon", "resolved it: it is on its way")
+}
+
+func TestAStandstillThatWasPutOffThreeTimesNeedsTheOperatorAlsoWhereItWasCleared(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	still := engine.Still{ID: "sto_1", Step: "backlog", Since: time.Now().UTC().Add(-time.Hour), MovedBy: engine.MovedBy{Says: "nothing moves it"}, Nothing: true}
+	stands := engine.Trouble{Key: "still-sto_1", Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: "sto_1: nothing moves it", Follows: "next: satelle unhold sto_1", Items: []string{"sto_1"}, Still: []engine.Still{still}}
+	w.finds(stands)
+	number, row := w.numberOf(stands.Key), w.rowAt(stands.Key)
+	shown := w.form(opens(home, row), "Clear")
+	w.clears("ann", row)
+	until := time.Now().UTC().Add(time.Hour)
+	at := until.Format("2006-01-02 15:04") + " UTC"
+	for range 2 {
+		w.must(w.book.Resolve(number, "no paper", until, conductor))
+	}
+	w.sees("while it was put off twice", false, row, "ann")
+	view := w.viewOfNumber(number)
+	w.showsField("the view", view, "Who", "nobody")
+	if says := saysIn(view); !strings.HasSuffix(says, "It was answered that it still waits, and it comes back at "+at+" if it still does then.") {
+		t.Errorf("one that is closed until a time says %q", says)
+	}
+	w.must(w.book.Resolve(number, "no ink", until, conductor))
+	w.sees("once it was put off three times", true, row, "ann", "bo")
+	w.equal("who has it", []string{whoIn(rowsOf(w.page(home))[row])}, "operator")
+	view = w.viewOfNumber(number)
+	w.has("its view", words(view), fmt.Sprintf("It was put off 3 times, so the operator moves it, ends it or answers it with satelle action resolve %d --until TIME REASON.", number))
+	w.inOrder("what was done", words(fieldsOf(view)["What was done"]), "the orchestrator, "+conductor.Name+" answered that it still waits until "+at+": no paper", "it still waits until "+at+", and it went to the operator: no ink")
+	if strings.Contains(view, ">Clear<") {
+		t.Errorf("one for the operator can be cleared: %s", view)
+	}
+	w.has("the view after a clear", words(viewIn(w.page(w.post(shown).Header().Get("Location")))), "This action stays: it went to the operator after the page was shown.")
+	w.must(w.book.Resolve(number, "it is ordered", until, keeper))
+	w.sees("once the operator answered", false, row, "ann")
 }
 
 func TestWhatWasRaisedByHandIsInTheListAndEndsOnThePagesOnceItIsResolved(t *testing.T) {
@@ -459,7 +494,7 @@ func TestWhatWasRaisedByHandIsInTheListAndEndsOnThePagesOnceItIsResolved(t *test
 	row := troubleRow(number)
 	w.sees("once it is raised", true, row, "ann", "bo")
 	w.has("its view", words(w.viewed(home, row)), "Kind blocker", "Who orchestrator", "The shop is closed", "It opens on Monday", "Raised by "+keeper.Name, "What would mend it another shop", "Stories Ode")
-	w.must(w.book.Resolve(number, "found another", keeper))
+	w.must(w.book.Resolve(number, "found another", time.Time{}, keeper))
 	w.sees("once it is resolved", false, row, "ann", "bo")
 	w.has("the ended action", words(viewIn(w.page(fmt.Sprintf("%s/%d", needs, number)))), "This action is over, since 20", "resolved it: found another", "Ended 20")
 }
@@ -545,7 +580,7 @@ func TestAnOpenedBlockerSaysWhatWasDoneWithItAndWhenOrThatNobodyLookedYet(t *tes
 	asked := "the orchestrator, " + conductor.Name + " put a question to the operator: Which quill 20"
 	w.inOrder("once the operator was asked", done(), asked, "UTC")
 	w.must(w.book.Reply(number, "1", "by noon", keeper))
-	w.must(w.book.Resolve(number, "bought it", conductor))
+	w.must(w.book.Resolve(number, "bought it", time.Time{}, conductor))
 	w.inOrder("once it was resolved", done(), asked, "UTC", keeper.Name+" answered 1: The grey one: by noon 20", "UTC", "the orchestrator, "+conductor.Name+" resolved it: bought it 20", "UTC")
 	if strings.Contains(done(), "Nobody") {
 		t.Errorf("somebody looked at it, and it says %s", done())
@@ -566,7 +601,7 @@ func TestALimitForNobodySaysUntilWhenItLastsAndThatNothingIsToBeDone(t *testing.
 	open.Key, open.Until = "limit-clerk pen steel", time.Time{}
 	w.finds(known, open, lacking("sto_1"))
 	blocker := w.numberOf(noQuill)
-	w.must(w.book.Resolve(blocker, "it is on its way", keeper))
+	w.must(w.book.Resolve(blocker, "it is on its way", time.Time{}, keeper))
 	for number, ends := range map[uint64]string{
 		w.numberOf(atLimit):  "It ends by itself, which is expected at " + known.Until.UTC().Format("2006-01-02 15:04") + " UTC, and nothing is to be done.",
 		w.numberOf(open.Key): "It ends by itself, and nothing is to be done.",

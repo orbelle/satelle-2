@@ -34,6 +34,9 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
+Above Actions, and only when there is one, "Put off three times, for the operator" lists the actions about an item that
+stands still that [came to the operator](#close-an-action-about-an-item-that-stands-still): each with the item, for how long
+it has come no nearer to its end, the answers so far with the last one last, and the next move.
 The last line under an item that has not ended, `next:`, has the one thing that moves it next: a step or gate that is
 under way or waits for a place, a time, another item with its ID and how it stands, a person, or the orchestrator. Or it
 says that nothing moves it. `satelle story show` has it as `next`. Trials have none: their end belongs to the change
@@ -2906,6 +2909,8 @@ satelle action resolve 412 "installed quill on nut"
 satelle ask 412 question.toml
 ```
 
+- One about an item that stands still is closed in its own way: see
+  [below](#close-an-action-about-an-item-that-stands-still).
 - `resolve` needs a reason. One that Satelle found stays until its cause is gone. Until then it is for `nobody`, and
   `satelle status` says what was done, by whom and when. One that an agent or the orchestrator raised ends at once.
 - When a `limit` that was resolved becomes a `blocker`, it is for whom it was before, and still says what was done. When
@@ -2982,7 +2987,7 @@ number.
 A limit is a warning, and its view has the button Clear. The limit is then gone for you, on each of your devices, and
 stays for the other members. Nothing changes in the factory, and nothing is written to its ledger. It comes back when it
 becomes a blocker, also if it is a limit again later, or when it ends and begins again. Other words or another machine do not bring
-it back. While the operator is asked about a limit, it is in the list of every member and cannot be cleared. After the
+it back. While the operator is asked about a limit, or has it after the third answer, it is in the list of every member and cannot be cleared. After the
 answer it is gone again for whoever had cleared it. A blocker cannot be cleared. When the limit became a blocker, or the
 operator was asked about it, after the page was shown, the view stays, and a line in it says why. Below the list a link
 shows the cleared rows again, last, each with `cleared` under its title, and hides them again. They come into view with `cleared=1` in the address.
@@ -3029,8 +3034,43 @@ Some are for the whole factory or for a place in it:
 `nothing moves it`, `each waits for the other`, `others wait for it, and it does not go on` and `no nearer to its end`
 say of each item what moves it next. They come within a minute, the first three also in a factory that sets no
 time, and end by themselves when the cause is gone: the item ended, came nearer to its end or was moved. An item that is
-in one of the first three gets no other when its time is over: the one that it has says so, and is for the orchestrator
-again if somebody had resolved it.
+in one of the first three gets no other when its time is over: the one that it has says so. One that an earlier release
+resolved without a time is then for the orchestrator again.
+
+#### Close an action about an item that stands still
+
+These four kinds of action are not closed by a reason alone. Each begins with the next move as a command that the workflow
+allows now, such as `next: satelle unhold sto_9`. Where another open item holds this one up, it is the move of that one.
+When the orchestrator has no move, the action says so, and who can move the item with which command. There are three ways
+to close it:
+
+- a move: run the command that it names, or any other that brings the item on;
+- an end: move the item to a step where it ends;
+- an answer that says why the item still waits, and until when:
+
+```sh
+satelle action resolve 412 --until 2026-12-24T15:00 "the shop is closed until then"
+```
+
+- Without `--until` the answer is refused, and the refusal names these ways. So is one with a time that is over or that
+  cannot be read. Any other blocker or limit is resolved without a time, and refuses one.
+- Until that time the action is for `nobody`. Then, when the item has come no nearer to its end, it is open again under its
+  number, with each earlier answer, its time and who gave it.
+- Each such answer counts, whatever its words are and whoever gives it, a session, an agent that acts as the orchestrator or
+  a person. Where several items share the action, the answer counts for each of them.
+- The count starts again when the item comes nearer to its end, which is when it gets to a step that is new to it and not
+  parked. A hold, the end of a hold and a move back to an earlier step leave it as it is, and so does another action about
+  the same item.
+- The third answer closes nothing. The action goes to the operator with the three answers, and from then on the
+  orchestrator can neither answer it nor ask about it. It can still move the item where the workflow lets it.
+- The operator moves the item, ends it, or answers with the same command, which needs the right `answer`. The action is then
+  closed until that time, and comes back to the operator and not to the orchestrator.
+- `satelle log 412` has each answer with its reason, its time and who gave it. `resolved` in the part `actions` of
+  `satelle query` has the time as `until`. A limit that a member had cleared on the pages is in the list again once it is
+  with the operator, and cannot be cleared then.
+
+Update the server and every machine of the factory before the first answer with a time. An earlier prime takes it as closed
+for good.
 
 While no machine is prime, nothing is raised and nothing ends. The pages then say by themselves which machines do not
 answer: each has a row with `no answer`, for the operator, that leads to the machine and cannot be cleared. A machine whose

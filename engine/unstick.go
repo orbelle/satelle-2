@@ -152,14 +152,13 @@ func (v view) skips(step string) error {
 	return nil
 }
 
-func (v view) help() string {
+func (v view) ways() (ends, steps []string) {
 	if v.judging() {
-		return ""
+		return nil, nil
 	}
-	var ways, steps []string
 	for _, r := range v.routes() {
-		if way := fmt.Sprintf("satelle move %s %s REASON", v.it.ID, r.To); v.flow.Steps[r.To].End && (v.it.Request == nil || v.queues()) && !slices.Contains(ways, way) {
-			ways = append(ways, way)
+		if v.flow.Steps[r.To].End && (v.it.Request == nil || v.queues()) {
+			ends = include(ends, r.To)
 		}
 	}
 	if v.it.Version != v.applied.Current {
@@ -169,6 +168,15 @@ func (v view) help() string {
 				steps = append(steps, name)
 			}
 		}
+	}
+	return ends, steps
+}
+
+func (v view) help() string {
+	ends, steps := v.ways()
+	var ways []string
+	for _, to := range ends {
+		ways = append(ways, fmt.Sprintf("satelle move %s %s REASON", v.it.ID, to))
 	}
 	if len(steps) != 0 {
 		ways = append(ways, fmt.Sprintf("satelle move %s STEP --adopt REASON, where STEP is %s", v.it.ID, strings.Join(steps, " or ")))
