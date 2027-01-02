@@ -129,25 +129,27 @@ func turn(ctx context.Context, tx pgx.Tx, which int64, until time.Time) error {
 
 func free(ctx context.Context, tx pgx.Tx, tables []string, until time.Time) error {
 	for len(tables) != 0 {
-		at := 0
+		at := -1
 		err := within(ctx, tx, min(bite, time.Until(until)), func(tx pgx.Tx) error {
-			how := ""
-			for i, table := range tables {
-				at = i
-				if _, err := tx.Exec(ctx, "LOCK TABLE "+pgx.Identifier{"cloud", table}.Sanitize()+" IN ACCESS EXCLUSIVE MODE"+how); err != nil {
-					return err
-				}
+			all, how := &pgx.Batch{}, ""
+			got := func(pgconn.CommandTag) error { at++; return nil }
+			all.Queue("SELECT pg_advisory_xact_lock($1)", claiming).Exec(got)
+			for _, table := range tables {
+				all.Queue("LOCK TABLE " + pgx.Identifier{"cloud", table}.Sanitize() + " IN ACCESS EXCLUSIVE MODE" + how).Exec(got)
 				how = " NOWAIT"
 			}
-			return nil
+			return tx.SendBatch(ctx, all).Close()
 		})
 		if !busy(err) {
 			return err
 		}
 		if time.Until(until) <= 0 {
+			if at < 0 {
+				return waited{number: claiming}
+			}
 			return waited{table: tables[at]}
 		}
-		if at != 0 {
+		if at > 0 {
 			tables[0], tables[at] = tables[at], tables[0]
 			continue
 		}
