@@ -34,6 +34,20 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
+The last line under an item that has not ended, `next:`, has the one thing that moves it next: a step or gate that is
+under way or waits for a place, a time, another item with its ID and how it stands, a person, or the orchestrator. Or it
+says that nothing moves it. `satelle story show` has it as `next`. Trials have none: their end belongs to the change
+that they try.
+The line that begins with `not done:` says how many items have not ended, which one has gone longest without coming
+nearer to its end and for how long, and how many have nothing that moves them, by themselves or by what they wait for. An
+item comes nearer to its end when it gets to a step that is new to it and not parked, see
+[How long an item may stand still](SUBSTRATE.md#how-long-an-item-may-stand-still).
+With `--json`, `Progress` of `satelle status` has the three as `Open`, `Longest` and `Nothing`, and each item in `Items`.
+`Next` of `satelle story show` has the item. `By` says what moves it: `runs`, `place`, `time`, `item`, `person` or
+`agent`, and is not there when nothing does. `Name`, `Items` and `Until` say which, and `Says` says it in words.
+The server says the same as `progress` of [the part `status`](#ask-the-server). For a factory whose rows an earlier
+release wrote, it is right only after they are
+[written anew](HOSTING.md#the-live-rows) once: those rows do not hold when an item last came nearer to its end.
 The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
@@ -1254,7 +1268,10 @@ satelle unhold sto_1
   for its revision still stands.
 - With `--after` it goes on by itself when that story has ended, at whatever end.
   With `--until` it goes on at that time, which is local unless it names a zone.
-  Without either it waits until it is taken off. `unhold` ends any hold.
+  Without either it waits until it is taken off, and nothing moves it, which is an action for the orchestrator.
+  `unhold` ends any hold.
+- In a factory that sets [a time for all items](SUBSTRATE.md#how-long-an-item-may-stand-still) a hold needs `--until` or
+  `--after`, and is refused without. A second hold does not start that time anew.
 - A hold is made and taken off at a terminal. On the web you
   [write to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story).
 - The time on hold does not use up the limit of a step.
@@ -2998,8 +3015,20 @@ Some are for the whole factory or for a place in it:
 - `full`: stories wait to get in at a step that is full.
 - `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed
   its machine check within `pool.idle`. No further machine of the pool is replaced until it has.
-- `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
+- `nothing moves it`: the item has nothing that moves it next, such as a hold with neither a time nor a story, or a
+  parked step that waits for nobody or that no route leaves.
+- `each waits for the other`: the named items wait for each other in a circle, by holds, by the tag of `depends` or by both.
+- `others wait for it, and it does not go on`: items wait for one that is at a parked step, is on hold, is not in the
+  ledger, or ended without what was awaited. All that wait for it are in the one action.
+- `no nearer to its end`: the item has come no nearer to its end for longer than
+  [the time that the factory sets](SUBSTRATE.md#how-long-an-item-may-stand-still).
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
+
+`nothing moves it`, `each waits for the other`, `others wait for it, and it does not go on` and `no nearer to its end`
+say of each item what moves it next. They come within a minute, the first three also in a factory that sets no
+time, and end by themselves when the cause is gone: the item ended, came nearer to its end or was moved. An item that is
+in one of the first three gets no other when its time is over: the one that it has says so, and is for the orchestrator
+again if somebody had resolved it.
 
 While no machine is prime, nothing is raised and nothing ends. The pages then say by themselves which machines do not
 answer: each has a row with `no answer`, for the operator, that leads to the machine and cannot be cleared. A machine whose

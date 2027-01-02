@@ -432,6 +432,7 @@ var forMachines = []part{
 		valued(nested, "intake: how much new work is taken"),
 		valued(nested, "waiting: the stories that wait to begin"),
 		valued(nested, "next: what begins next"),
+		valued(nested, "progress: how many items have not ended, which has gone longest without coming nearer to its end, and what moves each next"),
 		valued(nested, "views: the stories in the groups of the screen"),
 		valued(nested, "joined: the machines, with their roles, places, types and words"),
 		valued(nested, "others: what is on another commit than the applied one"),

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -64,7 +65,10 @@ func TestAnOpenActionStandsUnderActionsWhileItsStoryIsOnHold(t *testing.T) {
 	w.ok("reply", action, "done", "7")
 	other := w.story("Part other", part("other", "2", "2"))
 	w.at("done", other)
-	says(`\nActions 1\n  ` + unmarked + ` `)
+	w.until("the hold without an end is an action too", func() bool {
+		return slices.ContainsFunc(w.status().Troubles, func(t engine.Trouble) bool { return slices.Equal(t.Items, []string{unmarked}) })
+	})
+	says(`\nActions 2\n(?:  .*\n)*?  ` + unmarked + ` `)
 	says(`\nOn hold 1\n  ` + passed + ` +backlog .*One .*\n    on hold until ` + until + `: the shop is closed\n`)
 	if n := len(w.entries(passed, "started")); n != 0 {
 		t.Errorf("%d works were started for a story on hold", n)

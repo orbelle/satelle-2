@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -104,12 +105,9 @@ func (m *machine) takesAfterItsReleaseBefore(r release, ids []string) {
 	m.w.stop(m.serving)
 	says := func() (all []string) {
 		t.Helper()
-		asks := [][]string{{"story", "ls", "--json"}, {"log", "--json"}}
+		all = []string{m.ok("story", "ls", "--json"), m.ok("log", "--json")}
 		for _, id := range ids {
-			asks = append(asks, []string{"story", "show", id, "--json"})
-		}
-		for _, args := range asks {
-			all = append(all, m.ok(args...))
+			all = append(all, withoutWhatMovesIt(t, m.ok("story", "show", id, "--json")))
 		}
 		return all
 	}
@@ -138,4 +136,18 @@ func (m *machine) takesAfterItsReleaseBefore(r release, ids []string) {
 		t.Errorf("the new release made the state again %d times, and not once because %s", len(again), want)
 	}
 	m.serve()
+}
+
+func withoutWhatMovesIt(t *testing.T, story string) string {
+	t.Helper()
+	var said map[string]any
+	if err := json.Unmarshal([]byte(story), &said); err != nil {
+		t.Fatal(err)
+	}
+	delete(said, "Next")
+	rest, err := json.MarshalIndent(said, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(rest)
 }

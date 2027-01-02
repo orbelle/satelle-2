@@ -136,7 +136,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 	for _, it := range state.back(func(End) bool { return true }, func(*Item) bool { return true }) {
 		ended = append(ended, it.ID)
 	}
-	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
+	seen := map[string]any{"order": state.Order, "live": state.Live, "ended": ended, "unheard": state.Unheard, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now), "progress": ProgressOf(applied, state, now),
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now),
 		"strays": append([]Stray{}, state.Strays()...), "current": applied.Current, "brought": applied.Brought, "set": applied.Sets[applied.Current], "running": applied.Running,

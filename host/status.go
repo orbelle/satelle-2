@@ -63,22 +63,23 @@ type Status struct {
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
-	Views        []engine.View   `json:",omitempty"`
-	Joined       *Joined         `json:",omitempty"`
-	Shared       *Shared         `json:",omitempty"`
-	RunMemory    *RunMemory      `json:",omitempty"`
-	Service      *Service        `json:",omitempty"`
-	Unread       string          `json:",omitempty"`
-	Replaced     string          `json:",omitempty"`
-	Others       []Line          `json:",omitempty"`
-	Lacks        []cloud.Lack    `json:",omitempty"`
-	Parallel     *Parallel       `json:",omitempty"`
-	Unpassed     []Unpassed      `json:",omitempty"`
-	Settings     []Setting       `json:",omitempty"`
-	Unheard      []Unheard       `json:",omitempty"`
-	Unbrought    []Unbrought     `json:",omitempty"`
-	Messages     []Line          `json:",omitempty"`
-	Past         *Strayed        `json:",omitempty"`
+	Progress     engine.Progress
+	Views        []engine.View `json:",omitempty"`
+	Joined       *Joined       `json:",omitempty"`
+	Shared       *Shared       `json:",omitempty"`
+	RunMemory    *RunMemory    `json:",omitempty"`
+	Service      *Service      `json:",omitempty"`
+	Unread       string        `json:",omitempty"`
+	Replaced     string        `json:",omitempty"`
+	Others       []Line        `json:",omitempty"`
+	Lacks        []cloud.Lack  `json:",omitempty"`
+	Parallel     *Parallel     `json:",omitempty"`
+	Unpassed     []Unpassed    `json:",omitempty"`
+	Settings     []Setting     `json:",omitempty"`
+	Unheard      []Unheard     `json:",omitempty"`
+	Unbrought    []Unbrought   `json:",omitempty"`
+	Messages     []Line        `json:",omitempty"`
+	Past         *Strayed      `json:",omitempty"`
 
 	Wishes []engine.Unanswered `json:",omitempty"`
 
@@ -312,6 +313,7 @@ func (s *Status) takes(of *query.Status) {
 	s.Intake, s.Waiting, s.Next, s.Views, s.Others = of.Intake, of.Waiting, of.Next, of.Views, of.Others
 	s.Parallel, s.Unpassed, s.Settings, s.Unheard, s.Messages = of.Parallel, of.Unpassed, of.Settings, of.Unheard, of.Messages
 	s.Past, s.Wishes, s.Asks, s.KeptFrom, s.Schedules = of.Past, of.Wishes, of.Asks, of.KeptFrom, of.Schedules
+	s.Progress = of.Progress
 }
 
 type position struct {

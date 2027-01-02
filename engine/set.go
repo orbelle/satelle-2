@@ -25,6 +25,7 @@ type Set struct {
 	Offers        *Offers `json:",omitempty"`
 	Groups        []Group
 	Waiting       *Waiting                       `json:",omitempty"`
+	Items         *Items                         `json:",omitempty"`
 	Inbox         *Inbox                         `json:",omitempty"`
 	People        map[string][]string            `json:",omitempty"`
 	Roles         map[string][]string            `json:",omitempty"`
@@ -341,6 +342,10 @@ type Waiting struct {
 	Window     Duration
 	Categories []string `json:",omitempty"`
 	Tags       []string `json:",omitempty"`
+}
+
+type Items struct {
+	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 }
 
 type Inbox struct {

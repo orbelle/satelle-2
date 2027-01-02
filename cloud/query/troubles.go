@@ -25,6 +25,10 @@ const (
 	ofParked  = "parked-"
 	ofFull    = "full-"
 	ofMemory  = "memory-"
+	ofStill   = "still-"
+	ofAwaited = "awaits-"
+	ofCircle  = "circle-"
+	ofLate    = "late-"
 )
 
 type Nowhere struct {
@@ -243,17 +247,7 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 	for _, i := range f.fullBacklog() {
 		add(engine.Trouble{Key: ofFull + f.Full.Step, Items: sorted(i.Waits)}, false, i)
 	}
-	for _, s := range f.Stalls {
-		if Late(s) > f.At.Unix() {
-			continue
-		}
-		t, at := engine.Trouble{Key: ofQueue + s.Queue, Queue: s.Queue, Items: sorted(s.Waits), Title: "queue " + s.Queue + ": nothing moves"}, "in queue "+s.Queue
-		if s.Queue == "" {
-			at = "at " + s.Step + " of " + s.Workflow
-			t.Key, t.Title = ofParked+s.Workflow+"-"+s.Step, s.Step+" of "+s.Workflow+": nothing moves"
-		}
-		add(t, false, Issue{For: engine.ForOrchestrator, Since: s.Since, Follows: "What waits " + at + " has not moved on since " + utc(s.Since)})
-	}
+	f.standing(add)
 	for _, id := range f.State.Order {
 		it := f.State.Items[id]
 		for _, m := range it.Messages {
@@ -286,6 +280,37 @@ func outOfSpace(l cloud.Load) (i Issue, is bool) {
 	}
 	i.For, i.Trouble, i.Reason, i.Follows = engine.ForOrchestrator, strings.Join(troubles, " and "), strings.Join(whys, "; "), strings.Join(follows, ". ")
 	return i, len(troubles) != 0
+}
+
+func (f Finder) standing(add func(engine.Trouble, bool, Issue)) {
+	raise := func(key, title string, since time.Time, items ...engine.Still) {
+		t := engine.Trouble{Key: key, Title: title, Since: since, Still: items}
+		var says []string
+		for _, s := range items {
+			t.Items = with(t.Items, s.ID)
+			line := s.ID + " is at " + s.Step + ": " + s.Says
+			if s.Late {
+				line += ", and it has come no nearer to its end since " + utc(s.Since)
+			}
+			says = append(says, line)
+		}
+		add(t, false, Issue{For: engine.ForOrchestrator, Follows: strings.Join(says, "; ")})
+	}
+	for _, s := range f.Progress.Stops {
+		switch s.Kind {
+		case engine.StopCircle:
+			raise(ofCircle+s.ID, strings.Join(s.Circle, ", ")+": each waits for the other", time.Time{}, s.Items...)
+		case engine.StopItem:
+			raise(ofAwaited+s.ID, s.ID+": others wait for it, and it does not go on", time.Time{}, s.Items...)
+		default:
+			raise(ofStill+s.ID, s.ID+": nothing moves it", time.Time{}, s.Items...)
+		}
+	}
+	for _, s := range f.Progress.Items {
+		if s.Late && !s.Nothing {
+			raise(ofLate+s.ID, s.ID+": no nearer to its end", s.Since, s)
+		}
+	}
 }
 
 func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map[string]Nowhere, add func(engine.Trouble, bool, Issue)) {
@@ -434,10 +459,7 @@ func ListedIn(views []engine.View, state engine.State) []engine.Trouble {
 		if len(t.Raised) != 0 || t.Call != nil || t.Answered != nil || t.Done != nil {
 			return false
 		}
-		if t.Queue != "" && acted[actedKey("", t.Queue)] {
-			return true
-		}
-		return slices.ContainsFunc([]string{ofStep, ofMessage, ofQueue, ofParked}, func(kind string) bool { return strings.HasPrefix(t.Key, kind) }) &&
+		return slices.ContainsFunc([]string{ofStep, ofMessage}, func(kind string) bool { return strings.HasPrefix(t.Key, kind) }) &&
 			!slices.ContainsFunc(t.Items, func(id string) bool { return !acted[actedKey(id, "")] })
 	})
 }
@@ -586,6 +608,14 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return "Nothing moves in queue " + name + ".", "It is mended once something leaves it."
 	case ofParked:
 		return "Nothing moves at " + about + ".", "It is mended once something leaves it."
+	case ofStill:
+		return "Nothing moves " + name + ".", "It is mended once something moves it: a time, another item, a person or an agent."
+	case ofAwaited:
+		return "Items wait for " + name + ", which does not go on.", "It is mended once " + name + " goes on, or nothing waits for it."
+	case ofCircle:
+		return about + " wait for each other.", "It is mended once one of them does not wait for another any more."
+	case ofLate:
+		return name + " came no nearer to its end for longer than this factory allows.", "It is mended once it comes nearer to its end or is moved."
 	case ofMessage:
 		return "A message to whoever asked was not sent.", "It is mended once " + cause + "."
 	}

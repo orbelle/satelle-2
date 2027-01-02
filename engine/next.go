@@ -112,17 +112,10 @@ func Ahead(applied Applied, state State, now time.Time, id string) (awaits strin
 	if awaits, _ = v.awaits(); it.Task != "" {
 		awaits = fmt.Sprintf("waits for %s, which carries it", it.Task)
 	}
-	d := v.depending()
-	if d.Tag == "" || !v.toBegin() {
+	if !v.toBegin() {
 		return awaits, nil
 	}
-	for _, tag := range it.Tags {
-		other, ok := strings.CutPrefix(tag, d.Tag+":")
-		if ok && !v.met(other) && !slices.Contains(on, other) {
-			on = append(on, other)
-		}
-	}
-	return awaits, on
+	return awaits, v.dependsOn()
 }
 
 func (d decider) holds(it *Item) int {
@@ -359,10 +352,10 @@ func (v view) roomed(name string, g Gate, since uint64, fresh bool) (Verdict, st
 	}
 	facts := v.backlog(g.Room)
 	if ok && reflect.DeepEqual(r.Backlog, facts) {
-		return "", "", v.wait("there is no room at %s: %s", v.flow.Place(), r.Reason)
+		return "", "", v.wait(v.forRoom(), "there is no room at %s: %s", v.flow.Place(), r.Reason)
 	}
 	if first := v.turn(); first != "" {
-		return "", "", v.wait("waits for room at %s, and %s is first", v.flow.Place(), first)
+		return "", "", v.wait(v.forRoom(), "waits for room at %s, and %s is first", v.flow.Place(), first)
 	}
 	a := v.ask(name, 0, g)
 	a.Backlog = facts

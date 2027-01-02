@@ -242,7 +242,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if said := m.ok("status"); !regexp.MustCompile(`(?m)^  ` + id + ` +\S+ +operator +A letter `).MatchString(said) {
 		t.Errorf("satelle status does not say operator, as the page does:\n%s", said)
 	}
-	m.ok("hold", id, "let me think")
+	m.ok("hold", id, "--until", "2090-01-01T10:00", "let me think")
 	answer := w.browser.Submit(page, action[1], url.Values{"option": {"2"}, "reason": {"it is cheap"}})
 	w.carriedOut(answer)
 	now := w.browser.Open(w.server + "/f/trial/now")

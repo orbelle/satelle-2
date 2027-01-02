@@ -1186,7 +1186,7 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			must(t, a.send(t.Context()))
 			_, err = b.Join(t.Context(), b.server, "")
 			must(t, err)
-			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings"}
+			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings", "progress"}
 			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
 
 			a.serve()

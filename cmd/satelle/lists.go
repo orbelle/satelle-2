@@ -194,6 +194,7 @@ type shown struct {
 	Code      *engine.Handed    `json:",omitempty"`
 	Draft     *engine.CodeDraft `json:",omitempty"`
 	Unchecked []engine.Written  `json:",omitempty"`
+	Next      *engine.Still     `json:",omitempty"`
 	Ledger    []entry
 }
 
@@ -221,8 +222,11 @@ func (c call) storyShow(f *host.Factory) error {
 		return err
 	}
 	var criteria []engine.Judged
-	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), entries(events)}
+	var next *engine.Still
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		criteria, next = applied.Criteria(it), engine.ProgressOf(applied, state, time.Now()).Of(it.ID)
+	})
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, notChecked(it), next, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -235,7 +239,7 @@ func (c call) storyShow(f *host.Factory) error {
 	if b := s.Branch; b != nil {
 		repository = append(repository, []string{"branch", b.Name + ": " + b.Reason})
 	}
-	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
+	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"next", movesNext(s.Next)}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
 		repository, [][]string{{"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")},
 			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}, alerted(s.Alerts), s.aboutProcess()))
 	switch {
@@ -293,6 +297,13 @@ func (c call) storyShow(f *host.Factory) error {
 	c.say("\nledger")
 	c.entries(s.Ledger, othersIn(s.Ledger, machinesOf(f.Joined())))
 	return nil
+}
+
+func movesNext(s *engine.Still) string {
+	if s == nil {
+		return ""
+	}
+	return s.Says
 }
 
 func alerted(a *engine.Alerts) [][]string {
@@ -652,6 +663,7 @@ func head(s host.Status) []string {
 	if s.Change != nil {
 		lines = append(lines, changes(s))
 	}
+	lines = append(lines, notDone(s.Progress))
 	if s.Intake != nil {
 		lines = append(lines, s.Intake.String())
 	}
@@ -725,6 +737,14 @@ func ownRole(s host.Status) (h cloud.Host, can host.CanRun, known bool) {
 		}
 	}
 	return h, can, false
+}
+
+func notDone(p engine.Progress) string {
+	said := fmt.Sprintf("not done: %d", p.Open)
+	if p.Longest != nil {
+		said += fmt.Sprintf(", longest without coming nearer to its end: %s, %s", p.Longest.ID, age(time.Since(p.Longest.Since)))
+	}
+	return said + fmt.Sprintf(", nothing moves: %d", p.Nothing)
 }
 
 func ownStories(s host.Status) (of host.Stories, known bool) {
@@ -990,6 +1010,9 @@ func (c call) views(s host.Status) {
 				}
 			}
 			c.under(details(s, e)...)
+			if next := movesNext(s.Progress.Of(e.ID)); next != "" {
+				c.under(plainly("next: " + next)...)
+			}
 		}
 		lines = lines[len(v.Entries):]
 	}
