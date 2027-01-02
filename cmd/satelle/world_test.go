@@ -36,7 +36,7 @@ func (b built) Run() int {
 		panic(err)
 	}
 	program = filepath.Join(dir, "satelle")
-	calm = "-X github.com/orbelle/satelle/v2/host.procDir=" + filepath.Join(dir, "proc")
+	calm = "-X github.com/orbelle/satelle/v2/host/factory.ProcDir=" + filepath.Join(dir, "proc")
 	if out, err := exec.Command("go", "build", "-ldflags", calm, "-o", program, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", out)
 		return 1
