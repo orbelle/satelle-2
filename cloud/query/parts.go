@@ -451,6 +451,7 @@ var forMachines = []part{
 		valued(nested, "parallel: how many stories go on at once"),
 		valued(nested, "unpassed: the machines whose check has not passed"),
 		valued(nested, "settings: the settings that are not the usual ones"),
+		valued(nested, "ended_settings: the running settings that a commit ended and nobody has seen"),
 		valued(nested, "unheard: the machines that are not heard, with their work"),
 		valued(nested, "messages: the stories with new messages from outside"),
 		valued(nested, "past: the last change past the process that nobody has seen"),

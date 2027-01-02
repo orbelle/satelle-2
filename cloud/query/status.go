@@ -324,6 +324,8 @@ type Status struct {
 	Schedules    []engine.Scheduled
 	Progress     engine.Progress
 
+	EndedSettings []engine.EndedSettings
+
 	Titles map[string]string
 	Named  []string
 
@@ -379,6 +381,7 @@ func (o StatusOf) Begin() *Status {
 	slices.SortStableFunc(s.Actions, func(a, b StatusAction) int { return min(1, len(b.Mark)) - min(1, len(a.Mark)) })
 	s.Commit = set.Commit
 	s.Past = unsaid(state.Strays())
+	s.EndedSettings = state.Ended()
 	s.Brought = applied.Brought[applied.Current]
 	if set.Applies != nil {
 		s.Applies = set.Applies.Workflow
@@ -1001,7 +1004,7 @@ func (o StatusOf) Says(asides Asides, left func(engine.Action) (time.Duration, b
 	joined.Hosts = asked
 	return Values{"applied": s.Applied, "commit": s.Commit, "brought": broughtBy(s.Brought), "applies": s.Applies, "held": s.Held, "runs": s.Runs, "places": s.Places, "waits": s.Waits,
 		"actions": s.Actions, "troubles": s.Troubles, "person": s.Person, "orchestrator": s.Orchestrator, "on_hold": s.OnHold, "queues": s.Queues, "load": s.Load, "intake": s.Intake,
-		"waiting": s.Waiting, "next": s.Next, "progress": s.Progress, "views": s.Views, "joined": joined, "others": s.Others, "parallel": s.Parallel, "unpassed": s.Unpassed, "settings": s.Settings,
+		"waiting": s.Waiting, "next": s.Next, "progress": s.Progress, "views": s.Views, "joined": joined, "others": s.Others, "parallel": s.Parallel, "unpassed": s.Unpassed, "settings": s.Settings, "ended_settings": s.EndedSettings,
 		"unheard": s.Unheard, "messages": s.Messages, "past": s.Past, "wishes": s.Wishes, "asks": s.Asks, "kept_from": s.KeptFrom, "attached": s.Attached, "schedules": s.Schedules,
 		"session": o.session(), "exceptions": NotEnded(o.State.Exceptions), "pool": o.Told.Shows}
 }

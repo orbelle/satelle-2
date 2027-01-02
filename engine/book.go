@@ -420,7 +420,7 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (stuck []stri
 		stuck = b.deciding().sticks(version, set, by)
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
 		if ended := applied.Running.endedBy(applied.set(applied.Current), set); len(ended) != 0 {
-			all = append(all, entry{op: OpRunningSet, payload: runningEvent{ended, fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile)}})
+			all = append(all, entry{op: OpRunningSet, payload: runningEvent{Changes: ended, Reason: fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile), Ends: set.Source}})
 		}
 		return all, nil
 	})

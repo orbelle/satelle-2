@@ -146,7 +146,8 @@ Then satelle help start prints the page that leads an agent from nothing to the 
   action resolve ID [--for NUMBER] REASON
                                     for the orchestrator: say what was done about a blocker or limit; one that Satelle
                                     found stays with that until its cause is gone, and any other ends
-  seen N                            say that you saw what status names with this number
+  seen N                            say that you saw what status names with this number: for running settings that a commit
+                                    ended also for the orchestrator, and else for a person
   explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it
                                     reached the branch without one; said again, the last word counts
   explain N --meant REASON          say that such a commit was meant to come without a story

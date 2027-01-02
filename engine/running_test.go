@@ -148,6 +148,56 @@ func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t 
 	}
 }
 
+func TestOnlyWhoMayChangeARunningSettingSaysThatItsEndWasSeen(t *testing.T) {
+	t.Parallel()
+	writes := func(source string, most int) *Set {
+		set := far()
+		set.Source, set.MaxStories = source, map[string]int{"": most}
+		set.Roles = map[string][]string{"admin": {RightAnswer, RightManage, RightChange}, "maker": {RightAsk, RightChange}}
+		set.People = map[string][]string{"ann": {"admin"}, "bo": {"maker"}}
+		return set
+	}
+	w := newWorld(t, writes("one", 9))
+	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+	for most, source := range []string{"two", "three"} {
+		w.must(w.book.SetRunning([]RunningChange{{Key: RunningMax, To: "1"}}, "it is hot", fits, owner))
+		_, err := w.book.Apply(writes(source, most+5), owner)
+		w.must(err)
+	}
+	ended := func() []EndedSettings { _, state := w.fold(); return state.Ended() }
+	all := ended()
+	if len(all) != 2 || all[0].Commit != "two" || all[1].Commit != "three" {
+		t.Fatalf("these wait to be seen: %+v", all)
+	}
+	n := len(w.store.events)
+	for _, c := range []struct {
+		by   Actor
+		want string
+	}{
+		{bystander, "this needs the right answer"},
+		{Actor{Name: "coder", Kind: ledger.KindAgent}, "which only a person has"},
+		{Client("Claude for ann", "ann"), "which only a person has"},
+	} {
+		w.refused(w.book.SawPast(all[0].Event, c.by), c.want)
+	}
+	if len(w.store.events) != n {
+		t.Fatal("what is refused was recorded")
+	}
+	for i, c := range []struct {
+		by   Actor
+		role string
+	}{{owner, "admin"}, {orchestrator, Orchestrator}} {
+		w.must(w.book.SawPast(all[i].Event, c.by))
+		if got := roleOf(t, w.store); got != c.role {
+			t.Errorf("%s saw it as %q", c.by.Name, got)
+		}
+		w.refused(w.book.SawPast(all[i].Event, c.by), "is nothing that waits to be seen")
+		if left := ended(); len(left) != 1-i {
+			t.Errorf("after %s saw one, these wait: %+v", c.by.Name, left)
+		}
+	}
+}
+
 func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
 	t.Parallel()
 	type file = map[string]int
