@@ -67,10 +67,13 @@ func refusals(why string) (landlock, others bool) {
 	return landlock, others
 }
 
-func (f Finder) workSecrets(h cloud.Host) []string {
-	var can CanRun
+func (f Finder) canRun(h cloud.Host) (can CanRun) {
 	can.Roles, can.Unknown = f.Applied.CanRun(h.Machine, h.CanRun())
-	return secretsOf(f.Applied, can, h.Prime)
+	return can
+}
+
+func (f Finder) workSecrets(h cloud.Host) []string {
+	return secretsOf(f.Applied, f.canRun(h), h.Prime)
 }
 
 func (f Finder) runsSecret(h cloud.Host) (is, sure bool) {
@@ -101,6 +104,9 @@ func (f Finder) grounds(h cloud.Host, need string) (is, sure bool) {
 	landlock, others := refusals(e.Lacks[need])
 	if others || !landlock {
 		return others, true
+	}
+	if !f.Applied.CallsAgents(f.canRun(h).Roles) {
+		return false, true
 	}
 	return f.runsSecret(h)
 }

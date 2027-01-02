@@ -136,9 +136,10 @@ again within a minute.
 
 An action `agents kept from secrets: missing` says that no work stops, and what can be read on which machine:
 
-- When only Landlock is refused, it is raised only where the work of the machine names a secret that the machine can read. It
-  then says that an agent there can read the environment of a script, a step or a gate with a secret that runs beside it. In
-  a factory with one machine, a secret that was not tried yet counts as one that can be read.
+- When only Landlock is refused, it is raised only where the work of the machine names a secret that the machine can read,
+  and the machine has [work that calls an agent](SUBSTRATE.md#which-machine-a-step-goes-to) or has no roles. It then says
+  that an agent there can read the environment of a script, a step or a gate with a secret that runs beside it. In a factory
+  with one machine, a secret that was not tried yet counts as one that can be read.
 - When one of the other two is refused, it is raised whatever the work of the machine is. It says that a script there can read
   `satelle serve`, or that an agent can where Landlock is refused too.
 
