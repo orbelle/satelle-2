@@ -98,7 +98,12 @@ func (w *trial) agesLeft() {
 
 func (w *trial) dropsLeft(after time.Duration) (said []string) {
 	w.t.Helper()
-	w.dropLeft(w.t.Context(), time.Now().Add(after), func(s string) { said = append(said, s) })
+	return w.dropsLeftAt(time.Now().Add(after))
+}
+
+func (w *trial) dropsLeftAt(now time.Time) (said []string) {
+	w.t.Helper()
+	w.dropLeft(w.t.Context(), now, func(s string) { said = append(said, s) })
 	return said
 }
 
@@ -148,13 +153,8 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 				}
 			}
 			before := filesOf(t, home)
-			first := time.Now()
-			for _, l := range m.recordsLeft() {
-				if l.Began.Before(first) {
-					first = l.Began
-				}
-			}
-			if said := m.dropsLeft(week - 10*time.Minute - time.Since(first)); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
+			first := slices.MinFunc(m.recordsLeft(), func(a, b *left) int { return a.Began.Compare(b.Began) })
+			if said := m.dropsLeftAt(first.Began.Add(week - 10*time.Minute)); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
 				t.Errorf("before the time something is removed: %q", said)
 			}
 			for _, id := range ids {
