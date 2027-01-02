@@ -305,6 +305,47 @@ and AI clients need the address that then holds.
 Keep the domain of a former address for as long as it is in the setting, and take it out of the setting before you give the domain up.
 Whoever holds the domain could pass on what a machine signs for it, and so sign in as that machine.
 
+## An address that was version 1
+
+A `satelle-server` that takes the place of version 1 of Satelle can answer its old links and programs.
+One setting switches it on. A server that never was version 1 leaves it out.
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_VERSION_ONE_URLS` | The other addresses that version 1 had, with a space or a comma between them. Each is an https address with `=main` or `=ended` behind it. |
+
+```sh
+SATELLE_SERVER_BASE_URL=https://satelle.example
+SATELLE_SERVER_VERSION_ONE_URLS=https://www.satelle.example=main,https://api.satelle.example=ended
+```
+
+- At an address with `=main` every path leads to the same path at the main address, by a temporary redirect (`302`).
+- At an address with `=ended` every path is answered `410`, with the words that Satelle 1.x is parked.
+
+With at least one address in the setting, the main address answers the paths that only version 1 had. Each answer is for every method:
+
+| Path | Answer |
+|---|---|
+| `/app` and each path below it | `302` to `/` |
+| `/app/github/installed` | `410` |
+| `/login` | `302` to `/auth/login` |
+| `/logout` | `302` to `/` |
+| `/github/webhook` | `410` |
+| `/d/` and `/invites/`, with what follows them | `410` |
+| `/.well-known/oauth-protected-resource/api` | `410` |
+| what begins with `/satelle.` or `/satelleserver.`, the calls of the old program | `410` |
+
+A `410` is one sentence of plain text that says what has ended. Every other path is answered as without the setting.
+At [a former address](#another-address) a link to one of these paths leads to the main address first.
+
+Let the DNS of each address in the setting lead to the server, and give the proxy a certificate for each. The proxy must pass on
+unchanged the name that was asked for. `/healthz` at such an address is answered like every other path there, so probe it at another one.
+
+The server does not start, and names the setting and the number of the value, when a value is no https address with `=main` or `=ended`,
+is the main address, is also in `SATELLE_SERVER_FORMER_URLS`, or repeats an address.
+
+To go back, take the setting out and start every copy. It works at once, because no browser is told to keep these answers.
+
 ## The live rows
 
 Every page of a factory, and every answer to a machine, an AI client or a service, is read from live rows: tables of columns and `jsonb`
@@ -748,7 +789,7 @@ until it is updated or signs in again.
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, the redirects from [a former address](#another-address), and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, an address that does not exist, the redirects from [a former address](#another-address), the answers for [version 1](#an-address-that-was-version-1), and the task `tell` with which a copy stores [how it does](#how-the-services-do) |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that

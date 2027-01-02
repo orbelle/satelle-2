@@ -204,6 +204,8 @@ type Stage struct {
 
 	Version string
 	Former  []string
+	Leads   []string
+	Ended   []string
 
 	Fills    time.Duration
 	Still    bool
@@ -272,7 +274,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	held.As(s.Version)
 	hosts.As(s.Version)
 	server := httptest.NewUnstartedServer(nil)
-	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Former: s.Former, Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Fills: s.Fills, Still: s.Still}
+	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Former: s.Former, Leads: s.Leads, Ended: s.Ended, Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Version: s.Version, Fills: s.Fills, Still: s.Still}
 	running, stop := context.WithCancel(context.Background())
 	if s.Idle {
 		stop()

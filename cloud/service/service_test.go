@@ -126,6 +126,30 @@ func TestAC9HealthSaysItsOwnNameAndWhetherTheDatabaseAnswers(t *testing.T) {
 	}
 }
 
+func TestHealthIsLeftToTheWorkAtAnAddressThatItAnswersItself(t *testing.T) {
+	t.Parallel()
+	says := func(text string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, text) }
+	}
+	own := http.NewServeMux()
+	own.HandleFunc("GET "+cloud.HealthPath, says("health"))
+	some := func(name string) bool { return name == "api.satelle.example" }
+	for _, c := range []struct {
+		elsewhere func(string) bool
+		at, want  string
+	}{
+		{some, "api.satelle.example", "work"},
+		{some, "satelle.example", "health"},
+		{nil, "api.satelle.example", "health"},
+	} {
+		answer := httptest.NewRecorder()
+		through(own, Work{Handler: says("work"), Elsewhere: c.elsewhere}, false).ServeHTTP(answer, httptest.NewRequest(http.MethodGet, "https://"+c.at+cloud.HealthPath, nil))
+		if got := answer.Body.String(); got != c.want {
+			t.Errorf("at %s the answer is that of the %s, and not of the %s", c.at, got, c.want)
+		}
+	}
+}
+
 func TestAC3HealthLogsOnceThatTheDatabaseIsNotReadyAndOnceThatItIs(t *testing.T) {
 	t.Parallel()
 	log := &lines{}

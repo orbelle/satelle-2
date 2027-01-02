@@ -55,6 +55,8 @@ const (
 type Config struct {
 	Base      string
 	Former    []string
+	Leads     []string
+	Ended     []string
 	Hub       string
 	Namespace string
 	Email     string
@@ -233,12 +235,16 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	client("POST "+registerPath, w.register)
 	client("POST "+tokenPath, w.token)
 	client(mcpPath, w.mcp())
-	return Site{w.moved(mux), w}
+	return Site{w.parked(w.moved(w.past(mux))), w}
 }
 
-func (w *web) former(address string) bool {
-	return slices.Contains(w.Former, strings.TrimSuffix(address, ":443"))
+func among(addresses []string, address string) bool {
+	return slices.Contains(addresses, strings.TrimSuffix(address, ":443"))
 }
+
+func secured(name string) string { return "https://" + strings.ToLower(name) }
+
+func (w *web) former(address string) bool { return among(w.Former, address) }
 
 func (w *web) own(server string) bool { return server == w.Base || w.former(server) }
 
@@ -249,7 +255,7 @@ func (w *web) moved(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		reads := r.Method == http.MethodGet || r.Method == http.MethodHead
 		called := strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == mcpPath || strings.HasPrefix(r.URL.Path, "/.well-known/")
-		if reads && !called && w.former("https://"+strings.ToLower(r.Host)) {
+		if reads && !called && w.former(secured(r.Host)) {
 			http.Redirect(out, r, w.Base+r.URL.RequestURI(), http.StatusTemporaryRedirect)
 			return
 		}
