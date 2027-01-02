@@ -3,6 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -508,6 +509,75 @@ func TestAFactoryOpenedToReadRecordsNothing(t *testing.T) {
 	must(t, err)
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("the ledger had %d events and has %d", len(before), len(after))
+	}
+}
+
+func (w *trial) long(size int, subject string) {
+	w.t.Helper()
+	events, err := w.store.Read(0)
+	must(w.t, err)
+	n := len(events)
+	for i, left := 0, size; left > 0; i, left = i+1, left-3<<20 {
+		big := ledger.Event{At: events[n-1].At, Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: OpChecked, Evidence: `{"Reason":"` + strings.Repeat("x", 3<<20) + `"}`}
+		tag := ledger.Event{At: events[n-1].At, Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: engine.OpTagged, Subject: subject, Evidence: fmt.Sprintf(`{"Added":["tag-%d"]}`, i)}
+		events = ledger.Append(ledger.Append(events, big), tag)
+	}
+	must(w.t, w.store.Append(events[n:]))
+}
+
+func (w *trial) keptRows() map[string][]byte {
+	w.t.Helper()
+	s, err := openShelf(w.runtime(stateFile))
+	must(w.t, err)
+	defer s.close()
+	rows := map[string][]byte{}
+	for what, text := range map[string]string{
+		"item ": "SELECT id, small || ' ' || place || ' ' || hex(row) FROM items",
+		"body ": "SELECT id, whole FROM bodies",
+		"rest ": "SELECT sequence || hash, rest FROM head",
+		"past ": "SELECT sequence || hash, past FROM head",
+	} {
+		must(w.t, s.each(text, func(r *sql.Rows) error {
+			var of string
+			var data []byte
+			err := r.Scan(&of, &data)
+			rows[what+of] = data
+			return err
+		}))
+	}
+	return rows
+}
+
+func TestAStateMadeWithItemsPutAsideIsKeptAsTheWholeLedgerGivesIt(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	w.long(2*asideAfter+asideAfter/2, "sto_over")
+	f := w.readsLikeTheLedger("mine")
+	if f.reads.aside.end == 0 {
+		t.Fatal("nothing was put aside, so this shows nothing")
+	}
+	if f.reads.aside.file != nil {
+		t.Error("the file with what was put aside is still open")
+	}
+	got := w.keptRows()
+	if f := w.readsLikeTheLedger("mine"); f.Book.Anew() {
+		t.Error("the next command does not go on from what was kept")
+	}
+	if left, err := filepath.Glob(w.runtime("laid-*")); err != nil || len(left) != 0 {
+		t.Errorf("%v is left behind: %v", left, err)
+	}
+	must(t, os.Remove(w.runtime(stateFile)))
+	serve, err := ToServe(w.Root, &Opener{Form: "mine"})
+	must(t, err)
+	must(t, errors.Join(serve.keepsStart(t.Context()), serve.Close()))
+	want := w.keptRows()
+	if len(got) < 6 || len(got) != len(want) {
+		t.Errorf("%d rows are kept, and serve keeps %d", len(got), len(want))
+	}
+	for what := range want {
+		if !bytes.Equal(got[what], want[what]) {
+			t.Errorf("%s is kept as\n%.500q\nand by serve as\n%.500q", what, got[what], want[what])
+		}
 	}
 }
 

@@ -737,6 +737,9 @@ type folder struct {
 	live    *live
 	places  int
 	fault   error
+	aside   Laid
+	most    int
+	weight  int
 }
 
 func newFolder() *folder {
@@ -1019,6 +1022,7 @@ func (f *folder) worksIn(e ledger.Event) error {
 		f.state.endsAgain()
 	}
 	f.head = e
+	f.weight += len(e.Evidence)
 	return f.fault
 }
 

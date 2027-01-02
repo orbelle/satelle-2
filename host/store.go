@@ -110,7 +110,23 @@ func ReadCopy(path string) ([]ledger.Event, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Read(after uint64) ([]ledger.Event, error) {
-	return s.query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence", int64(after))
+	return s.query(eventsAfter, int64(after))
+}
+
+const eventsAfter = "SELECT event FROM events WHERE sequence > ? ORDER BY sequence"
+
+func (s *Store) Each(after uint64, see func(ledger.Event) error) error {
+	return s.through(see, eventsAfter, int64(after))
+}
+
+func (s *Store) part(after uint64, most int) (events []ledger.Event, err error) {
+	size := 0
+	err = s.each(func(e ledger.Event) bool {
+		events = append(events, e)
+		size += len(e.Evidence)
+		return size < most
+	}, eventsAfter, int64(after))
+	return events, err
 }
 
 func (s *Store) newest(n int) ([]ledger.Event, error) {
@@ -129,8 +145,8 @@ func (s *Store) told(id string, after uint64) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", id, engine.OpWishTold, int64(after))
 }
 
-func (s *Store) did(operation string, after uint64) ([]ledger.Event, error) {
-	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", operation, int64(after))
+func (s *Store) did(operation string, after uint64, see func(ledger.Event) error) error {
+	return s.through(see, "SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", operation, int64(after))
 }
 
 func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
@@ -239,7 +255,7 @@ func (s *Store) each(see func(ledger.Event) bool, text string, args ...any) erro
 func (s *Store) since(operations ...string) (first uint64, err error) {
 	for _, operation := range operations {
 		var at uint64
-		if err := s.db.QueryRow("SELECT coalesce(min(sequence), 0) FROM events WHERE instr(event, ?) > 0", `"`+operation+`"`).Scan(&at); err != nil {
+		if err := s.db.QueryRow("SELECT coalesce(min(sequence), 0) FROM events WHERE json_extract(event, '$.Operation') = ?", operation).Scan(&at); err != nil {
 			return 0, err
 		}
 		if at != 0 && (first == 0 || at < first) {

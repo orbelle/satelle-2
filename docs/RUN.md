@@ -1010,7 +1010,14 @@ it. So do `serve` and `service run` when they start, also as a new program after
 update. When the state is missing, damaged, of another form or does not fit the ledger,
 they read the whole ledger and keep the state that they made, so the ledger is
 not read again for it. When a command cannot use the state, it reads the
-whole ledger too, which takes more memory and time. The log of the service then
+whole ledger too, which takes more time: about half a minute for 1.5 GB. It reads the ledger
+in parts, and keeps ended items meanwhile in a file without a name in
+`.satelle/runtime`, which is gone when the command ends, however it ends. So it takes at
+most 200 MB of memory for a ledger of 1.5 GB with 4,800 items,
+[as measured](#what-query-log-and-story-ls-take-on-a-large-ledger). That grows with the number of
+items and the texts of the open ones, and not with the events. The disk needs
+room for the file, at most about the size of the ledger. Where the disk has none, the items
+stay in memory, which then takes more. The log of the service then
 gets one line for that command, with its time, its name without arguments, and
 the reason:
 
@@ -5508,6 +5515,30 @@ the same ledger one after the other, and printed the same bytes apart from `last
 
 Most of what `query` and `story ls` take is the state of the items, which grows
 with their number and not with the events.
+
+`TestACommandThatMakesTheStateTakesLessThan200MBForALedgerOf1400MB` in the same file
+does this without a kept state, on a ledger of the same size. It removes
+`state.db` before each command, runs one at a time, and fails at 200 MB too:
+
+```sh
+go test -tags perf -count=1 -timeout 30m -v -run TestACommandThatMakesTheState ./cmd/satelle
+```
+
+Measured on 2027-01-02 on the machine named above, one run of each, and three of `story ls`, whose
+median this is. "Before" is revision 3e47bc26. It was measured with `story ls` only, by
+`MEASURED_SATELLE` and `-run 'TestACommandThatMakesTheState.*/story_ls'`.
+
+| Command that makes the state | Highest memory | Processor | Elapsed |
+|---|---|---|---|
+| `story ls`, before | 3,631,816 kB | 42.6 s | 41.0 s |
+| `story ls` | 104,848 kB | 38.3 s | 30.3 s |
+| `query`, all events `finished` with their evidence | 104,732 kB | 62.8 s | 49.2 s |
+| `log` | 125,976 kB | 110.1 s | 88.8 s |
+| `query` with `after` 50,000 events back | 113,636 kB | 72.5 s | |
+| the same with `--wait 1s` | 112,512 kB | 73.7 s | |
+| `query --follow`, until it told a change | 115,480 kB | | |
+
+The memory of `story ls` is the highest of its three runs.
 
 ### What the pages cost on a real ledger
 

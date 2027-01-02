@@ -44,6 +44,24 @@ type noWrites struct{ *Store }
 
 func (noWrites) Append([]ledger.Event) error { return errOnlyReads }
 
+type noting struct {
+	engine.Store
+	said *told
+}
+
+func (n *noting) Each(after uint64, see func(ledger.Event) error) error {
+	if n.said != nil && after == 0 {
+		*n.said = told{}
+	}
+	return engine.Each(n.Store, after, func(e ledger.Event) error {
+		err := see(e)
+		if err == nil && n.said != nil && n.said.read(e) != nil {
+			n.said = nil
+		}
+		return err
+	})
+}
+
 type untilEnded struct {
 	*Store
 	ends context.Context
@@ -72,6 +90,7 @@ type snapshot struct {
 	by    *Opener
 	found stateHead
 	shelf *stateShelf
+	aside *laid
 }
 
 type startState struct {
@@ -249,12 +268,12 @@ func (f *Factory) writesStart(ctx context.Context) error {
 	f.start.mu.Lock()
 	r := &snapshot{by: f.start.by, found: f.start.found}
 	f.start.mu.Unlock()
-	return r.replaces(f.runtime(stateFile), true, kept, aside)
+	return r.replaces(f.runtime(stateFile), true, kept, f.Book.EachAside, aside)
 }
 
 func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Factory, error) {
 	return open(root, func(f *Factory, host string) error {
-		f.reads = &snapshot{by: by}
+		f.reads = &snapshot{by: by, aside: &laid{folder: f.runtime()}}
 		var last uint64
 		uses := func() (why, err error) {
 			if last, err = f.store.last(); err != nil {
@@ -273,23 +292,36 @@ func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Fact
 				return why, nil
 			}
 			f.reads.shelf = s
-			f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
+			f.Book, err = f.restored(through(f.store), s, f.reads.aside, by, last, host, time.Now)
 			return nil, err
 		}
 		return f.usesOrMakes(by.Ends, uses, func(why error) (err error) {
 			f.madeAgain(by, last, why)
-			if f.Book, err = engine.Open(through(f.store), host, time.Now); err != nil || f.keepState() != nil {
+			said := &told{}
+			store := &noting{through(f.store), said}
+			if f.Book, err = engine.OpenAside(store, f.reads.aside, asideAfter, host, time.Now); err != nil {
 				return err
 			}
-			_, err = uses()
+			if store.said != nil {
+				store.said = nil
+				said.read()
+				f.saidAt.Store(said)
+			}
+			if f.keepState() != nil {
+				return nil
+			}
+			if why, err = uses(); why == nil {
+				f.reads.aside.close()
+			}
 			return err
 		})
 	})
 }
 
-func (f *Factory) restored(store engine.Store, s *stateShelf, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
+func (f *Factory) restored(store engine.Store, s *stateShelf, aside *laid, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
 	b, err := engine.Restore(store, s, stateAfter, host, now)
 	if err == nil {
+		b.LaysAside(aside, asideAfter)
 		b.Loses(func(why error) (done func(), err error) {
 			f.madeAgain(by, to, why)
 			return f.takesTurn(by.Ends)
@@ -457,7 +489,8 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 	f.saidAt.Store(&kept.Told)
 	p := &f.pending
 	p.read, p.last, p.sides = true, kept.Last, kept.Sides
-	return p.follow(nil)
+	p.lists()
+	return nil
 }
 
 func (f *Factory) keepState() error {
@@ -482,11 +515,13 @@ func (f *Factory) keepState() error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	return r.replaces(f.runtime(stateFile), anew, kept, aside)
+	return r.replaces(f.runtime(stateFile), anew, kept, f.Book.EachAside, aside)
 }
 
-func (r *snapshot) replaces(path string, anew bool, kept *engine.Kept, aside []byte) error {
-	failed := r.write(path, anew, kept, aside)
+type eachKept func(see func(engine.KeptItem) error) error
+
+func (r *snapshot) replaces(path string, anew bool, kept *engine.Kept, others eachKept, aside []byte) error {
+	failed := r.write(path, anew, kept, others, aside)
 	if failed == nil {
 		return nil
 	}
@@ -497,7 +532,7 @@ func (r *snapshot) replaces(path string, anew bool, kept *engine.Kept, aside []b
 		return failed
 	}
 	r.found = stateHead{}
-	return r.write(path, true, kept, aside)
+	return r.write(path, true, kept, others, aside)
 }
 
 func (f *Factory) toKeep() (kept *engine.Kept, aside []byte, err error) {
@@ -531,7 +566,7 @@ func (f *Factory) asidesNow() ([]byte, error) {
 	return whole.Write(keptAside{p.last, p.sides, said})
 }
 
-func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte) error {
+func (r *snapshot) write(path string, anew bool, kept *engine.Kept, others eachKept, aside []byte) error {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
@@ -568,9 +603,16 @@ func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte
 	}
 	put("DELETE FROM head")
 	put("INSERT INTO head VALUES (?, ?, ?, ?, ?, ?)", r.by.Form, int64(kept.Sequence), kept.Hash, kept.Rest, kept.Past, aside)
-	for _, it := range kept.Items {
+	puts := func(it engine.KeptItem) error {
 		put("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?)", it.Place, it.ID, it.Small, it.Row)
 		put("INSERT OR REPLACE INTO bodies VALUES (?, ?)", it.ID, it.Whole)
+		return err
+	}
+	for _, it := range kept.Items {
+		puts(it)
+	}
+	if err == nil {
+		err = others(puts)
 	}
 	for version, set := range kept.Sets {
 		put("INSERT OR REPLACE INTO sets VALUES (?, ?)", version, set)
@@ -592,6 +634,7 @@ func (f *Factory) Close() error {
 		if s := f.reads.shelf; s != nil {
 			s.close()
 		}
+		f.reads.aside.close()
 	}
 	return f.store.Close()
 }

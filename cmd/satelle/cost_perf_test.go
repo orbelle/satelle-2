@@ -415,3 +415,115 @@ func TestQueryLogAndStoryLsEachTakeLessThan200MBForALedgerOf1400MB(t *testing.T)
 		})
 	}
 }
+
+func (w *world) peakOf(pid int) int {
+	w.t.Helper()
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
+	w.must(err)
+	found := peakMemory.FindSubmatch(data)
+	if found == nil {
+		w.t.Fatalf("process %d says no peak of its memory", pid)
+	}
+	n, err := strconv.Atoi(string(found[1]))
+	w.must(err)
+	return n
+}
+
+func (w *world) under(t *testing.T) *world {
+	one := *w
+	one.t = t
+	return &one
+}
+
+func TestACommandThatMakesTheStateTakesLessThan200MBForALedgerOf1400MB(t *testing.T) {
+	const least, most, back, ofList = 1_400_000_000, 200_000_000, 50_000, (itemsEnded + itemsOpen) * len(longest)
+	w, finished := newOfRealSize(t)
+	if other := os.Getenv("MEASURED_SATELLE"); other != "" {
+		w.program = other
+	}
+	var size, last int
+	w.inLedger(func(store *host.Store) {
+		w.must(store.Each(0, func(e ledger.Event) error {
+			size, last = size+len(e.Evidence), int(e.Sequence)
+			return nil
+		}))
+	})
+	if size < least || finished < 50_000 {
+		t.Fatalf("the ledger has only %d bytes and %d events finished", size, finished)
+	}
+	within := func(t *testing.T, peak int) {
+		t.Helper()
+		if peak*1024 >= most {
+			t.Errorf("it takes %d kB of memory", peak)
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		args  []string
+		least int
+		times int
+	}{
+		{"story ls", []string{"story", "ls"}, ofList, 3},
+		{"query finished", []string{"query", question(`"events":{"where":{"did":"finished"},"give":["at","item","evidence"]}`)}, finished * ofFinished, 1},
+		{"log", []string{"log"}, least, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := w.under(t)
+			for range c.times {
+				w.losesItsState()
+				var printed counter
+				began := time.Now()
+				peak, took := w.costsInto(&printed, w.env, c.args...)
+				t.Logf("%-14s %11d bytes, a peak of %7d kB in %6s of the processor and %6s", c.name, printed, peak, took.Round(time.Second/10), time.Since(began).Round(time.Second/10))
+				if int(printed) < c.least {
+					t.Errorf("it prints only %d bytes, and not %d", printed, c.least)
+				}
+				within(t, peak)
+			}
+		})
+	}
+	after := func(event int) string {
+		return fmt.Sprintf(`{"version":1,"after":{"event":%d},"parts":{"events":{"where":{"did":"finished"},"give":["at"]}}}`, event)
+	}
+	came := 0
+	w.inLedger(func(store *host.Store) {
+		w.must(store.Each(uint64(last-back-1), func(e ledger.Event) error {
+			if e.Operation == engine.OpFinished {
+				came++
+			}
+			return nil
+		}))
+	})
+	for name, args := range map[string][]string{"query after": {"query", after(last - back - 1)}, "query after --wait": {"query", "--wait", "1s", after(last - back - 1)}} {
+		t.Run(name, func(t *testing.T) {
+			w := w.under(t)
+			w.losesItsState()
+			peak, took, out := w.costs(w.env, args...)
+			rows := 0
+			for line := range strings.Lines(out) {
+				rows += len(w.answered(strings.TrimSpace(line)).Parts["events"].Rows)
+			}
+			t.Logf("%s: %d rows, a peak of %d kB in %s of the processor", name, rows, peak, took.Round(time.Second/10))
+			if rows != came {
+				t.Errorf("it gives %d events, and %d came", rows, came)
+			}
+			within(t, peak)
+		})
+	}
+	t.Run("query --follow", func(t *testing.T) {
+		w := w.under(t)
+		w.losesItsState()
+		const open = "sto_00000001"
+		s := w.follows("--follow", question(`"stories":{"give":["title","tags"]}`))
+		if first := <-s.lines; len(w.answered(first).Parts["stories"].Rows) != itemsEnded+itemsOpen {
+			t.Fatalf("the first line is\n%.500s", first)
+		}
+		w.ok("story", "tag", open, "--add", "blue")
+		if a := s.next("the change"); a.row("stories", "id", open) == nil {
+			t.Errorf("the line after the change is %+v", a)
+		}
+		peak := w.peakOf(s.cmd.Process.Pid)
+		t.Logf("query --follow: a peak of %d kB", peak)
+		within(t, peak)
+	})
+}

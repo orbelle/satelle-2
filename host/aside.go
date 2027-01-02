@@ -345,13 +345,12 @@ func (p *pendings) forget() {
 	p.read, p.last, p.list, p.sides = false, 0, nil, query.Asides{}
 }
 
-func (p *pendings) follow(events []ledger.Event) error {
-	for _, e := range events {
-		p.last = e.Sequence
-		if err := p.sides.Follow(e); err != nil {
-			return err
-		}
-	}
+func (p *pendings) follow(e ledger.Event) error {
+	p.last = e.Sequence
+	return p.sides.Follow(e)
+}
+
+func (p *pendings) lists() {
 	was := p.list
 	p.list = nil
 	for _, o := range p.sides.List {
@@ -361,7 +360,6 @@ func (p *pendings) follow(events []ledger.Event) error {
 			p.list = append(p.list, &pended{outcome: o.Outcome, host: o.Host})
 		}
 	}
-	return nil
 }
 
 func (f *Factory) pended() ([]*pended, error) {
@@ -382,9 +380,9 @@ func (f *Factory) pended() ([]*pended, error) {
 		}
 		p.read = true
 	}
-	events, err := f.store.Read(p.last)
+	err := f.store.Each(p.last, p.follow)
 	if err == nil {
-		err = p.follow(events)
+		p.lists()
 	}
 	return slices.Clone(p.list), err
 }

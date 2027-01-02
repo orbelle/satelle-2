@@ -409,7 +409,7 @@ type told struct {
 	at   map[spot]time.Time
 }
 
-func (t *told) read(events []ledger.Event) error {
+func (t *told) read(events ...ledger.Event) error {
 	if t.of == nil {
 		t.of, t.at = map[spot]health{}, map[spot]time.Time{}
 	}
@@ -436,11 +436,8 @@ func (f *Factory) toldNow() (now told, err error) {
 	if err != nil {
 		return told{}, err
 	}
-	events, err := f.store.did(OpChecked, now.last)
-	if err != nil {
-		return told{}, err
-	}
-	err = now.read(events)
+	now.read()
+	err = f.store.did(OpChecked, now.last, func(e ledger.Event) error { return now.read(e) })
 	now.last = last
 	return now, err
 }
@@ -464,7 +461,7 @@ func (f *Factory) noteAgents(ctx context.Context, hosts []cloud.Host, whole bool
 	if err != nil {
 		return err
 	}
-	if err := f.told.read(events); err != nil {
+	if err := f.told.read(events...); err != nil {
 		return err
 	}
 	gone := map[int64]string{}

@@ -50,31 +50,60 @@ type Book struct {
 	later []ledger.Event
 	short *folder
 	lost  func(why error) (done func(), err error)
+	aside Laid
+	most  int
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
-	b := &Book{store: store, now: now, host: host, f: newFolder()}
+	return OpenAside(store, nil, 0, host, now)
+}
+
+func OpenAside(store Store, aside Laid, most int, host string, now func() time.Time) (*Book, error) {
+	b := &Book{store: store, now: now, host: host, aside: aside, most: most}
+	b.f = b.fromStart()
 	return b, b.sync()
+}
+
+func Each(store Store, after uint64, see func(ledger.Event) error) error {
+	if s, ok := store.(interface {
+		Each(after uint64, see func(ledger.Event) error) error
+	}); ok {
+		return s.Each(after, see)
+	}
+	events, err := store.Read(after)
+	if err != nil {
+		return err
+	}
+	for _, e := range events {
+		if err := see(e); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (b *Book) sync() error {
 	if err := b.load(); err != nil {
 		return err
 	}
-	events, err := b.store.Read(b.f.head.Sequence)
-	if err != nil {
-		return err
-	}
-	for _, e := range events {
-		err := b.f.follow(e)
-		if err != nil && b.shelf != nil {
-			return b.anew(b.f.unfit(err))
+	var failed error
+	err := Each(b.store, b.f.head.Sequence, func(e ledger.Event) error {
+		if failed = b.f.follow(e); failed == nil {
+			b.f.lightens()
 		}
-		if err != nil {
-			return err
-		}
+		return failed
+	})
+	if failed != nil {
+		return b.mends(failed)
 	}
-	return nil
+	return err
+}
+
+func (b *Book) mends(err error) error {
+	if b.shelf != nil || b.f.aside != nil && b.f.fault != nil {
+		return b.anew(b.f.unfit(err))
+	}
+	return err
 }
 
 func (b *Book) Follow() error {
@@ -211,12 +240,8 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 			return err
 		}
 		for _, e := range events {
-			err := b.f.follow(e)
-			if err != nil && b.shelf != nil {
-				return b.anew(b.f.unfit(err))
-			}
-			if err != nil {
-				return err
+			if err := b.f.follow(e); err != nil {
+				return b.mends(err)
 			}
 		}
 		return nil

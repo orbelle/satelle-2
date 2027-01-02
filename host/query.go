@@ -34,14 +34,27 @@ type bounded struct {
 
 func (b *bounded) Append([]ledger.Event) error { return errOnlyReads }
 
-func (b *bounded) Read(after uint64) ([]ledger.Event, error) {
+func (b *bounded) Read(after uint64) (events []ledger.Event, err error) {
+	err = b.Each(after, func(e ledger.Event) error {
+		events = append(events, e)
+		return nil
+	})
+	return events, err
+}
+
+func (b *bounded) Each(after uint64, see func(ledger.Event) error) error {
 	if after >= b.to {
-		return nil, nil
+		return nil
 	}
 	if len(b.fresh) != 0 && b.fresh[0].Sequence <= after+1 {
-		return b.fresh[after+1-b.fresh[0].Sequence : b.to+1-b.fresh[0].Sequence], nil
+		for _, e := range b.fresh[after+1-b.fresh[0].Sequence : b.to+1-b.fresh[0].Sequence] {
+			if err := see(e); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	return b.query("SELECT event FROM events WHERE sequence > ? AND sequence <= ? ORDER BY sequence", int64(after), int64(b.to))
+	return b.through(see, "SELECT event FROM events WHERE sequence > ? AND sequence <= ? ORDER BY sequence", int64(after), int64(b.to))
 }
 
 type inquiry struct {
@@ -50,6 +63,7 @@ type inquiry struct {
 	by      *Opener
 	store   *bounded
 	book    *engine.Book
+	aside   *laid
 	at      time.Time
 	rights  rights
 	hosts   []cloud.Host
@@ -95,7 +109,8 @@ func Query(ctx context.Context, root string, by *Opener, question *query.Questio
 		}
 		defer l.Close()
 	}
-	q := &inquiry{ctx: ctx, f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
+	q := &inquiry{ctx: ctx, f: f, by: by, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell, aside: &laid{folder: f.runtime()}}
+	defer q.aside.close()
 	if err := q.meets(); err != nil {
 		return err
 	}
@@ -231,6 +246,7 @@ func (f *Factory) readTo() (uint64, error) {
 	if r := f.reads; r.shelf != nil {
 		r.shelf.close()
 	}
+	f.reads.aside.close()
 	f.reads = nil
 	return f.store.last()
 }
@@ -261,14 +277,14 @@ func (q *inquiry) opens(after *query.Mark, goes Going) (shelf *stateShelf, err e
 			return why, nil
 		}
 		shelf = s
-		q.book, err = q.f.restored(q.store, s, q.by, q.store.to, host, clock)
+		q.book, err = q.f.restored(q.store, s, q.aside, q.by, q.store.to, host, clock)
 		return nil, err
 	}
 	err = q.f.usesOrMakes(q.ctx, uses, func(why error) (err error) {
 		if !goes.Follow {
 			q.f.madeAgain(q.by, q.store.to, why)
 		}
-		q.book, err = engine.Open(q.store, host, clock)
+		q.book, err = engine.OpenAside(q.store, q.aside, asideAfter, host, clock)
 		return err
 	})
 	q.f.Book = q.book
@@ -448,16 +464,24 @@ func (q *inquiry) goesOn(rang bool) error {
 }
 
 func (q *inquiry) steps() error {
-	event, hash := q.book.Head()
-	if event != 0 && !q.store.holds(event, hash) {
-		return q.anew(engine.Unfit{Why: fmt.Errorf("entry %d, which was read before, is no longer in it", event)})
-	}
-	fresh, err := q.store.Store.Read(event)
-	if err != nil {
-		return err
-	}
-	q.store.fresh = fresh
 	defer func() { q.store.fresh = nil }()
+	for {
+		event, hash := q.book.Head()
+		if event != 0 && !q.store.holds(event, hash) {
+			return q.anew(engine.Unfit{Why: fmt.Errorf("entry %d, which was read before, is no longer in it", event)})
+		}
+		fresh, err := q.store.part(event, partOfMany)
+		if err != nil || len(fresh) == 0 {
+			return err
+		}
+		q.store.fresh = fresh
+		if err := q.takes(fresh); err != nil {
+			return err
+		}
+	}
+}
+
+func (q *inquiry) takes(fresh []ledger.Event) error {
 	for _, e := range fresh {
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
 		if now := time.Now(); at.After(now) {

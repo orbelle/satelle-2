@@ -7,6 +7,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +98,78 @@ func (s inFull) Rows() ([]ShelfRow, error) {
 	return rows, nil
 }
 
+type inPieces struct {
+	pieces  map[string][]byte
+	puts    int
+	full    bool
+	damaged bool
+}
+
+func (s *inPieces) Put(id string, whole []byte) error {
+	if s.full {
+		return errors.New("no room is left")
+	}
+	if s.pieces == nil {
+		s.pieces = map[string][]byte{}
+	}
+	s.pieces[id] = slices.Clone(whole)
+	s.puts++
+	return nil
+}
+
+func (s *inPieces) Item(id string) ([]byte, error) {
+	data, ok := s.pieces[id]
+	if !ok {
+		return nil, errors.New("no item " + id)
+	}
+	if s.damaged {
+		return data[:len(data)/2], nil
+	}
+	return data, nil
+}
+
+func putTogether(t *testing.T, b *Book) *Kept {
+	t.Helper()
+	k, err := b.Keep()
+	if err == nil {
+		err = b.EachAside(func(it KeptItem) error {
+			k.Items = append(k.Items, it)
+			return nil
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.SortFunc(k.Items, func(a, b KeptItem) int { return a.Place - b.Place })
+	slices.SortFunc(k.Acts, func(a, b KeptAct) int { return strings.Compare(a.Act, b.Act) })
+	return k
+}
+
+func asideLike(t *testing.T, events []ledger.Event, all *Book, want map[string]any, now time.Time, same func(what string, got, want any)) {
+	t.Helper()
+	b, err := OpenAside(&memory{events: events}, &inPieces{}, 1, "host", func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	const where = " of a book that puts aside after each event"
+	same("what is kept"+where, putTogether(t, b), putTogether(t, all))
+	due, err := b.Due()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, got := range seenIn(b.f.applied, b.f.state, due, now) {
+		same(what+where, got, want[what])
+	}
+	same("the acts"+where, b.f.acts, all.f.acts)
+	for _, id := range all.f.state.Order {
+		got, _, err := b.Item(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		same(id+where, got, *all.f.state.Items[id])
+	}
+}
+
 func goesLike(t *testing.T, events []ledger.Event, kept *inMemory, all *Book, at func() time.Time, same func(what string, got, want any)) {
 	t.Helper()
 	b, err := Reopen(&memory{events: events}, inFull{kept}, "host", at)
@@ -173,6 +246,9 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 			b, _ := json.Marshal(want)
 			t.Errorf("%s is\n%.3000s\nand by the whole ledger\n%.3000s", what, a, b)
 		}
+	}
+	if asideLike(t, events, all, want, now, same); t.Failed() {
+		return
 	}
 	for _, of := range [][2]int{{0, 1}, {0, 7}, {len(events) / 2, 1}} {
 		if livesLike(t, events, all, want, now, of[0], of[1]); t.Failed() {
@@ -481,6 +557,88 @@ func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
 		}
 		if !b.Anew() {
 			t.Errorf("without %s the book does not say that it was made anew", what)
+		}
+	}
+}
+
+func endedAndOpen(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t, far())
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.must(w.book.Create(id, Created{Title: id, Revision: Revision{ID: "r"}}, owner))
+	}
+	w.must(w.book.Do(w.starting("sto_1", ""), satelle, "host 1"))
+	w.must(w.book.Finish(w.item("sto_1").Open[""].Answer(Passed, "good"), satelle))
+	due, err := w.book.Due()
+	w.must(err)
+	i := slices.IndexFunc(due, func(a Action) bool { return a.Item == "sto_1" && a.Kind == KindMove })
+	if i < 0 {
+		t.Fatalf("sto_1 is not due to move: %+v", due)
+	}
+	w.must(w.book.Do(due[i], satelle, ""))
+	_, err = w.book.Tag([]string{"sto_1"}, []string{"blue"}, nil, "", orchestrator)
+	w.must(err)
+	return w
+}
+
+func TestABookWhoseItemsCannotBePutAsideOrReadBackSaysTheSame(t *testing.T) {
+	t.Parallel()
+	w := endedAndOpen(t)
+	all, err := Open(w.store, "host", w.now)
+	w.must(err)
+	for what, c := range map[string]struct {
+		aside *inPieces
+		puts  bool
+	}{
+		"has no room":             {&inPieces{full: true}, false},
+		"gives back damaged text": {&inPieces{damaged: true}, true},
+	} {
+		b, err := OpenAside(w.store, c.aside, 1, "host", w.now)
+		if err != nil {
+			t.Errorf("a place that %s: %v", what, err)
+			continue
+		}
+		if (c.aside.puts != 0) != c.puts {
+			t.Errorf("in a place that %s %d items were put", what, c.aside.puts)
+		}
+		for _, id := range []string{"sto_1", "sto_2"} {
+			it, found, err := b.Item(id)
+			if want := *all.f.state.Items[id]; err != nil || !found || !reflect.DeepEqual(it, want) {
+				t.Errorf("with a place that %s %s is\n%+v, %v\nand by the whole ledger\n%+v", what, id, it, err, want)
+			}
+		}
+		if got, want := putTogether(t, b), putTogether(t, all); !reflect.DeepEqual(got, want) {
+			t.Errorf("with a place that %s the state to keep is another", what)
+		}
+	}
+}
+
+func TestAnEventThatDoesNotFollowIsFoundWhereverAPartEnds(t *testing.T) {
+	t.Parallel()
+	w := endedAndOpen(t)
+	events, err := w.store.Read(0)
+	w.must(err)
+	for what, change := range map[string]func(*ledger.Event){
+		"its text":               func(e *ledger.Event) { e.Evidence += " " },
+		"the hash before it":     func(e *ledger.Event) { e.Prev = "another"; e.Hash = ledger.HashOf(*e) },
+		"its text, with its own": func(e *ledger.Event) { e.Evidence += " "; e.Hash = ledger.HashOf(*e) },
+	} {
+		for i := range events {
+			broken := slices.Clone(events)
+			change(&broken[i])
+			_, want := Open(&memory{events: broken}, "host", w.now)
+			aside := &inPieces{}
+			_, got := OpenAside(&memory{events: broken}, aside, 1, "host", w.now)
+			if i == len(events)-1 && what == "its text, with its own" {
+				w.must(errors.Join(want, got))
+				continue
+			}
+			if want == nil || !strings.Contains(want.Error(), "the chain is broken") || got == nil || got.Error() != want.Error() {
+				t.Errorf("with %s changed in event %d, the parts say %v, and the whole list %v", what, i+1, got, want)
+			}
+			if i == len(events)-1 && aside.puts == 0 {
+				t.Error("nothing was put aside, so this shows nothing")
+			}
 		}
 	}
 }

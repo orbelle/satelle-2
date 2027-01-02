@@ -34,6 +34,11 @@ type Stock interface {
 	Ended(since time.Time) ([]ShelfRow, error)
 }
 
+type Laid interface {
+	Put(id string, whole []byte) error
+	Item(id string) ([]byte, error)
+}
+
 func Shelved() []any { return []any{rest{}, bygone{}, shade{}, Item{}, (*Set)(nil)} }
 
 type ShelfRow struct {
@@ -143,14 +148,8 @@ func Reopen(store Store, shelf WholeShelf, host string, now func() time.Time) (*
 		return nil, err
 	}
 	f.shelf, f.small, f.shades = nil, nil, nil
-	events, err := store.Read(f.head.Sequence)
-	if err != nil {
+	if err := Each(store, f.head.Sequence, f.follow); err != nil {
 		return nil, err
-	}
-	for _, e := range events {
-		if err := f.follow(e); err != nil {
-			return nil, err
-		}
 	}
 	return &Book{store: store, now: now, host: host, f: f}, nil
 }
@@ -199,6 +198,18 @@ func (b *Book) Loses(tell func(why error) (done func(), err error)) {
 	b.lost = tell
 }
 
+func (b *Book) LaysAside(aside Laid, most int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.aside, b.most = aside, most
+}
+
+func (b *Book) fromStart() *folder {
+	f := newFolder()
+	f.small, f.aside, f.most = map[string]bool{}, b.aside, b.most
+	return f
+}
+
 func (b *Book) Later() int { return len(b.later) }
 
 func (b *Book) Anew() bool {
@@ -238,7 +249,10 @@ func (b *Book) anew(why error) error {
 		}
 		defer done()
 	}
-	b.shelf, b.f = nil, newFolder()
+	if b.shelf == nil && why != nil {
+		b.aside = nil
+	}
+	b.shelf, b.f = nil, b.fromStart()
 	return b.sync()
 }
 
@@ -485,7 +499,7 @@ func (s *State) endsAgain() {
 }
 
 func (f *folder) fetch(version string) {
-	if _, ok := f.applied.Sets[version]; version == "" || ok && !f.shades[version] {
+	if _, ok := f.applied.Sets[version]; version == "" || f.shelf == nil || ok && !f.shades[version] {
 		return
 	}
 	if f.live != nil {
@@ -528,7 +542,11 @@ func (f *folder) item(id string) *Item {
 	if !f.small[id] {
 		return it
 	}
-	data, err := f.shelf.Item(id)
+	var from interface{ Item(string) ([]byte, error) } = f.aside
+	if f.shelf != nil {
+		from = f.shelf
+	}
+	data, err := from.Item(id)
 	var all Item
 	if err == nil {
 		err = whole.Read(data, &all)
@@ -538,6 +556,7 @@ func (f *folder) item(id string) *Item {
 		return it
 	}
 	*it = all
+	f.weight += len(data)
 	delete(f.small, id)
 	f.needs(it)
 	return it
@@ -700,15 +719,12 @@ func (b *Book) Keep() (*Kept, error) {
 			continue
 		}
 		it := f.state.Items[id]
-		set := f.applied.set(it.Version)
-		_, called := f.called[id]
-		_, placed := f.placed[id]
-		kept := KeptItem{ID: id, Place: it.place, Small: it.settled() && !called && !placed, End: it.end.seq}
-		kept.Held = !kept.Small || it.stillOpen()
-		if kept.Row, err = whole.Write(shade{it.row(), set.Source, set.Workflows[it.Workflow].Look}); err != nil {
+		data, err := whole.Write(*it)
+		if err != nil {
 			return nil, err
 		}
-		if kept.Whole, err = whole.Write(*it); err != nil {
+		kept, err := f.kept(it, data)
+		if err != nil {
 			return nil, err
 		}
 		k.Items = append(k.Items, kept)
@@ -725,6 +741,72 @@ func (b *Book) Keep() (*Kept, error) {
 		k.Acts = append(k.Acts, KeptAct{act, m.subject, m.sequence})
 	}
 	return k, nil
+}
+
+func (f *folder) kept(it *Item, data []byte) (k KeptItem, err error) {
+	set := f.applied.set(it.Version)
+	k = KeptItem{ID: it.ID, Place: it.place, Small: f.unneeded(it), End: it.end.seq, Whole: data}
+	k.Held = !k.Small || it.stillOpen()
+	k.Row, err = whole.Write(shade{it.row(), set.Source, set.Workflows[it.Workflow].Look})
+	return k, err
+}
+
+func (f *folder) unneeded(it *Item) bool {
+	_, called := f.called[it.ID]
+	_, placed := f.placed[it.ID]
+	return it.settled() && !called && !placed
+}
+
+func (f *folder) lightens() {
+	if f.aside == nil || f.most == 0 || f.weight < f.most {
+		return
+	}
+	f.weight = 0
+	for _, id := range f.state.Order {
+		it := f.state.Items[id]
+		if f.small[id] || !f.unneeded(it) {
+			continue
+		}
+		data, err := whole.Write(*it)
+		if err == nil {
+			err = f.aside.Put(id, data)
+		}
+		if err != nil {
+			f.most = 0
+			return
+		}
+		*it, f.small[id] = it.row(), true
+	}
+}
+
+func (b *Book) EachAside(see func(KeptItem) error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f := b.f
+	if f.aside == nil {
+		return nil
+	}
+	for _, id := range f.state.Order {
+		if !f.small[id] {
+			continue
+		}
+		data, err := f.aside.Item(id)
+		if err != nil {
+			return err
+		}
+		var it Item
+		if err := whole.Read(data, &it); err != nil {
+			return err
+		}
+		k, err := f.kept(&it, data)
+		if err != nil {
+			return err
+		}
+		if err := see(k); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (it *Item) row() Item {

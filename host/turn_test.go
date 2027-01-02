@@ -33,9 +33,9 @@ type failsToRead struct {
 	fails <-chan error
 }
 
-func (f failsToRead) Read(uint64) ([]ledger.Event, error) {
+func (f failsToRead) Each(uint64, func(ledger.Event) error) error {
 	close(f.reads)
-	return nil, <-f.fails
+	return <-f.fails
 }
 
 func TestWhenACommandFailsToMakeTheStateOneThatWaitsMakesIt(t *testing.T) {

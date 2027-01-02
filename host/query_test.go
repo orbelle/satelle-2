@@ -130,6 +130,49 @@ func TestAStreamAnswersAnewWhenItsLastEventIsNoLongerInTheLedger(t *testing.T) {
 	}
 }
 
+func TestAQuestionThatGoesOnOverSeveralPartsGivesEachChangeOnceAndFindsABreakBetweenThem(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	must(t, w.Book.Create("sto_mine", engine.Created{Repository: "child"}, ann))
+	const parts, most = `"events":{"give":["did"]}`, 3 * partOfMany
+	first := w.queries(nil, Going{}, parts)[0]
+	before, err := w.store.last()
+	must(t, err)
+	w.long(most, "sto_mine")
+	last, err := w.store.last()
+	must(t, err)
+	var want, got []string
+	for n := before + 1; n <= last; n++ {
+		want = append(want, fmt.Sprint(n))
+	}
+	for _, l := range w.queries(first.Last, Going{}, parts) {
+		if l.Anew {
+			t.Errorf("it answers anew: %+v", l)
+		}
+		got = append(got, l.ids("events")...)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("it gives the events %v, and %v came", got, want)
+	}
+	told := 0
+	err = Query(t.Context(), w.Root, &Opener{Form: "mine"}, asked(t, first.Last, parts), Going{}, func([]byte) error {
+		if told++; told == 1 {
+			s, err := openStore(w.runtime("ledger.db"), "rw")
+			must(t, err)
+			defer s.Close()
+			_, err = s.db.Exec("DROP TRIGGER events_fixed; UPDATE events SET event = replace(event, 'tag-', 'gat-') WHERE sequence = ?", int64(last))
+			must(t, err)
+		}
+		return nil
+	})
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("event %d does not follow event %d: the chain is broken", last, last-1)) {
+		t.Errorf("after an event of a later part was changed, the question ends with %v", err)
+	}
+	if told == 0 || told >= len(want) {
+		t.Errorf("it gives %d lines before it finds that, of %d", told, len(want))
+	}
+}
+
 func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 	t.Parallel()
 	w := newGated(t)
