@@ -757,6 +757,9 @@ satelle role --machine MACHINE
 - It reads neither the state nor the whole ledger, and starts no agent. Where `serve` does not run it asks the server for
   the machines. When that does not answer, it says so and shows what was last heard of them.
 
+The role of the session that a person opens in the factory is not among these roles of machines: `satelle brief --role`
+prints what the factory says to it, see [Tell a session what waits](#tell-a-session-what-waits).
+
 A role and what a machine joined for are two things, and `lead` is a word of both:
 
 | | Role | Joined for |
@@ -3974,7 +3977,8 @@ in its chat. `satelle brief` prints what it needs to know:
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
 - which role this machine has, and that [`satelle role`](#ask-what-the-roles-are) says what the roles are for,
-- the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
+- the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md), and that
+  `satelle brief --role` prints them alone,
 - what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer,
 - which [exception](#open-an-exception-for-an-outage) is open, or has ended without words on what was changed,
 - which answers of other factories are not marked as read, see [Ask another factory](#ask-another-factory).
@@ -3984,6 +3988,14 @@ Entries that do not fit are counted at the end of their list, as in `and 12 more
 them.
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
+
+`satelle brief --role` prints only the words of the factory for its session, so that a session can read its role again in
+the middle of a chat:
+
+- It prints the text that `session.skill` names in the `satelle.toml` that is applied, and nothing else. Where that sets no
+  `session.skill`, it prints one line that says so.
+- It reads neither the state nor the whole ledger, and asks the server for nothing.
+- It prints nothing where `satelle brief` prints nothing.
 
 `satelle init` installs this hook in a new factory, so that each session of Claude Code, of agy and of pi gets the brief.
 In a factory that was made before, or where `init` left a file as it was,

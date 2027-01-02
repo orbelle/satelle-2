@@ -154,6 +154,8 @@ if test -n "$writes"; then
 		{
 			"$SATELLE" brief && echo "ended with $?"
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief && echo "ended with $?"
+			"$SATELLE" brief --role && echo "ended with $?"
+			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief --role && echo "ended with $?"
 			started='{"conversationId":"a","rootConversationId":"a"}'
 			echo "$started" | "$SATELLE" brief --hook agy && echo "ended with $?"
 			echo "$started" | env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief --hook agy && echo "ended with $?"

@@ -13,6 +13,34 @@ func (f *Factory) SessionWords(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return f.wordsOf(ctx, c)
+}
+
+func SessionRole(ctx context.Context, root string) (string, error) {
+	f, applied, err := rolesIn(root)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	inside, _, _, err := f.inside()
+	if inside != "" {
+		return "", nil
+	}
+	if err != nil {
+		return "", untold(err)
+	}
+	f.folded = applied.Running
+	c, err := f.configAt(ctx, applied.Sets[applied.Current].Source)
+	if err != nil {
+		return "", err
+	}
+	if c.Session.Skill == "" {
+		return "session.skill is not set in the applied " + configFile + ", so the factory has no words for its session\n", nil
+	}
+	return f.wordsOf(ctx, c)
+}
+
+func (f *Factory) wordsOf(ctx context.Context, c Config) (string, error) {
 	dir, err := f.substrate(ctx, c.source)
 	if err != nil {
 		return "", err

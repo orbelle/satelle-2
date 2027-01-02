@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,8 @@ const (
 )
 
 const notRecorded = "Work that happens outside of Satelle is not recorded in it.\n"
+
+const wordsAlone = "satelle brief --role prints only the words of the factory for its session, which stand above.\n"
 
 const howToAsk = `
 A question to the operator is put with: satelle ask ITEM FILE
@@ -41,8 +44,9 @@ func briefUsage() (text string) {
 }
 
 func (c call) brief(here string) error {
+	alone := slices.Equal(c.args, []string{"--role"})
 	program, rest, err := option(c.args, "--hook")
-	if err != nil || len(rest) != 0 {
+	if err != nil || len(rest) != 0 && !alone {
 		return errUsage
 	}
 	root, err := host.Find(here)
@@ -51,6 +55,9 @@ func (c call) brief(here string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if alone {
+		return c.sessionRole(root)
 	}
 	f, err := host.OpenInTurn(c.ctx, root)
 	if err != nil {
@@ -96,6 +103,15 @@ func (c call) brief(here string) error {
 	return err
 }
 
+func (c call) sessionRole(root string) error {
+	words, err := host.SessionRole(c.ctx, root)
+	if err := cmp.Or(host.Ended(c.ctx), err); err != nil {
+		return err
+	}
+	_, err = fmt.Fprint(c.out, words)
+	return err
+}
+
 type briefed struct {
 	title string
 	rows  []string
@@ -128,7 +144,7 @@ func briefOf(s host.Status, root, words string) string {
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
 	text += "\n" + briefLine("satelle role says what the roles of machines are for, and why; this machine: %s", briefRole(s))
 	if words = strings.TrimSpace(words); words != "" {
-		text += "\n" + words + "\n"
+		text += "\n" + words + "\n\n" + wordsAlone
 	}
 	for _, line := range exceptionLines(s.Exceptions, time.Now()) {
 		text += "\n" + briefLine("%s", line)

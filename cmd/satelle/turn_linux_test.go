@@ -238,7 +238,7 @@ func TestACommandWithAKeptStateWaitsForNoOther(t *testing.T) {
 	first.Alive()
 }
 
-func TestTheRolesAreToldWithoutReadingTheWholeLedger(t *testing.T) {
+func TestTheRolesAndTheWordsOfASessionAreToldWithoutReadingTheWholeLedger(t *testing.T) {
 	t.Parallel()
 	w := newLong(t)
 	bin, called := filepath.Join(w.stage, "agents"), filepath.Join(w.stage, "called")
@@ -253,6 +253,7 @@ func TestTheRolesAreToldWithoutReadingTheWholeLedger(t *testing.T) {
 	for _, args := range [][]string{{"role"}, {"role", "lead"}, {"role", "worker"}, {"role", "--machine"}} {
 		w.contains(w.ok(args...), "factory trial, in "+w.factory)
 	}
+	w.contains(w.ok("brief", "--role"), "session.skill")
 	first.Alive()
 	if w.keepsState() {
 		t.Error("a state was made")

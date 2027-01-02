@@ -263,11 +263,13 @@ Read first what a factory is made of and how it works, on one short page: satell
                                     the story, or of the factory, from its git remote into the checkout, as origin/main;
                                     it pushes nothing, and takes no address; on a machine started with worker --start
                                     satelle serve fetches, and the command gets no sign-in
-  brief [--hook PROGRAM]            for an agent session that opens here: which factory this is, what waits for the
+  brief [--hook PROGRAM | --role]   for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
                                     operator; it prints nothing where no factory is, and nothing to what Satelle starts;
                                     --hook is for a hook of PROGRAM, whose input it reads on standard input, and prints
-                                    the brief in the form that PROGRAM takes from it
+                                    the brief in the form that PROGRAM takes from it; --role prints only the words of
+                                    the factory for its session, which session.skill in the applied satelle.toml names,
+                                    or one line that says that it names none
   query [QUESTION]                  answer a question in JSON, given as one argument or on standard input, with one
                                     line of JSON; ask only for the part that you need:
                                     a range of numbers, here the events 1 to 20:

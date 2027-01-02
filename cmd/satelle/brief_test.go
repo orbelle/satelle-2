@@ -33,9 +33,9 @@ func (w *world) in(dir string, env []string, name string, args ...string) (out, 
 	return said.String(), failed.String(), err
 }
 
-func (w *world) brief(dir string) string {
+func (w *world) brief(dir string, args ...string) string {
 	w.t.Helper()
-	out, fault, err := w.in(dir, w.env, w.program, "brief")
+	out, fault, err := w.in(dir, w.env, w.program, append([]string{"brief"}, args...)...)
 	if err != nil || fault != "" {
 		w.t.Fatalf("brief in %s: %v\n%s", dir, err, fault)
 	}
@@ -85,8 +85,10 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 func TestTheBriefIsSilentOutsideOfAFactory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	if said := w.brief(w.child); said != "" {
-		t.Errorf("outside of a factory it says\n%s", said)
+	for _, args := range [][]string{nil, {"--role"}} {
+		if said := w.brief(w.child, args...); said != "" {
+			t.Errorf("outside of a factory brief %q says\n%s", args, said)
+		}
 	}
 }
 
@@ -136,7 +138,7 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 	}
 }
 
-func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
+func TestTheWordsOfAFactoryAreInTheBriefAndAloneOnceTheyAreApplied(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
@@ -144,14 +146,24 @@ func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 	if !strings.Contains(without, recorded) {
 		t.Errorf("without words of the factory the brief is\n%s", without)
 	}
+	const none = "session.skill is not set in the applied satelle.toml, so the factory has no words for its session\n"
+	if said := w.brief(w.factory, "--role"); said != none {
+		t.Errorf("without words of the factory brief --role says\n%s", said)
+	}
 	w.write(w.path("skills/session.md"), "Ask before a deploy.\nThen wait.\n")
 	w.edit("satelle.toml", "[machine]", "[session]\nskill = \"session\"\n\n[machine]")
 	w.commit(w.factory, "Words for a session")
 	if said := w.brief(w.factory); said != without {
 		t.Errorf("before it is applied the brief became\n%s", said)
 	}
+	if said := w.brief(w.factory, "--role"); said != none {
+		t.Errorf("before it is applied brief --role says\n%s", said)
+	}
 	w.ok("apply")
-	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n", "", 1) != without || said == without || !strings.Contains(said, recorded) {
+	if said := w.brief(w.factory, "--role"); said != "Ask before a deploy.\nThen wait.\n" {
+		t.Errorf("once applied brief --role says\n%s", said)
+	}
+	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n\nsatelle brief --role prints only the words of the factory for its session, which stand above.\n", "", 1) != without || said == without || !strings.Contains(said, recorded) {
 		t.Errorf("once applied the brief is\n%s", said)
 	}
 }
@@ -472,7 +484,7 @@ func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
 	says(w.factory, "")
 }
 
-func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
+func TestCheckAndTheWordsOfASessionAskTheServerNothing(t *testing.T) {
 	t.Parallel()
 	w, server := newWorld(t), newCloud(t)
 	var asked atomic.Int64
@@ -489,8 +501,9 @@ func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
 		t.Fatal("the machine did not reach the server that counts")
 	}
 	w.contains(w.ok("check"), withoutAnyBrief(w.factory))
+	w.contains(w.brief(w.factory, "--role"), "session.skill")
 	if after := asked.Load(); after != before {
-		t.Errorf("check asked the server %d times", after-before)
+		t.Errorf("check and brief --role asked the server %d times", after-before)
 	}
 }
 
@@ -501,7 +514,7 @@ func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	w.serve()
 	w.at("done", id)
 	w.stop()
-	if said := w.read("briefed"); said != strings.Repeat("ended with 0\n", 4) {
+	if said := w.read("briefed"); said != strings.Repeat("ended with 0\n", 6) {
 		t.Errorf("the agent of a step was told\n%s", said)
 	}
 	if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {
