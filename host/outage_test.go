@@ -138,6 +138,34 @@ func (fl *fleet) works(on *member, id string) {
 	})
 }
 
+func (fl *fleet) eachWorks() (on []string) {
+	fl.t.Helper()
+	prime := fl.hosts[0]
+	on = make([]string, len(fl.hosts))
+	for i := range fl.hosts {
+		prime.raise(fmt.Sprintf("sto_%d", i+1))
+	}
+	testutil.Until(fl.t, 20*time.Millisecond, "each machine has begun one story", func() bool {
+		for i := range fl.hosts {
+			id := fmt.Sprintf("sto_%d", i+1)
+			data, _ := os.ReadFile(filepath.Join(fl.stage, id))
+			if at := slices.IndexFunc(fl.hosts, func(m *member) bool { return strings.Contains(string(data), m.Root) }); at >= 0 {
+				on[at] = id
+			}
+		}
+		return !slices.Contains(on, "")
+	}, func() string {
+		said := prime.said.String()
+		for i := range fl.hosts {
+			id := fmt.Sprintf("sto_%d", i+1)
+			said += fmt.Sprintf("%s runs on %q\n", id, prime.runs(id))
+		}
+		now, err := prime.Status(fl.t.Context())
+		return said + fmt.Sprintf("status says that these wait: %+v %v", now.Waits, err)
+	})
+	return on
+}
+
 func (s *site) decides(m *member, change string) {
 	s.t.Helper()
 	cloudtest.Exec(s.t, s.Owner, "BEGIN; SELECT pg_advisory_xact_lock(id) FROM cloud.factories; "+fmt.Sprintf(change, m.role.this())+"; COMMIT")

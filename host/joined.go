@@ -361,10 +361,18 @@ func (f *Factory) send(ctx context.Context) error {
 	if !may {
 		return nil
 	}
-	return f.sendAs(ctx, term)
+	return f.sendAs(ctx, term, 0)
 }
 
-func (f *Factory) sendAs(ctx context.Context, term uint64) error {
+func (f *Factory) sendAs(ctx context.Context, term uint64, each time.Duration) error {
+	call := func(do func(context.Context) (cloud.Head, error)) (cloud.Head, error) {
+		if each == 0 {
+			return do(ctx)
+		}
+		limited, cancel := context.WithTimeout(ctx, each)
+		defer cancel()
+		return do(limited)
+	}
 	f.syncing.Lock()
 	defer f.syncing.Unlock()
 	j, err := f.joined()
@@ -378,7 +386,7 @@ func (f *Factory) sendAs(ctx context.Context, term uint64) error {
 	if err != nil {
 		return err
 	}
-	head, err := s.Head(ctx, j.Name)
+	head, err := call(func(ctx context.Context) (cloud.Head, error) { return s.Head(ctx, j.Name) })
 	if err != nil {
 		return err
 	}
@@ -393,7 +401,8 @@ func (f *Factory) sendAs(ctx context.Context, term uint64) error {
 		if len(events) == 0 {
 			return nil
 		}
-		if head, err = s.Send(ctx, j.Name, term, next(events)); err != nil {
+		head, err = call(func(ctx context.Context) (cloud.Head, error) { return s.Send(ctx, j.Name, term, next(events)) })
+		if err != nil {
 			return err
 		}
 		if head.Sequence < events[0].Sequence || head.Sequence > events[len(events)-1].Sequence {

@@ -183,9 +183,8 @@ func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 		fl := s.fleet(3, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "true\n"})
 		a, b, c := fl.hosts[0], fl.hosts[1], fl.hosts[2]
 		fl.ready()
-		fl.works(a, "sto_1")
-		fl.works(b, "sto_2")
-		fl.works(c, "sto_3")
+		on := fl.eachWorks()
+		stopped, kept := on[1], on[2]
 		a.sentAll()
 		s.cutsOffPrime(a)
 		b.stop()
@@ -193,9 +192,9 @@ func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 		a.cut.Store(false)
 		a.until("the prime is heard again", func() bool { return a.at().Away.IsZero() })
 		s.silent(time.Minute, 2, 3)
-		a.until("the work of the one that stopped is given up", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+		a.until("the work of the one that stopped is given up", func() bool { return len(a.did(stopped, engine.OpLapsed)) == 1 })
 		a.keepsWorkOf(3, time.Minute)
-		if lapsed := a.did("sto_3", engine.OpLapsed); len(lapsed) != 0 {
+		if lapsed := a.did(kept, engine.OpLapsed); len(lapsed) != 0 {
 			t.Errorf("the work of the one that is out of reach lapsed as %+v", lapsed)
 		}
 		if u := a.unheardOf(2); !u.Since.IsZero() {
@@ -208,7 +207,52 @@ func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 			}
 		}
 		a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
-		fl.begins("sto_3", 1)
+		fl.begins(kept, 1)
+	})
+}
+
+func TestASlowMachineThatStopsIsStillHeardToStop(t *testing.T) {
+	t.Parallel()
+	const unheard = "the hub is not told that this machine leaves"
+	stops := func(by *member, id int64) {
+		by.t.Helper()
+		by.until("the other machine hears that it stops", func() bool {
+			return slices.ContainsFunc(by.role.known(), func(h cloud.Host) bool { said, _ := offered(h); return h.ID == id && said.Stops && !h.Serves })
+		})
+	}
+	t.Run("the prime, when each call takes long", func(t *testing.T) {
+		t.Parallel()
+		virtually(t, func(t *testing.T) {
+			fl := outageOf(memorySite(t), "")
+			a, b := fl.hosts[0], fl.hosts[1]
+			fl.ready()
+			fl.works(a, "sto_1")
+			a.whenAsking(func(*http.Request) { time.Sleep(answering * 6 / 10) })
+			a.stop()
+			if said := a.said.String(); strings.Contains(said, unheard) {
+				t.Errorf("it says\n%s", said)
+			}
+			stops(b, 1)
+		})
+	})
+	t.Run("a worker, when it takes long to put together what it says", func(t *testing.T) {
+		t.Parallel()
+		virtually(t, func(t *testing.T) {
+			fl := outageOf(memorySite(t), "")
+			a, b := fl.hosts[0], fl.hosts[1]
+			fl.ready()
+			b.cutOff()
+			b.stop()
+			b.cut.Store(false)
+			write(t, b.runtime("refused", "torn.json"), "{")
+			slow := false
+			b.tell = func(string) { slow = true; time.Sleep(answering * 11 / 10) }
+			b.leave(func(said string) { t.Errorf("it says %s", said) })
+			if !slow {
+				t.Error("it did not take long")
+			}
+			stops(a, 2)
+		})
 	})
 }
 

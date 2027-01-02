@@ -447,7 +447,7 @@ func (s *shift) take(ctx context.Context) error {
 		}
 		if s.done != nil {
 			f.role.drain(n.Term, true)
-			if err := f.sendAs(ctx, n.Term); err != nil {
+			if err := f.sendAs(ctx, n.Term, 0); err != nil {
 				f.role.set(false, others, n.Term, until)
 				return err
 			}
@@ -613,10 +613,10 @@ func (f *Factory) leave(tell func(string)) {
 		return
 	}
 	defer f.handsOver(tell).Close()
-	ctx, cancel := context.WithTimeout(context.Background(), answering)
-	defer cancel()
-	if err = f.amend(j, func(now *joined) { now.Until = time.Time{} }); err == nil {
-		err = f.send(ctx)
+	ctx := context.Background()
+	err = f.amend(j, func(now *joined) { now.Until = time.Time{} })
+	if term, may := f.role.may(); may && err == nil {
+		err = f.sendAs(ctx, term, answering)
 	}
 	if err == nil {
 		f.stops.Store(true)
