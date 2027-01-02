@@ -439,11 +439,11 @@ func (g *GitHub) give(w http.ResponseWriter, r *http.Request) {
 	writes := said.Permissions["contents"] == "write" && len(said.Repositories) != 0
 	refused := false
 	for right, level := range said.Permissions {
-		writes = writes && level == "write" && slices.Contains([]string{"contents", "pull_requests", "statuses"}, right)
+		writes = writes && level == "write" && slices.Contains([]string{"actions", "contents", "pull_requests", "statuses"}, right)
 		refused = refused || level == "write" && i.permissions[right] != "write"
 	}
 	if err != nil || !reads && !writes {
-		g.t.Errorf("the server asks for a token that may do more than read names, or write contents, pull requests and statuses of named repositories: %v for %v", said.Permissions, said.Repositories)
+		g.t.Errorf("the server asks for a token that may do more than read names, or write actions, contents, pull requests and statuses of named repositories: %v for %v", said.Permissions, said.Repositories)
 	}
 	if i.suspended {
 		refuses(w, http.StatusForbidden)

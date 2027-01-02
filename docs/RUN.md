@@ -2560,9 +2560,11 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
 - A machine that may [lead or work](#sign-a-machine-in) in the factory can ask the server for a git token,
   with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
   writes the contents, the pull requests and the commit statuses of the repositories that belong to
-  the factory and that the installation still reaches, reads their metadata, and has no other right.
-  Where the installation has not accepted write on pull requests or on commit statuses, the token
-  lacks that right, and git works with it all the same. Without write on contents there is no token.
+  the factory and that the installation still reaches, and reads their metadata. Where the organisation
+  has accepted read and write on Actions, it can also start their workflows and read the runs. It has
+  no other right. Where the installation has not accepted write on pull requests, on commit statuses
+  or on Actions, the token lacks that right, and git works with it all the same. Without write on
+  contents there is no token.
   The answer holds `token`, `ends`, which is one hour later, and `host`, the only address that the
   token is for.
   - Without a token the answer says why: the factory is not connected, the App was uninstalled or
@@ -2570,7 +2572,9 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - The server keeps no token. One that was given stays good until its end, also after the sign-in
     was revoked or the factory disconnected. To end access at once, suspend or uninstall the App at
     GitHub.
-  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
+  - With Actions GitHub also lets the token cancel, repeat and delete runs, and switch a workflow off or on.
+  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them. The server
+    does not ask for it, also when the installation has it.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
   - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself when
     git or gh needs a sign-in. Git uses the token until 10 minutes before its end, and then the worker asks for the next
@@ -3598,6 +3602,9 @@ under `.github/workflows`. A token from the server signs `gh` in too, anew at ea
 and only for its own address. A secret of the step or gate that signs `gh` in and a sign-in that `gh` has on
 the machine go before it, and with `SATELLE_GIT_TOKEN` on the worker that token is used. One call of `gh` that
 itself runs past the end of its token does not get another.
+
+Where the organisation has accepted Actions, the token of the server also starts workflows and reads their runs, so
+a script does that with `gh` without another sign-in. It cannot change the files under `.github/workflows`.
 
 How long a token is used, and what happens when the server is away:
 
