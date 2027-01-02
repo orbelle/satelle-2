@@ -351,6 +351,8 @@ func (s *source) Sent(_ *kept.Live, about ...string) ([]cloud.Act, error) {
 
 func (s *source) HostsIn(*kept.Live) ([]cloud.Host, error) { return s.Hosts(context.Background(), "") }
 
+func (s *source) Sessions(*kept.Live, string) (cloud.SessionList, error) { return s.sessions, nil }
+
 func (s *source) Stamps(ctx context.Context) (all []kept.Stamp, err error) {
 	s.mu.Lock()
 	factories, closed := slices.Clone(s.factories), s.closed

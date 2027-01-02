@@ -16,7 +16,7 @@ const (
 
 var (
 	asksByTheClock = []string{asksInARound, asksInALook, "FROM cloud.version", "SELECT c.id, c.hash, c.account, c.machine",
-		"INSERT INTO cloud.copies", "INSERT INTO cloud.copy_lines", "DELETE FROM cloud.copy_lines", "DELETE FROM cloud.copies", "-- ping"}
+		"INSERT INTO cloud.copies", "INSERT INTO cloud.copy_lines", "DELETE FROM cloud.copy_lines", "DELETE FROM cloud.copies", "DELETE FROM cloud.session_records", "-- ping"}
 	aroundThem = []string{"begin", "commit"}
 )
 

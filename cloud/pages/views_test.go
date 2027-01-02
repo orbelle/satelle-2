@@ -173,10 +173,10 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 2 / 1 / 2", "Actions 2", "Inbox 0", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="for the operator: 2, running: 1, next: 2">`)
-	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Workflows 1", "Tasks 1", "Machines 1", "Agents 1", "Members")
+	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Workflows 1", "Tasks 1", "Machines 1", "Agents 1", "Sessions", "Members")
 	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Workflows 1", "Tasks 1", "Members", "Scriptorium 0")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Workflows 1", "Tasks 1", "Sessions", "Members", "Scriptorium 0")
 	w.apply(func(set *engine.Set) {
 		set.Queues = nil
 		shelf := set.Workflows["essay"].Steps["shelf"]
@@ -1072,7 +1072,7 @@ func TestTheSchedulesOfATaskStandInItsViewWithTheirForms(t *testing.T) {
 	})
 	body := w.page(tasks)
 	operations := between(between(body, `<nav class="views"`, "</nav>"), "<h2>Operations</h2>", "</ul>")
-	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Members")
+	w.equal("the menu", textsOf(linksOf(operations)), "Performance 1", "Workflows 1", "Tasks 2", "Machines 2", "Sessions", "Members")
 	w.equal("the marked entry", markedOf(body), tasks)
 	w.equal("the rows", entriesOf(body), "workflow-press", "workflow-sweeping")
 	if heads := words(between(body, "<thead>", "</thead>")); heads != "Title Last run Updated" {

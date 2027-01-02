@@ -154,6 +154,11 @@ func TestTheHubAnswersEachCallOfAMachineOrSaysWhyNot(t *testing.T) {
 		{http.MethodGet, cloud.EventsPath + of + "&after=x", second, nil, http.StatusBadRequest},
 		{http.MethodGet, cloud.HeadPath + of, second, nil, http.StatusOK},
 		{http.MethodGet, cloud.HostsPath + of, second, nil, http.StatusOK},
+		{http.MethodGet, cloud.SessionsPath + of, "", nil, http.StatusUnauthorized},
+		{http.MethodGet, cloud.SessionsPath + of, stranger, nil, http.StatusNotFound},
+		{http.MethodGet, cloud.SessionsPath + of, bound, nil, http.StatusForbidden},
+		{http.MethodGet, cloud.SessionsPath + of + "&after=x", second, nil, http.StatusBadRequest},
+		{http.MethodGet, cloud.SessionsPath + of, second, nil, http.StatusOK},
 	}, refusals(of), []call{
 		{http.MethodPost, cloud.QueryPath + of, second, asks("tales"), http.StatusBadRequest},
 		{http.MethodPost, cloud.QueryPath + of, second, asks("actions"), http.StatusBadRequest},

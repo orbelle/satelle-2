@@ -21,6 +21,7 @@ var headings = map[string]heading{
 	"tasks":       {"Tasks", atTasks},
 	"machines":    {"Machines", atMachines},
 	"agents":      {"Agents", atAgents},
+	"sessions":    {"Sessions", atSessions},
 	"status":      {"Status", atStatus},
 	"members":     {"Members", atMembers},
 	"slack":       {"Slack", atMembers},

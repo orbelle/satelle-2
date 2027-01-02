@@ -15,7 +15,7 @@ import (
 const atMail = "mail"
 
 var (
-	places  = []string{atActions, atInbox, atProcess, atStories, atEpics, atPerformance, atWorkflows, atTasks, atMachines, atAgents, atStatus, atMembers, atSlack, atGitHub, atMail}
+	places  = []string{atActions, atInbox, atProcess, atStories, atEpics, atPerformance, atWorkflows, atTasks, atMachines, atAgents, atSessions, atStatus, atMembers, atSlack, atGitHub, atMail}
 	perhaps = map[string]build{atInbox: inbox, atProcess: process, atEpics: aims}
 )
 

@@ -65,6 +65,7 @@ func TestARemovedMachineIsInNoListGetsNoWorkAndIsRefusedUntilItJoins(t *testing.
 		"HandBack":  func() error { _, err := d.hub.HandBack(t.Context(), other, "trial"); return err },
 		"Lead":      func() error { return d.leads(t, other, d.term, d.prime.Host) },
 		"Hosts":     func() error { _, err := d.hub.Hosts(t.Context(), other, "trial"); return err },
+		"Sessions":  func() error { _, err := d.hub.Sessions(t.Context(), other, "trial", ""); return err },
 	} {
 		var f cloud.Fault
 		if err := asks(); !errors.As(err, &f) || f.Status != http.StatusNotFound || !strings.Contains(f.Text, "was removed from this factory") || !strings.Contains(f.Text, "satelle join brings it back") {

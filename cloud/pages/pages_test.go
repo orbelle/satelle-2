@@ -58,6 +58,7 @@ type source struct {
 	removed   []string
 	slack     *cloud.SlackLink
 	github    *cloud.GitHubLink
+	sessions  cloud.SessionList
 	issues    []cloud.Issue
 	cleared   map[string][]uint64
 	files     []ledger.Attachment

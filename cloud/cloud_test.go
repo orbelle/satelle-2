@@ -392,7 +392,7 @@ func TestTheAnswerToAMachineReadsBackAsItWasGiven(t *testing.T) {
 		Offer: offertest.Of(`{"items":2,"why":"<b> & \u003c é"}`)}
 	bare := cloud.Host{ID: 8, Seen: at}
 	full := cloud.Naming{Term: 3, Prime: true, Yield: true, Milliseconds: 9, Head: cloud.Head{Sequence: 4, Hash: "h"}, Hosts: []cloud.Host{one, bare}, Leases: []cloud.Lease{{ID: 1, Host: 7}},
-		Acts: []cloud.Act{{ID: "act_1"}}, Orders: []cloud.Order{{ID: "run_1"}}, Commands: []cloud.Command{{ID: "cmd_1"}}, Left: []cloud.Host{bare, one}, Others: true}
+		Acts: []cloud.Act{{ID: "act_1"}}, Orders: []cloud.Order{{ID: "run_1"}}, Commands: []cloud.Command{{ID: "cmd_1"}}, Sessions: []cloud.SessionAnswer{{N: 1, ID: "one", Kept: true}, {N: 2, Why: "<no>"}}, Left: []cloud.Host{bare, one}, Others: true}
 	for _, given := range []any{one, full} {
 		for v, i := reflect.ValueOf(given), 0; i < v.NumField(); i++ {
 			if v.Type().Field(i).Tag.Get("json") != "-" && v.Field(i).IsZero() {

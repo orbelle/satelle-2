@@ -55,6 +55,8 @@ const (
 	asksMetrics = "GET /metrics"
 )
 
+var listsSessions = map[string]bool{"GET /f/{factory}/sessions": true, "GET " + cloud.SessionsPath: true}
+
 type bound struct{ rows, bytes int }
 
 func boundsIn(t *testing.T) map[string]bound {
@@ -384,7 +386,7 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 	page("/f/{$}", ok, "/f/")
 	page("/f/switch", ok, "/f/switch?of=north&at=")
 	in("{$}", ok, "")
-	for _, path := range []string{"now", "needs", "inbox", "process", "changes", "machines", "agents", "members", "slack", "github", "mail", "status", "epics", "performance", "workflows", "tasks", "stories"} {
+	for _, path := range []string{"now", "needs", "inbox", "process", "changes", "machines", "agents", "sessions", "members", "slack", "github", "mail", "status", "epics", "performance", "workflows", "tasks", "stories"} {
 		in(path, ok, path)
 	}
 	for _, kind := range []string{engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting, "issues", "schedules"} {
@@ -606,6 +608,8 @@ func (h *laden) visits(tools, parts, acts []string) (all []visit) {
 	reads()
 	calls("GET /v1/hosts", ok, cloud.HostsPath+of, nil)
 	reads()
+	calls("GET /v1/sessions", ok, cloud.SessionsPath+of, nil)
+	reads()
 	calls(asksNotices, ok, cloud.NoticesPath+of, nil)
 	reads()
 	calls("GET /v1/attachments/{sum}", ok, cloud.AttachmentsPath+h.sum+of, nil)
@@ -665,7 +669,7 @@ func (h *laden) program(t *testing.T, name string, s *cloudtest.Stage) (requests
 	return "http://" + at[1], "http://" + at[2]
 }
 
-func (h *laden) asked(t *testing.T, v visit, where string, done func(b bound)) {
+func (h *laden) asked(t *testing.T, v visit, where string, done func(b bound, said []string)) {
 	through := h.Database
 	server, atServer := cloudtest.Rows(t, h.Database.Server)
 	hub, ofHub := cloudtest.Rows(t, h.Database.Hub)
@@ -680,7 +684,8 @@ func (h *laden) asked(t *testing.T, v visit, where string, done func(b bound)) {
 		if route := v.route(); where == cloud.ServerName && !v.both && metricIn(t, (&large{Stage: s, t: t}).metrics(), "satelle_request_seconds_count", route) != 1 {
 			t.Errorf("the request did not come to the route %q", route)
 		}
-		done(sizeOf(append(rows, take()...)))
+		b := sizeOf(append(rows, take()...))
+		done(b, append(atServer.Said(), ofHub.Said()...))
 	})
 	if !v.reads {
 		h.rests()
@@ -709,6 +714,8 @@ func (h *laden) asked(t *testing.T, v visit, where string, done func(b bound)) {
 	}
 	r := v.asks(at, s)
 	take()
+	atServer.Said()
+	ofHub.Said()
 	answer, err := http.DefaultTransport.RoundTrip(r)
 	if err != nil {
 		t.Fatal(err)
@@ -795,11 +802,14 @@ func TestEveryRequestReadsNoMoreThanItsBoundAlsoJustAfterAStart(t *testing.T) {
 				if v.reads {
 					t.Parallel()
 				}
-				h.asked(t, v, where, func(b bound) {
+				h.asked(t, v, where, func(b bound, said []string) {
 					most, there := bounds[v.name]
 					t.Logf("%s reads %d rows and %d bytes", v.name, b.rows, b.bytes)
 					if there && (b.rows > most.rows || b.bytes > most.bytes) {
 						t.Errorf("%s at %s reads %d rows and %d bytes, and its bound is %d rows and %d bytes", v.name, where, b.rows, b.bytes, most.rows, most.bytes)
+					}
+					if v.name != asksHealth && slices.ContainsFunc(said, func(text string) bool { return strings.Contains(text, "session_records") }) != listsSessions[v.name] {
+						t.Errorf("%s at %s reads the records of sessions: %t", v.name, where, !listsSessions[v.name])
 					}
 				})
 			})

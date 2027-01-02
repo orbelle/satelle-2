@@ -1607,7 +1607,7 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 - Epics, in a factory that names them, with how many have an open story
 - under the heading Operations: Performance, with the number of its repositories, Workflows and
   Tasks, each with how many its page lists, which is 0 for Tasks when there are none, Machines
-  and Agents once one is known, and Members for those who may manage the factory
+  and Agents once one is known, Sessions, which has no number, and Members for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number counts its open stories as the one at Stories does,
   and one with none has a 0. A story without a repository belongs to the one of the factory. That
@@ -1797,7 +1797,7 @@ the key for work when it signed in with one, and says at Places how many items i
 is in trouble, and an agent that cannot work, stands first with its trouble as `state:`, and an agent at its limit says
 until when in `until:`. Status sets nothing.
 
-Every list on the pages of a factory has the same row, and every list of a page has its columns at the same edges:
+Every list on the pages of a factory but that of Sessions has the same row, and every list of a page has its columns at the same edges:
 actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels. The lists of
 workflows, of tasks on the page Tasks, of agents, of members with their invitations, and of epics have no column for an ID,
 and their title begins at the left edge.
@@ -1819,8 +1819,8 @@ No other list has this column:
 | Tasks | Last run | the result of the run that ended last, of all its schedules and machines, and how long it took, such as `passed` and `10m 0s` | a task without a run that ended, or that only a queue starts |
 
 A screen reader hears the names ID, Title and Updated, without ID in a list that has no column for it, and Load, Progress
-or Last run where that column is. No line of headings is seen. Only Performance is a table with columns of its own,
-because its figures are read down their columns.
+or Last run where that column is. No line of headings is seen. Only Performance and Sessions are tables with columns of their
+own.
 
 The line under the title, and what Updated shows, by the kind of the row:
 
@@ -1948,6 +1948,20 @@ the view of an item and on the page of a story, also for an ID in a sentence. Th
 that you can copy it by hand. In a tag whose value is an ID, such as `story:sto_10b042ea`,
 the topic before the colon is the link or the filter, and the ID copies. A link to a story
 stays a link. Without scripts an ID is plain text to select.
+
+#### The page Sessions
+
+Sessions lists the sessions of agents that people opened on the machines of the factory, from the short records that the machines send.
+First come those that ran a command that counts as a change and named no story, task or request, and then the others. In each part the
+one that started last is first. A page has at most 100 of them, and Older at its end leads to the next. Whoever may see the page
+Machines may see this one.
+
+Each session has its ID, its program, its machine and its person; when it started, did something last and ended; until when its record
+is kept; the stories, tasks and requests that it named; each kind of command that counts as a change, with how often it ran and when
+last; and the place of the full log on its machine, with a fingerprint.
+
+The list shows what was found and may miss some: a command inside a script is not seen, and neither is a machine without Satelle.
+The page does not renew itself when a record arrives. [The records of sessions](HOSTING.md#the-records-of-sessions) says what the server keeps.
 
 #### An opened item
 

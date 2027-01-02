@@ -275,7 +275,7 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 	}
 }
 
-var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "inbox", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "workflows", "members", "issues"}
+var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "sessions", "inbox", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "workflows", "members", "issues"}
 
 func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 	c.t.Helper()

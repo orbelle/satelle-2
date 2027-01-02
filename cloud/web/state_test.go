@@ -145,7 +145,7 @@ func (l *large) touches(do func(*relay)) map[string]int64 {
 			l.t.Fatal(err)
 		}
 		rows, err := conn.Query(l.t.Context(), `SELECT t.relname, t.seq_tup_read + (SELECT coalesce(sum(i.idx_tup_read), 0)::bigint FROM pg_stat_user_indexes i WHERE i.relid = t.relid)
-			FROM pg_stat_user_tables t WHERE t.schemaname = 'cloud' AND (t.relname = 'events' OR t.relname LIKE 'state%' OR t.relname LIKE 'live%')`)
+			FROM pg_stat_user_tables t WHERE t.schemaname = 'cloud' AND (t.relname = 'events' OR t.relname LIKE 'state%' OR t.relname LIKE 'live%' OR t.relname = 'session_records')`)
 		if err != nil {
 			l.t.Fatal(err)
 		}
@@ -175,6 +175,7 @@ var views = map[string]string{
 	"/f/north/stories?ended=1":                           "GET /f/{factory}/stories",
 	"/f/north/stories/sto_e0000001":                      "GET /f/{factory}/stories/{item}",
 	"/f/north/status":                                    "GET /f/{factory}/status",
+	"/f/north/sessions":                                  "GET /f/{factory}/sessions",
 	"/f/north/agents":                                    "GET /f/{factory}/agents",
 	"/f/north/workflows":                                 "GET /f/{factory}/workflows",
 	"/f/north/epics":                                     "GET /f/{factory}/epics",

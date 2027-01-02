@@ -35,6 +35,15 @@ func (w *web) unnames(ctx context.Context) error {
 	return err
 }
 
+func (w *web) forgets(ctx context.Context) error {
+	ctx = w.Report.Under(ctx, service.KindService, "fill")
+	err := w.store.ForgetSessions(ctx)
+	if err != nil && ctx.Err() == nil {
+		service.Fail(ctx, err)
+	}
+	return err
+}
+
 func rests(ctx context.Context, awake bool) func() {
 	from := time.Now()
 	return func() {

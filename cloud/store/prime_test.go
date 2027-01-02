@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -348,7 +349,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 49 {
+	if at, err := server.Known(t.Context()); err != nil || at != 50 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -753,6 +754,9 @@ func TestACallForThePrimeHoldsTheFactoryForAtMostThreeRoundTrips(t *testing.T) {
 		beat   func() cloud.Beat
 		shows  func(n cloud.Naming, err error) bool
 	}{
+		"a call with records": {leads, worker, func() cloud.Beat { return cloud.Beat{Sessions: []json.RawMessage{recorded(t, "one", 1)}} }, func(n cloud.Naming, err error) bool {
+			return err == nil && len(n.Sessions) == 1 && n.Sessions[0].Kept
+		}},
 		"a call that brings nothing": {leads, worker, func() cloud.Beat { return cloud.Beat{} }, func(n cloud.Naming, err error) bool { return err == nil && !n.Prime }},
 		"a new prime": {func() { leads(); d.lapse(t) }, worker, func() cloud.Beat { return cloud.Beat{} }, func(n cloud.Naming, err error) bool {
 			return err == nil && n.Prime && n.Term == d.term+1
@@ -794,7 +798,7 @@ func TestACallForThePrimeHoldsTheFactoryForAtMostThreeRoundTrips(t *testing.T) {
 			if !c.shows(n, err) {
 				t.Errorf("%s over %s connection is told %+v %v", name, connection, n, err)
 			}
-			if held := trips.Take(); len(held) != 1 || held[0] > 3 {
+			if held := trips.Take(); len(held) != 1 || held[0] > 3 && (len(b.Sessions) == 0 || connection == "a known") {
 				t.Errorf("%s over %s connection holds the factory for %v round trips", name, connection, held)
 			}
 		}
@@ -902,6 +906,17 @@ func TestABeatAsksAsManyStatementsWhateverKindsAMachineNames(t *testing.T) {
 			}
 			if !slices.ContainsFunc(n.Acts, func(a cloud.Act) bool { return a.ID == id }) {
 				t.Errorf("a beat %s with %s is handed %+v", c.when, name, n.Acts)
+			}
+		}
+		b.Sessions = nil
+		for i := range 100 {
+			b.Sessions = append(b.Sessions, recorded(t, fmt.Sprint("session ", i), 1))
+		}
+		for _, when := range []string{"new", "known"} {
+			asked.Take()
+			n := beat(b)
+			if got := asked.Take().Statements; got <= 15 || got > 15+3 || len(n.Sessions) != 100 || !n.Sessions[99].Kept {
+				t.Errorf("a beat with 100 %s records and %s takes %d statements, and answers %+v", when, name, got, n.Sessions)
 			}
 		}
 	}

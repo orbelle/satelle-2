@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"slices"
 	"sync/atomic"
@@ -221,6 +222,7 @@ func TestARenewalTellsNobody(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		d := outer.inBubble(t, nil)
 		worker, hears := d.listens(t, first)
+		lasting := func(s *cloud.SessionRecord) { s.Until = s.Until.AddDate(100, 0, 0) }
 		asker, _ := d.listens(t, second)
 		_, prime := d.listens(t, leads)
 		offer := func(n int) offertest.Received {
@@ -241,7 +243,7 @@ func TestARenewalTellsNobody(t *testing.T) {
 		}
 		for second := range 60 {
 			d.with(t, d.prime, cloud.Beat{Term: d.term})
-			d.with(t, worker, cloud.Beat{Holds: []cloud.Lease{{ID: lease}}, Offer: offer(second + 1)})
+			d.with(t, worker, cloud.Beat{Holds: []cloud.Lease{{ID: lease}}, Offer: offer(second + 1), Sessions: []json.RawMessage{recorded(t, fmt.Sprint(second/2), second, lasting)}})
 			d.beat(t, asker, false)
 			d.order(asker, "run_a")
 			time.Sleep(time.Second)
@@ -255,6 +257,9 @@ func TestARenewalTellsNobody(t *testing.T) {
 		time.Sleep(time.Second)
 		if got, _ := told(hears); !got {
 			t.Error("after the renewals a lease tells nobody")
+		}
+		if kept := d.recordsOf(t); len(kept) != 30 {
+			t.Errorf("the calls left the records %q", kept)
 		}
 	})
 }

@@ -205,7 +205,7 @@ func TestACheckReadsTheHeadOfItsFactoryAtTheHubAndNothingElse(t *testing.T) {
 			t.Errorf("%s answers the check %d %s", asked, status, said)
 		}
 	}
-	for _, route := range []string{"POST " + cloud.FactoriesPath, "POST " + cloud.EventsPath, "GET " + cloud.EventsPath, "GET " + cloud.HostsPath, "POST " + cloud.PrimePath, "GET " + cloud.NoticesPath,
+	for _, route := range []string{"POST " + cloud.FactoriesPath, "POST " + cloud.EventsPath, "GET " + cloud.EventsPath, "GET " + cloud.HostsPath, "GET " + cloud.SessionsPath, "POST " + cloud.PrimePath, "GET " + cloud.NoticesPath,
 		"POST " + cloud.OrdersPath, "POST " + cloud.CommandsPath, "GET " + cloud.CommandsPath, "DELETE " + cloud.CommandsPath, "POST " + cloud.HandBackPath, "POST " + cloud.LeadPath,
 		"GET " + cloud.AttachmentsPath + strings.Repeat("a", 64)} {
 		method, path, _ := strings.Cut(route, " ")

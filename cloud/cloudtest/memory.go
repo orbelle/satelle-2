@@ -675,6 +675,13 @@ func (m *Memory) Hosts(_ context.Context, who store.Machine, name string) ([]clo
 	return m.listed(who.Host), nil
 }
 
+func (m *Memory) Sessions(_ context.Context, who store.Machine, name, _ string) (cloud.SessionList, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, err := m.in(who, name)
+	return cloud.SessionList{Sessions: []cloud.Session{}}, err
+}
+
 func (m *Memory) listed(this int64) []cloud.Host {
 	found := []cloud.Host{}
 	for _, s := range m.serving(m.Now(), this) {

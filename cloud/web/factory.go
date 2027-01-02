@@ -62,6 +62,10 @@ func (source) Sent(l *store.Live, about ...string) ([]cloud.Act, error) { return
 
 func (source) HostsIn(l *store.Live) ([]cloud.Host, error) { return l.Hosts() }
 
+func (source) Sessions(l *store.Live, after string) (cloud.SessionList, error) {
+	return l.Sessions(after)
+}
+
 func (o source) Stamps(ctx context.Context) ([]store.Stamp, error) {
 	return o.store.Stamps(ctx, sessionOf(ctx).ID)
 }

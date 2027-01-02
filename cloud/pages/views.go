@@ -638,6 +638,7 @@ func (p page) Views() []section {
 	if m.Agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(m.Agents))
 	}
+	rest = add(rest, "Sessions", atSessions, "")
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}

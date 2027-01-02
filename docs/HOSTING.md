@@ -150,7 +150,8 @@ Update the hub with each release, after the server. Whoever still runs one servi
   stories as with 2,000. A page reads the text, the revisions and the history only of the items that it shows.
 - No program works beside the pages to bring something up to date. Once a minute each copy asks with one statement whether a live
   row lacks something, such as a column that a new release brought, and [fills it](#the-live-rows). That statement reads nothing
-  of the ledger. The metrics count this work as the route `fill`.
+  of the ledger. With one more statement it deletes [the records of sessions](#the-records-of-sessions) whose time is over. The
+  metrics count this work as the route `fill`.
 - `satelle-server` keeps the memory of Go within three quarters of the memory of its machine, or of its container (cgroup v2)
   when that has less. A value in `GOMEMLIMIT` goes first, and `off` means no limit, which the log gives as 9223372036854775807
   bytes. The limit is a soft one: Go cleans up earlier, and the program is not ended by it. At each start the log names the
@@ -361,6 +362,7 @@ To go back, take the setting out and start every copy. It works at once, because
   | an event of the ledger alone, or load figures and times alone | nobody |
 
   A machine learns of every other event at its next ordinary call, so it goes on calling.
+- It takes [the records of sessions](#the-records-of-sessions) that a machine sends, and gives the list of them at `GET /v1/sessions`.
 - For these connections a copy of the hub looks at the database: one statement four times a second, and one every 5
   seconds that checks the sign-ins, for all of them together and only while one is open. It does so on one connection to the
   database, however many machines listen, and does not use `LISTEN`, so it does not matter through which copy something came.
@@ -495,6 +497,52 @@ factory that is filled: no start of a program, no release and no page.
 What only the rules need has no column: it is a key in `state`, by the name of the field in Go. A program changes only the keys that it
 knows and leaves all others, so a new key needs no version of the schema. The name of a key is never changed, and never gets
 another meaning. A new key is added instead.
+
+## The records of sessions
+
+The server keeps a short record of each session of an agent that a person opened on a machine, when that machine sends one. The page
+[Sessions](RUN.md#the-page-sessions) lists them. The list shows what was found and may miss some: a command inside a script is not
+seen, and neither is a machine without Satelle.
+
+**What is kept.** One record for a session has:
+
+| Field | What it is |
+|---|---|
+| `id` | the ID of the session, at most 200 characters |
+| `program` | the program of the agent |
+| `started`, `last`, `ended` | when it began, when it last did something, and when it ended, which is left out while it is not known |
+| `named` | the IDs of the stories, tasks and requests that it named |
+| `changes` | each kind of command that counts as a change, with `kind`, `count` and the time of the `last` one |
+| `log`, `fingerprint` | the place of the full log on its machine, and its fingerprint |
+| `until` | the time until which the record is kept |
+
+`id`, `program`, `started`, `last` and `until` are required. The hub adds the name of the machine and of the person from the sign-in that calls,
+so a record has no field for them. There is no field for the text of a prompt, of an answer or of a command, and a record with a
+field of another name is refused.
+
+**How it comes.** A machine sends records in `sessions` of `POST /v1/prime`. The answer has in `sessions` one entry for each, with `n`, its
+place in the call from 0 on, `id`, `kept`, and `why` when it was refused. A record above 2 KB (2048 bytes) is refused. The rest of
+the call is done all the same. What the answer does not name as kept or refused was not taken, so the machine sends it again.
+A later record of the same session, which is the same ID of the same program, person and machine, takes the place of the earlier one.
+One whose `last` is earlier changes nothing, and is answered as kept.
+
+**Where.** In the table `cloud.session_records`. It is not part of the ledger, so a record can be deleted. The full log stays on its machine and is
+never sent. The page Sessions reads the table, and so does `GET /v1/sessions?factory=NAME` at the hub, for a machine that has joined. Both give
+at most 100 records at a time. `next` in the answer of the hub is the `after` of the next call. No other page reads them, and a
+record that arrives changes no mark of an open page and tells no machine.
+
+**For how long.** Until the time in `until`, which the machine gives by the setting of its factory. From then on it is shown nowhere, and a running
+`satelle-server` deletes it within about a minute. While none runs, it stays in the database.
+
+**What it costs.**
+
+- A call of `POST /v1/prime` with records takes one statement more, however many they are. One without records takes none more.
+- Each copy of `satelle-server` runs one statement a minute, which deletes what is over.
+- A record takes about 1 KB of the database with its indexes. 120 machines with 150 sessions a day, kept for 30 days, are 540,000
+  records, which took 567 MB in a measurement, 145 MB of it for indexes.
+- A load of the page takes 9 statements and reads at most 101 records, and beside them those whose time ended within the last minute.
+
+The login of the hub may read, add and change these records, and not delete them.
 
 ## How the services do
 

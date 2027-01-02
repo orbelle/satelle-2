@@ -224,6 +224,18 @@
 {{template "list" .Agents}}
 {{template "close" .}}{{end}}
 
+{{define "sessions"}}{{template "open" .}}
+<h1>Sessions</h1>{{$page := .}}
+<p class="meta">The sessions of agents that people opened on the machines of this factory. First come those that ran a command that counts as a change and named no story, task or request.</p>
+<p class="meta">The list shows what was found and may miss some: a command inside a script is not seen, and neither is a machine without Satelle.</p>
+{{with .Content}}{{if .Sessions}}<section class="panel"><table class="grid-table stack">
+<thead><tr><th scope="col">Session</th><th scope="col">Times</th><th scope="col">Named</th><th scope="col">Changes</th><th scope="col">Log</th></tr></thead>
+<tbody>{{range .Sessions}}<tr class="row"><td class="text">{{template "id" .ID}}<br>{{.Program}} on {{.Machine}}<br>{{.Person}}</td><td class="text" data-label="Times">started {{template "time" .Started}}<br>last act {{template "time" .Last}}<br>{{if .Ended.IsZero}}end not known{{else}}ended {{template "time" .Ended}}{{end}}<br>kept until {{template "time" .Until}}</td><td class="text" data-label="Named">{{range $i, $id := .Named}}{{if $i}}, {{end}}<a href="{{$page.Story $id}}">{{$id}}</a>{{else}}nothing{{end}}</td><td class="text" data-label="Changes">{{range $i, $change := .Changes}}{{if $i}}<br>{{end}}{{.Kind}}: {{.Count}}, last {{template "time" .Last}}{{else}}none{{end}}</td><td class="text" data-label="Log">{{or .Log "not given"}}{{with .Fingerprint}}<br><small>{{.}}</small>{{end}}</td></tr>
+{{end}}</tbody></table></section>
+{{else}}<p class="empty">{{if .Later}}No older session is recorded.{{else}}No session has been recorded yet.{{end}}</p>
+{{end}}{{if or .Newest .Older}}<nav class="cut" aria-label="More">{{with .Newest}}<a href="{{.}}">Newest</a>{{end}} {{with .Older}}<a href="{{.}}">Older</a>{{end}}</nav>{{end}}{{end}}
+{{template "close" .}}{{end}}
+
 {{define "members"}}{{template "open" .}}
 <h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
 {{with .Content}}{{if .Mail}}<p><a href="{{.MailPage}}">Mail to {{$page.Name}}</a></p>

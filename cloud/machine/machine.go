@@ -52,6 +52,7 @@ type Held interface {
 	Withdraw(ctx context.Context, who store.Machine, factory, id string) (cloud.Answer, error)
 	HandBack(ctx context.Context, who store.Machine, factory string) ([]cloud.Host, error)
 	Lead(ctx context.Context, who store.Machine, factory string, l cloud.Lead) ([]cloud.Host, error)
+	Sessions(ctx context.Context, who store.Machine, factory, after string) (cloud.SessionList, error)
 	Content(ctx context.Context, who store.Machine, factory, sum string) (key string, err error)
 }
 
@@ -180,6 +181,9 @@ func Over(s *service.Service, held Held, contents *blob.Store) http.Handler {
 	})
 	of("GET "+cloud.HostsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.Hosts(r.Context(), who, factory)
+	})
+	of("GET "+cloud.SessionsPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
+		return held.Sessions(r.Context(), who, factory, r.URL.Query().Get("after"))
 	})
 	signed("POST "+cloud.QueryPath, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
 		factory := r.URL.Query().Get("factory")

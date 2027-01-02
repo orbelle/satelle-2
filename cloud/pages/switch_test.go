@@ -219,6 +219,7 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		"machines":                   {"machines", "machines"},
 		"tasks":                      {"tasks", "tasks"},
 		"agents":                     {"agents", "agents"},
+		"sessions?after=x":           {"sessions", "sessions"},
 		"status?open=machine-4":      {"status", "status"},
 		"performance?days=7":         {"performance", "performance"},
 		"workflows":                  {"workflows", "workflows"},

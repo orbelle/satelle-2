@@ -125,6 +125,20 @@ func (s Site) Run(ctx context.Context) {
 				}
 			}
 		})
+		clearing.Go(func() {
+			once := time.NewTicker(cmp.Or(s.web.Fills, fillEach))
+			defer once.Stop()
+			for {
+				if err := s.web.forgets(ctx); err != nil && ctx.Err() == nil {
+					s.web.Log.Printf("the records of sessions whose time is over cannot be deleted: %v", err)
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-once.C:
+				}
+			}
+		})
 	}
 	<-ctx.Done()
 	s.web.starting.Lock()

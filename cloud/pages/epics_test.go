@@ -100,7 +100,7 @@ func TestTheMenuCountsTheEpicsWithAnOpenStory(t *testing.T) {
 	w.equal("the end of the top group", textsOf(top[len(top)-2:]), "Stories 4", "Epics 3")
 	w.equal("the address of Epics", []string{top[len(top)-1].href}, epics)
 	w.equal("the marked item", markedOf(body), epics)
-	w.equal("the operations", textsOf(linksOf(between(menu, "<h2>Operations</h2>", "</ul>"))), "Performance 1", "Workflows 1", "Tasks 1", "Machines 1", "Agents 1", "Members")
+	w.equal("the operations", textsOf(linksOf(between(menu, "<h2>Operations</h2>", "</ul>"))), "Performance 1", "Workflows 1", "Tasks 1", "Machines 1", "Agents 1", "Sessions", "Members")
 	w.equal("the repositories", textsOf(repositoriesOf(body)), "Scriptorium 4")
 	if title := words(between(body, "<h1>", "</h1>")); title != "Epics 3" {
 		t.Errorf("the page is called %q", title)

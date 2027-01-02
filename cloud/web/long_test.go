@@ -709,7 +709,7 @@ func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *
 			t.Errorf("among %d stories a load reads no live row: %v", stories, last.touched)
 		}
 		last.pages = map[string]load{}
-		for _, path := range []string{"needs", "inbox", "process", "machines", "agents", "epics", "performance", "workflows", "tasks", "status", "stories", fmt.Sprintf("stories/sto_%08x", moved), "stories/sto_00000000"} {
+		for _, path := range []string{"needs", "inbox", "process", "machines", "agents", "sessions", "epics", "performance", "workflows", "tasks", "status", "stories", fmt.Sprintf("stories/sto_%08x", moved), "stories/sto_00000000"} {
 			route, _, _ := strings.Cut(path, "/")
 			if route != path {
 				route += "/{item}"

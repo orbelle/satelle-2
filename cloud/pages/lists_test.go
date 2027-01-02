@@ -138,6 +138,9 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	whole := stocked(t, crowding)
 	whole.crowds(0, 2)
 	whole.source.slack.Channels = append(whole.source.slack.Channels, cloud.SlackChannel{ID: "C0WMWMWMWMW", Name: "wide"})
+	wide := strings.Repeat("wide-and-whole", 14)
+	whole.source.sessions.Sessions = []cloud.Session{{Machine: wide, Person: wide, SessionRecord: cloud.SessionRecord{ID: wide, Program: wide, Started: beaten, Last: beaten, Ended: beaten, Until: beaten,
+		Named: []string{wide, "sto_1"}, Changes: []cloud.SessionChange{{Kind: wide, Count: 1 << 40, Last: beaten}}, Log: wide, Fingerprint: wide}}}
 	for _, on := range []string{"host 4", "host 5"} {
 		whole.ends(whole.starts("dust", on, "host 4", "host 5")[0], engine.Failed, "", "the broom broke")
 	}
@@ -145,7 +148,7 @@ func TestEveryGroupOfEveryPageHasIDTitleAndUpdatedAtTheSameEdges(t *testing.T) {
 	own.source.rights, own.source.person = []string{"follow"}, "ann"
 	type holds struct{ lists, rows int }
 	pages := map[string]holds{home: {3, 8}, needs: {1, 5}, home + "inbox": {1, 1}, wanted: {1, 1}, listed: {4, 11}, epics: {1, 2}, epics + "/epic-web": {1, 3}, workflows: {1, 3}, tasks: {1, 2},
-		tasks + "/workflow-sweeping": {1, 2}, plants: {1, 2}, home + "agents": {1, 2}, standing: {2, 4}, membersAt: {1, 5}, home + "slack": {1, 2}, performance: {}}
+		tasks + "/workflow-sweeping": {1, 2}, plants: {1, 2}, home + "agents": {1, 2}, standing: {2, 4}, membersAt: {1, 5}, home + "slack": {1, 2}, home + "sessions": {}, performance: {}}
 	for _, l := range viewsOf(whole.page(home)) {
 		path, _, _ := strings.Cut(l.href, "?")
 		if _, known := pages[path]; !known {

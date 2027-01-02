@@ -617,8 +617,13 @@ func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) 
 	if err != nil {
 		return n, err
 	}
+	given, answers := sessionsOf(b.Sessions)
 	err = h.inside(ctx, who, name, reads, func(f *factory) error {
+		if err := f.keepSessions(given); err != nil {
+			return err
+		}
 		n, err = f.beat(ctx, b, true)
+		n.Sessions = answers
 		return err
 	})
 	if err == nil {

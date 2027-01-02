@@ -72,9 +72,10 @@ type kept struct {
 	stops    []engine.Trouble
 	cleared  []uint64
 
-	told   []string
-	broken []string
-	sent   []cloud.Act
+	told     []string
+	broken   []string
+	sessions *cloud.SessionList
+	sent     []cloud.Act
 }
 
 type said struct {

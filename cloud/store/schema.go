@@ -67,6 +67,8 @@ var questionRights = append([]string{"live_events INSERT", "live_events SELECT"}
 var sectionRights = append([]string{"live_sections INSERT", "live_sections SELECT", "live_sections UPDATE", "live_strays INSERT", "live_strays SELECT", "live_strays UPDATE",
 	"live_troubles INSERT", "live_troubles SELECT", "live_troubles UPDATE", "live_values DELETE", "live_values INSERT", "live_values SELECT", "live_values UPDATE"}, questionRights...)
 
+var sessionRights = append([]string{"session_records INSERT", "session_records SELECT", "session_records UPDATE"}, sectionRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -941,6 +943,20 @@ DROP TABLE cloud.forms, cloud.state_items, cloud.state_sets, cloud.state_acts, c
 ALTER TABLE cloud.invitations ADD COLUMN state text NOT NULL DEFAULT '', ADD COLUMN secret text, ADD COLUMN key text UNIQUE, ADD COLUMN mail text, ADD COLUMN next timestamptz,
 	ADD COLUMN unsure timestamptz, ADD COLUMN posted timestamptz, ADD COLUMN stood timestamptz, ADD COLUMN why text NOT NULL DEFAULT '';
 CREATE INDEX ON cloud.invitations (factory) WHERE state = 'waits';
+`}, {Lowest: 46, Rights: sessionRights, Tables: `
+CREATE TABLE cloud.session_records (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	key bytea NOT NULL,
+	unnamed boolean NOT NULL,
+	started timestamptz NOT NULL,
+	last timestamptz NOT NULL,
+	until timestamptz NOT NULL,
+	machine text NOT NULL,
+	record json NOT NULL,
+	PRIMARY KEY (factory, key)
+);
+CREATE INDEX ON cloud.session_records (factory, unnamed, started, key);
+CREATE INDEX ON cloud.session_records (until);
 `}}
 
 type plain string

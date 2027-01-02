@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -71,6 +73,18 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	beat(who)
 	beat(leaves)
 	is("calls that only renew their leases", 0, nil, all)
+
+	state := func() string {
+		return strings.Join(column(t, conn, "SELECT to_jsonb(l)::text FROM cloud.live l WHERE $1 <> ''", "x"), "")
+	}
+	held := state()
+	if n := s.with(t, who, cloud.Beat{Sessions: []json.RawMessage{recorded(t, "one", 1)}}); len(n.Sessions) != 1 || !n.Sessions[0].Kept {
+		t.Errorf("the record is answered %+v", n.Sessions)
+	}
+	is("a call with a record of a session", 0, nil, all)
+	if now := state(); now != held {
+		t.Errorf("a record of a session changes the state from\n%s\nto\n%s", held, now)
+	}
 
 	must(t, s.server.Send(t.Context(), ann, "trial", cloud.Act{ID: "act_a", What: cloud.ActMove, About: named(2), To: "binned"}))
 	is("an act that is sent", 0, []string{"active", "stories", two}, []string{"members", "machines", one})

@@ -57,6 +57,7 @@ const (
 	AddressPath   = "/v1/address"
 	RequestsPath  = "/v1/requests"
 	ItemsPath     = "/v1/items/"
+	SessionsPath  = "/v1/sessions"
 	HookPath      = "/hooks/resend"
 
 	InvitationsPath = "/v1/invitations"
@@ -137,7 +138,7 @@ func Means(kind, host string) string {
 	return "the terminal"
 }
 
-var HubPaths = []string{FactoriesPath, HeadPath, EventsPath, QueryPath, HostsPath, PrimePath, NoticesPath, OrdersPath, CommandsPath, HandBackPath, LeadPath, AttachmentsPath}
+var HubPaths = []string{FactoriesPath, HeadPath, EventsPath, QueryPath, HostsPath, PrimePath, NoticesPath, OrdersPath, CommandsPath, HandBackPath, LeadPath, SessionsPath, AttachmentsPath}
 
 var (
 	ErrNotFound = errors.New("not found")
@@ -952,6 +953,8 @@ type Beat struct {
 	AnswerAttachments bool `json:"answer_attachments,omitempty"`
 
 	Kinds []string `json:"kinds,omitempty"`
+
+	Sessions []json.RawMessage `json:"sessions,omitempty"`
 }
 
 type Naming struct {
@@ -967,6 +970,8 @@ type Naming struct {
 	Orders []Order `json:"orders,omitempty"`
 
 	Commands []Command `json:"commands,omitempty"`
+
+	Sessions []SessionAnswer `json:"sessions,omitempty"`
 
 	Left   []Host `json:"left,omitempty"`
 	Others bool   `json:"others,omitempty"`
