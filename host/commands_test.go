@@ -465,14 +465,15 @@ func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *test
 		cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 hour'")
 		_, err := asks.Command(t.Context(), "trial", cloud.Command{ID: id, Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson})
 		must(t, err)
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
 	}
 	prints := func(id string) (answer cloud.Answer) {
 		t.Helper()
 		b.until("command "+id+" has its answer", func() bool {
-			cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
 			var err error
 			answer, err = asks.Commanded(t.Context(), "trial", id)
 			must(t, err)
+			cloudtest.Exec(t, s.Owner, "UPDATE cloud.orders SET until = clock_timestamp() + interval '1 hour'")
 			return settled(answer)
 		})
 		return answer

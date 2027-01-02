@@ -174,7 +174,7 @@ func TestAStoryOnHoldTakesNoPlace(t *testing.T) {
 	w.ok("hold", one, "the other is urgent")
 	w.until("the second has the place and the first is on hold", func() bool {
 		s := w.status()
-		return only(s.Runs, two) && s.Runs[0].Step == "plan" && only(s.OnHold, one) && len(s.Places) == 0
+		return only(s.Runs, two) && s.Runs[0].Step == "plan" && only(s.OnHold, one) && len(s.Places) == 0 && s.Load[0].Items == 0
 	})
 	w.stop()
 }
