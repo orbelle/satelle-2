@@ -138,6 +138,7 @@ people stay, and so does the server. Machines of people can go on working beside
 
 **What is left out.** Satelle rents no machine and keeps no store of secrets: the script of the pool and the store are yours.
 
-**How an agent sees that it is reached.** `satelle status` shows that a container leads, and no machine of a person has to
-serve. It also shows the schedule that measures, with its last run. `satelle role --machine MACHINE` names the roles of a
+**How an agent sees that it is reached.** In `satelle status --json` the machine with `"prime": true` has
+`"for_work": true`: it signed in with a key for work, not as a person's. Satelle does not say whether it is a container.
+`satelle status` shows the schedule that measures, with its last run. `satelle role --machine MACHINE` names the roles of a
 machine, and `satelle key ls` lists the keys for work that you made.
