@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -65,7 +66,14 @@ func (w *world) reading(args ...string) *testutil.Program {
 	return p
 }
 
+type looks map[*testutil.Program][]use
+
 func (w *world) wait(waiting ...*testutil.Program) {
+	w.t.Helper()
+	w.waitSeen(looks{}, waiting...)
+}
+
+func (w *world) waitSeen(seen looks, waiting ...*testutil.Program) {
 	w.t.Helper()
 	for _, p := range waiting {
 		w.comesToTurn(p)
@@ -74,12 +82,27 @@ func (w *world) wait(waiting ...*testutil.Program) {
 		time.Sleep(100 * time.Millisecond)
 		for _, p := range waiting {
 			p.Alive()
+			seen[p] = append(seen[p], w.useOf(p.Cmd.Process.Pid))
 		}
 	}
 	for _, p := range waiting {
-		if used := w.usedBy(p.Cmd.Process.Pid); used >= time.Second/2 {
-			w.t.Errorf("%q took %s of the processor while it waits", p.Cmd.Args[1:], used)
+		earlier, last := seen[p][:len(seen[p])-1], seen[p][len(seen[p])-1]
+		if used := last.user + last.system; used >= time.Second/2 {
+			var before strings.Builder
+			for i, u := range earlier {
+				fmt.Fprintf(&before, "\nlook %d: %s", i+1, u)
+			}
+			w.t.Errorf("%q took %s of the processor while it waits: %s%s", p.Cmd.Args[1:], used, last, before.String())
 		}
+	}
+}
+
+func (w *world) waitsUnanswered(first, follows *testutil.Program) {
+	w.t.Helper()
+	said := follows.Said()
+	first.Alive()
+	if said != "" {
+		w.t.Fatalf("%q answered while %q reads:\n%s", follows.Cmd.Args[1:], first.Cmd.Args[1:], said)
 	}
 }
 
@@ -149,12 +172,14 @@ func TestOnlyOneCommandOfAUserReadsAWholeLedgerAtATime(t *testing.T) {
 		other.ok("status")
 		first := w.reading(args...)
 		follows := other.starts("query", "--follow", stories)
-		other.wait(follows)
+		seen := looks{}
+		other.waitSeen(seen, follows)
+		other.waitsUnanswered(first, follows)
 		other.losesItsState()
 		doctor := other.starts("doctor")
 		rest := []*testutil.Program{other.starts("story", "ls"), other.starts("brief"), other.starts("check")}
-		other.wait(append(rest, doctor, follows)...)
-		first.Alive()
+		other.waitSeen(seen, append(rest, doctor, follows)...)
+		other.waitsUnanswered(first, follows)
 		first.Kill()
 		other.succeed(rest...)
 		doctor.Wait()

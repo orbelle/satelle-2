@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -48,6 +50,51 @@ func (w *world) usedBy(pid int) (used time.Duration) {
 		used += time.Duration(ticks) * time.Second / 100
 	}
 	return used
+}
+
+type use struct {
+	user, system, ran      time.Duration
+	minor, major           int
+	voluntary, involuntary int
+}
+
+func (u use) String() string {
+	return fmt.Sprintf("%s user, %s system, ran for %s, %d minor and %d major page faults, %d voluntary and %d involuntary context switches",
+		u.user, u.system, u.ran, u.minor, u.major, u.voluntary, u.involuntary)
+}
+
+func (w *world) useOf(pid int) (u use) {
+	w.t.Helper()
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	w.must(err)
+	fields := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	number := func(text string) int {
+		n, err := strconv.Atoi(text)
+		w.must(err)
+		return n
+	}
+	ticks := func(at int) time.Duration { return time.Duration(number(fields[at])) * time.Second / 100 }
+	var now unix.Timespec
+	w.must(unix.ClockGettime(unix.CLOCK_BOOTTIME, &now))
+	u = use{user: ticks(11), system: ticks(12), minor: number(fields[7]), major: number(fields[9])}
+	u.ran = (time.Duration(now.Nano()) - ticks(19)).Round(10 * time.Millisecond)
+	threads, err := filepath.Glob(fmt.Sprintf("/proc/%d/task/*/status", pid))
+	w.must(err)
+	for _, thread := range threads {
+		status, err := os.ReadFile(thread)
+		if err != nil {
+			continue
+		}
+		for line := range strings.Lines(string(status)) {
+			switch name, value, _ := strings.Cut(line, ":"); name {
+			case "voluntary_ctxt_switches":
+				u.voluntary += number(strings.TrimSpace(value))
+			case "nonvoluntary_ctxt_switches":
+				u.involuntary += number(strings.TrimSpace(value))
+			}
+		}
+	}
+	return u
 }
 
 func (w *world) hasOpen(p *testutil.Program, path string) bool {
