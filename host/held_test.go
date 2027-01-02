@@ -488,10 +488,12 @@ func TestAMachineHeldBackByRoomIsOneLimitForTheOrchestratorUntilItIsFree(t *test
 func TestAMachineHeldBackByRoomThatTakesNothingNewIsNoLimitOnceItsEarlierWorkEnded(t *testing.T) {
 	w := newSmall(t)
 	w.put(map[string]string{
-		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlimit = \"1h\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlimit = \"1h\"\ngates = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[gates.seen]\ncommand = \"small\"\n" + onlyRule,
 		"workflows/tidy.toml":  strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n",
 	})
-	w.created("sto_1")
+	w.created("sto_2")
+	w.withRevision("sto_1")
 	w.joinedBy(map[string]offer{"attic": {Items: 9, Load: &cloud.Load{Held: []cloud.Shortage{heldBy(cloud.MeasureSwap)}}}})
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
@@ -516,17 +518,24 @@ func TestAMachineHeldBackByRoomThatTakesNothingNewIsNoLimitOnceItsEarlierWorkEnd
 	}
 	const bySwap = "m2: held back by swap"
 	before := time.Now()
+	w.begin("sto_2", "host 1")
 	step := w.begin("sto_1", "host 2")
 	limits("while it takes work", bySwap)
 	w.sets("attic", "max_stories=0")
 	limits("while a step from before runs", bySwap)
 	must(t, w.Book.Away(before, satelle))
 	limits("after a time without a prime, while that step runs,", bySwap)
-	w.begin(own[1], "host 2")
+	task := w.begin(own[1], "host 2")
 	must(t, w.Book.Finish(step.Answer(engine.Passed, ""), satelle))
-	limits("while only its scheduled task from later runs")
+	limits("while only its scheduled task from later and a step of another machine run")
 	w.sets("attic", "max_stories=")
 	limits("when it takes work again", bySwap)
+	must(t, w.Book.Finish(task.Answer(engine.Passed, ""), satelle))
+	gate := w.beginGate("sto_1", "seen", "host 2")
+	w.sets("attic", "max_stories=0")
+	limits("while a gate from before runs", bySwap)
+	must(t, w.Book.Finish(gate.Answer(engine.Passed, ""), satelle))
+	limits("when that gate has ended")
 }
 
 func TestAnItemKeepsItsPlaceFromAFactoryThatWaitsWhileTheMachineIsHeldBack(t *testing.T) {
