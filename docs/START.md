@@ -162,8 +162,8 @@ satelle join "$SERVER" --as lead --no-service
 echo "$SERVER/f/$ORG-at-github/github"
 ```
 
-On that page the person presses "Install the App at GitHub" where it is not installed yet. If that did not connect it,
-they press "Connect at GitHub", and Connect beside the organisation if several are listed. They tick no repository.
+There the person presses "Install the App at GitHub" if it is not installed. Unless that connects it, they press
+"Connect at GitHub", and Connect beside the organisation if several are listed. They tick no repository.
 
 - The App is installed once for an organisation. Another factory, repository or machine of it is then connected with
   commands and no browser, as far as the installation reaches the repository.

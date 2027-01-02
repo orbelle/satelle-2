@@ -311,7 +311,7 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 	quota := &cloud.Quota{Processors: 2, Share: &share}
 	division := &cloud.Division{Here: cloud.Use{Memory: &memory, Processors: &processors}, Others: cloud.Use{Processors: &processors}}
 	const uses = "this factory uses 1.3 GB of memory and 0.7 processors, and the others together memory not known and 0.7 processors"
-	prime := map[string]bool{"a lead with a quota": true, "a lead with a quota and short of memory": true, "a lead with a quota below its most": true, "a lead with a quota that is not known": true}
+	prime := map[string]bool{"a lead with a quota": true, "a lead with a quota and short of memory": true, "a lead with a quota and short of swap": true, "a lead with a quota below its most": true, "a lead with a quota that is not known": true}
 	for name, c := range map[string]struct {
 		load *cloud.Load
 		full string
@@ -337,6 +337,7 @@ func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testin
 		"without a load that it says":             {nil, "", "not reported"},
 		"a lead with a quota":                     {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota}, "", measured + holds},
 		"a lead with a quota and short of memory": {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota, Short: &cloud.Shortage{Why: "free memory is 7% and the least is 10%"}}, "", measured + short + "; " + holds},
+		"a lead with a quota and short of swap":   {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota, Held: []cloud.Shortage{{Measure: "swap", Why: "swap is 60% and the most is 50%"}}}, full, measured + "held back: swap is 60% and the most is 50%; " + holds},
 		"a lead with a quota below its most":      {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures, Quota: quota}, "", measured + "held back by cpu use: " + past + "; " + holds},
 		"a lead with a quota that is not known":   {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: &cloud.Quota{Fault: "it is torn"}}, "", measured + "no limit holds it back: " + within + "; whether its processor quota holds it back is not known: it is torn"},
 		"a quota where another machine leads":     {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures, Quota: quota}, "", measured + "no limit holds it back: " + within},
