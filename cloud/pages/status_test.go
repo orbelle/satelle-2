@@ -9,9 +9,13 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
-const standing = home + "status"
+const (
+	standing    = home + "status"
+	unmovedOnes = "unmoved"
+)
 
 var (
 	aDot   = regexp.MustCompile(`<span class="dot (tone-[a-z]+)" role="img" aria-label="([^"]*)"`)
@@ -166,4 +170,54 @@ func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 		w.showsField("under its short name", detail, "Name", "ann-nut")
 		time.Sleep(time.Hour)
 	})
+}
+
+func itemsOf(body string) string {
+	return between(body, `<section class="panel" id="progress">`, "</section>")
+}
+
+func TestStatusAndAnItemSayWhatMovesItAndSinceWhenItCameNoNearer(t *testing.T) {
+	t.Parallel()
+	ago := 50 * time.Hour
+	w := newWorldAt(t, func() time.Time { return time.Now().Add(-ago) })
+	older := working(4, "home")
+	older.Version, older.Offer = "2.3.1", offertest.Of(`{"items":2}`)
+	w.source.hosts = []cloud.Host{older}
+	w.equal("with no item", []string{words(itemsOf(w.page(standing)))}, "Items Not done 0 Nothing moves 0")
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	var came time.Time
+	w.book.View(func(_ engine.Applied, state engine.State) { came = state.Items["sto_1"].Entered })
+	ago = 3 * time.Hour
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.create("sto_3", engine.Created{Title: "Haiku"})
+	w.must(w.book.Pause("sto_1", "", time.Now().Add(time.Hour), "no paper", keeper))
+
+	body := itemsOf(w.page(standing))
+	w.has("while all are moved", words(body), "Not done 3 Longest no nearer to its end Ode 2d 2h Nothing moves 0")
+	if strings.Contains(body, "tone-held") || strings.Contains(body, "fault") {
+		t.Errorf("no item without a mover is marked as a fault:\n%s", body)
+	}
+	w.has("the longest", body, `<a href="`+listed+`/sto_1">Ode</a>`)
+	w.shows(filter(unmovedOnes), "Nothing moves 0", "Nothing fits.")
+
+	w.must(w.book.Pause("sto_2", "", time.Time{}, "no ink", keeper))
+	w.must(w.book.Pause("sto_3", "sto_2", time.Time{}, "the same ink", keeper))
+	ago = time.Hour
+	w.must(w.book.Unpause("sto_1", "there is paper", keeper))
+	w.must(w.book.Pause("sto_1", "", time.Now().Add(time.Hour), "no light", keeper))
+	body = itemsOf(w.page(standing))
+	w.has("with two that nothing moves", words(body), "Not done 3 Longest no nearer to its end Ode 2d 2h Nothing moves 2 This is a fault: ")
+	w.has("with two that nothing moves", body, `<dd class="tone-held"><a href="`+filter(unmovedOnes)+`">2</a>`)
+	list := w.page(filter(unmovedOnes))
+	w.equal("the list of those that nothing moves", entriesOf(list), "sto_2", "sto_3")
+	w.has("the list of those that nothing moves", words(list), "All 3", "Nothing moves 2")
+
+	w.showsField("an item on hold until a time", w.page(listed+"/sto_1"), "No nearer to its end since", came.UTC().Format("2006-01-02 15:04")+" UTC")
+	w.has("an item on hold until a time", words(w.page(listed+"/sto_1")), "Moves it next it goes on at ")
+	w.showsField("an item that nothing moves", w.page(listed+"/sto_2"), "Moves it next", "nothing moves it: its hold has neither a time nor an item")
+	detail := w.page(listed + "/sto_3")
+	w.has("an item that waits for another", words(detail), "Moves it next it waits for sto_2, which is on hold at idea Elegy")
+	w.has("an item that waits for another", between(detail, "<dt>Moves it next</dt>", "</dd>"), `<a href="`+listed+`/sto_2">Elegy</a>`)
+	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
+	w.hides(listed+"/sto_2", "Moves it next", "No nearer to its end since")
 }

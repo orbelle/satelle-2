@@ -393,7 +393,7 @@ factory that is filled: no start of a program, no release and no page.
 
 - *When it is of use.* When rows are wrong by a fault that wrote them, and the running release no longer has that fault.
   Also once after the update to the first release whose `satelle status` has the line `not done:`: rows from before do not hold when an
-  item last came nearer to its end, and `progress` of the part `status` is wrong until then. `satelle status` of a machine is right without it.
+  item last came nearer to its end, and `progress` of the part `status` is wrong until then, as is the time on the page Status. `satelle status` of a machine is right without it.
   It is not for a story that is stopped at an event which the running program cannot work in: it stops there again. Nor is it for
   a factory whose first filling has not ended, and the page offers none there. Let all copies of `satelle-server` and `satelle-hub`
   be of one release first, because a program writes only the columns and keys that it knows.
