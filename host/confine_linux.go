@@ -180,15 +180,20 @@ func bytesIn(kilobytes []int64) (sum int64) {
 	return sum
 }
 
-func statusOf[T int | int64](pid T) string { return fmt.Sprintf("/proc/%d/status", pid) }
+func statusOf(pid int) string { return fmt.Sprintf("/proc/%d/status", pid) }
 
 func isInItsParent(pid int) bool {
-	own, err := figures(statusOf(pid), "VmSize", "PPid")
+	parent, _, err := above(pid)
 	if err != nil {
 		return false
 	}
-	parent, err := figures(statusOf(own[1]), "VmSize")
-	return err == nil && parent[0] == own[0] && ageOf(pid) < seldom
+	before, first := figures(statusOf(parent), "VmSize")
+	own, second := figures(statusOf(pid), "VmSize")
+	after, third := figures(statusOf(parent), "VmSize")
+	if errors.Join(first, second, third) != nil {
+		return false
+	}
+	return min(before[0], after[0]) <= own[0] && own[0] <= max(before[0], after[0]) && ageOf(pid) < seldom
 }
 
 func ageOf(pid int) time.Duration {

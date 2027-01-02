@@ -112,16 +112,28 @@ func TestAProgramRunsAndWhatItLeftIsEndedWhereTheKernelListsNoChildren(t *testin
 	}
 }
 
-func seemsAbove() (seems bool, err error) {
+func seemsAbove() (seems bool, each string, err error) {
 	pids, sum := append(allBelow(), os.Getpid()), int64(0)
 	for _, pid := range pids {
-		of, _ := figures(statusOf(pid), resident...)
+		of, err := figures(statusOf(pid), resident...)
 		sum += bytesIn(of)
+		each += fmt.Sprintf("\nprocess %d: %d bytes", pid, bytesIn(of))
+		if err != nil {
+			each += ", " + err.Error()
+		}
 	}
 	if taken := takenBy(pids, sharesBelow); taken > sharesBelow {
-		return false, fmt.Errorf("%d bytes are counted, and that is above %d", taken, sharesBelow)
+		return false, each, fmt.Errorf("%d bytes are counted, and that is above %d%s", taken, sharesBelow, each)
 	}
-	return sum > sharesBelow, nil
+	return sum > sharesBelow, fmt.Sprintf("%d bytes together, with a limit of %d%s", sum, sharesBelow, each), nil
+}
+
+func sharesAbove() error {
+	seems, each, err := seemsAbove()
+	if err == nil && !seems {
+		err = fmt.Errorf("what each process has is not above the limit: %s", each)
+	}
+	return err
 }
 
 func keeperLooks(times int) error {
@@ -129,8 +141,8 @@ func keeperLooks(times int) error {
 	if err != nil {
 		return err
 	}
-	if seems, err := seemsAbove(); err != nil || !seems {
-		return fmt.Errorf("what is shared does not count for each process: %v", err)
+	if err := sharesAbove(); err != nil {
+		return err
 	}
 	after, _, err := bytesRead("self")
 	if err != nil {
@@ -141,11 +153,14 @@ func keeperLooks(times int) error {
 	for now := began; err == nil && now-began < times*(after-before); now, _, err = bytesRead(keeper) {
 		time.Sleep(between)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return sharesAbove()
 }
 
 func sharesMemory(pids string, then []string) error {
-	const shared, own = 32 << 20, 160 << 20
+	const shared, own = 64 << 20, 160 << 20
 	if pids == "" {
 		if _, err := unix.Mmap(3, 0, shared, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED|unix.MAP_POPULATE); err != nil {
 			return err
@@ -173,8 +188,14 @@ func sharesMemory(pids string, then []string) error {
 			ends <- err
 		}()
 	}
+	go func() {
+		for ctx.Err() == nil {
+			unix.Mmap(-1, 0, os.Getpagesize(), unix.PROT_NONE, unix.MAP_PRIVATE|unix.MAP_ANON)
+			time.Sleep(50 * time.Microsecond)
+		}
+	}()
 	for seen := 0; seen < 50 && len(ends) == 0; {
-		seems, err := seemsAbove()
+		seems, _, err := seemsAbove()
 		if err != nil {
 			return err
 		}
@@ -197,6 +218,8 @@ func sharesMemory(pids string, then []string) error {
 		return err
 	}
 	started := fmt.Sprintln(os.Getpid())
+	var sharing []*exec.Cmd
+	defer func() { runtime.KeepAlive(sharing) }()
 	for range 4 {
 		cmd := exec.Command(os.Args[0], sharesIt, "")
 		cmd.ExtraFiles = []*os.File{file}
@@ -213,6 +236,7 @@ func sharesMemory(pids string, then []string) error {
 		if _, err := out.Read(make([]byte, 1)); err != nil {
 			return err
 		}
+		sharing = append(sharing, cmd)
 		started += fmt.Sprintln(cmd.Process.Pid)
 	}
 	if err := os.WriteFile(pids, []byte(started), 0o644); err != nil {
@@ -258,7 +282,11 @@ func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *tes
 		if got := cmd.ProcessState.ExitCode(); got != code || spentIn(kept) != spent || said != "all of it\n" {
 			t.Errorf("with %v it ends with %d and not %d (%v), spent %d and said %q", then, got, code, err, spentIn(kept), said)
 		}
-		if ran := pidsIn(t, pids); len(ran) != started || !allDead(ran) {
+		ran := pidsIn(t, pids)
+		if len(ran) != started {
+			t.Errorf("with %v it started %v, and not %d processes", then, ran, started)
+		}
+		if !allDead(ran) {
 			t.Errorf("with %v something is not dead: %v", then, ran)
 		}
 	}
