@@ -387,64 +387,68 @@ func TestTheLogOfAnItemAndTheListOfStoriesArePrintedRowByRow(t *testing.T) {
 	const rows = 5
 	broken := errors.New("the ledger cannot be read")
 	name := func(i int) string { return fmt.Sprintf("row-%d", i) }
-	handed := func(writes int, fails bool, out *bytes.Buffer, hand func(i int) error) func() error {
-		pass := 0
+	handed := func(fails bool, out *bytes.Buffer, hand func(i int) error) (each func() error, streamed func() bool) {
+		printed := map[int]bool{}
 		return func() error {
-			pass++
-			for i := range rows {
-				if pass == writes && i != 0 && !strings.Contains(out.String(), name(i-1)) {
-					t.Errorf("row %d is read before row %d is printed", i+1, i)
+				for i := range rows {
+					if i != 0 && strings.Contains(out.String(), name(i-1)) && !strings.Contains(out.String(), name(i)) {
+						printed[i-1] = true
+					}
+					if fails && i == rows-1 && out.Len() != 0 {
+						return broken
+					}
+					if err := hand(i); err != nil {
+						return err
+					}
 				}
-				if pass == writes && fails && i == rows-1 {
-					return broken
-				}
-				if err := hand(i); err != nil {
-					return err
-				}
+				return nil
+			}, func() bool {
+				return len(printed) == rows-1
 			}
-			return nil
-		}
 	}
 	none := func() error { return errors.New("the item has no entries") }
-	log := func(print func(c call, each eachEvent) error) func(call, int, bool, *bytes.Buffer) error {
-		return func(c call, writes int, fails bool, out *bytes.Buffer) error {
+	log := func(print func(c call, each eachEvent) error) func(call, bool, *bytes.Buffer) (bool, error) {
+		return func(c call, fails bool, out *bytes.Buffer) (bool, error) {
 			var see func(ledger.Event) error
-			pass := handed(writes, fails, out, func(i int) error {
+			pass, streamed := handed(fails, out, func(i int) error {
 				return see(ledger.Event{Sequence: uint64(i + 1), At: "2026-12-26T01:02:03Z", Actor: "satelle", Operation: "engine.moved", Subject: "sto_a", Evidence: fmt.Sprintf(`{"To":"code","Reason":%q}`, name(i))})
 			})
-			return print(c, func(to func(ledger.Event) error) error {
+			err := print(c, func(to func(ledger.Event) error) error {
 				see = to
 				return pass()
 			})
+			return streamed(), err
 		}
 	}
+	list := func(c call, fails bool, out *bytes.Buffer) (bool, error) {
+		var see func(row) error
+		pass, streamed := handed(fails, out, func(i int) error { return see(row{ID: name(i), Title: "a story"}) })
+		err := c.stories(func(to func(row) error) error {
+			see = to
+			return pass()
+		})
+		return streamed(), err
+	}
+	one := log(func(c call, each eachEvent) error { return c.logOne(each, nil, none) })
 	for _, c := range []struct {
-		name   string
-		call   call
-		writes int
-		print  func(c call, writes int, fails bool, out *bytes.Buffer) error
+		name  string
+		call  call
+		print func(c call, fails bool, out *bytes.Buffer) (streamed bool, err error)
 	}{
-		{"log ID", call{}, 3, log(func(c call, each eachEvent) error { return c.logOne(each, nil, none) })},
-		{"log ID with colours", call{colours: true}, 4, log(func(c call, each eachEvent) error { return c.logOne(each, nil, none) })},
-		{"log ID --json", call{json: true}, 1, log(func(c call, each eachEvent) error { return c.logJSON(each, none) })},
-		{"story ls", call{}, 2, nil},
-		{"story ls --json", call{json: true}, 1, nil},
+		{"log ID", call{}, one},
+		{"log ID with colours", call{colours: true}, one},
+		{"log ID --json", call{json: true}, log(func(c call, each eachEvent) error { return c.logJSON(each, none) })},
+		{"story ls", call{}, list},
+		{"story ls --json", call{json: true}, list},
 	} {
-		if c.print == nil {
-			c.print = func(of call, writes int, fails bool, out *bytes.Buffer) error {
-				var see func(row) error
-				pass := handed(writes, fails, out, func(i int) error { return see(row{ID: name(i), Title: "a story"}) })
-				return of.stories(func(to func(row) error) error {
-					see = to
-					return pass()
-				})
-			}
-		}
 		for _, fails := range []bool{false, true} {
 			var out bytes.Buffer
 			of := c.call
 			of.out = &out
-			err := c.print(of, c.writes, fails, &out)
+			streamed, err := c.print(of, fails, &out)
+			if !streamed {
+				t.Errorf("%s does not print each row before it reads the next", c.name)
+			}
 			if fails != errors.Is(err, broken) || !fails && err != nil {
 				t.Errorf("%s ends with %v", c.name, err)
 			}
