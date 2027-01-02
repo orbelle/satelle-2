@@ -443,7 +443,11 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	l := &list{at: k.to(atStories), who: who}
 	views, backlog := slices.Clone(k.views), k.backlog()
 	p := k.sheet()
-	l.read(k, q, append(views, backlog))
+	still := folder{show: unmoved}
+	if q.Get("show") == unmoved {
+		still = k.unmoved()
+	}
+	l.read(k, q, append(views, backlog, still))
 	l.Awaits = k.awaits
 	if name := l.repository(); name != "" {
 		l.at, l.Awaits = k.to(inRepository(name)), k.awaited[name]
@@ -453,6 +457,9 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		views = slices.Insert(views, slices.IndexFunc(views, func(f folder) bool {
 			return slices.Contains([]string{engine.InStart, engine.InQueue, engine.InWaiting}, f.kind)
 		}), backlog)
+	}
+	if l.Show == still.show {
+		views = append(views, still)
 	}
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
@@ -488,7 +495,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		if every.Active || g.Active {
 			l.All, listed, active = l.All+fits[i].Covers, listed+g.Count, append(active, i)
 		}
-		if f.show != backlog.show {
+		if f.show != backlog.show && f.show != still.show {
 			every.Count += g.Count
 		}
 		if g.Active || len(f.entries) != 0 && !(whole && f.kind == backlog.kind) {

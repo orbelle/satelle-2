@@ -57,7 +57,7 @@ func GroupIn(file string) Group {
 	return Group{n, strings.TrimSpace(began), isKept(file)}
 }
 
-func spentIn(file string) (limit int64) {
+func SpentIn(file string) (limit int64) {
 	data, _ := os.ReadFile(file)
 	if said := strings.Split(string(data), "\n"); len(said) > 2 {
 		limit, _ = strconv.ParseInt(said[2], 10, 64)
@@ -187,8 +187,8 @@ func (f *Factory) whoReads() (Caller, error) {
 }
 
 func (f *Factory) outside() (Caller, error) {
-	if program := AgentAround(); program != "" {
-		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
+	if program, id := sessionAround(); program != "" {
+		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Session: id, Roles: []string{engine.Orchestrator}}}, nil
 	}
 	work, err := f.ForWork()
 	if err != nil {

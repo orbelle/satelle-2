@@ -30,7 +30,7 @@ func (f *Factory) CallerOf(c Carried) (factory.Caller, error) {
 		return by, err
 	}
 	if by.Kind == ledger.KindAgent {
-		by.Roles = []string{engine.Orchestrator}
+		by.Roles, by.Session = []string{engine.Orchestrator}, factory.SessionNamed(c.Session)
 		return by, nil
 	}
 	f.Book.View(func(applied engine.Applied, _ engine.State) {

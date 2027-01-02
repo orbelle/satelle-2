@@ -102,7 +102,7 @@ func (k *kept) bar() menu {
 	}
 	for _, t := range k.stops {
 		at := slices.IndexFunc(needs.entries, func(e placed) bool { return e.trouble != nil && e.trouble.ID == t.ID })
-		if at >= 0 && t.Kind == engine.KindLimit && !t.Asked() {
+		if at >= 0 && t.Kind == engine.KindLimit && !t.Passed() {
 			e := needs.entries[at]
 			m.Limits = append(m.Limits, limited{e.trouble.since, at, k.turn(e) == engine.Operator})
 		}

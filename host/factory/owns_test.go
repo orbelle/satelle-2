@@ -15,7 +15,10 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const ownsHook = `{"type":"command","command":"satelle may-change || exit 1","timeout":30}`
+const (
+	stopHook = `{"type":"command","command":"satelle may-stop || exit 1","timeout":30}`
+	ownsHook = `{"type":"command","command":"satelle may-change || exit 1","timeout":30}`
+)
 
 func TestCheckAndApplyRefuseAnOwnsFileThatIsWrong(t *testing.T) {
 	w := hosttest.NewSmall(t)

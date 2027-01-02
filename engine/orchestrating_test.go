@@ -119,14 +119,14 @@ func TestAnAgentDealsOnlyWithWhatHasWaitedWhileASessionIsThere(t *testing.T) {
 	w.refused(w.book.Create("sto_8", Created{}, by), "steward has begun on nothing that waited for the orchestrator")
 	w.refused(w.book.Pause("sto_6", "", time.Time{}, "not now", by), "has begun on nothing")
 	w.refused(w.book.Reply(young, "1", "it is dear", by), fresh)
-	w.refused(w.book.Resolve(late, "a new disk", by), fresh)
+	w.refused(w.book.Resolve(late, "a new disk", time.Time{}, by), fresh)
 	w.refused(w.book.AnswerWish(recent, "it is", by), fresh)
 	w.refused(w.book.Move("sto_4", "backlog", "", "again", by), fresh)
 	w.refused(w.book.BeginOn(strconv.FormatUint(young, 10), by), fresh)
 	w.raisesAs(by, limitOn("sto_6"), 0)
 
 	w.must(w.book.Reply(old, "1", "it is dear", by))
-	w.must(w.book.Resolve(blocker, "a new quill", by))
+	w.must(w.book.Resolve(blocker, "a new quill", time.Time{}, by))
 	w.must(w.book.AnswerWish(message, "it is", by))
 	w.must(w.book.Move("sto_7", "backlog", "", "again", by))
 	w.must(w.book.Create("sto_8", Created{}, by))
@@ -680,5 +680,22 @@ func TestTheTimeOfAScheduleGoesOnBesideWhatWaits(t *testing.T) {
 		w.must(w.book.Move("sto_2", "blocked", "", "stuck", owner))
 		w.startedFor(w.runs(3, "after a run that went on past the time"))
 		next(w.now().Add(24 * time.Hour).Add(map[bool]time.Duration{true: 0, false: -time.Minute}[when == daily]))
+	}
+}
+
+func TestTheAnswersOfASessionAndOfAnAgentCountTogether(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t)
+	w.create("sto_1", Created{})
+	w.pause("sto_1")
+	w.stoodFor(w.putsOff("sto_1", "no paper", orchestrator), ForNobody, 1)
+	id := w.standstill("sto_1").ID
+	by := w.steward(false)
+	w.refused(w.book.Resolve(id, "no ink", time.Time{}, by), "is closed only by a move, an end, or an answer with a reason and a time")
+	w.stoodFor(w.putsOff("sto_1", "no ink", by), ForNobody, 2)
+	w.stoodFor(w.standstill("sto_1"), ForOrchestrator, 2)
+	w.stoodFor(w.putsOff("sto_1", "no light", by), ForPerson, 3)
+	for _, who := range []Actor{by, orchestrator} {
+		w.refused(w.book.Resolve(id, "no quill", w.now().Add(time.Hour), who), "is answered by the operator")
 	}
 }

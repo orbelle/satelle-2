@@ -173,7 +173,7 @@ func (c *Child) watch() {
 	}
 	c.Log.Close()
 	c.Mu.Lock()
-	c.Spent = cmp.Or(c.Spent, spentIn(c.File))
+	c.Spent = cmp.Or(c.Spent, SpentIn(c.File))
 	c.Mu.Unlock()
 	EndLeft(c.File)
 	close(c.Over)

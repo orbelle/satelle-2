@@ -382,7 +382,7 @@ type Process struct {
 
 func (c *Child) Recorded(f *Factory, l *Loans) (p *Process, err error) {
 	p = &Process{ID: c.pid, File: c.File, Scratch: c.Scratch, Attached: c.Attached, SignIn: c.SignIn, Output: filepath.Join(c.Scratch, "out"), Session: c.Session, Deadline: c.Deadline,
-		Late: c.Late, Over: c.Exited, Lost: c.Lost, Status: uint32(c.Status), Memory: cmp.Or(c.Spent, spentIn(c.File))}
+		Late: c.Late, Over: c.Exited, Lost: c.Lost, Status: uint32(c.Status), Memory: cmp.Or(c.Spent, SpentIn(c.File))}
 	if c.Session == "" {
 		return p, nil
 	}

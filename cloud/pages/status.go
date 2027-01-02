@@ -6,11 +6,26 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 var levels = []string{query.Harmless: toneOff, query.Slows: toneSome, query.Stops: toneBad}
 
 func until(at time.Time) string { return at.UTC().Format("2 Jan 15:04") + " UTC" }
+
+type moving struct {
+	engine.Progress
+	Since cell
+	List  string
+}
+
+func (p page) Progress() moving {
+	s := moving{Progress: engine.ProgressOf(p.applied, p.state, p.now), List: p.Base + filterAt(unmoved)}
+	if s.Longest != nil {
+		s.Since = p.age(s.Longest.Since)
+	}
+	return s
+}
 
 func (p page) MachineStatus() table {
 	all := machines(p.Hosts, p.Status.Runs)

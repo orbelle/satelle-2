@@ -37,6 +37,9 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
+Above Actions, and only when there is one, "Put off three times, for the operator" lists the actions about an item that
+stands still that [came to the operator](#close-an-action-about-an-item-that-stands-still): each with the item, for how long
+it has come no nearer to its end, the answers so far with the last one last, and the next move.
 The last line under an item that has not ended, `next:`, has the one thing that moves it next: a step or gate that is
 under way or waits for a place, a time, another item with its ID and how it stands, a person, or the orchestrator. Or it
 says that nothing moves it. `satelle story show` has it as `next`. Trials have none: their end belongs to the change
@@ -1762,7 +1765,8 @@ holds something. A filter shows its view alone, together with the words, categor
 tags and other filters that are chosen, and its number counts what those leave. The
 filter is in the address as `show`, so it can be kept and sent. The filter Backlog,
 `show=start`, has all that waits to start and is not in Next. It is reached from the tile of the factory, and
-is listed only while it is chosen, in place of the filters of the single steps where stories start. Items that ended are in
+is listed only while it is chosen, in place of the filters of the single steps where stories start. The filter Nothing
+moves, `show=unmoved`, is listed only while it is chosen too, and the page Status leads there. Items that ended are in
 no view, unless a message about them waits: they are listed under All, when they are
 switched on. The filter of a queue also shows the queue with the form that starts it. The addresses that the views had
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
@@ -1796,6 +1800,14 @@ and all its tags in the same colours, and a click opens it. Its view names the a
 the key for work when it signed in with one, and says at Places how many items it takes. A machine that is not seen or that
 is in trouble, and an agent that cannot work, stands first with its trouble as `state:`, and an agent at its limit says
 until when in `until:`. Status sets nothing.
+
+Above the machines, Status has the three numbers of the line `not done:` of `satelle status`: how many items have not ended,
+which one has gone longest without coming nearer to its end and for how long, and how many have nothing that moves them.
+The second leads to that item. The third is shown also when it is 0, says that it is a fault when it is more, and leads
+to the list of those items, which is the filter `show=unmoved` of the page Stories. The view of an item that has not ended
+has at Moves it next what moves it, with a link to each item that it waits for, and since when it has come no nearer to its
+end, which a further hold does not change. A dash stands for the time, and the view leaves it out, where the rows of an
+earlier release do not hold it, until they are [written anew](HOSTING.md#the-live-rows).
 
 Every list on the pages of a factory has the same row, and every list of a page has its columns at the same edges:
 actions, stories, tasks, requests, queues, machines, agents, members, epics, workflows, runs and channels. The lists of
@@ -2951,6 +2963,8 @@ satelle action resolve 412 "installed quill on nut"
 satelle ask 412 question.toml
 ```
 
+- One about an item that stands still is closed in its own way: see
+  [below](#close-an-action-about-an-item-that-stands-still).
 - `resolve` needs a reason. One that Satelle found stays until its cause is gone. Until then it is for `nobody`, and
   `satelle status` says what was done, by whom and when. One that an agent or the orchestrator raised ends at once.
 - When a `limit` that was resolved becomes a `blocker`, it is for whom it was before, and still says what was done. When
@@ -3027,7 +3041,7 @@ number.
 A limit is a warning, and its view has the button Clear. The limit is then gone for you, on each of your devices, and
 stays for the other members. Nothing changes in the factory, and nothing is written to its ledger. It comes back when it
 becomes a blocker, also if it is a limit again later, or when it ends and begins again. Other words or another machine do not bring
-it back. While the operator is asked about a limit, it is in the list of every member and cannot be cleared. After the
+it back. While the operator is asked about a limit, or has it after the third answer, it is in the list of every member and cannot be cleared. After the
 answer it is gone again for whoever had cleared it. A blocker cannot be cleared. When the limit became a blocker, or the
 operator was asked about it, after the page was shown, the view stays, and a line in it says why. Below the list a link
 shows the cleared rows again, last, each with `cleared` under its title, and hides them again. They come into view with `cleared=1` in the address.
@@ -3074,8 +3088,43 @@ Some are for the whole factory or for a place in it:
 `nothing moves it`, `each waits for the other`, `others wait for it, and it does not go on` and `no nearer to its end`
 say of each item what moves it next. They come within a minute, the first three also in a factory that sets no
 time, and end by themselves when the cause is gone: the item ended, came nearer to its end or was moved. An item that is
-in one of the first three gets no other when its time is over: the one that it has says so, and is for the orchestrator
-again if somebody had resolved it.
+in one of the first three gets no other when its time is over: the one that it has says so. One that an earlier release
+resolved without a time is then for the orchestrator again.
+
+#### Close an action about an item that stands still
+
+These four kinds of action are not closed by a reason alone. Each begins with the next move as a command that the workflow
+allows now, such as `next: satelle unhold sto_9`. Where another open item holds this one up, it is the move of that one.
+When the orchestrator has no move, the action says so, and who can move the item with which command. There are three ways
+to close it:
+
+- a move: run the command that it names, or any other that brings the item on;
+- an end: move the item to a step where it ends;
+- an answer that says why the item still waits, and until when:
+
+```sh
+satelle action resolve 412 --until 2026-12-24T15:00 "the shop is closed until then"
+```
+
+- Without `--until` the answer is refused, and the refusal names these ways. So is one with a time that is over or that
+  cannot be read. Any other blocker or limit is resolved without a time, and refuses one.
+- Until that time the action is for `nobody`. Then, when the item has come no nearer to its end, it is open again under its
+  number, with each earlier answer, its time and who gave it.
+- Each such answer counts, whatever its words are and whoever gives it, a session, an agent that acts as the orchestrator or
+  a person. Where several items share the action, the answer counts for each of them.
+- The count starts again when the item comes nearer to its end, which is when it gets to a step that is new to it and not
+  parked. A hold, the end of a hold and a move back to an earlier step leave it as it is, and so does another action about
+  the same item.
+- The third answer closes nothing. The action goes to the operator with the three answers, and from then on the
+  orchestrator can neither answer it nor ask about it. It can still move the item where the workflow lets it.
+- The operator moves the item, ends it, or answers with the same command, which needs the right `answer`. The action is then
+  closed until that time, and comes back to the operator and not to the orchestrator.
+- `satelle log 412` has each answer with its reason, its time and who gave it. `resolved` in the part `actions` of
+  `satelle query` has the time as `until`. A limit that a member had cleared on the pages is in the list again once it is
+  with the operator, and cannot be cleared then.
+
+Update the server and every machine of the factory before the first answer with a time. An earlier prime takes it as closed
+for good.
 
 While no machine is prime, nothing is raised and nothing ends. The pages then say by themselves which machines do not
 answer: each has a row with `no answer`, for the operator, that leads to the machine and cannot be cleared. A machine whose
@@ -4001,8 +4050,9 @@ satelle install hooks
   [keeps it from what another repository owns](#keep-a-session-from-what-another-repository-owns), for each agent program
   that Satelle has such a hook for. Today `claude`, `agy` and `pi` have both, and `grok` has the second. The files are in
   the table there, and `pi` has the first in a file of its own, `.pi/extensions/satelle-brief.js`.
+- For `claude` it also brings the one that [holds a session back once](#hold-a-session-back-once), so `claude` has three.
 - Commit each file that it names. A clone and another machine then have the hooks too. Nothing in them is of the machine
-  on which you ran it.
+  on which you ran it. A factory made by the starter [lands them by a story](#land-the-hooks-by-a-story) instead.
 - Run it again after an update of Satelle. A hook in an earlier form is replaced, and so is one that calls a command which
   this program does not have. What others wrote in the file stays. When all is there, no file is changed.
 - When git ignores such a file and does not track it, the command prints the ignore file, the number of the line and its
@@ -4016,12 +4066,60 @@ A hook is a help and no wall. Whoever has the files can take it out, and a sessi
 it. A rule that has to hold is held by a gate of the workflow: see
 [The workflow files](SUBSTRATE.md#the-workflow-files).
 
+### Land the hooks by a story
+
+In a factory made by [the starter](#start-from-a-factory-that-works), a story of the category `hooks` runs
+`satelle install hooks` and lands what it wrote. Ask for it in plain words with
+`satelle request "Bring the hooks of Satelle up to date."`, or raise it with `satelle story new hooks.toml`:
+
+```toml
+title = "Bring the hooks of Satelle up to date"
+text = "- AC1: The files of hooks hold what satelle install hooks writes, and nothing else changes."
+repository = "NAME"
+category = "hooks"
+```
+
+- A command does the work, and no agent. It starts from the newest commit of the branch, and its commit holds only what
+  the installer wrote.
+- The gates `validate` and `review` judge the commit before it lands.
+- When all hooks are there already, the story ends as done without a commit.
+- When the installer ends with an error, or git ignores a file that it writes, nothing lands. The story waits at
+  `blocked`, and the reason names the file and what the installer said of it. Mend that on the branch, and run
+  the step again with `satelle move ID @prior "the file is mended"`.
+
+A factory that was made before takes this over first, by a story of its own process. In one made by the starter that is a
+story of the category `substrate`. These are the files:
+
+- `.satelle/workflows/hooks.toml` and `.satelle/scripts/hooks`, which are new
+- `.satelle/workflows/factory.toml`: the rule for the category `hooks`, and `hooks` in `can_run.roles.worker`
+- `.satelle/workflows/request.toml`: `hooks` in `raises.workflows`
+- `.satelle/skills/request.md`, `.satelle/skills/review.md` and `.satelle/README.md`
+
+How they are taken over depends on the source that `satelle.toml` names:
+
+- **It is the starter.** `satelle newer --revision vX.Y.Z` lists the files, with the tag of the release that
+  `satelle version` names, and `satelle newer --revision vX.Y.Z FILE | git apply` takes one over: see
+  [Take over what is newer in the source](#take-over-what-is-newer-in-the-source). `factory.toml` and `skills/request.md`
+  are listed as `changed here too`, because the name of your repository was filled in there. In `skills/request.md`
+  that name is beside the changed lines, so `git apply` refuses it: change those lines by hand.
+- **It is another one, or there is none.** Copy the two new files by hand from the folder `starter` of this repository at
+  that tag, and make the same changes in the files of your factory that do the work of the others. `.satelle/scripts/hooks`
+  has to be executable. In `hooks.toml`, name the gates and the script for landing that your factory has, and give the
+  workflow `hooks` to a role that works on stories, where there are roles.
+
+Once that story is applied, a story of the category `hooks` follows and lands the files of hooks.
+
 ## Tell a session what waits
 
 An agent session that a person opens in the factory knows nothing of Satelle by itself, and may ask its questions only
 in its chat. `satelle brief` prints what it needs to know:
 
 - the name of the factory and its folder,
+- what the goal of each session is, in the sentence of the [principles](PRINCIPLES.md),
+- each item that this session took and that has not ended, with its step and what moves it next: see
+  [what taking means](#hold-a-session-back-once),
+- how many items of the factory are not done and how many of them nothing moves, with the first by ID and next move, those
+  that nothing moves before the others,
 - that work that happens outside of Satelle is not recorded in it,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
@@ -4034,6 +4132,15 @@ in its chat. `satelle brief` prints what it needs to know:
 The brief has at most 8,000 characters. Each list says how many entries it has, and each entry is cut at 300 characters.
 Entries that do not fit are counted at the end of their list, as in `and 12 more: satelle status`, and that command shows
 them.
+
+What a session took can be named only where its program gives each command the ID of the session:
+
+| Program | What the brief names |
+|---|---|
+| `claude` | what the session took, at its start, when it is resumed and after its context was compacted |
+| `agy` | what the session took, where `GEMINI_SESSION_ID` is set |
+| `grok` | no hook brings the brief, and `satelle brief`, run in the session, names what it took |
+| `pi`, and any other | nothing of it, because Satelle knows no ID of the session |
 
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
@@ -4107,6 +4214,56 @@ For another agent program, have it run `satelle brief` when a session starts and
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first unless it already has the brief, and again
 after its context was compacted. Claude Code, agy and pi may read that file too, and get the brief already.
+
+## Hold a session back once
+
+A session of Claude Code that wants to stop before its story has come to its end is held back once. It reads what is not
+done, with the step and the next move of each, and goes on. When it wants to stop again it is let go, also when nothing
+was done in between.
+
+It is held back when one of these is left:
+
+- an item that it took and that has not ended, when nothing moves that item or when it waits for the orchestrator. An item
+  that waits for such a one counts too,
+- what [waits for the orchestrator](#tell-a-session-what-waits), when the session leads the factory and no other session
+  took that item.
+
+It is not held back:
+
+- when all that is left waits for a person, for another party outside, for a time, for a place, or for work that Satelle
+  runs by itself,
+- when it took nothing and does not lead,
+- for what another session took, also when the same person opened both,
+- as the agent of a step, a script or a gate that Satelle started.
+
+What the words mean:
+
+| Word | What it means |
+|---|---|
+| takes an item | `satelle begin`, or an act on the item that is recorded, such as `move`, `hold`, `story tag`, `story revise` or `answer` |
+| only asks | raising a story or a request, `satelle ask`, `satelle raise`, `message tell`, and a question to another factory: the session takes nothing by it and does not lead. With `--for NUMBER` it deals with a message that waited, and counts |
+| leads | the session did something that waited for the orchestrator at that moment, or an act on the factory and on no item, such as `order`, `setting`, `lead` or the start of a queue |
+| leaves an item | `satelle leave ITEM`, also after the item went on, and in a factory where no step acts as the orchestrator |
+
+A command that was refused counts for nothing. What a session took stays taken until the item has ended, also when the
+item goes on in between. That a session leads can be forgotten once it is 30 days since it last did so.
+
+Each item holds a session back once. It does so again, once, only when it came to wait since: when it entered its step
+anew, or when a new action or message on it waits. What the session was told is kept on this machine, in
+`.satelle/runtime/told/`, and is removed after 30 days.
+
+To install it, run [`satelle install hooks`](#install-the-hooks-of-satelle) in the checkout and commit
+`.claude/settings.json`. `satelle init` does so in a new factory. Each of them brings it with all other hooks.
+
+To take it out, remove the entry with `may-stop` in its `command` under `Stop` in `.claude/settings.json`, and commit the
+file. A later `satelle install hooks` brings it back.
+
+- `agy`, `pi` and `grok` have no such hook. `grok` reads the hooks of `claude`, and is let go by this one.
+- When Satelle cannot tell what is left, such as when the state cannot be read or after 10 seconds, the session is let go
+  and shows why.
+- An older `satelle` on the `PATH` does not have the command. The session is let go and shows that.
+- A session on a [machine that stands by](#give-a-command-on-any-machine) is known only when the prime has this release
+  too. An older prime records the act without the session.
 
 ## Keep a session from what another repository owns
 
@@ -5225,6 +5382,7 @@ holds one test for each of these paths and no other:
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
 40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
+41. A person asks for the hooks of Satelle in a factory started from the small one. A command installs them, they land reviewed, a second story changes nothing, and one whose file cannot be changed or is ignored by git waits with the reason.
 
 Anything smaller is a unit test, beside the code.
 

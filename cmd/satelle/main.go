@@ -146,9 +146,11 @@ Then satelle help start prints the page that leads an agent from nothing to the 
   action withdraw ID [--for NUMBER] REASON
                                     for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
-  action resolve ID [--for NUMBER] REASON
+  action resolve ID [--until TIME] [--for NUMBER] REASON
                                     for the orchestrator: say what was done about a blocker or limit; one that Satelle
-                                    found stays with that until its cause is gone, and any other ends
+                                    found stays with that until its cause is gone, and any other ends; one about an item
+                                    that stands still needs --until and a TIME such as 2026-12-24T15:00, is closed until
+                                    then, and is for the operator alone once it was put off three times
   seen N                            say that you saw what status names with this number: for running settings that a commit
                                     ended also for the orchestrator, and else for a person
   explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it
@@ -422,6 +424,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == factory.ChangesCommand && (len(args) == 0 || len(args) == 3) {
 		return factory.MayChange(ctx, os.Stdin, out, args)
 	}
+	if name == factory.StopCommand && len(args) == 0 {
+		return factory.MayStop(ctx, os.Stdin, out, opener(name, args))
+	}
 	if name == work.GivesNotes && len(args) == 5 {
 		return work.GiveNotes(os.Stdin, out, args)
 	}
@@ -576,7 +581,7 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == factory.FindsFiles || name == factory.JudgesCommand || name == factory.ChangesCommand || name == work.GivesNotes || name == factory.GivesGit
+	return first || second || third || name == factory.FindsFiles || name == factory.JudgesCommand || name == factory.ChangesCommand || name == factory.StopCommand || name == work.GivesNotes || name == factory.GivesGit
 }
 
 func opener(name string, args []string) *factory.Opener {

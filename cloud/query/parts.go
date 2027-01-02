@@ -267,7 +267,7 @@ var parts = []part{
 		field(nested, "raised: who raised a blocker or limit, or joined it: by, as (agent, orchestrator, or none for a person), item, step, kind, at, wrong and mends", func(a action) any { return raisedOf(a.trouble) }),
 		field(nested, "question: what the operator is asked about a blocker or limit: kind, title and reason", func(a action) any { return questionOf(a.trouble) }),
 		field(nested, "answered: what the operator last answered about a blocker or limit: by, at, answer and note", func(a action) any { return answeredOf(a.trouble) }),
-		field(nested, "resolved: what was done about a blocker or limit: by, at and reason", func(a action) any { return resolvedOf(a.trouble) }),
+		field(nested, "resolved: what was done about a blocker or limit: by, at and reason, and until for one about an item that stands still, which comes back then", func(a action) any { return resolvedOf(a.trouble) }),
 	}},
 	{name: "messages", says: "what was written to the orchestrator, and with people outside", short: "id item from at text state", each: eachMessage, fields: []column{
 		field(number, "id: its number, to answer it", func(m message) any { return int64(m.ID) }),
@@ -802,13 +802,14 @@ type resolvedSaid struct {
 	By     string    `json:"by"`
 	At     time.Time `json:"at"`
 	Reason string    `json:"reason"`
+	Until  time.Time `json:"until,omitzero"`
 }
 
 func resolvedOf(t engine.Trouble) any {
 	if t.Done == nil {
 		return nil
 	}
-	return resolvedSaid{t.Done.By, t.Done.At.UTC(), t.Done.Reason}
+	return resolvedSaid{t.Done.By, t.Done.At.UTC(), t.Done.Reason, t.Done.Until.UTC()}
 }
 
 type message struct {

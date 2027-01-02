@@ -113,7 +113,7 @@ func varied(t *testing.T) *world {
 	read.jumps("sto_leap", "printed", engine.CausePass)
 	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
-	w.must(w.book.Resolve(number, "it opened", keeper))
+	w.must(w.book.Resolve(number, "it opened", time.Time{}, keeper))
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	set.Source, set.Trial = strings.Repeat("b", 40), &engine.Trials{Ends: []string{"inking"}}

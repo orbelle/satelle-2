@@ -369,6 +369,7 @@ func TestAnEarlierFormOfEachHookIsReplacedAndWhatOthersWroteStays(t *testing.T) 
 	dir, _ := checkout(t, opening+`{
 		"SessionStart": [{"hooks":[`+oldHook("hook-v2", "SessionStart")+`,`+greets+`]}, {"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}, {"hooks":[{"type":"command","command":"/opt/bin/satelle brief","timeout":30}]}],
 		"PreToolUse": [{"matcher":"Bash","hooks":[`+ownsHook+`,`+lint+`]}, {"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"satelle may-change"},`+among+`]}, {"hooks":[{"type":"command","command":"/opt/bin/satelle may-change || exit 1","timeout":5},`+prompts+`]}]
+		,"Stop": [{"hooks":[{"type":"command","command":"satelle may-stop"},`+lint+`]}]
 	}`+closing)
 	hosttest.Write(t, filepath.Join(dir, ".claude/settings.local.json"), local)
 	hosttest.Git(t, dir, "init", "--quiet")
@@ -376,14 +377,15 @@ func TestAnEarlierFormOfEachHookIsReplacedAndWhatOthersWroteStays(t *testing.T) 
 	did := theirs(t, all, err, "claude")
 	hosttest.Must(t, did.Err)
 	brief, owns := factory.Hook{Event: "SessionStart", Calls: "satelle brief"}, factory.Hook{Event: "PreToolUse", Calls: "satelle may-change"}
-	if want := []factory.Hook{{Event: "SessionStart", Calls: "satelle hook-v2 claude SessionStart"}, brief, brief, owns, owns, owns}; !did.Changed || !slices.Equal(did.Taken, want) {
+	if want := []factory.Hook{{Event: "SessionStart", Calls: "satelle hook-v2 claude SessionStart"}, brief, brief, owns, {Event: "Stop", Calls: "satelle may-stop"}, owns, owns}; !did.Changed || !slices.Equal(did.Taken, want) {
 		t.Errorf("it took away %+v", did.Taken)
 	}
 	made := hosttest.Read(t, dir, claudeFile)
 	inside, starts := strings.CutPrefix(made, opening)
 	inside, ends := strings.CutSuffix(inside, closing)
 	want := `{"SessionStart":[{"hooks":[` + greets + `]},{"hooks":[` + factory.BriefHook + `]}],` +
-		`"PreToolUse":[{"matcher":"Bash","hooks":[` + lint + `]},{"matcher":"Bash|Monitor","hooks":[` + among + `]},{"hooks":[` + prompts + `]},{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}]}`
+		`"PreToolUse":[{"matcher":"Bash","hooks":[` + lint + `]},{"matcher":"Bash|Monitor","hooks":[` + among + `]},{"hooks":[` + prompts + `]},{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}],` +
+		`"Stop":[{"hooks":[` + lint + `]},{"hooks":[` + stopHook + `]}]}`
 	if !starts || !ends || !factory.SameJSON([]byte(inside), []byte(want)) || !strings.Contains(inside, "7.50") {
 		t.Errorf("the settings are now\n%s", made)
 	}
@@ -399,7 +401,7 @@ func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(
 	}
 	for name, use := range map[string]*factory.Hooks{
 		"aaa-broken": made(".broken/settings.json"),
-		"zzz-later":  made(".later/settings.json", factory.HookLine{Name: "third", Event: "Stop", Handler: third, Calls: []string{"status"}}),
+		"zzz-later":  made(".later/settings.json", factory.HookLine{Name: "third", Event: "SessionEnd", Handler: third, Calls: []string{"status"}}),
 	} {
 		factory.Hooked[name] = use
 		t.Cleanup(func() { delete(factory.Hooked, name) })
@@ -415,13 +417,13 @@ func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(
 	if bad.Changed || hosttest.Read(t, dir, ".broken/settings.json") != "{half" {
 		t.Errorf("the file that cannot be read became %q", hosttest.Read(t, dir, ".broken/settings.json"))
 	}
-	both := `"SessionStart":[{"hooks":[` + factory.BriefHook + `]}],"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}]`
+	both := `"SessionStart":[{"hooks":[` + factory.BriefHook + `]}],"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}],"Stop":[{"hooks":[` + stopHook + `]}]`
 	for program, want := range map[string]struct {
 		file, hooks string
 		names       []string
 	}{
-		"claude":    {claudeFile, both, []string{"brief", "owns"}},
-		"zzz-later": {".later/settings.json", both + `,"Stop":[{"hooks":[` + third + `]}]`, []string{"brief", "owns", "third"}},
+		"claude":    {claudeFile, both, []string{"brief", "owns", "stop"}},
+		"zzz-later": {".later/settings.json", both + `,"SessionEnd":[{"hooks":[` + third + `]}]`, []string{"brief", "owns", "stop", "third"}},
 	} {
 		did := theirs(t, all, err, program)
 		hosttest.Must(t, did.Err)

@@ -239,6 +239,7 @@ var Grok = adapter{
 		}
 		return fmt.Sprintf(grokTold, grokFinds(s), strings.Join(s.folders(), ", "))
 	},
+	session: "GROK_SESSION_ID",
 	Markers: []string{"GROK_SESSION_ID"},
 	sets:    []string{"GROK_RESPECT_GITIGNORE=0", "GROK_LOGIN_ENV=false"},
 	levels:  []string{"low", "medium", "high", "xhigh", "max"},

@@ -25,6 +25,8 @@ const (
 	atPerformance = "performance"
 	atActions     = engine.InActions
 
+	unmoved = "unmoved"
+
 	shown = 10
 )
 
@@ -369,6 +371,21 @@ func (k *kept) backlog() folder {
 				f.entries = append(f.entries, e)
 			}
 		}
+	}
+	return f
+}
+
+func (k *kept) unmoved() folder {
+	f := folder{Label: "Nothing moves", kind: unmoved, show: unmoved, at: filterAt(unmoved)}
+	for _, s := range engine.ProgressOf(k.applied, k.state, time.Now()).Items {
+		if !s.Nothing {
+			continue
+		}
+		e, there := k.placed[s.ID]
+		if !there {
+			e = placed{it: k.item(s.ID)}
+		}
+		f.entries = append(f.entries, e)
 	}
 	return f
 }
@@ -947,6 +964,7 @@ func (p page) Standing(it *engine.Item) (fields []field) {
 	for _, l := range e.runs() {
 		add(field{Label: "Machine", Text: p.On(l.Where) + ", since ", At: l.Since})
 	}
+	fields = append(fields, p.moved(it)...)
 	if h := e.held; h != nil {
 		add(field{Label: "Raised", Text: "by " + h.Raised.By + " through " + p.Means(h.Raised) + ", ", At: h.Raised.At})
 		add(field{Label: "Judged", Class: "words text", Text: h.Said})
@@ -961,15 +979,28 @@ func (p page) next(it *engine.Item) field {
 	f := field{Label: "Next"}
 	var on []string
 	f.Text, on = engine.Ahead(p.applied, p.state, p.now, it.ID)
-	for _, id := range on {
+	f.List = p.others(on)
+	return f
+}
+
+func (p page) others(ids []string) (all []point) {
+	for _, id := range ids {
 		other := p.kept.item(id)
 		if other == nil {
-			f.List = append(f.List, point{Text: id, Note: "is not in the ledger"})
+			all = append(all, point{Text: id, Note: "is not in the ledger"})
 			continue
 		}
-		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.stopped(other, p.linked(other, ofStep, other.Step))}})
+		all = append(all, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.stopped(other, p.linked(other, ofStep, other.Step))}})
 	}
-	return f
+	return all
+}
+
+func (p page) moved(it *engine.Item) []field {
+	s := engine.ProgressOf(p.applied, p.state, p.now).Of(it.ID)
+	if s == nil {
+		return nil
+	}
+	return []field{{Label: "Moves it next", Text: s.Says, List: p.others(s.Items)}, {Label: "No nearer to its end since", At: s.Since}}
 }
 
 func (p page) carried(all []engine.Carried) field {

@@ -219,6 +219,7 @@ var Agy = adapter{
 		said:   agySaid,
 		log:    AgyLog,
 	},
+	session: "GEMINI_SESSION_ID",
 	Markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
 	Install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",

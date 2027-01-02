@@ -380,3 +380,73 @@ func TestAMoveThatBringsAnItemNoNearerStartsTheTimeAgainOnlyOnceItWasOver(t *tes
 	w.late()
 	since("when it begins again after its end", w.now())
 }
+
+func TestAStandstillNamesTheMovesThatTheWorkflowAllowsAndElseWhoCanMoveIt(t *testing.T) {
+	t.Parallel()
+	at := func(step string) func(*world) { return func(w *world) { w.poem("sto_1", step) } }
+	only := func(from, to string, by ...string) func(*Set) {
+		return func(s *Set) {
+			after("", time.Hour)(s)
+			flow := s.Workflows["poem"]
+			flow.Routes = []Route{{From: []string{Any}, To: from}, {From: []string{from}, To: to, By: by}}
+			s.Workflows["poem"] = flow
+		}
+	}
+	const none = "the orchestrator has no move; "
+	for name, c := range map[string]struct {
+		change func(*Set)
+		does   func(*world)
+		want   string
+	}{
+		"a hold":                 {nil, func(w *world) { at("")(w); w.pause("sto_1") }, "next: satelle unhold sto_1"},
+		"a parked step":          {only("shut", Prior), at("shut"), "next: satelle move sto_1 idea"},
+		"a step for a person":    {only("away", Prior), at("away"), none + "the operator can: satelle move sto_1 idea"},
+		"a route for one role":   {only("shut", Prior, "owner"), at("shut"), none + "owner can: satelle move sto_1 idea"},
+		"an end for nobody here": {only("shut", "lost", "ghost"), at("shut"), none + "a person with the right answer can: satelle move sto_1 lost REASON"},
+		"no route":               {nil, at("cell"), none + "whoever applies a commit with a route from cell can move it"},
+		"a queue":                {func(s *Set) { after("", time.Hour)(s); onQueue(func(q *Queue) { q.Min = 2 })(s) }, at("line"), "next: satelle start press"},
+		"one not in the ledger":  {nil, func(w *world) { w.poem("sto_1", "", "after:sto_none") }, "next: satelle move sto_1 write, or satelle move sto_1 judge, or satelle move sto_1 book, or satelle move sto_1 line, or satelle move sto_1 stage"},
+		"another item": {nil, func(w *world) {
+			w.poem("sto_2", "")
+			w.pause("sto_2")
+			w.poem("sto_1", "", "after:sto_2")
+		}, "next: satelle unhold sto_2"},
+		"one behind another": {only("shut", Prior), func(w *world) {
+			w.poem("sto_3", "shut")
+			w.poem("sto_2", "", "after:sto_3")
+			w.poem("sto_1", "", "after:sto_2")
+		}, "next: satelle move sto_3 idea"},
+		"a circle": {nil, func(w *world) {
+			at("")(w)
+			w.poem("sto_2", "")
+			w.holdOn("sto_1", "sto_2", time.Time{})
+			w.holdOn("sto_2", "sto_1", time.Time{})
+		}, "next: satelle unhold sto_2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			begins := func() (*world, Still) {
+				w := newWorld(t, poems(t, c.change))
+				c.does(w)
+				w.pass(time.Hour)
+				return w, *w.progress().Of("sto_1")
+			}
+			w, s := begins()
+			if got := NextMoves([]Still{s}); got != c.want {
+				t.Errorf("it says %q, and not %q", got, c.want)
+			}
+			for _, m := range s.Moves {
+				if m.By != Orchestrator {
+					continue
+				}
+				w, _ = begins()
+				switch said := strings.Fields(m.Command); said[1] {
+				case "unhold":
+					w.must(w.book.Unpause(said[2], "", orchestrator))
+				case "move":
+					w.must(w.book.Move(said[2], said[3], "", "", orchestrator))
+				}
+			}
+		})
+	}
+}

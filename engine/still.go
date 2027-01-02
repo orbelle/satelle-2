@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -31,13 +33,19 @@ type MovedBy struct {
 	Says  string
 }
 
+type NextMove struct {
+	Command string `json:",omitempty"`
+	By      string
+}
+
 type Still struct {
 	ID    string
 	Step  string
 	Since time.Time
 	MovedBy
-	Nothing bool `json:",omitempty"`
-	Late    bool `json:",omitempty"`
+	Nothing bool       `json:",omitempty"`
+	Late    bool       `json:",omitempty"`
+	Moves   []NextMove `json:",omitempty"`
 }
 
 type Stop struct {
@@ -57,7 +65,7 @@ type Progress struct {
 
 func (s Still) same(o Still) bool {
 	return s.ID == o.ID && s.Step == o.Step && s.Since.Equal(o.Since) && s.Nothing == o.Nothing && s.Late == o.Late &&
-		s.By == o.By && s.Name == o.Name && slices.Equal(s.Items, o.Items) && s.Until.Equal(o.Until) && s.Says == o.Says
+		s.By == o.By && s.Name == o.Name && slices.Equal(s.Items, o.Items) && s.Until.Equal(o.Until) && s.Says == o.Says && slices.Equal(s.Moves, o.Moves)
 }
 
 func (p Progress) Of(id string) *Still {
@@ -148,6 +156,12 @@ func (p *Progress) stops(d decider, at map[string]int) {
 			}
 		}
 	}
+	for i := range p.Items {
+		if s := &p.Items[i]; s.Nothing || s.Late {
+			of := p.holder(d, i, at)
+			s.Moves = d.view(d.state.Items[of.ID]).nextMoves(of.MovedBy)
+		}
+	}
 	for _, of := range order {
 		stop := Stop{Kind: of[0], ID: of[1]}
 		if stop.Kind == StopCircle {
@@ -158,6 +172,137 @@ func (p *Progress) stops(d decider, at map[string]int) {
 		}
 		p.Stops = append(p.Stops, stop)
 	}
+}
+
+func (p *Progress) holder(d decider, i int, at map[string]int) Still {
+	for seen := map[string]bool{}; ; {
+		s, next := p.Items[i], -1
+		seen[s.ID] = true
+		for _, id := range s.Items {
+			j, open := at[id]
+			if !open || seen[id] {
+				continue
+			}
+			if _, still := d.how(id); still || p.Items[j].Nothing {
+				next = j
+				break
+			}
+			if next < 0 && !s.Nothing {
+				next = j
+			}
+		}
+		if next < 0 {
+			return s
+		}
+		i = next
+	}
+}
+
+func (v view) nextMoves(moved MovedBy) (all []NextMove) {
+	lead := Client(Orchestrator, "")
+	manages := "whoever has the right " + RightManage
+	add := func(by, format string, args ...any) {
+		command := "satelle " + fmt.Sprintf(format, args...)
+		if !slices.ContainsFunc(all, func(m NextMove) bool { return m.Command == command }) {
+			all = append(all, NextMove{command, by})
+		}
+	}
+	switch {
+	case v.it.Process:
+		if v.applied.leads(lead) {
+			manages = Orchestrator
+		}
+		add(manages, "process take %s", v.it.ID)
+	case v.it.Paused != nil && v.unpausable(lead) != nil:
+		add(Orchestrator, "exception end WHAT")
+	case v.it.Paused != nil:
+		if v.applied.MayLead(lead, v.it) == nil {
+			manages = Orchestrator
+		}
+		add(manages, "unhold %s", v.it.ID)
+	case v.nobodys():
+		ends, steps := v.ways()
+		for _, to := range ends {
+			add("a person with the right "+RightAnswer, "move %s %s REASON", v.it.ID, to)
+		}
+		for _, step := range steps {
+			add("a person with the right "+RightAnswer, "move %s %s --adopt REASON", v.it.ID, step)
+		}
+	case moved.By == ByAgent && v.step.Queue != "" && v.it.Call == nil:
+		add(Orchestrator, "start %s", v.step.Queue)
+	default:
+		for _, ways := range [][]Route{v.onward(), v.routes()} {
+			for _, r := range ways {
+				if by := v.mayTake(r, lead); by != "" {
+					add(by, "move %s %s", v.it.ID, v.leads(r))
+				}
+			}
+			if slices.ContainsFunc(all, func(m NextMove) bool { return m.By == Orchestrator }) {
+				break
+			}
+		}
+	}
+	if len(all) != 0 {
+		return all
+	}
+	by := "whoever applies a commit with a route from " + v.it.Step
+	switch moved.By {
+	case ByRun, ByPlace, ByTime:
+		by = "Satelle"
+	case ByPerson:
+		by = called(moved.Name)
+	}
+	return []NextMove{{By: by}}
+}
+
+func (v view) mayTake(r Route, lead Actor) (by string) {
+	to := v.leads(r)
+	if v.unsaid(to, "") != nil {
+		return ""
+	}
+	if _, err := v.mayMove(to, "", lead); err == nil {
+		return Orchestrator
+	}
+	names := slices.DeleteFunc(slices.Clone(r.By), func(name string) bool { return name == ledger.KindSatelle })
+	if _, err := v.take(to, "", "", Actor{Kind: ledger.KindPerson, Roles: names}); err != nil {
+		return ""
+	}
+	if len(names) == 0 || slices.Contains(names, Orchestrator) {
+		return called(Operator)
+	}
+	return strings.Join(names, " or ")
+}
+
+func NextMoves(items []Still) string {
+	var mine, whos []string
+	others := map[string][]string{}
+	for _, s := range items {
+		for _, m := range s.Moves {
+			if m.By == Orchestrator {
+				mine = include(mine, m.Command)
+				continue
+			}
+			whos = include(whos, m.By)
+			if m.Command != "" {
+				others[m.By] = include(others[m.By], m.Command)
+			}
+		}
+	}
+	if len(mine) != 0 {
+		return "next: " + strings.Join(mine, ", or ")
+	}
+	if len(whos) == 0 {
+		return ""
+	}
+	says := "the orchestrator has no move"
+	for _, who := range whos {
+		if says += "; " + who + " can"; len(others[who]) == 0 {
+			says += " move it"
+		} else {
+			says += ": " + strings.Join(others[who], ", or ")
+		}
+	}
+	return says
 }
 
 func (p *Progress) reach(from string, at map[string]int) map[string]bool {
@@ -248,12 +393,15 @@ func (v view) underWay(gate string, open Attempt) MovedBy {
 	return forPerson(open.Person, v.piece(gate))
 }
 
-func forPerson(name, what string) MovedBy {
-	who := name
+func called(name string) string {
 	if name == Operator {
-		who = "the " + name
+		return "the " + name
 	}
-	return MovedBy{By: ByPerson, Name: name, Says: what + " waits for " + who}
+	return name
+}
+
+func forPerson(name, what string) MovedBy {
+	return MovedBy{By: ByPerson, Name: name, Says: what + " waits for " + called(name)}
 }
 
 func forAgent(what string) MovedBy {

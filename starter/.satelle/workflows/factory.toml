@@ -1,6 +1,6 @@
 [can_run.roles]
 lead = ["request", "upkeep"]
-worker = ["delivery", "substrate", "release", "upkeep"]
+worker = ["delivery", "substrate", "hooks", "release", "upkeep"]
 
 [gates.scope]
 command = "scope"
@@ -33,6 +33,10 @@ default = "delivery"
 [[workflows.rule]]
 category = "substrate"
 workflow = "substrate"
+
+[[workflows.rule]]
+category = "hooks"
+workflow = "hooks"
 
 [depends]
 tag = "after"

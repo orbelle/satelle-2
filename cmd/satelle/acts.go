@@ -909,7 +909,34 @@ func (c call) actionWithdraw(f *host.Factory) error {
 }
 
 func (c call) actionResolve(f *host.Factory) error {
-	return c.rules(f, "action resolve", f.ResolveAction)
+	action, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	at, reason, err := option(c.args[1:], "--until")
+	if err != nil {
+		return err
+	}
+	var until time.Time
+	if at != "" {
+		if until, err = moment(at); err != nil {
+			return err
+		}
+		c.given.args = absolute(c.given.args, at, until)
+	}
+	by, err := c.change(f, "action resolve")
+	if err != nil {
+		return err
+	}
+	if err := f.ResolveAction(action, strings.Join(reason, " "), until, by.Actor); err != nil || at == "" {
+		return err
+	}
+	if f.Trouble(action).Passed() {
+		c.say("action %d was put off three times and is not closed: it is with the operator now", action)
+		return nil
+	}
+	c.say("action %d is closed until %s", action, clock(until))
+	return nil
 }
 
 func (c call) findingSettle(f *host.Factory) error {

@@ -62,7 +62,14 @@ func (t *trouble) follow(e ledger.Event, now engine.Ordeal) {
 	json.Unmarshal([]byte(e.Evidence), &act)
 	switch e.Operation {
 	case engine.OpTroubleResolved:
-		did(by + " resolved it: " + act.Reason)
+		switch {
+		case act.Until.IsZero():
+			did(by + " resolved it: " + act.Reason)
+		case act.Passes:
+			did(by + " answered that it still waits until " + utc(act.Until) + ", and it went to the operator: " + act.Reason)
+		default:
+			did(by + " answered that it still waits until " + utc(act.Until) + ": " + act.Reason)
+		}
 	case engine.OpTroubleAsked:
 		if act.Call != nil {
 			did(by + " put a question to the operator: " + act.Call.Title)
@@ -82,7 +89,7 @@ func (t *trouble) follow(e ledger.Event, now engine.Ordeal) {
 }
 
 func (k *kept) clears(t *trouble) bool {
-	return t.Kind == engine.KindLimit && !t.Asked() && slices.Contains(k.cleared, t.since)
+	return t.Kind == engine.KindLimit && !t.Passed() && slices.Contains(k.cleared, t.since)
 }
 
 func (k *kept) turnedInto(issue string, began time.Time) string {
@@ -237,12 +244,14 @@ func (p page) showTrouble(v *item, t *trouble) {
 		v.Over = "This action stays: it became a blocker after the page was shown."
 		if t.Asked() {
 			v.Over = "This action stays: the operator was asked about it after the page was shown."
+		} else if t.Passed() {
+			v.Over = "This action stays: it went to the operator after the page was shown."
 		}
 	}
-	if t.Kind == engine.KindLimit && !t.Asked() && p.Account != nil {
+	if t.Kind == engine.KindLimit && !t.Passed() && p.Account != nil {
 		v.Deeds = []deed{{Action: p.Base + demandAt(t.ID) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "event", Value: fmt.Sprint(t.since)}},
 			Button: "Clear", Label: "Clear " + t.Title,
-			Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when it becomes a blocker, while the operator is asked about it, or when it ends and begins again."}}
+			Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when it becomes a blocker, while the operator has it, or when it ends and begins again."}}
 	}
 }
 
@@ -384,7 +393,7 @@ func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 			return Answer{}, errNotWhole
 		case !t.ended.IsZero():
 			return Answer{}, nil
-		case t.Kind == engine.KindLimit && !t.Asked() && t.since == event:
+		case t.Kind == engine.KindLimit && !t.Passed() && t.since == event:
 			return Answer{}, h.source.Clear(r.Context(), f.ID, event)
 		}
 		stays = true

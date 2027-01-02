@@ -229,6 +229,14 @@ func TestAHoldWithoutAnEndIsAnActionWithinAMinuteAndGoesWithTheHold(t *testing.T
 	if after := found.Since.Sub(m.ItemNow("sto_1").Paused.At); after > time.Minute {
 		t.Errorf("it came %s after the hold", after)
 	}
+	hosttest.Must(t, m.ResolveAction(found.ID, "the shop is closed", time.Now().Add(2*time.Second), lead))
+	if answered := still(); answered.Whose() != engine.ForNobody {
+		t.Errorf("once it is answered it is %+v", answered)
+	}
+	m.Until("the action is open again", func() bool { return still().Whose() == engine.ForOrchestrator })
+	if back := still(); back.ID != found.ID || len(back.PutOff) != 1 || back.PutOff[0].Reason != "the shop is closed" || back.PutOff[0].By != lead.Name {
+		t.Errorf("it is back as %+v", back)
+	}
 	hosttest.Must(t, m.Book.Unpause("sto_1", "there is paper", lead))
 	m.Until("the action goes with the hold", func() bool { return still().ID == 0 })
 }

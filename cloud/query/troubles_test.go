@@ -61,6 +61,12 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	still := func(id string, late bool) engine.Still {
 		return engine.Still{ID: id, Step: "open", Since: noon.Add(-2 * time.Hour), MovedBy: engine.MovedBy{Says: "it waits for sto_x"}, Late: late}
 	}
+	moved := func(s engine.Still, by string, commands ...string) engine.Still {
+		for _, command := range commands {
+			s.Moves = append(s.Moves, engine.NextMove{Command: command, By: by})
+		}
+		return s
+	}
 	stops := func(late engine.Still, all ...engine.Stop) func(*query.Finder) {
 		return func(f *query.Finder) {
 			for _, s := range all {
@@ -115,12 +121,12 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		}, want: "limit orchestrator open: full [sto_b]"},
 		"an item that nothing moves": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopNothing, ID: "sto_a", Items: []engine.Still{still("sto_a", true)}}), want: "limit orchestrator sto_a: nothing moves it [sto_a]",
 			follows: "sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
-		"items that wait for the same": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopItem, ID: "sto_x", Items: []engine.Still{still("sto_b", false), still("sto_a", true)}}), want: "limit orchestrator sto_x: others wait for it, and it does not go on [sto_a sto_b]",
-			follows: "sto_b is at open: it waits for sto_x; sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
+		"items that wait for the same": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopItem, ID: "sto_x", Items: []engine.Still{moved(still("sto_b", false), engine.Orchestrator, "satelle unhold sto_x"), moved(still("sto_a", true), engine.Orchestrator, "satelle unhold sto_x")}}), want: "limit orchestrator sto_x: others wait for it, and it does not go on [sto_a sto_b]",
+			follows: "next: satelle unhold sto_x; sto_b is at open: it waits for sto_x; sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
 		"items that wait for each other": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopCircle, ID: "sto_a", Circle: []string{"sto_a", "sto_b"}, Items: []engine.Still{still("sto_a", false), still("sto_b", false)}}), want: "limit orchestrator sto_a, sto_b: each waits for the other [sto_a sto_b]",
 			follows: "sto_a is at open: it waits for sto_x; sto_b is at open: it waits for sto_x"},
-		"an item that comes no nearer": {hosts: []cloud.Host{desk}, change: stops(still("sto_c", true)), want: "limit orchestrator sto_c: no nearer to its end [sto_c]",
-			follows: "sto_c is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
+		"an item that comes no nearer": {hosts: []cloud.Host{desk}, change: stops(moved(still("sto_c", true), "the operator", "satelle move sto_c shut", "satelle move sto_c done")), want: "limit orchestrator sto_c: no nearer to its end [sto_c]",
+			follows: "the orchestrator has no move; the operator can: satelle move sto_c shut, or satelle move sto_c done; sto_c is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
 		"an item that is in time":          {hosts: []cloud.Host{desk}, change: stops(still("sto_c", false)), want: ""},
 		"a message that goes by itself":    {hosts: []cloud.Host{desk}, change: written("5 mails went out"), want: "limit nobody Title of sto_a: not sent [sto_a]"},
 		"a message that somebody must let": {hosts: []cloud.Host{desk}, change: written(staff.WaitsSwitchedOff), want: "limit orchestrator Title of sto_a: not sent [sto_a]"},

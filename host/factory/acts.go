@@ -268,8 +268,17 @@ func (f *Factory) WithdrawAction(action uint64, reason string, by engine.Actor) 
 	return f.Book.Withdraw(action, Veil(reason), by)
 }
 
-func (f *Factory) ResolveAction(action uint64, reason string, by engine.Actor) error {
-	return f.Book.Resolve(action, Veil(reason), by)
+func (f *Factory) ResolveAction(action uint64, reason string, until time.Time, by engine.Actor) error {
+	return f.Book.Resolve(action, Veil(reason), until, by)
+}
+
+func (f *Factory) Trouble(action uint64) (found engine.Trouble) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		if i := slices.IndexFunc(state.Troubles, func(t engine.Trouble) bool { return t.ID == action }); i >= 0 {
+			found = state.Troubles[i]
+		}
+	})
+	return found
 }
 
 func (f *Factory) SettleFinding(number uint64, text string, by engine.Actor) error {

@@ -78,6 +78,8 @@ type Actor struct {
 	Maker string   `json:"-"`
 	Wish  uint64   `json:"-"`
 
+	Session string `json:"-"`
+
 	SignedIn string `json:"-"`
 
 	StandsIn *StandsIn `json:"-"`
@@ -224,6 +226,7 @@ type State struct {
 
 	Orchestrating []Begun
 	Orchestrated  time.Time
+	Leading       []Leading
 
 	Pool *OpenPoolCall
 	Roll Roll
@@ -300,6 +303,7 @@ type Item struct {
 	Again     bool
 	Nearer    time.Time
 	Quiet     time.Time
+	PutOff    []PutOff
 	Been      []string
 	Fresh     Fresh
 	Look      *Looked
@@ -318,6 +322,7 @@ type Item struct {
 	Queued   *Outcome
 	Request  *Action
 	Sessions []string
+	Took     []string
 	Families []string
 	Authors  []Author
 	Waiting  map[string]bool
@@ -877,7 +882,9 @@ func (f *folder) worksIn(e ledger.Event) error {
 				if !slices.Contains([]string{OpTagged, OpDescribed, OpRevised, OpWaited, OpResumed, OpLimited}, e.Operation) {
 					it.Settled = f.at
 				}
-				it.led(e)
+				if it.led(e); it.Ended {
+					it.Took = nil
+				}
 			}
 		}
 		if err != nil {
@@ -997,6 +1004,9 @@ func (f *folder) worksIn(e ledger.Event) error {
 		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 	}
 	if err := f.orchestrates(e); err != nil {
+		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+	}
+	if err := f.taken(e); err != nil {
 		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 	}
 	if e.Operation == OpLeft {
@@ -1870,7 +1880,7 @@ func (f *folder) isAt(it *Item) (first bool) {
 func (f *folder) nears(it *Item, at time.Time, late bool) {
 	switch {
 	case f.isAt(it):
-		it.Nearer, it.Quiet = at, at
+		it.Nearer, it.Quiet, it.PutOff = at, at, nil
 	case late:
 		it.Quiet = at
 	}

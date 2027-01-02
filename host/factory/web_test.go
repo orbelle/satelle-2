@@ -2,6 +2,8 @@ package factory_test
 
 import (
 	"encoding/json"
+	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1193,4 +1195,31 @@ func TestAnAnswerFromTheWebThatCameSecondIsToldWhoWasFirst(t *testing.T) {
 	if !strings.HasSuffix(said.Reason, "is closed: claude as orchestrator answered it first, with yes") || events[len(events)-1].Operation != cloud.OpRefused {
 		t.Errorf("the late answer is told %+v", said)
 	}
+}
+
+func TestThePageStatusHasTheSameNumbersOfItemsAsSatelleStatus(t *testing.T) {
+	testutil.Beside(t)
+	d := hosttest.NewDesk(t)
+	lead := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		d.A.RaiseAt(id)
+		hosttest.Must(t, d.A.Book.Pause(id, "", time.Now().Add(time.Hour), "no paper", lead))
+	}
+	hosttest.Must(t, d.A.Book.Unpause("sto_2", "there is paper", lead))
+	hosttest.Must(t, d.A.Book.Pause("sto_2", "", time.Time{}, "no ink", lead))
+	d.A.ServeNow()
+	s, err := d.A.Status(t.Context())
+	hosttest.Must(t, err)
+	p := s.Progress
+	if p.Open != 3 || p.Nothing != 1 || p.Longest == nil || p.Longest.ID != "sto_1" {
+		t.Fatalf("satelle status has %+v", p)
+	}
+	want := []string{fmt.Sprint(p.Open), p.Longest.ID, p.Longest.Since.UTC().Format("2006-01-02T15:04:05Z"), fmt.Sprint(p.Nothing)}
+	b, form := d.SignIn(d.A.Server, cloudtest.Ann), regexp.MustCompile(`(?s)<dt>Not ended</dt><dd>(\d+)</dd>.*?/stories/([^"]+)">.*?datetime="([^"]+)".*?<dt>Nothing moves</dt><dd[^>]*><a [^>]*>(\d+)</a>`)
+	var body string
+	d.A.Until("the page has the numbers of satelle status", func() bool {
+		body = b.Open(d.A.Server + "/f/trial/status").Body
+		m := form.FindStringSubmatch(body)
+		return m != nil && slices.Equal(m[1:], want)
+	})
 }

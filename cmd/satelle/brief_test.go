@@ -112,10 +112,18 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 	for i := range 200 {
 		many.CanRun.Roles = append(many.CanRun.Roles, fmt.Sprintf("role-%d", i))
 	}
-	said := briefOf(many, "/factory", words)
+	for i := range 200 {
+		still := engine.Still{ID: fmt.Sprintf("sto_%d", i), Step: "plan", Nothing: i >= 197, MovedBy: engine.MovedBy{Says: "it waits for ann"}}
+		many.Progress.Items = append(many.Progress.Items, still)
+	}
+	many.Progress.Nothing = 3
+	said := briefOf(many, "/factory", words, many.Progress.Items[:100])
 	if n := utf8.RuneCountInString(said); n > 8000 {
 		t.Errorf("the brief has %d characters", n)
 	}
+	w := &world{t: t}
+	w.inOrder(said, "only the status of Satelle says that it did.\n", "took, and it has not ended: 100\n- sto_0 plan: it waits for ann\n",
+		"of which nothing moves 3: 200\n- sto_197: it waits for ann\n")
 	if !strings.Contains(said, words) || !strings.Contains(said, "once, always, no, back") {
 		t.Errorf("the words of the factory or how to ask are cut:\n%s", said)
 	}
@@ -123,16 +131,16 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 		t.Errorf("the line on the role of a machine with many is %q:\n%s", line, said)
 	}
 	lists := regexp.MustCompile(`(?m)^.*: (\d+)\n((?:- .*\n)+)and (\d+) more: satelle status$`).FindAllStringSubmatch(said, -1)
-	if len(lists) != 3 {
+	if len(lists) != 5 {
 		t.Fatalf("%d lists count what does not fit:\n%s", len(lists), said)
 	}
-	for i, total := range []int{200, 50, 50} {
+	for i, total := range []int{100, 200, 50, 50, 200} {
 		more, err := strconv.Atoi(lists[i][3])
 		if shown := strings.Count(lists[i][2], "\n"); err != nil || lists[i][1] != fmt.Sprint(total) || shown+more != total {
 			t.Errorf("of %d it shows %d and counts %s:\n%s", total, shown, lists[i][3], lists[i][0])
 		}
 	}
-	if said = briefOf(status(2, 1), "/factory", ""); strings.Contains(said, " more: ") || strings.Count(said, "\n- sto_") != 3 {
+	if said = briefOf(status(2, 1), "/factory", "", nil); strings.Contains(said, " more: ") || strings.Count(said, "\n- sto_") != 3 {
 		t.Errorf("of a few the brief says\n%s", said)
 	}
 }
@@ -140,7 +148,7 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
+	recorded := ", in " + w.factory + "\n" + factory.Goal + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
 	without := w.brief(w.factory)
 	if !strings.Contains(without, recorded) {
 		t.Errorf("without words of the factory the brief is\n%s", without)
@@ -358,7 +366,7 @@ func TestInitKeepsWhatOthersWroteInTheSettingsOfAProgram(t *testing.T) {
 		w.must(err)
 		w.contains(string(data), kept...)
 		hooks := w.harness(w.factory).Hooks
-		if stop := hooks["Stop"]; len(stop) != 1 || len(stop[0].Hooks) != 1 || stop[0].Hooks[0].Type != "command" || stop[0].Hooks[0].Command != "./mine.sh" || len(hooks["SessionStart"]) != 1 {
+		if stop := hooks["Stop"]; len(stop) != 2 || len(stop[0].Hooks) != 1 || stop[0].Hooks[0].Type != "command" || stop[0].Hooks[0].Command != "./mine.sh" || len(hooks["SessionStart"]) != 1 {
 			t.Errorf("%s: the hooks are\n%s", name, data)
 		}
 	}
