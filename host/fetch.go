@@ -36,7 +36,7 @@ func (f *Factory) Fetch(ctx context.Context, factory bool) error {
 	if err != nil {
 		return err
 	}
-	if err := f.unchanged(ctx, r); err != nil {
+	if err := f.unchanged(r); err != nil {
 		return err
 	}
 	remote, err := r.remote(ctx)
@@ -61,7 +61,7 @@ func (f *Factory) Fetch(ctx context.Context, factory bool) error {
 	if err := f.awaitsFetch(ctx, at); err != nil {
 		return err
 	}
-	if err := f.unchanged(ctx, r); err != nil {
+	if err := f.unchanged(r); err != nil {
 		return err
 	}
 	return r.takes(ctx, at+fetchHeld, remote)
@@ -209,7 +209,7 @@ func (f *Factory) fetchesFor(ctx context.Context, into string, pid int, asked []
 	if err != nil {
 		return err
 	}
-	if err := f.unchanged(ctx, r); err != nil {
+	if err := f.unchanged(r); err != nil {
 		return err
 	}
 	address, err := f.addressOf(ctx, item, r)

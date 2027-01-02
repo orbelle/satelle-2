@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -27,12 +28,9 @@ const (
 )
 
 type configText struct {
-	Text     string   `json:",omitempty"`
-	There    bool     `json:",omitempty"`
-	Includes []string `json:",omitempty"`
+	Text  string `json:",omitempty"`
+	There bool   `json:",omitempty"`
 }
-
-func (c configText) is(o configText) bool { return c.There == o.There && c.Text == o.Text }
 
 type changeNoted struct {
 	Text  string
@@ -97,9 +95,9 @@ func guardsOf(dir string) []*origin {
 	return originsHere.by[sharedFolder(dir)]
 }
 
-func changedAt(ctx context.Context, dir string) error {
+func changedAt(dir string) error {
 	for _, o := range guardsOf(dir) {
-		if err := o.refuses(ctx); err != nil {
+		if err := o.refuses(); err != nil {
 			return err
 		}
 	}
@@ -158,12 +156,12 @@ func (o *origin) moved(ref, commit string) string {
 	return fmt.Sprintf("%s was at %s and became %s, which its remote does not hold", ref, cmp.Or(o.Refs[ref], "no commit"), commit)
 }
 
-func (o *origin) refuses(ctx context.Context) error {
+func (o *origin) refuses() error {
 	o.of.mu.Lock()
 	why, right, bases := o.why(), o.Right, o.Bases
 	o.of.mu.Unlock()
 	if why == "" {
-		why = strings.Join(differences(ctx, right, readConfig(ctx, o.Folder, right), bases), "; ")
+		why = strings.Join(differences(right, readConfig(o.Folder), bases), "; ")
 	}
 	if why == "" {
 		return nil
@@ -171,7 +169,7 @@ func (o *origin) refuses(ctx context.Context) error {
 	return gitFault(fmt.Sprintf("the shared repository %s was changed, and nothing is fetched or pushed there until it is as it was: %s", o.Path, veil(why)))
 }
 
-func readConfig(ctx context.Context, folder string, known map[string]configText) map[string]configText {
+func readConfig(folder string) map[string]configText {
 	found := map[string]configText{}
 	for next := []string{filepath.Join(folder, "config"), filepath.Join(folder, "config.worktree")}; len(next) != 0; next = next[1:] {
 		at := next[0]
@@ -179,22 +177,15 @@ func readConfig(ctx context.Context, folder string, known map[string]configText)
 			continue
 		}
 		data, err := os.ReadFile(at)
-		now := configText{Text: string(data), There: err == nil}
-		if was, is := known[at]; is && was.is(now) {
-			now.Includes = was.Includes
-		} else if strings.Contains(strings.ToLower(now.Text), "include") {
-			all, _ := settingsIn(ctx, now.Text)
-			for key, values := range all {
-				if section, _, name := keyParts(key); strings.HasPrefix(section, "include") && name == "path" {
-					for _, value := range values {
-						now.Includes = append(now.Includes, includedBy(at, value))
-					}
+		found[at] = configText{Text: string(data), There: err == nil}
+		all, _ := settingsIn(string(data))
+		for _, key := range slices.Sorted(maps.Keys(all)) {
+			if section, _, name := keyParts(key); strings.HasPrefix(section, "include") && name == "path" {
+				for _, value := range all[key] {
+					next = append(next, includedBy(at, value))
 				}
 			}
-			slices.Sort(now.Includes)
 		}
-		found[at] = now
-		next = append(next, now.Includes...)
 	}
 	return found
 }
@@ -210,20 +201,141 @@ func includedBy(file, path string) string {
 	return against(filepath.Dir(file), path)
 }
 
-func settingsIn(ctx context.Context, text string) (map[string][]string, error) {
-	if text == "" {
-		return nil, nil
+var errConfig = errors.New("git cannot read it as its config")
+
+type configReader struct {
+	rest string
+	over bool
+}
+
+func (r *configReader) next() (c byte) {
+	if r.over = r.rest == ""; r.over {
+		return '\n'
 	}
-	out, err := tree{dir: "/"}.feed(ctx, text, "config", "--file", "-", "--no-includes", "--list", "-z")
-	if err != nil {
-		return nil, err
+	if strings.HasPrefix(r.rest, "\r\n") {
+		r.rest = r.rest[1:]
+	}
+	c, r.rest = r.rest[0], r.rest[1:]
+	return c
+}
+
+func isBlank(c byte) bool { return strings.IndexByte(" \t\r\n", c) >= 0 }
+
+func isLetter(c byte) bool { return 'a' <= c|0x20 && c|0x20 <= 'z' }
+
+func isOfKey(c byte) bool { return isLetter(c) || '0' <= c && c <= '9' || c == '-' }
+
+func settingsIn(text string) (map[string][]string, error) {
+	if strings.Contains(text, "\x00") {
+		return nil, errConfig
 	}
 	all := map[string][]string{}
-	for _, one := range names(out) {
-		key, value, _ := strings.Cut(one, "\n")
-		all[key] = append(all[key], value)
+	r := &configReader{rest: strings.TrimPrefix(text, "\ufeff")}
+	section := ""
+	for {
+		switch c := r.next(); {
+		case r.over:
+			return all, nil
+		case isBlank(c):
+		case c == '#' || c == ';':
+			for r.next() != '\n' {
+			}
+		case c == '[':
+			name, ok := r.section()
+			if !ok {
+				return nil, errConfig
+			}
+			section = name + "."
+		case isLetter(c):
+			name, value, ok := r.setting(c)
+			if !ok {
+				return nil, errConfig
+			}
+			all[section+name] = append(all[section+name], value)
+		default:
+			return nil, errConfig
+		}
 	}
-	return all, nil
+}
+
+func (r *configReader) section() (name string, ok bool) {
+	var of []byte
+	c := r.next()
+	for ; isOfKey(c) || c == '.'; c = r.next() {
+		of = append(of, c)
+	}
+	name = strings.ToLower(string(of))
+	if c == ']' {
+		return name, name != ""
+	}
+	for of = nil; isBlank(c) && c != '\n'; {
+		c = r.next()
+	}
+	if c != '"' {
+		return "", false
+	}
+	for c = r.next(); c != '"'; c = r.next() {
+		if c == '\\' {
+			c = r.next()
+		}
+		if c == '\n' {
+			return "", false
+		}
+		of = append(of, c)
+	}
+	return name + "." + string(of), r.next() == ']'
+}
+
+func (r *configReader) setting(c byte) (name, value string, ok bool) {
+	var of []byte
+	for ; isOfKey(c); c = r.next() {
+		of = append(of, c)
+	}
+	for c == ' ' || c == '\t' {
+		c = r.next()
+	}
+	name = strings.ToLower(string(of))
+	if c == '\n' {
+		return name, "", true
+	}
+	value, ok = r.value()
+	return name, value, ok && c == '='
+}
+
+func (r *configReader) value() (string, bool) {
+	var of []byte
+	quoted, ends := false, 0
+	for {
+		c := r.next()
+		switch {
+		case c == '\n':
+			return string(of[:ends]), !quoted
+		case isBlank(c) && !quoted:
+			if len(of) != 0 {
+				of = append(of, c)
+			}
+			continue
+		case !quoted && (c == '#' || c == ';'):
+			for r.next() != '\n' {
+			}
+			return string(of[:ends]), true
+		case c == '"':
+			quoted = !quoted
+		case c == '\\':
+			c = r.next()
+			if c == '\n' {
+				break
+			}
+			i := strings.IndexByte(`tbn\"`, c)
+			if i < 0 {
+				return "", false
+			}
+			of = append(of, "\t\b\n\\\""[i])
+		default:
+			of = append(of, c)
+		}
+		ends = len(of)
+	}
 }
 
 func keyParts(key string) (section, of, name string) {
@@ -244,24 +356,24 @@ func isAddress(key string, bases []string) bool {
 	return false
 }
 
-func addressesIn(ctx context.Context, text string, bases []string) (map[string][]string, error) {
-	all, err := settingsIn(ctx, text)
+func addressesIn(text string, bases []string) (map[string][]string, error) {
+	all, err := settingsIn(text)
 	maps.DeleteFunc(all, func(key string, _ []string) bool { return !isAddress(key, bases) })
 	return all, err
 }
 
-func differences(ctx context.Context, right, now map[string]configText, bases []string) (said []string) {
+func differences(right, now map[string]configText, bases []string) (said []string) {
 	files := maps.Clone(right)
 	maps.Copy(files, now)
 	for _, file := range slices.Sorted(maps.Keys(files)) {
-		if right[file].is(now[file]) {
+		if right[file] == now[file] {
 			continue
 		}
-		was, unread := addressesIn(ctx, right[file].Text, bases)
+		was, unread := addressesIn(right[file].Text, bases)
 		if unread != nil {
 			continue
 		}
-		became, err := addressesIn(ctx, now[file].Text, bases)
+		became, err := addressesIn(now[file].Text, bases)
 		if err != nil {
 			said = append(said, fmt.Sprintf("%s cannot be read: %s", file, shown(err.Error())))
 			continue
@@ -353,7 +465,7 @@ func (o *origin) parts(text string) (addresses, others string) {
 	return addresses, others
 }
 
-func (o *origin) composed(ctx context.Context, right, now configText) string {
+func (o *origin) composed(right, now configText) string {
 	if !now.There {
 		return right.Text
 	}
@@ -363,9 +475,9 @@ func (o *origin) composed(ctx context.Context, right, now configText) string {
 		others += "\n"
 	}
 	text := others + addresses
-	want, err := settingsIn(ctx, right.Text)
-	kept, fault := settingsIn(ctx, now.Text)
-	got, broken := settingsIn(ctx, text)
+	want, err := settingsIn(right.Text)
+	kept, fault := settingsIn(now.Text)
+	got, broken := settingsIn(text)
 	if err != nil || fault != nil || broken != nil {
 		return right.Text
 	}
@@ -386,15 +498,15 @@ func (o *origin) composed(ctx context.Context, right, now configText) string {
 	return text
 }
 
-func (o *origin) mendsConfig(ctx context.Context) (err error) {
+func (o *origin) mendsConfig() (err error) {
 	for _, file := range slices.Sorted(maps.Keys(o.Right)) {
 		right := o.Right[file]
 		data, fault := os.ReadFile(file)
 		now := configText{Text: string(data), There: fault == nil}
-		if right.is(now) || !right.There && !now.There {
+		if right == now || !right.There && !now.There {
 			continue
 		}
-		err = errors.Join(err, writesLocked(file, o.composed(ctx, right, now)))
+		err = errors.Join(err, writesLocked(file, o.composed(right, now)))
 	}
 	return err
 }
@@ -464,10 +576,47 @@ func (o *origin) refs(ctx context.Context) (map[string]string, error) {
 	return found, nil
 }
 
-func isShared(ref, commit string) bool {
-	_, name, is := strings.Cut(ref, "/satelle/")
-	start := name[strings.LastIndex(name, ".")+1:]
-	return is && len(start) == 12 && strings.HasPrefix(commit, start)
+func (t tree) sends(ctx context.Context, remote, commit, ref string) error {
+	_, err := t.git(ctx, "push", "--quiet", remote, commit+":"+ref)
+	if err != nil {
+		return err
+	}
+	for _, o := range guardsOf(t.dir) {
+		o.of.mu.Lock()
+		o.holds(strings.TrimPrefix(commit, "+"))
+		o.of.mu.Unlock()
+	}
+	return nil
+}
+
+func (o *origin) holds(commits ...string) {
+	if o.Good == nil {
+		o.Good = map[string]bool{}
+	}
+	for _, commit := range commits {
+		o.Good[commit] = true
+	}
+}
+
+func (f *Factory) hasRecorded(ref, commit string) bool {
+	_, name, _ := strings.Cut(ref, "/satelle/")
+	id := name[:max(0, strings.LastIndex(name, "."))]
+	if id == "" {
+		return false
+	}
+	events, err := f.store.about(id)
+	return err == nil && slices.ContainsFunc(events, func(e ledger.Event) bool {
+		var said struct {
+			ID    string
+			After *engine.Revision
+		}
+		switch e.Operation {
+		case engine.OpRevised, engine.OpFinished:
+			err := json.Unmarshal([]byte(e.Evidence), &said)
+			return err == nil && (e.Operation == engine.OpRevised && said.ID == commit || said.After != nil && said.After.ID == commit)
+		}
+		return false
+	})
 }
 
 type rightSource struct {
@@ -696,12 +845,12 @@ func (f *Factory) enters(ctx context.Context, a engine.Action) error {
 			o.Bases = append(slices.Clone(o.Bases), base)
 		}
 	}
-	active, right := s.active(o), o.Right
+	active := s.active(o)
 	s.mu.Unlock()
 	if active {
 		f.compares(ctx, o, true, true)
 	} else {
-		now := readConfig(ctx, o.Folder, right)
+		now := readConfig(o.Folder)
 		refs, err := o.refs(ctx)
 		if err != nil {
 			return fmt.Errorf("the refs of %s cannot be read: %w", o.Path, err)
@@ -742,7 +891,7 @@ func (f *Factory) compares(ctx context.Context, o *origin, refs, asks bool) {
 
 func (f *Factory) comparesOnce(ctx context.Context, o *origin, refs, asks bool) (anew bool) {
 	s := &f.origins
-	if !f.compareAddress(ctx, o) || !refs {
+	if !f.compareAddress(o) || !refs {
 		return false
 	}
 	now, err := o.refs(ctx)
@@ -758,12 +907,18 @@ func (f *Factory) comparesOnce(ctx context.Context, o *origin, refs, asks bool) 
 	for ref, commit := range now {
 		switch {
 		case o.Refs[ref] == commit, o.Bad[ref] == commit:
-		case o.Good[commit], isShared(ref, commit):
+		case o.Good[commit]:
 			o.Refs[ref] = commit
 		default:
 			moved[ref] = commit
 		}
 	}
+	s.mu.Unlock()
+	recorded := maps.Clone(moved)
+	maps.DeleteFunc(recorded, func(ref, commit string) bool { return !f.hasRecorded(ref, commit) })
+	maps.DeleteFunc(moved, func(ref, _ string) bool { return recorded[ref] != "" })
+	s.mu.Lock()
+	maps.Copy(o.Refs, recorded)
 	if len(moved) == 0 {
 		o.Unknown = ""
 	}
@@ -775,7 +930,7 @@ func (f *Factory) comparesOnce(ctx context.Context, o *origin, refs, asks bool) 
 		s.mu.Lock()
 		right := o.Right
 		s.mu.Unlock()
-		if len(differences(ctx, right, readConfig(ctx, o.Folder, right), o.Bases)) != 0 {
+		if len(differences(right, readConfig(o.Folder), o.Bases)) != 0 {
 			return true
 		}
 		s.mu.Lock()
@@ -810,13 +965,13 @@ func (f *Factory) comparesOnce(ctx context.Context, o *origin, refs, asks bool) 
 	return false
 }
 
-func (f *Factory) compareAddress(ctx context.Context, o *origin) (right bool) {
+func (f *Factory) compareAddress(o *origin) (right bool) {
 	s := &f.origins
 	s.mu.Lock()
 	was, bases, fault := o.Right, o.Bases, o.Fault
 	s.mu.Unlock()
-	now := readConfig(ctx, o.Folder, was)
-	said := differences(ctx, was, now, bases)
+	now := readConfig(o.Folder)
+	said := differences(was, now, bases)
 	if len(said) == 0 {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -833,9 +988,9 @@ func (f *Factory) compareAddress(ctx context.Context, o *origin) (right bool) {
 		o.Fault = why
 	}
 	s.mu.Unlock()
-	err := o.mendsConfig(ctx)
-	now = readConfig(ctx, o.Folder, was)
-	left := differences(ctx, was, now, bases)
+	err := o.mendsConfig()
+	now = readConfig(o.Folder)
+	left := differences(was, now, bases)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(left) == 0 {
@@ -847,7 +1002,9 @@ func (f *Factory) compareAddress(ctx context.Context, o *origin) (right bool) {
 	if err != nil {
 		o.Fault += "; Satelle cannot put it back: " + veil(err.Error())
 	}
-	f.tell(fmt.Sprintf("the address of the shared repository %s was changed: %s", o.Path, o.Fault))
+	if o.Fault != fault {
+		f.tell(fmt.Sprintf("the address of the shared repository %s was changed: %s", o.Path, o.Fault))
+	}
 	return false
 }
 
@@ -917,17 +1074,17 @@ func (f *Factory) originFault(r Repository) error {
 	return nil
 }
 
-func (f *Factory) unchanged(ctx context.Context, r Repository) error {
+func (f *Factory) unchanged(r Repository) error {
 	folder := sharedFolder(r.Path)
 	if len(guardsOf(r.Path)) != 0 {
-		return changedAt(ctx, r.Path)
+		return changedAt(r.Path)
 	}
 	kept, err := f.keptOrigins()
 	if err != nil {
 		return err
 	}
 	if o := kept.Folders[folder]; o != nil {
-		return o.refuses(ctx)
+		return o.refuses()
 	}
 	return nil
 }
@@ -940,12 +1097,7 @@ func (f *Factory) fetchedRight(r Repository, commits []string) {
 	if o == nil {
 		return
 	}
-	if o.Good == nil {
-		o.Good = map[string]bool{}
-	}
-	for _, commit := range commits {
-		o.Good[commit] = true
-	}
+	o.holds(commits...)
 	f.savesOrigins()
 }
 

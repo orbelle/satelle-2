@@ -39,7 +39,7 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 		return "", gitFault(fmt.Sprintf("git %s in %s: %s", args[0], t.dir, err))
 	}
 	if !t.own && slices.Contains([]string{"fetch", "push", "ls-remote"}, args[0]) {
-		if err := changedAt(ctx, t.dir); err != nil {
+		if err := changedAt(t.dir); err != nil {
 			return "", err
 		}
 	}

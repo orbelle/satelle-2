@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -212,6 +213,58 @@ func TestARefFromAnotherAddressIsNamedAlsoWhenTheAddressIsAsBefore(t *testing.T)
 	}
 }
 
+func TestAForeignCommitUnderTheNameOfASharedBranchIsNamed(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	w.upstream("origin", "main")
+	other, wrong := w.foreign()
+	w.story("sto_9", "child")
+	w.recorded("sto_9")
+	w.story("sto_1", "child")
+	ref := "refs/remotes/origin/" + strings.TrimPrefix(shared("sto_9", wrong), "refs/heads/")
+	_, r := w.attempts("sto_1", "", func(dir string) {
+		git(t, dir, "fetch", "--quiet", other, "+refs/heads/main:"+ref)
+	})
+	if want := ref + " was at no commit and became " + wrong; r.Verdict != engine.Failed || !strings.Contains(r.Reason, want) {
+		t.Errorf("it does not fail with %q: %+v", want, r)
+	}
+	if got := git(t, w.child, "for-each-ref", ref); got != "" {
+		t.Errorf("the ref is left: %s", got)
+	}
+}
+
+func TestTheConfigIsReadAsGitReadsIt(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "config")
+	for _, text := range []string{
+		"[core]\n\tbare = false\n[remote \"origin\"]\n\turl = a b  \n\tfetch = +x:y ; why\n",
+		"[core][url \"b\"] insteadOf = a\n",
+		"[a] x = \"[url\" \\\n[b]\n",
+		"[a] x = one\\\n[url \"b\"]\n\tinsteadOf = a\n",
+		"# \\\n[URL \"B\\\"c\\d\"]\r\n\tINSTEADOF = \" a#b \" # c\r\n",
+		"\ufeff[include]\n\tpath = \"x\\ty\"\n\tpath\n\tpath = z",
+		"[Branch.Main]\n\tremote = x\n\tremote = y\n",
+		"[a]\n\tx = \"open\n",
+		"[a]\n\tx = \\q\n",
+		"[a\n",
+		"[]\n",
+		"[a] x y\n",
+		"",
+	} {
+		write(t, file, text)
+		out, fault := exec.Command("git", "config", "--file", file, "--no-includes", "--list", "-z").Output()
+		want := map[string][]string{}
+		for _, one := range names(string(out)) {
+			key, value, _ := strings.Cut(one, "\n")
+			want[key] = append(want[key], value)
+		}
+		got, err := settingsIn(text)
+		if (err != nil) != (fault != nil) || err == nil && !maps.EqualFunc(got, want, slices.Equal) {
+			t.Errorf("%q is read as %q, %v, and git reads %q, %v", text, got, err, want, fault)
+		}
+	}
+}
+
 func TestAChangeThatTheRunPutBackItselfIsNamed(t *testing.T) {
 	t.Parallel()
 	key := "url.https://host.example/other.git.insteadOf"
@@ -375,7 +428,13 @@ func TestAStartedMachineFetchesNothingIntoARepositoryThatWasChanged(t *testing.T
 				for _, lock := range locks {
 					write(t, filepath.Join(w.child, ".git", lock), "")
 				}
+				log := w.logged()
 				w.looksAtOrigins(t.Context(), func(do func()) { do() })
+				told := log()
+				w.looksAtOrigins(t.Context(), func(do func()) { do() })
+				if now := log(); !strings.Contains(told, "the shared repository "+w.child) || now != told {
+					t.Errorf("the log says\n%s\nand after the next look\n%s", told, now)
+				}
 				mu.Lock()
 				asked = 0
 				mu.Unlock()
@@ -485,10 +544,24 @@ func TestAFetchFromTheRightAddressEndsTheRunAsBefore(t *testing.T) {
 			git(t, dir, "fetch", "--quiet", "origin")
 			lands(t, bare, "main", "two")
 		}},
-		"a shared branch that is gone at the remote": {nil, func(t *testing.T, _ *trial, dir, bare string) {
+		"a shared branch that Satelle pushed and that is gone at the remote": {nil, func(t *testing.T, w *trial, dir, bare string) {
 			made := commitsIn(t, dir, "made")
-			git(t, dir, "push", "--quiet", "origin", "HEAD:"+shared("sto_1", made))
+			p, err := w.place(t.Context(), "sto_1")
+			must(t, err)
+			must(t, p.publish(t.Context(), made))
 			git(t, bare, "update-ref", "-d", shared("sto_1", made))
+			git(t, dir, "rev-parse", "refs/remotes/origin/"+strings.TrimPrefix(shared("sto_1", made), "refs/heads/"))
+		}},
+		"a shared branch of another machine that is gone at the remote": {nil, func(t *testing.T, w *trial, dir, bare string) {
+			git(t, bare, "branch", "side", "main")
+			made := lands(t, bare, "side", "theirs")
+			must(t, w.Book.Create("sto_9", engine.Created{Title: "nine", Repository: "child"}, ann))
+			must(t, w.Book.Revise("sto_9", engine.Revision{ID: made}, ann))
+			git(t, bare, "update-ref", shared("sto_9", made), made)
+			git(t, bare, "update-ref", "-d", "refs/heads/side")
+			git(t, dir, "fetch", "--quiet", "origin")
+			git(t, bare, "update-ref", "-d", shared("sto_9", made))
+			git(t, dir, "rev-parse", "refs/remotes/origin/"+strings.TrimPrefix(shared("sto_9", made), "refs/heads/"))
 		}},
 		"refs that are pruned": {func(t *testing.T, w *trial, bare string) {
 			git(t, bare, "branch", "old", "main")
@@ -608,12 +681,18 @@ func TestARunInWhichNothingChangedAsksNoRemoteMore(t *testing.T) {
 			if format == "reftable" {
 				git(t, w.child, "refs", "migrate", "--ref-format=reftable")
 			}
+			folder := filepath.Join(w.child, ".git")
+			for file, next := range map[string]string{"config": "one", "one": "two", "two": "three"} {
+				git(t, w.child, "config", "--file", filepath.Join(folder, file), "include.path", next)
+			}
 			w.story("sto_1", "child")
 			w.recorded("sto_1")
 			a := w.begin("sto_1", w.me())
 			started()
 			must(t, w.enters(t.Context(), a))
-			for range 3 {
+			for i := range 3 {
+				config := read(t, w.child, ".git/config")
+				write(t, filepath.Join(folder, "config"), fmt.Sprintf("%s[branch \"own-%d\"]\n\tremote = origin\n", config, i))
 				w.looksAtOrigins(t.Context(), func(do func()) { do() })
 			}
 			r := w.departs(t.Context(), a, a.Revision, engine.Report{Verdict: engine.Passed}, true)
@@ -622,6 +701,9 @@ func TestARunInWhichNothingChangedAsksNoRemoteMore(t *testing.T) {
 				return slices.ContainsFunc([]string{" fetch ", " push ", " ls-remote "}, func(does string) bool { return strings.Contains(call, does) })
 			}) {
 				t.Errorf("it ended %+v and started\n%s", r, strings.Join(list, "\n"))
+			}
+			if got := git(t, w.child, "config", "branch.own-2.remote"); got != "origin" {
+				t.Errorf("the setting of a branch is %q", got)
 			}
 		})
 	}

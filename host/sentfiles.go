@@ -69,8 +69,7 @@ func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
 	if err := f.tree().copies(ctx, p.gitDir, ref, ref); err != nil {
 		return err
 	}
-	_, err = f.tree().git(ctx, "push", "--quiet", remote, "+"+commit+":"+shared(p.id, files))
-	return err
+	return f.tree().sends(ctx, remote, "+"+commit, shared(p.id, files))
 }
 
 func (f *Factory) fetchFiles(ctx context.Context, p place, files string) error {

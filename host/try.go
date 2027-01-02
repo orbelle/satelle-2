@@ -222,7 +222,7 @@ func (f *Factory) shareTrials(ctx context.Context, tell func(string)) {
 		}
 		if err == nil {
 			pushing, cancel := context.WithTimeout(ctx, bringing)
-			_, err = f.tree().git(pushing, "push", "--quiet", remote, commit+":"+shared(id, commit))
+			err = f.tree().sends(pushing, remote, commit, shared(id, commit))
 			cancel()
 		}
 		if ctx.Err() != nil {

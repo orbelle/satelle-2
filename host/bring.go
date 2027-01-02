@@ -51,8 +51,7 @@ func (p place) publish(ctx context.Context, commit string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	_, err = p.repository.tree().git(ctx, "push", "--quiet", remote, commit+":"+shared(p.id, commit))
-	return err
+	return p.repository.tree().sends(ctx, remote, commit, shared(p.id, commit))
 }
 
 func (f *Factory) brings(ctx context.Context, p place, commit string) error {

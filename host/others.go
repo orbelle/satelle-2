@@ -224,7 +224,7 @@ func (o *sought) listed(ctx context.Context, scratch string) (file string, err e
 
 func (r Repository) lastHeld(ctx context.Context) string {
 	held := ""
-	if remote, alone := r.remote(ctx); alone == nil && changedAt(ctx, r.Path) == nil {
+	if remote, alone := r.remote(ctx); alone == nil && changedAt(r.Path) == nil {
 		held = r.tree().commit(ctx, "refs/remotes/"+remote+"/"+r.Branch)
 	}
 	return cmp.Or(held, r.tree().commit(ctx, "refs/heads/"+r.Branch))

@@ -3428,6 +3428,8 @@ whether Satelle or somebody else put them right.
   the run.
 - A fetched branch that is deleted or force-pushed at the remote before Satelle has looked cannot be shown to be right,
   so it counts as a change.
+- A branch `satelle/ITEM.COMMIT`, which Satelle shares between machines and deletes when the item has ended, is right
+  without that when this machine pushed its commit, or when the ledger has the commit as a revision of that item.
 - To change an address, do it while no step or gate works in the repository. What stands when the next run begins is taken
   as right. While one works there, Satelle puts the old address back.
 
