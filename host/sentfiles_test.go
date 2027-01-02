@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -206,5 +208,82 @@ func TestNothingThatCarriedFilesStaysWhenAnotherGitHoldsTheRefsForLong(t *testin
 	must(t, <-ended)
 	if left := git(t, w.Root, "for-each-ref", "refs/satelle/files/"); left != "" {
 		t.Errorf("the factory still has %s", left)
+	}
+}
+
+const forgerRoles = "[can_run.roles]\norchestrator = []\nforger = [\"small\", \"wish\"]\n"
+
+func (s *site) apart(files map[string]string, roles ...[]string) (all []*member) {
+	s.t.Helper()
+	w := newSmall(s.t)
+	child := w.remote("")
+	w.put(files)
+	w.published()
+	bare := git(s.t, w.Root, "remote", "get-url", "origin")
+	for i, can := range append([][]string{{engine.Orchestrator}}, roles...) {
+		of := w
+		if i != 0 {
+			of = w.clone()
+			git(s.t, of.child, "remote", "set-url", "origin", child)
+			git(s.t, of.Root, "remote", "set-url", "origin", bare)
+		}
+		m := s.member(of, false)
+		_, err := m.Join(s.t.Context(), m.server, "")
+		must(s.t, err)
+		m.trial.starts(begun{CanRun: can})
+		all = append(all, m)
+	}
+	return all
+}
+
+func (m *member) knowsOf(n int) {
+	m.t.Helper()
+	m.until(fmt.Sprintf("%d machines say what they can do", n), func() bool {
+		return len(slices.DeleteFunc(slices.Clone(m.role.known()), func(h cloud.Host) bool {
+			o, _ := offered(h)
+			return !h.Serves || o.Check == nil || o.Check.State == cloud.CheckRuns
+		})) == n
+	})
+}
+
+func asAgent(does string) string {
+	return "told=$(cat)\ncase \"$told\" in *\"\n- item: \"*|*\"\n- talk: \"*)\n" + does + ";;\nesac\n" +
+		`echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"passed","reason":"It is done."}}'` + "\n"
+}
+
+func modelled(name, model, family string) string {
+	return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = %q\nfamily = %q\nlimit = \"5m\"\n", name, model, family)
+}
+
+const aroundAnAgent = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"one\"\npass = \"second\"\n[steps.second]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"seen\"]\npass = \"third\"\n[steps.third]\ncommand = \"three\"\npass = \"last\"\n[steps.last]\nend = true\n"
+
+func TestAnAgentElsewhereWorksOnTheFilesOfTheCommandBeforeAndTheNextOneHasItsFiles(t *testing.T) {
+	t.Parallel()
+	runsAs(t, "forges-between", asAgent("test \"$(cat paper)\" = one || exit 1\necho two >> paper\necho more > more\n"))
+	runsAs(t, "judges-between", asAgent("test \"$(cat more)\" = more || exit 1\n"))
+	s := newSite(t, cloudtest.Migrated(t))
+	all := s.apart(map[string]string{
+		"workflows/small.toml": aroundAnAgent, "skills/do.md": "Do it.\n", agentsFile: modelled("coder", "forges-between", "one") + modelled("judge", "judges-between", "two"),
+		"workflows/rules.toml": strings.Replace(forgerRoles, ", \"wish\"", "", 1) + "[gates.seen]\nreview = \"do\"\nagents = [\"judge\"]\n" + onlyRule,
+		"scripts/one":          "#!/bin/sh\necho one > paper\n",
+		"scripts/three":        "#!/bin/sh\ntest \"$(cat paper more)\" = \"$(printf 'one\\ntwo\\nmore')\"\n",
+	}, []string{"forger"})
+	a, b := all[0], all[1]
+	a.serve()
+	a.says("this machine is prime under number")
+	must(t, a.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
+	a.waits("sto_1", "waits for a machine that can run forger: the work of the step")
+	a.agreesWithTheServer("while a session waits for a role", "waits")
+	b.serve()
+	a.until("the item ends", func() bool { return a.ended("sto_1") })
+	for step, want := range map[string]string{"first": "host 1", "second": "host 2", "third": "host 1"} {
+		if done := a.finished("sto_1", step); len(done) == 0 || slices.ContainsFunc(done, func(r engine.Result) bool { return r.Verdict != engine.Passed }) {
+			t.Errorf("%s ended with %+v", step, done)
+		}
+		for _, begun := range a.did("sto_1", engine.OpStarted) {
+			if begun.Step == step && begun.Worker != want {
+				t.Errorf("%s with gate %q was done on %s, and not on %s", step, begun.Gate, begun.Worker, want)
+			}
+		}
 	}
 }

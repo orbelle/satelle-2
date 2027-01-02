@@ -14,7 +14,7 @@ var abouts = map[string]About{
 		Line: "catches what comes in, hands the work out and watches it",
 		Does: []string{
 			"One machine leads at a time. It hands each step and gate to a machine by the roles and the load of the machines.",
-			"While it leads it does what only the machine that leads may do, whatever its roles are: a step with prime, the gate of look, the work of an item with no repository, and the command that applies the factory. Work of an agent is left out of that when none of its roles has any.",
+			"While it leads it does what only the machine that leads may do, whatever its roles are: a step with prime, the commands of a gate of look and of an item with no repository, and the command that applies the factory. Work of an agent is left out of that when none of its roles has any.",
 			"It also takes the workflows and gates that the factory lists for the role lead.",
 		},
 		Not: []string{

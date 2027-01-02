@@ -121,19 +121,30 @@ func (f *Factory) hostOf(who string, hosts []cloud.Host) cloud.Host {
 	return query.HostOf(who, f.me(), hosts)
 }
 
-func (f *Factory) staysOnPrime(a engine.Action) bool {
-	if a.Prime || a.Look != nil || f.applies(a) {
-		return true
-	}
+func (f *Factory) withoutCommits(a engine.Action) bool {
 	target, err := f.target(a.Item)
-	return err == nil && target == ""
+	return a.Kind == ofTalk || err == nil && target == ""
+}
+
+func (f *Factory) byRole(a engine.Action) (is bool) {
+	bare := f.withoutCommits(a)
+	f.crew(false, func(c query.Crew) { is = c.ByRole(a, bare) })
+	return is
+}
+
+func (f *Factory) staysOnPrime(a engine.Action) (stays bool) {
+	bare := f.withoutCommits(a)
+	f.crew(false, func(c query.Crew) { stays = c.StaysOnPrime(a, bare) })
+	return stays
 }
 
 func (f *Factory) lacksRole(a engine.Action, h cloud.Host, prime bool) (why string) {
-	f.crew(false, func(c query.Crew) { why = c.LacksRole(a, h) })
-	if why != "" && prime && f.staysOnPrime(a) {
-		return ""
-	}
+	bare := f.withoutCommits(a)
+	f.crew(false, func(c query.Crew) {
+		if why = c.LacksRole(a, h, bare); why != "" && prime && c.StaysOnPrime(a, bare) {
+			why = ""
+		}
+	})
 	return why
 }
 

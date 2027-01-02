@@ -43,6 +43,7 @@ type TalkTurn struct {
 	Agent   string
 	Session string
 	At      time.Time
+	Worker  string `json:",omitempty"`
 }
 
 type Draft struct {
@@ -56,6 +57,7 @@ type talkBegun struct {
 	Word    uint64
 	Session string
 	Agent   string
+	Worker  string `json:",omitempty"`
 }
 
 type talkEnded struct {
@@ -169,13 +171,13 @@ func (b *Book) talks(id string, by Actor, build func(it *Item) (entry, error)) e
 	})
 }
 
-func (b *Book) TalkBegin(id string, word uint64, session, agent string, by Actor) (turn uint64, err error) {
+func (b *Book) TalkBegin(id string, word uint64, session, agent, worker string, by Actor) (turn uint64, err error) {
 	err = b.talks(id, by, func(it *Item) (entry, error) {
 		if it.Talk.Open != word || it.Talk.Turn != nil {
 			return entry{}, refuse("word %d about %s does not wait for an answer", word, id)
 		}
 		turn = b.f.head.Sequence + 1
-		return entry{OpTalkBegun, id, it.Step, talkBegun{word, session, agent}}, nil
+		return entry{OpTalkBegun, id, it.Step, talkBegun{word, session, agent, worker}}, nil
 	})
 	return turn, err
 }
@@ -282,7 +284,7 @@ func (f *folder) talks(e ledger.Event) error {
 			t.Open = e.Sequence
 		})
 	case OpTalkBegun:
-		return with(e, func(v talkBegun) { t.Turn = &TalkTurn{e.Sequence, v.Agent, v.Session, at} })
+		return with(e, func(v talkBegun) { t.Turn = &TalkTurn{e.Sequence, v.Agent, v.Session, at, v.Worker} })
 	case OpTalkLapsed:
 		t.Turn = nil
 	case OpTalkFailed:

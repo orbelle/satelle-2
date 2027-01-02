@@ -58,7 +58,7 @@ func (c call) here(f *host.Factory, act string, by host.Caller, items ...string)
 	if err != nil {
 		return err
 	}
-	c.given.by, c.given.goes = by.Actor, by.Inside == "" && !work
+	c.given.by, c.given.goes = by.Actor, by.Inside == "" && !work || by.Orchestrates()
 	return f.ActsHere(c.ctx, by, act)
 }
 

@@ -856,6 +856,7 @@ func (s Story) Named() string {
 const (
 	OrderTrouble = "trouble"
 	OrderFinding = "finding"
+	OrderAct     = "act"
 )
 
 type Order struct {
@@ -870,6 +871,7 @@ type Order struct {
 	Raise   *Raise `json:"raise,omitempty"`
 
 	Finding *Finding `json:"finding,omitempty"`
+	Command *Command `json:"command,omitempty"`
 }
 
 type Finding struct {

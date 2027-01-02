@@ -24,6 +24,7 @@ type Carried struct {
 	cloud.Command
 	Hosts []cloud.Host
 	Head  cloud.Head
+	Item  string
 }
 
 type Carries func(context.Context, *Factory, Carried) (cloud.Answer, error)
@@ -107,6 +108,54 @@ func (f *Factory) commandWithin(ctx context.Context, c cloud.Command, limit time
 	return f.withdraw(ctx, s, j.Name, c, why, ctx.Err() == nil)
 }
 
+func (f *Factory) ActElsewhere(ctx context.Context, item string, c cloud.Command) (cloud.Answer, error) {
+	return f.actWithin(ctx, item, c, outlast)
+}
+
+func (f *Factory) actWithin(ctx context.Context, item string, c cloud.Command, limit time.Duration) (a cloud.Answer, err error) {
+	c.ID, c.Args, c.Text = commandOf+newUUID(), veiled(c.Args), []byte(veil(string(c.Text)))
+	o := cloud.Order{ID: c.ID, What: cloud.OrderAct, About: item, Command: &c}
+	waits, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	sent := false
+	why := fmt.Sprintf("the prime did not answer within %s", limit)
+	for ; waits.Err() == nil; wait(waits, time.Second) {
+		j, err := f.joined()
+		if err != nil {
+			return a, err
+		}
+		a, err = f.order(waits, j, o)
+		switch {
+		case err == nil && settled(a):
+			return a, refusedBy(c.Act, a)
+		case !sent && client.Status(err) >= http.StatusBadRequest && client.Status(err) < http.StatusInternalServerError:
+			return a, fmt.Errorf("%s was not carried out, and nothing was changed: %w", c.Act, err)
+		}
+		sent = true
+	}
+	if ctx.Err() != nil {
+		why = "it was stopped before the prime had answered"
+	}
+	return a, unknownWhether(c.Act, why)
+}
+
+func unknownWhether(act, why string) error {
+	return fmt.Errorf("%s: %s; whether it is carried out is not known, and satelle log shows it", act, why)
+}
+
+func actsIn(orders []cloud.Order) (others []cloud.Order, acts []Carried) {
+	for _, o := range orders {
+		if o.What != cloud.OrderAct || o.Command == nil {
+			others = append(others, o)
+			continue
+		}
+		c := *o.Command
+		c.ID, c.Host, c.Kind, c.Account = o.ID, o.Host, ledger.KindAgent, ""
+		acts = append(acts, Carried{Command: c, Item: o.About})
+	}
+	return others, acts
+}
+
 func led(hosts []cloud.Host) bool {
 	_, named := cloud.PrimeOf(hosts)
 	return named
@@ -129,7 +178,7 @@ func (f *Factory) withdraw(ctx context.Context, s client.SignIn, name string, c 
 	case err == nil && settled(a):
 		return a, refusedBy(c.Act, a)
 	case err != nil || a.Handed:
-		return a, fmt.Errorf("%s: %s; whether it is carried out is not known, and satelle log shows it", c.Act, why)
+		return a, unknownWhether(c.Act, why)
 	}
 	said := fmt.Errorf("%s: %s; it was withdrawn before the prime had it, and is never carried out", c.Act, why)
 	if again {
@@ -148,7 +197,19 @@ func (f *Factory) MayCarry(c Carried, act string, items []string) error {
 	return nil
 }
 
+func (f *Factory) actsFor(c Carried) (Caller, error) {
+	by, stands := f.standsIn(c.Item, c.Session)
+	if it, err := f.item(c.Item); !stands || err != nil || it.Open[""].Worker != (cloud.Host{ID: c.Host}).Worker() {
+		return Caller{}, engine.Refusal(fmt.Sprintf("the work of %s on %s that let it act as the orchestrator is over", veil(c.By), veil(c.Item)))
+	}
+	by.Act = c.ID
+	return Caller{Actor: by, Inside: ofAgent, Item: c.Item, Proven: true}, nil
+}
+
 func (f *Factory) CallerOf(c Carried) (Caller, error) {
+	if c.Item != "" {
+		return f.actsFor(c)
+	}
 	by := Caller{Actor: engine.Actor{Name: veil(c.By), Kind: c.Kind, SignedIn: c.Account, Act: c.ID}}
 	if by.Name == "" || by.Name != c.By || by.SignedIn == "" || by.Kind != ledger.KindPerson && by.Kind != ledger.KindAgent {
 		return by, engine.Refusal("only a person or their agent session gives a command from another machine")
@@ -197,11 +258,16 @@ func (f *Factory) carriedFile(id string) string {
 	return f.runtime("carried", filepath.Base(id)+".json")
 }
 
-func (f *Factory) carryCommands(ctx context.Context, hosts []cloud.Host, head cloud.Head, commands []cloud.Command) (answers []cloud.Answer, faults error) {
+func (f *Factory) carryCommands(ctx context.Context, hosts []cloud.Host, head cloud.Head, commands []cloud.Command, acts []Carried) (answers []cloud.Answer, faults error) {
 	made, open := map[string]uint64{}, map[string]bool{}
+	all := slices.Clone(acts)
 	for _, c := range commands {
+		all = append(all, Carried{Command: c})
+	}
+	for _, c := range all {
+		c.Hosts, c.Head = hosts, head
 		open[f.carriedFile(c.ID)] = true
-		done, err := f.carryOnce(ctx, Carried{c, hosts, head})
+		done, err := f.carryOnce(ctx, c)
 		faults = errors.Join(faults, err)
 		if settled(done.Answer) {
 			answers, made[c.ID] = append(answers, done.Answer), done.Event
@@ -266,7 +332,7 @@ func (f *Factory) carryOnce(ctx context.Context, c Carried) (done carried, err e
 }
 
 func (f *Factory) hearsFrom(ctx context.Context, c Carried) error {
-	if c.Kind != ledger.KindAgent {
+	if c.Kind != ledger.KindAgent || c.Item != "" {
 		return nil
 	}
 	if now, err := f.Config(ctx); err != nil || now.Session.GoneAfter == nil {

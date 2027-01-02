@@ -38,6 +38,7 @@ Then satelle help start prints the page that leads an agent from nothing to the 
                                     the role lead hands out the work, and orchestrator is still read for it;
                                     a role can also list a gate, which has to be there;
                                     can_run.about gives a listed role one line on what it is for, which satelle role says;
+                                    a step with orchestrates needs no prime = true;
                                     a workflow that a machine leaves to others has to be there and needs a time;
                                     pool names the command that starts, stops and replaces machines, the secret it
                                     needs and how long a machine may be idle

@@ -579,9 +579,6 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy, held map[s
 	}
 	if a.Agent != "" {
 		most, open := agents[a.Agent].AtOnce, sessions(held, a.Agent)
-		if who == here {
-			open += f.talks.with(a.Agent)
-		}
 		if most != 0 && open >= most {
 			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, open, most), false
 		}

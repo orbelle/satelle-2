@@ -234,7 +234,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if lacks == nil {
 		most, _ = f.allows(c)
 	}
-	of := query.StatusOf{Names: hosts, Here: here, Due: due, Told: said, Running: running, There: there, Files: files}
+	of := query.StatusOf{Names: hosts, Here: here, Due: due, Told: said, Running: running, There: there, Files: files, Rules: s.Replaced == "" && prime && (lacks == nil || f.role.many())}
 	if c.Parallel != nil {
 		parallel := f.parallel(c)
 		of.Parallel = &parallel
@@ -392,10 +392,8 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 			}
 		}
 	}
-	t.Rules = many && !at.replaced && at.prime
-	t.Words = t.Rules
 	if placed {
-		t.Stays = f.staysOnPrime(a)
+		t.Bare = f.withoutCommits(a)
 	}
 	t.Left, t.Waits = f.Book.Left(a)
 	return t, nil

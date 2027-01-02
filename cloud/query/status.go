@@ -349,6 +349,7 @@ type StatusOf struct {
 	There    []string
 	Away     []string
 	Files    []string
+	Rules    bool
 }
 
 type Turn struct {
@@ -356,9 +357,7 @@ type Turn struct {
 	Why   string
 	Full  bool
 	Looks string
-	Stays bool
-	Rules bool
-	Words bool
+	Bare  bool
 	Left  time.Duration
 	Waits bool
 }
@@ -746,13 +745,12 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 				t.Looks = now
 			}
 		}
-		if t.Rules {
-			if role := o.WithoutRole(a, t.Stays); role != "" {
-				says(role + o.Resting(o.Running, a, t.Stays))
+		if o.Rules && o.Many {
+			stays := o.StaysOnPrime(a, t.Bare)
+			if role := o.WithoutRole(a, t.Bare); role != "" {
+				says(role + o.Resting(o.Running, a, stays))
 			}
-		}
-		if t.Words && (a.Works() || a.Kind == engine.KindCheck) {
-			if words := o.Unoffered(a, t.Stays).Why; words != "" {
+			if words := o.Unoffered(a, stays).Why; words != "" && (a.Works() || a.Kind == engine.KindCheck) {
 				says(words)
 			}
 		}
@@ -767,6 +765,9 @@ func (s *Status) Turns(o StatusOf, turns []Turn, asides Asides, more ...StatusLi
 			why += fmt.Sprintf(", and %s is left of its agent_wait", t.Left.Round(time.Second))
 		}
 		s.due(o, a, why)
+	}
+	if o.Rules {
+		s.Waits = append(s.Waits, o.talksWaiting()...)
 	}
 	s.missing(o)
 	s.needs(s.files, true)
@@ -971,7 +972,7 @@ func (o StatusOf) Says(asides Asides, left func(engine.Action) (time.Duration, b
 		o.Hosts[i].This = false
 	}
 	prime, led := cloud.PrimeOf(o.Hosts)
-	o.Many, o.Serving, o.Names, o.Told, o.Running = true, led, o.Hosts, ToldBy(prime), o.Applied.Runs()
+	o.Many, o.Serving, o.Rules, o.Names, o.Told, o.Running = true, led, led, o.Hosts, ToldBy(prime), o.Applied.Runs()
 	var gone []string
 	o.There, gone = Fleet(o.Hosts)
 	o.Away = slices.Concat(gone, LeftOf(o.Hosts, o.State))
@@ -987,7 +988,7 @@ func (o StatusOf) Says(asides Asides, left func(engine.Action) (time.Duration, b
 	s := o.Begin()
 	turns := make([]Turn, len(o.Due))
 	for i, a := range o.Due {
-		t := Turn{Why: Unled, Stays: o.staysOnPrime(a), Rules: led, Words: led}
+		t := Turn{Why: Unled, Bare: o.withoutCommits(a)}
 		if led {
 			t.Why, t.Full = o.Told.Of(a)
 		}

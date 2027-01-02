@@ -37,7 +37,7 @@ func (c *crowd) leaves(p piece) {
 
 func (f *Factory) waitsForPlace(ctx context.Context, a engine.Action, who string, full []string, now time.Time) {
 	p := pieceOf(a)
-	if who == "" && a.Look == nil && len(full) != 0 {
+	if who == "" && len(full) != 0 && (a.Look == nil || !f.staysOnPrime(a)) {
 		full = f.fullFor(ctx, a, full)
 	} else {
 		full = nil

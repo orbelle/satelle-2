@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -83,6 +84,13 @@ func (f *Factory) barring(hosts []cloud.Host, who func(int64) string) func(cloud
 				why[l] = who(h.ID) + " may not go on with it: " + said
 			} else if ended := cutOn(h, a); ended != "" {
 				why[l] = ended
+			}
+		}
+	}
+	for _, it := range f.talkTurns() {
+		for _, h := range hosts {
+			if said := f.barred(h, query.TheAnswer(it, it.Talk.Turn.Agent)); said != "" {
+				why[loan{it.Talk.Turn.ID, false, h.ID}] = who(h.ID) + " may not go on with it: " + said
 			}
 		}
 	}

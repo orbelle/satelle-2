@@ -3,13 +3,17 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
+	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -307,5 +311,79 @@ func TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing(t *testing.T)
 	}
 	if said := second.ok("log"); !strings.Contains(said, "machine.led from ") {
 		t.Errorf("satelle log does not say that the lead moved:\n%s", said)
+	}
+}
+
+func TestAContainerThatLeadsOnlyDispatchesWhileAnotherRunsEveryAgent(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t)
+	w.serveThePages()
+	person := w.machine("laptop", w.newer)
+	person.makeFactory("trial", map[string]string{
+		"satelle.toml": strings.Replace(settings("trial", "work_grace = \"0s\"\n[session]\ngone_after = \"1h\"\nyields_after = \"1h\""), "ann = [\"reader\"]\n", fmt.Sprintf("ann = [\"reader\", \"admin\"]\n%q = [\"admin\"]\n"+
+			"[roles]\nreader = []\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\n", u.Username), 1),
+		"skills/advise.md":    "Help them to say what they want.\n",
+		"workflows/idle.toml": "name = \"idle\"\nstart = \"wait\"\n[steps.wait]\n[steps.gone]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"gone\"\n",
+		"workflows/wish.toml": "name = \"wish\"\nstart = \"note\"\n[steps.note]\ncommand = \"note\"\npass = \"weigh\"\n[steps.weigh]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\norchestrates = true\npass = \"read\"\n" +
+			"[steps.read]\ncommand = \"read\"\npass = \"over\"\n[steps.over]\nend = true\n",
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"idle\"\nworkflow = \"idle\"\n[[workflows.rule]]", 1) +
+			"[requests]\nworkflow = \"wish\"\ntalk = { agent = \"coder\", skill = \"advise\", turns = 2, talks = 1 }\n[can_run.roles]\norchestrator = []\nworker = [\"small\", \"idle\", \"wish\"]\n",
+		"scripts/note": "#!/bin/sh\necho noted > paper\n",
+		"scripts/read": "#!/bin/sh\ntest \"$(cat paper)\" = \"$(printf 'noted\\nweighed')\"\n"})
+	person.login()
+	person.ok("join", "--as", "lead", "--no-service")
+	key := person.keyOf("trial", "containers", "--work")
+
+	own, called := t.TempDir(), filepath.Join(t.TempDir(), "called")
+	writeFile(t, filepath.Join(own, "claude"), "#!/bin/sh\necho \"$@\" >> "+called+"\nexit 1\n")
+	if err := os.Chmod(filepath.Join(own, "claude"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lead := w.container("lead", key, "SATELLE_CAN_RUN=orchestrator", "PATH="+own+":"+filepath.Join(repoRoot(t), "cmd", "satelle", "testdata", "bin")+":"+os.Getenv("PATH"))
+	w.await("the container that leads is prime", func() bool { return lead.status().prime() })
+	client := w.client()
+	idle := client.raises(map[string]any{"key": "idle", "title": "idle", "text": "Wait", "category": "idle", "repository": "trial"})
+	writeFile(t, filepath.Join(w.stage, "does-weigh"), "echo weighed >> paper\n\"$SATELLE\" hold "+idle+" it can wait > \"$STAGE/held\" 2>&1 || true\n")
+	goOn := w.pauses("weigh")
+	request := client.sends("request", map[string]any{"key": "one", "text": "I want a bell at the door"})
+	const waits = "waits for a machine that can run worker: the work of the step"
+	w.await("the agent waits for a machine that may run it", func() bool { return strings.Contains(lead.ok("status"), waits) })
+
+	other := w.container("other", key, "SATELLE_CAN_RUN=worker")
+	at := "/f/trial/stories/" + request
+	form := regexp.MustCompile(`method="post" action="([^"]+)"><input type="hidden" name="form" value="[^"]*"><input type="hidden" name="what" value="talk">`)
+	var page *browsertest.Page
+	var action []string
+	w.await("the page takes a word", func() bool {
+		page = w.browser.Open(w.server + at)
+		action = form.FindStringSubmatch(page.Body)
+		return action != nil
+	})
+	if sent := w.browser.Submit(page, action[1], url.Values{"reason": {"What do you need?\nanswer How loud should it be?"}}); sent.Status != http.StatusSeeOther {
+		t.Fatalf("a word is answered with %d:\n%s", sent.Status, sent.Body)
+	}
+	w.await("the page shows the answer", func() bool {
+		return strings.Contains(shown(w.open(at)), "How loud should it be?") && strings.Contains(shown(w.open(at)), "coder")
+	})
+	goOn()
+	w.await("the request ends", func() bool { return lead.ended(request) })
+
+	leads, works := lead.worker(), other.worker()
+	if did, want := lead.doers(request), []string{"note on " + leads, "weigh on " + works, "read on " + leads}; !slices.Equal(did, want) {
+		t.Errorf("of the request these were started: %q, and not %q", did, want)
+	}
+	log := lead.log()
+	if !slices.ContainsFunc(log, func(e entry) bool { return e.Item == request && e.Did == "talk.begun" && e.Evidence.Worker == works }) {
+		t.Errorf("the log does not say that %s answered: %+v", works, log)
+	}
+	if !slices.ContainsFunc(log, func(e entry) bool { return e.Item == idle && e.Actor == "coder" }) || !strings.Contains(lead.ok("log", idle), "coder as orchestrator for "+request) {
+		t.Errorf("the agent did not put the story on hold, and was told %s", readIf(t, filepath.Join(w.stage, "held")))
+	}
+	if said := readIf(t, called); said != "" || !lead.status().prime() {
+		t.Errorf("the container that leads started an agent: %s", said)
 	}
 }

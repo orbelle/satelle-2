@@ -122,9 +122,13 @@ func (c Crew) ShowsRoles(h cloud.Host) (can CanRun, shown bool) {
 	return can, c.Applied.ListsRoles() || len(can.Roles) != 0
 }
 
-func (c Crew) LacksRole(a engine.Action, h cloud.Host) string {
+func (c Crew) LacksRole(a engine.Action, h cloud.Host, bare bool) string {
 	roles, of, _ := c.Applied.RolesWith(a.Workflow, a.Gate)
-	return c.CanRun(h).lacksRoles(roles, of)
+	can := c.CanRun(h)
+	if len(can.Roles) == 0 && !c.isLead(h) && c.ByRole(a, bare) {
+		return fmt.Sprintf("it has no roles, and a session of %s goes here only to a machine with a role for it", of)
+	}
+	return can.lacksRoles(roles, of)
 }
 
 func (c Crew) LacksRoleOf(schedule string, h cloud.Host) string {
@@ -177,15 +181,22 @@ func waitsFor(workflow string, roles []string) string {
 	return "waits for a machine that can run " + strings.Join(roles, " or ")
 }
 
-func (c Crew) WithoutRole(a engine.Action, stays bool) string {
+func (c Crew) WithoutRole(a engine.Action, bare bool) string {
 	if !a.Works() && a.Kind != engine.KindCheck {
 		return ""
 	}
+	if why := c.noneFor(a, bare); why != "" {
+		return why + ": " + engine.WorkOf(a.Gate)
+	}
+	return ""
+}
+
+func (c Crew) noneFor(a engine.Action, bare bool) string {
 	roles, _, byWorkflow := c.Applied.RolesWith(a.Workflow, a.Gate)
-	if !byWorkflow || stays || slices.ContainsFunc(c.There(), func(h cloud.Host) bool { return c.LacksRole(a, h) == "" }) {
+	if !byWorkflow || c.StaysOnPrime(a, bare) || slices.ContainsFunc(c.There(), func(h cloud.Host) bool { return c.LacksRole(a, h, bare) == "" }) {
 		return ""
 	}
-	return waitsFor(a.Workflow, roles) + ": " + engine.WorkOf(a.Gate)
+	return waitsFor(a.Workflow, roles)
 }
 
 func (c Crew) givesUp(h cloud.Host) string {
@@ -241,10 +252,7 @@ func Applies(applied engine.Applied, a engine.Action) bool {
 	return set != nil && set.Applies != nil && a.Workflow == set.Applies.Workflow && a.Command != "" && a.Gate == ""
 }
 
-func (c Crew) staysOnPrime(a engine.Action) bool {
-	if a.Prime || a.Look != nil || Applies(c.Applied, a) {
-		return true
-	}
+func (c Crew) withoutCommits(a engine.Action) bool {
 	it := c.State.Items[a.Item]
 	if it == nil || it.Repository != "" || it.Queue == "" {
 		return it != nil && it.Repository == ""
@@ -294,6 +302,55 @@ func secretsOf(applied engine.Applied, can CanRun, prime bool) (names []string) 
 		}
 	}
 	return names
+}
+
+func (c Crew) lead() cloud.Host {
+	if prime, named := cloud.PrimeOf(c.Hosts); named {
+		return prime
+	}
+	return cloud.Host{This: true}
+}
+
+func (c Crew) isLead(h cloud.Host) bool {
+	lead := c.lead()
+	return h.This == lead.This && (h.This || h.ID == lead.ID)
+}
+
+func (c Crew) rolesDecide(workflow, gate string) bool {
+	roles, _, _ := c.Applied.RolesWith(workflow, gate)
+	leads := c.CanRun(c.lead()).Roles
+	return len(roles) != 0 && len(leads) != 0 && (len(c.Hosts) > 1 || !c.Applied.CallsAgents(leads))
+}
+
+func (c Crew) ByRole(a engine.Action, bare bool) bool {
+	return a.Agent != "" && !a.Prime && (a.Look != nil || bare) && c.rolesDecide(a.Workflow, a.Gate)
+}
+
+func (c Crew) StaysOnPrime(a engine.Action, bare bool) bool {
+	return a.Prime || Applies(c.Applied, a) || (a.Look != nil || bare) && !c.ByRole(a, bare)
+}
+
+const OfTalk engine.Kind = "talk"
+
+func TheAnswer(it engine.Item, agent string) engine.Action {
+	return engine.Action{Item: it.ID, Workflow: it.Workflow, Kind: OfTalk, Agent: agent}
+}
+
+func (c Crew) talksWaiting() (lines []StatusLine) {
+	set := c.Applied.Sets[c.Applied.Current]
+	if set == nil || set.Requests == nil || set.Requests.Talk == nil {
+		return nil
+	}
+	for _, id := range c.State.Unheard {
+		it := c.State.Items[id]
+		if it == nil || it.Talk.Open == 0 || it.Talk.Turn != nil {
+			continue
+		}
+		if why := c.noneFor(TheAnswer(*it, set.Requests.Talk.Agent), true); why != "" {
+			lines = append(lines, StatusLine{Item: id, Step: it.Step, What: why + ": the answer to the request"})
+		}
+	}
+	return lines
 }
 
 type WordNeed struct {

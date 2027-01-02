@@ -259,7 +259,7 @@ func (w *watch) look(ctx context.Context) error {
 		return err
 	}
 	for name, a := range agents {
-		if w.asking[name] || a.AtOnce != 0 && sessions(held, name)+w.f.talks.with(name) >= a.AtOnce ||
+		if w.asking[name] || a.AtOnce != 0 && sessions(held, name) >= a.AtOnce ||
 			!w.isToAsk(name, a, kept[name], agents) {
 			continue
 		}

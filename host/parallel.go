@@ -93,7 +93,7 @@ func (f *Factory) keeps(id string) bool {
 	return ok
 }
 
-func needsNoPlace(a engine.Action) bool { return a.NoPlace }
+func needsNoPlace(a engine.Action) bool { return a.NoPlace || a.Kind == ofTalk }
 
 func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 	busy := f.held()

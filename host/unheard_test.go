@@ -3,6 +3,7 @@ package host
 import (
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -255,6 +256,70 @@ func TestTheWorkOfARemovedMachineStartsAgainAtOnce(t *testing.T) {
 			if got := stays.finished(its, "first"); len(got) != 1 || len(stays.did(its, engine.OpLapsed)) != 1 {
 				t.Errorf("the step ended as %+v, and lapsed as %+v", got, stays.did(its, engine.OpLapsed))
 			}
+		})
+	}
+}
+
+func TestASessionOfAnItemWithoutARepositoryStartsAgainElsewhereAfterTheGrace(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		files  func(model string) map[string]string
+		begins func(m *member)
+		on     func(m *member) string
+		ended  func(m *member) bool
+	}{
+		"the agent of a step": {
+			files: func(model string) map[string]string {
+				return map[string]string{"workflows/small.toml": strings.Replace(aroundAnAgent, "gates = [\"seen\"]\n", "", 1), "skills/do.md": "Do it.\n", agentsFile: modelled("coder", model, "one"),
+					"workflows/rules.toml": strings.Replace(forgerRoles, ", \"wish\"", "", 1) + onlyRule,
+					"scripts/one":          "#!/bin/sh\necho one > paper\n", "scripts/three": "#!/bin/sh\ntest \"$(cat paper)\" = one && test -e whole && test ! -e half\n"}
+			},
+			begins: func(m *member) { must(m.t, m.Book.Create("sto_1", engine.Created{Title: "one"}, ann)) },
+			on:     func(m *member) string { return m.lastOn("sto_1", "second") },
+			ended:  func(m *member) bool { return m.ended("sto_1") },
+		},
+		"the answer to a request": {
+			files: func(model string) map[string]string { return wishing(model, forgerRoles) },
+			begins: func(m *member) {
+				m.wishes("sto_1", cy, "A bell")
+				must(m.t, m.Book.Say("sto_1", "How loud?", cy))
+			},
+			on: func(m *member) string {
+				who := m.answerers("sto_1")
+				return strings.Join(who[max(0, len(who)-1):], "")
+			},
+			ended: func(m *member) bool { talk := m.talkOf("sto_1"); return len(talk.Lines) == 2 && !talk.Lines[1].Failed },
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stage, model := t.TempDir(), "lost-in-"+strings.ReplaceAll(name, " ", "-")
+			runsAs(t, model, asAgent("if mkdir "+stage+"/begun 2> /dev/null; then\necho half > half\ntouch "+stage+"/at\nwhile [ ! -e "+stage+"/open ]; do sleep 0.1; done\nfi\necho whole > whole\n"))
+			s := newSite(t, cloudtest.Migrated(t))
+			all := s.apart(c.files(model), []string{"forger"}, []string{"forger"})
+			t.Cleanup(func() { write(t, filepath.Join(stage, "open"), "") })
+			a := all[0]
+			a.serve()
+			a.says("this machine is prime under number")
+			all[1].serve()
+			all[2].serve()
+			a.knowsOf(3)
+			c.begins(a)
+			a.until("the agent has begun", func() bool { return exists(filepath.Join(stage, "at")) })
+			lost, other := 1, "host 3"
+			if c.on(a) == other {
+				lost, other = 2, "host 2"
+			}
+			was := c.on(a)
+			all[lost].cutOff()
+			s.silent(time.Minute, lost+1)
+			a.keepsWorkOf(int64(lost+1), time.Minute)
+			if now := c.on(a); now != was {
+				t.Errorf("within the grace it was given to %s", now)
+			}
+			s.silent(11*time.Minute, lost+1)
+			a.until("it is begun on the other machine", func() bool { return c.on(a) == other })
+			a.until("it ends", func() bool { return c.ended(a) })
 		})
 	}
 }

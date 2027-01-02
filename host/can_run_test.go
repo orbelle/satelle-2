@@ -172,6 +172,97 @@ func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
 	w.goes("beside both the script ask of a listed gate", work["the script ask"], "host 3", "")
 }
 
+func TestSessionsOfAnItemWithoutARepositoryGoByTheRoles(t *testing.T) {
+	t.Parallel()
+	const (
+		table  = "[can_run.roles]\norchestrator = []\nforger = [\"small\"]\njudge = [{ gate = \"seen\" }]\nother = [\"other\"]\n"
+		gates  = "[gates.seen]\nreview = \"do\"\nagents = [\"coder\"]\n[gates.free]\nreview = \"do\"\nagents = [\"coder\"]\n" + onlyRule
+		noRole = "it has no roles, and a session of workflow small goes here only to a machine with a role for it"
+	)
+	w := newSmall(t)
+	lists := func(table string) {
+		t.Helper()
+		w.put(agentWork("workflows/small.toml", strings.Replace(works, "pass", "gates = [\"seen\", \"free\"]\npass", 1),
+			"workflows/other.toml", strings.Replace(works, "\"small\"", "\"other\"", 1), "workflows/rules.toml", table+gates, machinesFile, "max_stories = 9\n"))
+	}
+	lists(table)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository"}, ann))
+	source, err := w.source()
+	must(t, err)
+	agents, err := w.agentsAt(t.Context(), source)
+	must(t, err)
+	must(t, w.heard("coder", agents["coder"], engine.Report{Verdict: engine.Passed}))
+	w.holdsAll(agentOf("coder"))
+	step := engine.Action{Item: "sto_bare", Workflow: "small", Step: "first", Kind: engine.KindAgent, Agent: "coder"}
+	seen := step
+	seen.Kind, seen.Gate = engine.KindCold, "seen"
+	free, look := seen, seen
+	free.Gate, look.Gate, look.Item, look.Look = "free", "free", "sto_1", &engine.Looking{}
+	all := map[string]engine.Action{"the step": step, "the listed gate": seen, "the other gate": free, "the look": look}
+	says := func(roles ...string) offer {
+		return offer{Items: 9, CanRun: roles, Has: []string{agentOf("coder")}, Sessions: true}
+	}
+	among := func(lead []string, others map[string]offer) {
+		w.begun.CanRun = lead
+		w.joinedBy(others)
+	}
+	leads := []string{engine.Orchestrator}
+
+	among(leads, map[string]offer{"attic": says("forger")})
+	w.goes("without a git remote the step", step, "", "m2: the factory has no git remote that brings the files of an item with no repository to it")
+	w.goes("without a git remote the look at a story with one", look, "host 2", "")
+	w.published()
+	earlier := says("forger")
+	earlier.Sessions = false
+	among(leads, map[string]offer{"attic": earlier})
+	for what, a := range all {
+		w.goes("beside an earlier release "+what, a, "", "")
+	}
+	w.goes("beside an earlier release the step", step, "", "m2: its satelle does not take such a session yet, and has to be updated")
+
+	among(leads, map[string]offer{"attic": says("forger"), "barn": says("judge"), "cave": says("other")})
+	for what, a := range all {
+		want := "host 2"
+		if a.Gate == "seen" {
+			want = "host 3"
+		}
+		w.goes("beside each role "+what, a, want, "")
+	}
+	among(leads, map[string]offer{"cave": says("other")})
+	for what, a := range all {
+		w.goes("beside another role "+what, a, "", "m2: it can run other, and ")
+	}
+	among(leads, map[string]offer{"box": says()})
+	for what, a := range all {
+		w.goes("beside a machine without roles "+what, a, "", "")
+	}
+	w.goes("beside a machine without roles the step", step, "", "m2: "+noRole)
+	among(leads, map[string]offer{"attic": says(), "barn": says("forger")})
+	w.goes("beside a machine without roles and one with the role", step, "host 3", "")
+	among([]string{engine.Orchestrator, "other"}, map[string]offer{"attic": says("forger")})
+	w.goes("under a lead with other work of an agent", step, "host 2", "")
+	among([]string{engine.Orchestrator, "forger"}, map[string]offer{"cave": says("other")})
+	w.goes("under a lead with the role", step, "host 1", "")
+
+	stays := func(when, who string) {
+		t.Helper()
+		for what, a := range all {
+			w.goes(when+" "+what, a, who, "")
+		}
+	}
+	among(nil, map[string]offer{"attic": says("forger", "judge")})
+	stays("under a lead without roles", "host 1")
+	w.begun.CanRun = []string{engine.Orchestrator, "other"}
+	w.role.know(nil)
+	stays("on one machine with other work of an agent", w.me())
+	w.begun.CanRun = nil
+	stays("on one machine without roles", w.me())
+	lists("")
+	among(nil, map[string]offer{"attic": says()})
+	stays("in a factory without a table", "host 1")
+}
+
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	t.Parallel()
 	const unlisted, asked = "SATELLE_CAN_RUN names role smth", "waits for a machine that can run scribe: "
@@ -267,7 +358,10 @@ func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
 	step.Kind, step.Agent, gate.Kind, gate.Agent = engine.KindAgent, "coder", engine.KindCold, "coder"
 	only := step
 	only.Prime = true
-	ofAgents := map[string]engine.Action{"a step": step, "a gate": gate, "a step with prime": only}
+	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "written"}, ann))
+	bare, look := step, gate
+	bare.Item, look.Look = "sto_bare", &engine.Looking{}
+	ofAgents := map[string]engine.Action{"a step": step, "a gate": gate, "a step with prime": only, "a step without a repository": bare, "a look": look}
 	tests := []string{"tester", "checker"}
 
 	w.begun.CanRun = tests
@@ -275,10 +369,9 @@ func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
 	for what, a := range ofAgents {
 		w.goes("alone "+what+" of an agent", a, "", nobody+none)
 	}
-	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "written"}, ann))
 	s, err := w.Status(t.Context())
 	must(t, err)
-	if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_bare" && l.What == nobody+none }) {
+	if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_bare" && l.What == "waits for a machine that can run writer: the work of the step" }) {
 		t.Errorf("while no serve runs, status says %+v", s.Waits)
 	}
 	for what, a := range work {

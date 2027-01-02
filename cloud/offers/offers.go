@@ -80,9 +80,11 @@ type Offer struct {
 	Still *Still `json:"still,omitempty"`
 
 	Others *Others `json:"others,omitempty"`
+
+	Sessions bool `json:"sessions,omitempty"`
 }
 
-var forWork = []string{"items", "cannot", "full", "ends", "has", "lacks", "check", "load", "runs", "can_run", "heavy", "others"}
+var forWork = []string{"items", "cannot", "full", "ends", "has", "lacks", "check", "load", "runs", "can_run", "heavy", "others", "sessions"}
 
 type read struct {
 	Offer

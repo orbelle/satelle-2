@@ -28,7 +28,7 @@ func (w *world) wishes(id, by string) {
 
 func (w *world) tells(id, text string, drafts ...NewStory) {
 	w.t.Helper()
-	turn, err := w.book.TalkBegin(id, w.item(id).Talk.Open, "talk-1", "planner", talker)
+	turn, err := w.book.TalkBegin(id, w.item(id).Talk.Open, "talk-1", "planner", "", talker)
 	w.must(err)
 	w.must(w.book.TalkAnswer(id, turn, text, drafts, talker))
 }
@@ -42,11 +42,11 @@ func TestATalkIsKeptInItsOrderInTheLedgerOfTheRequest(t *testing.T) {
 	w.tells("req_1", "How loud?")
 	w.must(w.book.Say("req_1", "very", w.person("ann")))
 	word := w.item("req_1").Talk.Open
-	turn, err := w.book.TalkBegin("req_1", word, "talk-2", "planner", talker)
+	turn, err := w.book.TalkBegin("req_1", word, "talk-2", "planner", "", talker)
 	w.must(err)
 	w.must(w.book.TalkLapse("req_1", turn, "stopped", talker))
 	w.refused(w.book.TalkAnswer("req_1", turn, "late", nil, talker), "is over")
-	turn, err = w.book.TalkBegin("req_1", word, "talk-3", "planner", talker)
+	turn, err = w.book.TalkBegin("req_1", word, "talk-3", "planner", "", talker)
 	w.must(err)
 	w.must(w.book.TalkFail("req_1", turn, "it broke", talker))
 	it := w.item("req_1")

@@ -247,7 +247,7 @@ func TestThePrimeRecordsATalkAndAScheduleAsThePersonOnTheWeb(t *testing.T) {
 	}
 
 	word := obeys(cloud.Act{ID: "act_talk", By: "cy", What: cloud.ActTalk, About: "sto_bell", Reason: "It rings."}, engine.OpTalkSaid, "sto_bell").Sequence
-	turn, err := m.Book.TalkBegin("sto_bell", word, "", "adviser", satelle)
+	turn, err := m.Book.TalkBegin("sto_bell", word, "", "adviser", "", satelle)
 	must(t, err)
 	must(t, m.Book.TalkAnswer("sto_bell", turn, "One.", []engine.NewStory{{ID: "sto_gong", Created: engine.Created{Title: "a gong", Repository: "child"}}}, satelle))
 	worded := obeys(cloud.Act{ID: "act_wording", By: "cy", What: cloud.ActWording, About: "sto_bell", To: "sto_gong", For: m.talkOf("sto_bell").Drafts[0].Worded, Story: &cloud.Story{Title: "a loud gong"}}, engine.OpTalkWorded, "sto_bell").Sequence

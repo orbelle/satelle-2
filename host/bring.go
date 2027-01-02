@@ -119,11 +119,22 @@ func (f *Factory) publish(ctx context.Context, id string) {
 }
 
 func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
+	if !p.hasCommits() {
+		if err := f.bringFiles(ctx, p, a.Revision); err != nil {
+			return err
+		}
+		return f.bringDraft(ctx, a.Item)
+	}
 	if err := f.fetched(ctx, p, a.Item, a.Revision.ID); err != nil {
 		return err
 	}
 	for _, c := range a.Carries {
 		if err := f.fetched(ctx, p, c.Item, c.Revision.ID); err != nil {
+			return err
+		}
+	}
+	if a.Look != nil {
+		if err := p.repository.fetch(ctx, a.Item, a.Code); err != nil {
 			return err
 		}
 	}

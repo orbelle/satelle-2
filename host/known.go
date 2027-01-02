@@ -35,7 +35,7 @@ func (f *Factory) known(ctx context.Context, c Config, unread error, a engine.Ac
 
 func (f *Factory) workFor(ctx context.Context, c Config, unread error, a engine.Action) placing.Work {
 	target, err := f.target(a.Item)
-	w := placing.Work{Action: a, Repository: target, Applies: f.applies(a), Several: f.role.many(), Hosts: f.role.known(), Workers: []string{f.me()}}
+	w := placing.Work{Action: a, Repository: target, Applies: f.applies(a), ByRole: f.byRole(a), Several: f.role.many(), Hosts: f.role.known(), Workers: []string{f.me()}}
 	if w.Several {
 		w.Unread, w.Workers = saysOf(err), nil
 		for _, h := range w.Hosts {
@@ -136,10 +136,18 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 		case placing.Bound:
 			k.Why = f.bound(a.Item, who)
 		case placing.NoRepository:
-			if f.role.started {
-				if remote, err := f.filesRemote(ctx); err == nil && remote == "" {
-					k.Why = "the files of an item with no repository would be lost with this machine"
-				}
+			if h.This && !f.role.started {
+				return k
+			}
+			remote, err := f.filesRemote(ctx)
+			switch {
+			case err != nil && !h.This:
+				k.Why = err.Error()
+			case err != nil || remote != "":
+			case h.This:
+				k.Why = "the files of an item with no repository would be lost with this machine"
+			default:
+				k.Why = "the factory has no git remote that brings the files of an item with no repository to it"
 			}
 		case placing.WithoutAgents:
 			k.Why = f.withoutAgents(a, h)
@@ -158,7 +166,9 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 		case placing.KeptBack:
 			k.Why = f.keptBack(h, a)
 		case placing.Room:
-			if h.This {
+			if a.Kind == ofTalk {
+				k.Why = f.talksAtOnce(ctx, who, a)
+			} else if h.This {
 				k.Why, k.Is = crowdedOr(f.room(ctx, a))
 			} else {
 				k.Why, k.Is = f.freeAt(ctx, h, o, a, held)
@@ -192,7 +202,8 @@ func (f *Factory) single(ctx context.Context, c Config, w placing.Work, o offer,
 		switch r {
 		case placing.Role:
 			if k = knows(r, a); k.Why != "" {
-				f.crew(false, func(c query.Crew) { k.Why = cmp.Or(c.WithoutRole(a, false), k.Why) })
+				bare := f.withoutCommits(a)
+				f.crew(false, func(c query.Crew) { k.Why = cmp.Or(c.WithoutRole(a, bare), k.Why) })
 			}
 			return k
 		case placing.KeptAway:

@@ -177,6 +177,7 @@ func TestWhichRolesHaveWorkThatCallsAnAgent(t *testing.T) {
 		change  [2]string
 		actions *Actions
 		look    string
+		talk    bool
 		calls   [][]string
 		not     [][]string
 	}{
@@ -188,6 +189,7 @@ func TestWhichRolesHaveWorkThatCallsAnAgent(t *testing.T) {
 		"a review of a route":                {change: reviewed("routed"), calls: [][]string{smith}, not: [][]string{tester, bare}},
 		"a review before the push":           {change: [2]string{"needs = [\"plain\"]", "before_push = [\"judged\"]"}, calls: [][]string{smith}, not: [][]string{tester, bare}},
 		"a review when a story waits longer": {look: "judged", calls: [][]string{smith}, not: [][]string{tester, bare}},
+		"the talk of a request":              {talk: true, calls: [][]string{smith, both}, not: [][]string{tester, bare}},
 		"a review of actions":                {actions: &Actions{Decide: &ActionReview{Agent: "coder", Skill: "judge"}}, calls: [][]string{smith, both}, not: [][]string{tester, bare}},
 		"actions that nobody reviews":        {actions: &Actions{First: ForOrchestrator}, not: [][]string{smith, tester, both, bare}},
 	} {
@@ -197,6 +199,9 @@ func TestWhichRolesHaveWorkThatCallsAnAgent(t *testing.T) {
 		}
 		set := withRoles(t, "", strings.Replace(text, c.change[0], c.change[1], 1))
 		set.Actions = c.actions
+		if c.talk {
+			set.Requests = &Requests{Workflow: "small", Talk: &Talk{Agent: "coder"}}
+		}
 		if c.look != "" {
 			w := set.Workflows["small"]
 			w.Look = &Look{Gate: c.look}
@@ -337,9 +342,15 @@ func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 	}
 	looked := loaded(t, lookedAt(t))
 	looked.CanRun = &CanRun{Roles: []string{"smith"}, Workflows: map[string][]string{"smith": slices.Sorted(maps.Keys(looked.Workflows))}, Gates: map[string][]string{"smith": {"still-wanted"}}}
-	const looks = "can_run: role smith lists gate still-wanted, which is the gate of look of workflow delivery, and only the prime does that"
+	if _, err := Check(looked); err != nil {
+		t.Errorf("the gate of look that is a review: %v", err)
+	}
+	gate := looked.Gates["still-wanted"]
+	gate.Command, gate.Review, gate.Agents = "vet", "", nil
+	looked.Gates["still-wanted"] = gate
+	const looks = "can_run: role smith lists gate still-wanted, which is a command and the gate of look of workflow delivery, and only the prime does that"
 	if _, err := Check(looked); err == nil || err.Error() != looks {
-		t.Errorf("the gate of look: %v, and not %q", err, looks)
+		t.Errorf("the gate of look that is a command: %v, and not %q", err, looks)
 	}
 	dir := rolesIn(t, roleFlow+roleTable)
 	if err := os.WriteFile(filepath.Join(dir, "twice.toml"), []byte(roleTable), 0o644); err != nil {

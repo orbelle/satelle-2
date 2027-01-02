@@ -367,5 +367,6 @@
   "others": {
     "places": 83343,
     "runs": true
-  }
+  },
+  "sessions": true
 }

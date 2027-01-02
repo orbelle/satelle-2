@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -20,6 +21,7 @@ import (
 const (
 	attempted = iota
 	checked
+	talked
 )
 
 const (
@@ -333,14 +335,14 @@ func (f *Factory) endLeases() error {
 	if err != nil || last != j.Sent {
 		return err
 	}
-	open := f.Book.Begun(func(a engine.Action) bool { return true })
+	open, turns := f.Book.Begun(func(a engine.Action) bool { return true }), f.talkTurns()
 	f.share.mu.Lock()
 	defer f.share.mu.Unlock()
 	f.share.expected = slices.DeleteFunc(f.share.expected, func(l cloud.Lease) bool {
 		return !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) })
 	})
 	for _, l := range f.share.leases {
-		if l.Event <= last && !slices.Contains(f.share.ends, l.ID) && !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) }) {
+		if l.Event <= last && !slices.Contains(f.share.ends, l.ID) && turnOf(turns, l) < 0 && !slices.ContainsFunc(open, func(a engine.Action) bool { return carriedBy(a, l) }) {
 			f.share.ends = append(f.share.ends, l.ID)
 		}
 	}
@@ -351,12 +353,16 @@ func carriedBy(a engine.Action, l cloud.Lease) bool {
 	return a.Event() == l.Event && (a.Kind == engine.KindCheck) == (l.Turn == checked)
 }
 
+func turnOf(turns []engine.Item, l cloud.Lease) int {
+	return slices.IndexFunc(turns, func(it engine.Item) bool { return l.Turn == talked && it.Talk.Turn.ID == l.Event })
+}
+
 func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	host, me := f.role.this(), f.me()
 	own := f.share.own()
 	offers, err := f.offers()
 	begun := f.Book.Begun(func(engine.Action) bool { return true })
-	turns := make([]uint64, len(begun))
+	talks, turns := f.talkTurns(), make([]uint64, len(begun))
 	for i, a := range begun {
 		turns[i] = f.turn(a)
 	}
@@ -380,6 +386,10 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 			t.kept = l.Result != ""
 		}
 		if l.Host != host || l.Result != "" || s.tasks[l.ID] != nil {
+			continue
+		}
+		if i := turnOf(talks, l); i >= 0 && l.Milliseconds > 0 && talks[i].Talk.Turn.Worker == me {
+			f.carryTalk(ctx, l, talks[i])
 			continue
 		}
 		i := slices.IndexFunc(begun, func(a engine.Action) bool {
@@ -437,19 +447,37 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 		if ctx.Err() == nil {
 			p.Left = f.passesOn(a)
 		}
-		text, err := json.Marshal(p)
-		if err != nil {
-			text = []byte(`{"Lost":"the result cannot be written"}`)
-		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.letGo(h)
-		if ctx.Err() != nil || s.handed {
-			return
-		}
-		t.result = string(text)
-		s.hurry.Store(true)
+		s.gives(ctx, t, p)
 	})
+}
+
+func (f *Factory) carryTalk(ctx context.Context, l cloud.Lease, it engine.Item) {
+	s := &f.share
+	ctx, cancel := context.WithCancel(ctx)
+	t := &task{lease: l, cancel: cancel}
+	s.tasks[l.ID] = t
+	s.all.Go(func() {
+		defer cancel()
+		p := f.answersElsewhere(ctx, it)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.gives(ctx, t, p)
+	})
+}
+
+func (s *share) gives(ctx context.Context, t *task, p parcel) {
+	if ctx.Err() != nil || s.handed {
+		return
+	}
+	text, err := json.Marshal(p)
+	if err != nil {
+		text = []byte(`{"Lost":"the result cannot be written"}`)
+	}
+	t.result = string(text)
+	s.hurry.Store(true)
 }
 
 func (f *Factory) lostSince(ctx context.Context, a engine.Action) (why string) {
@@ -514,7 +542,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 		if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 			a.Session = ""
 		}
-		if err == nil && !p.hasCommits() {
+		if err == nil && !p.hasCommits() && a.Agent == "" {
 			err = errors.New("the files of an item with no repository stay on the lead")
 		}
 		if err == nil {
@@ -714,10 +742,17 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			f.gaveBack.Store(refusal{worker: who}, back{time.Now().Add(silence), r.Lost})
 		}
 	} else if p.Now != nil {
+		at, err := f.place(ctx, a.Item)
+		if err == nil && !at.hasCommits() {
+			if err := f.getsFiles(ctx, at, p.Now.ID); err != nil {
+				why := veil(fmt.Sprintf("the files of %s did not come here from %s: %v", a.Item, f.role.name(host), err))
+				return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+			}
+		}
 		f.pushes(a.Item, p.Now.ID)
 		ctx, cancel := context.WithTimeout(ctx, answering)
 		defer cancel()
-		if at, err := f.place(ctx, a.Item); err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
+		if err == nil && at.hasCommits() && at.repository.there(ctx) == nil {
 			at.repository.fetch(ctx, a.Item, p.Now.ID)
 		}
 	}
@@ -804,7 +839,13 @@ func (f *Factory) goes(a engine.Action) bool {
 
 func (f *Factory) held() map[string]map[string][]engine.Action {
 	held := map[string]map[string][]engine.Action{}
-	for _, a := range f.Book.Begun(func(a engine.Action) bool { return a.Worker != "" }) {
+	open := f.Book.Begun(func(a engine.Action) bool { return a.Worker != "" })
+	for _, it := range f.talkTurns() {
+		a := query.TheAnswer(it, it.Talk.Turn.Agent)
+		a.Worker = cmp.Or(it.Talk.Turn.Worker, worker)
+		open = append(open, a)
+	}
+	for _, a := range open {
 		who := a.Worker
 		if who == worker {
 			who = f.me()

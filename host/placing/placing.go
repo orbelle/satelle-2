@@ -91,6 +91,7 @@ type Work struct {
 	Repository string
 	Unread     string
 	Applies    bool
+	ByRole     bool
 	Several    bool
 	Hosts      []cloud.Host
 	Workers    []string
@@ -224,7 +225,7 @@ func (w Work) at(m Machine, r Rule, a engine.Action) Answer {
 	case AppliesOnLead:
 		return never(other && w.Applies, "what applies commits of the factory runs on the lead")
 	case LooksOnLead:
-		return never(other && a.Look != nil, "a waiting story is looked at on the lead")
+		return never(other && a.Look != nil && !w.ByRole, "a waiting story is looked at on the lead")
 	case Unsaid:
 		if h.This || m.Said {
 			return Answer{}
@@ -240,8 +241,13 @@ func (w Work) at(m Machine, r Rule, a engine.Action) Answer {
 		}
 		return Answer{}
 	case NoRepository:
-		if other || w.Repository != "" {
-			return never(w.Repository == "", "the files of an item with no repository stay on the lead")
+		switch {
+		case other && w.Repository == "" && !w.ByRole:
+			return never(true, "the files of an item with no repository stay on the lead")
+		case other && w.ByRole && !m.Offer.Sessions:
+			return never(true, "its satelle does not take such a session yet, and has to be updated")
+		case w.Repository != "" || a.Kind == query.OfTalk:
+			return Answer{}
 		}
 	case WithoutAgents, Agent:
 		if a.Agent == "" {

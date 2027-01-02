@@ -184,6 +184,9 @@ func (a Applied) CallsAgents(roles []string) bool {
 			return true
 		}
 		for _, name := range list.Workflows[role] {
+			if set.Requests != nil && set.Requests.Talk != nil && set.Requests.Workflow == name {
+				return true
+			}
 			w := set.Workflows[name]
 			gates := w.gates()
 			if w.Look != nil {
@@ -357,8 +360,8 @@ func (c *checker) listedGate(role, name string) {
 	}
 	for _, workflow := range slices.Sorted(maps.Keys(c.set.Workflows)) {
 		w := c.set.Workflows[workflow]
-		if w.looksBy(name) {
-			c.faults.add("can_run: role %s lists gate %s, which is the gate of look of workflow %s, and only the prime does that", role, name, workflow)
+		if w.looksBy(name) && c.set.Gates[name].Review == "" {
+			c.faults.add("can_run: role %s lists gate %s, which is a command and the gate of look of workflow %s, and only the prime does that", role, name, workflow)
 		}
 		for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
 			if slices.Contains(w.Steps[step].BeforePush, name) {

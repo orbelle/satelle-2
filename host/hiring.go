@@ -333,7 +333,7 @@ func (f *Factory) notesMachineless(ctx context.Context, a engine.Action, who, wh
 }
 
 func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action, why string, full []string) bool {
-	if run := f.runOf(a.Item); a.Look != nil || f.staysOnPrime(a) || run != nil && run.Machine != "" {
+	if run := f.runOf(a.Item); f.staysOnPrime(a) || run != nil && run.Machine != "" {
 		return false
 	}
 	if paced, short := f.pacedBy(c, a); paced != "" {

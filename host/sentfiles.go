@@ -101,6 +101,36 @@ func (f *Factory) fetchFiles(ctx context.Context, p place, files string) error {
 	return nil
 }
 
+func (f *Factory) getsFiles(ctx context.Context, p place, files string) (err error) {
+	for began := time.Now(); ; wait(ctx, again) {
+		if err = f.fetchFiles(ctx, p, files); err == nil || ctx.Err() != nil || time.Since(began) >= stubborn {
+			return err
+		}
+	}
+}
+
+func (f *Factory) bringFiles(ctx context.Context, p place, to engine.Revision) error {
+	if to.ID == "" {
+		return nil
+	}
+	if err := f.fetchFiles(ctx, p, to.ID); err != nil {
+		return err
+	}
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	t.work.Lock()
+	defer t.work.Unlock()
+	defer f.steady(p.id)()
+	files, err := p.files(ctx)
+	if err == nil && files != to.ID {
+		err = errors.Join(p.drop(ctx, "refs/satelle/start/"+p.id+"/"), f.laysOut(ctx, p, to.ID))
+	}
+	if err != nil {
+		return err
+	}
+	return f.mark(ctx, p, f.lastAt(ctx, p), aligned{to.ID, f.settled(p.id)}, true)
+}
+
 func (f *Factory) syncFiles(ctx context.Context, p place, files string) error {
 	if f.hasWork(ctx, p, files) == nil {
 		return f.sendFiles(ctx, p, files)
