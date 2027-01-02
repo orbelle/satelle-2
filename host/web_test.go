@@ -1341,7 +1341,7 @@ func TestThePageStatusHasTheSameNumbersOfItemsAsSatelleStatus(t *testing.T) {
 		t.Fatalf("satelle status has %+v", p)
 	}
 	want := []string{fmt.Sprint(p.Open), p.Longest.ID, p.Longest.Since.UTC().Format("2006-01-02T15:04:05Z"), fmt.Sprint(p.Nothing)}
-	b, form := d.SignIn(d.a.server, cloudtest.Ann), regexp.MustCompile(`(?s)<dt>Not done</dt><dd>(\d+)</dd>.*?/stories/([^"]+)">.*?datetime="([^"]+)".*?<dt>Nothing moves</dt><dd[^>]*><a [^>]*>(\d+)</a>`)
+	b, form := d.SignIn(d.a.server, cloudtest.Ann), regexp.MustCompile(`(?s)<dt>Not ended</dt><dd>(\d+)</dd>.*?/stories/([^"]+)">.*?datetime="([^"]+)".*?<dt>Nothing moves</dt><dd[^>]*><a [^>]*>(\d+)</a>`)
 	var body string
 	d.a.until("the page has the numbers of satelle status", func() bool {
 		body = b.Open(d.a.server + "/f/trial/status").Body

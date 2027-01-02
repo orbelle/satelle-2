@@ -351,7 +351,7 @@
 {{define "status"}}{{template "open" .}}
 <h1>Status</h1>
 {{$page := .}}{{with $progress := .Progress}}<section class="panel" id="progress"><h2>Items</h2><dl class="fields">
-<dt>Not done</dt><dd>{{.Open}}</dd>
+<dt>Not ended</dt><dd>{{.Open}}</dd>
 {{with .Longest}}<dt>Longest no nearer to its end</dt><dd><a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a> {{template "cell" $progress.Since}}</dd>
 {{end}}<dt>Nothing moves</dt><dd{{if .Nothing}} class="tone-held"{{end}}><a href="{{.List}}">{{.Nothing}}</a>{{if .Nothing}} This is a fault: something has to move every item.{{end}}</dd>
 </dl></section>

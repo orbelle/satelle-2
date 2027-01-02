@@ -349,11 +349,11 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	follows("once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
 		says("machine-5", "switched off"))
 	const items = "document.querySelector('#progress').innerText.replace(/\\s+/g, ' ')"
-	d.is("with no item", items+".includes('Not done 0 Nothing moves 0')")
+	d.is("with no item", items+".includes('Not ended 0 Nothing moves 0')")
 	follows("once an item is held with no end", func() {
 		w.create("sto_1", engine.Created{Title: "Ode"})
 		w.must(w.book.Pause("sto_1", "", time.Time{}, "no paper", keeper))
-	}, items+".includes('Not done 1 ') && "+items+".includes('Nothing moves 1 This is a fault')")
+	}, items+".includes('Not ended 1 ') && "+items+".includes('Nothing moves 1 This is a fault')")
 }
 
 func TestAChosenFilterStaysThroughARefreshAndIsGoneBackTo(t *testing.T) {

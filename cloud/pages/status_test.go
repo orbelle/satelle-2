@@ -183,7 +183,7 @@ func TestStatusAndAnItemSayWhatMovesItAndSinceWhenItCameNoNearer(t *testing.T) {
 	older := working(4, "home")
 	older.Version, older.Offer = "2.3.1", offertest.Of(`{"items":2}`)
 	w.source.hosts = []cloud.Host{older}
-	w.equal("with no item", []string{words(itemsOf(w.page(standing)))}, "Items Not done 0 Nothing moves 0")
+	w.equal("with no item", []string{words(itemsOf(w.page(standing)))}, "Items Not ended 0 Nothing moves 0")
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	var came time.Time
 	w.book.View(func(_ engine.Applied, state engine.State) { came = state.Items["sto_1"].Entered })
@@ -193,7 +193,7 @@ func TestStatusAndAnItemSayWhatMovesItAndSinceWhenItCameNoNearer(t *testing.T) {
 	w.must(w.book.Pause("sto_1", "", time.Now().Add(time.Hour), "no paper", keeper))
 
 	body := itemsOf(w.page(standing))
-	w.has("while all are moved", words(body), "Not done 3 Longest no nearer to its end Ode 2d 2h Nothing moves 0")
+	w.has("while all are moved", words(body), "Not ended 3 Longest no nearer to its end Ode 2d 2h Nothing moves 0")
 	if strings.Contains(body, "tone-held") || strings.Contains(body, "fault") {
 		t.Errorf("no item without a mover is marked as a fault:\n%s", body)
 	}
@@ -206,7 +206,7 @@ func TestStatusAndAnItemSayWhatMovesItAndSinceWhenItCameNoNearer(t *testing.T) {
 	w.must(w.book.Unpause("sto_1", "there is paper", keeper))
 	w.must(w.book.Pause("sto_1", "", time.Now().Add(time.Hour), "no light", keeper))
 	body = itemsOf(w.page(standing))
-	w.has("with two that nothing moves", words(body), "Not done 3 Longest no nearer to its end Ode 2d 2h Nothing moves 2 This is a fault: ")
+	w.has("with two that nothing moves", words(body), "Not ended 3 Longest no nearer to its end Ode 2d 2h Nothing moves 2 This is a fault: ")
 	w.has("with two that nothing moves", body, `<dd class="tone-held"><a href="`+filter(unmovedOnes)+`">2</a>`)
 	list := w.page(filter(unmovedOnes))
 	w.equal("the list of those that nothing moves", entriesOf(list), "sto_2", "sto_3")

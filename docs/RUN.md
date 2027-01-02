@@ -1772,7 +1772,7 @@ the key for work when it signed in with one, and says at Places how many items i
 is in trouble, and an agent that cannot work, stands first with its trouble as `state:`, and an agent at its limit says
 until when in `until:`. Status sets nothing.
 
-Above the machines, Status has the three numbers of the line `not done:` of `satelle status`: how many items are not done,
+Above the machines, Status has the three numbers of the line `not done:` of `satelle status`: how many items have not ended,
 which one has gone longest without coming nearer to its end and for how long, and how many have nothing that moves them.
 The second leads to that item. The third is shown also when it is 0, says that it is a fault when it is more, and leads
 to the list of those items, which is the filter `show=unmoved` of the page Stories. The view of an item that has not ended
