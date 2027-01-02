@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -340,21 +341,27 @@ func (f *Factory) waitsForMachine(ctx context.Context, c Config, a engine.Action
 			return false
 		}
 		who, _, full := f.seat(ctx, c, a)
-		return who == "" && (len(full) != 0 || f.noneWithRole(c, a))
+		return who == "" && (len(full) != 0 || f.noneWithRole(ctx, c, a))
 	}
 	if len(full) != 0 {
 		return true
 	}
-	if !f.noneWithRole(c, a) {
+	if !f.noneWithRole(ctx, c, a) {
 		return false
 	}
 	_, said, _ := f.seat(ctx, c, a)
 	return said == why
 }
 
-func (f *Factory) noneWithRole(c Config, a engine.Action) bool {
-	r := f.inForce(c)
-	may := func(h cloud.Host) bool { return f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == "" }
+func (f *Factory) mayTake(ctx context.Context, c Config, a engine.Action) func(cloud.Host) bool {
+	w := f.workFor(ctx, c, nil, a)
+	return func(h cloud.Host) bool {
+		return placing.Says(w, f.machineFor(ctx, c, w, h, offer{}, false, nil), placing.Rests, placing.Role).Why == ""
+	}
+}
+
+func (f *Factory) noneWithRole(ctx context.Context, c Config, a engine.Action) bool {
+	may := f.mayTake(ctx, c, a)
 	var there []cloud.Host
 	f.crew(true, func(c query.Crew) { there = c.There() })
 	return !slices.ContainsFunc(there, func(h cloud.Host) bool { return h.Cannot() == "" && may(h) }) &&
@@ -366,13 +373,13 @@ func (f *Factory) mayAt(ctx context.Context, c Config, a engine.Action) map[stri
 	if err != nil {
 		return nil
 	}
-	may, has, r := map[string]refusing{}, f.has(c), f.inForce(c)
+	may, has, takes := map[string]refusing{}, f.has(c), f.mayTake(ctx, c, a)
 	for _, h := range f.role.known() {
 		if !serves(h) {
 			continue
 		}
 		may[h.Worker()] = crowded
-		if f.rests(r, h, a) == "" && f.lacksRole(a, h, false) == "" {
+		if takes(h) {
 			_, may[h.Worker()] = f.unfit(ctx, h, a, target, has[h.Worker()])
 		}
 	}

@@ -58,9 +58,22 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 			f.State.Items["sto_a"].Messages = []engine.Message{{ID: 7, State: engine.MessageWaits, Reason: reason, Stood: noon.Add(-time.Hour)}}
 		}
 	}
-	stalled := func(s engine.Stall) func(*query.Finder) {
-		s.Since, s.After, s.Waits = noon.Add(-2*time.Hour), engine.Duration(time.Hour), []string{"sto_a"}
-		return func(f *query.Finder) { f.Stalls = []engine.Stall{s} }
+	still := func(id string, late bool) engine.Still {
+		return engine.Still{ID: id, Step: "open", Since: noon.Add(-2 * time.Hour), MovedBy: engine.MovedBy{Says: "it waits for sto_x"}, Late: late}
+	}
+	stops := func(late engine.Still, all ...engine.Stop) func(*query.Finder) {
+		return func(f *query.Finder) {
+			for _, s := range all {
+				for i := range s.Items {
+					s.Items[i].Nothing = true
+					f.Progress.Items = append(f.Progress.Items, s.Items[i])
+				}
+			}
+			f.Progress.Stops = all
+			if late.ID != "" {
+				f.Progress.Items = append(f.Progress.Items, late)
+			}
+		}
 	}
 	const room = `{"measure":"swap","why":"swap is 60% and the most is 50%"},{"measure":"memory disk /tmp","why":"it is full"}`
 	held := func(by, more string) string { return `{"items":2,"load":{"held":[` + by + `]` + more + `}}` }
@@ -70,6 +83,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		nowhere map[string]query.Nowhere
 		due     []engine.Action
 		want    string
+		follows string
 	}{
 		"nothing is wrong":              {hosts: []cloud.Host{desk}, want: ""},
 		"a machine does not answer":     {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
@@ -99,8 +113,15 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
 			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
 		}, want: "limit orchestrator open: full [sto_b]"},
-		"a queue that stands still":        {hosts: []cloud.Host{desk}, change: stalled(engine.Stall{Queue: "press", For: engine.ForPerson}), want: "limit orchestrator queue press: nothing moves [sto_a]"},
-		"a hold that stands still":         {hosts: []cloud.Host{desk}, change: stalled(engine.Stall{Workflow: "way", Step: "shut", For: engine.ForHold}), want: "limit orchestrator shut of way: nothing moves [sto_a]"},
+		"an item that nothing moves": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopNothing, ID: "sto_a", Items: []engine.Still{still("sto_a", true)}}), want: "limit orchestrator sto_a: nothing moves it [sto_a]",
+			follows: "sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
+		"items that wait for the same": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopItem, ID: "sto_x", Items: []engine.Still{still("sto_b", false), still("sto_a", true)}}), want: "limit orchestrator sto_x: others wait for it, and it does not go on [sto_a sto_b]",
+			follows: "sto_b is at open: it waits for sto_x; sto_a is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
+		"items that wait for each other": {hosts: []cloud.Host{desk}, change: stops(engine.Still{}, engine.Stop{Kind: engine.StopCircle, ID: "sto_a", Circle: []string{"sto_a", "sto_b"}, Items: []engine.Still{still("sto_a", false), still("sto_b", false)}}), want: "limit orchestrator sto_a, sto_b: each waits for the other [sto_a sto_b]",
+			follows: "sto_a is at open: it waits for sto_x; sto_b is at open: it waits for sto_x"},
+		"an item that comes no nearer": {hosts: []cloud.Host{desk}, change: stops(still("sto_c", true)), want: "limit orchestrator sto_c: no nearer to its end [sto_c]",
+			follows: "sto_c is at open: it waits for sto_x, and it has come no nearer to its end since 24 Dec 10:00 UTC"},
+		"an item that is in time":          {hosts: []cloud.Host{desk}, change: stops(still("sto_c", false)), want: ""},
 		"a message that goes by itself":    {hosts: []cloud.Host{desk}, change: written("5 mails went out"), want: "limit nobody Title of sto_a: not sent [sto_a]"},
 		"a message that somebody must let": {hosts: []cloud.Host{desk}, change: written(staff.WaitsSwitchedOff), want: "limit orchestrator Title of sto_a: not sent [sto_a]"},
 	} {
@@ -111,8 +132,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		var said []string
 		for _, found := range f.Troubles(nil, c.nowhere, c.due) {
 			said = append(said, fmt.Sprintf("%s %s %s %v", found.Kind, found.For, found.Title, found.Items))
-			if found.Follows == "" || found.Key == "" {
-				t.Errorf("%s: it does not say what follows: %+v", name, found)
+			if found.Follows == "" || found.Key == "" || c.follows != "" && found.Follows != c.follows {
+				t.Errorf("%s: it does not say what follows, %q: %+v", name, c.follows, found)
 			}
 		}
 		if got := strings.Join(said, "; "); got != c.want {
@@ -315,6 +336,10 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 		"a full step":                  {trouble: engine.Trouble{Key: "full-open", Title: "open: full", Reason: "12 of 12"}, wrong: "Stories wait to get in at open, which is full.", mends: "It is mended once one there starts or ends."},
 		"a queue":                      {trouble: engine.Trouble{Key: "queue-press", Title: "queue press: nothing moves"}, wrong: "Nothing moves in queue press.", mends: "It is mended once something leaves it."},
 		"a parked step":                {trouble: engine.Trouble{Key: "parked-way-shut", Title: "shut of way: nothing moves"}, wrong: "Nothing moves at shut of way.", mends: "It is mended once something leaves it."},
+		"an item that nothing moves":   {trouble: engine.Trouble{Key: "still-sto_a", Title: "sto_a: nothing moves it"}, wrong: "Nothing moves sto_a.", mends: "It is mended once something moves it: a time, another item, a person or an agent."},
+		"one that others wait for":     {trouble: engine.Trouble{Key: "awaits-sto_x", Title: "sto_x: others wait for it, and it does not go on"}, wrong: "Items wait for sto_x, which does not go on.", mends: "It is mended once sto_x goes on, or nothing waits for it."},
+		"a circle":                     {trouble: engine.Trouble{Key: "circle-sto_a", Title: "sto_a, sto_b: each waits for the other"}, wrong: "sto_a, sto_b wait for each other.", mends: "It is mended once one of them does not wait for another any more."},
+		"one that comes no nearer":     {trouble: engine.Trouble{Key: "late-sto_a", Title: "sto_a: no nearer to its end"}, wrong: "sto_a came no nearer to its end for longer than this factory allows.", mends: "It is mended once it comes nearer to its end or is moved."},
 		"a message":                    {trouble: engine.Trouble{Key: "message-7", Title: "Ode: not sent", Reason: "switched off"}, wrong: "A message to whoever asked was not sent.", mends: "It is mended once the reason below is put right."},
 		"one of a later version":       {trouble: engine.Trouble{Key: "moon-1", Title: "moon: it is full"}, wrong: "moon: it is full.", mends: "The orchestrator decides what mends it."},
 		"raised by hand":               {trouble: raised("The shop is closed. Nobody is there\nIt opens on Monday", "another shop, or a key. Ask ann"), wrong: "The shop is closed.", mends: "What would mend it: another shop, or a key."},
@@ -359,6 +384,7 @@ func TestATroubleOfAnItemThatAlreadyWaitsAsAnActionIsNotListedAgain(t *testing.T
 	f.State.Troubles = []engine.Trouble{
 		{ID: 21, Key: "step-sto_a", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "cannot be done", Items: []string{"sto_a"}},
 		{ID: 22, Key: "lacks-tool quill", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Items: []string{"sto_a"}},
+		{ID: 23, Key: "late-sto_a", Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: "sto_a: no nearer to its end", Items: []string{"sto_a"}},
 	}
 	f.Due = func() ([]engine.Action, error) {
 		if f.State.Items["sto_a"].Call == nil {
@@ -372,11 +398,11 @@ func TestATroubleOfAnItemThatAlreadyWaitsAsAnActionIsNotListedAgain(t *testing.T
 		}
 		return ids
 	}
-	if got := fmt.Sprint(ids()); got != "[22 30]" {
+	if got := fmt.Sprint(ids()); got != "[22 23 30]" {
 		t.Errorf("while the item has an action these are listed: %s", got)
 	}
 	f.State.Items["sto_a"].Call = nil
-	if got := fmt.Sprint(ids()); got != "[21 22]" {
+	if got := fmt.Sprint(ids()); got != "[21 22 23]" {
 		t.Errorf("after the answer these are listed: %s", got)
 	}
 }

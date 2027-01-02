@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const noPlace = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nno_place = true\npass = \"last\"\n[steps.last]\nend = true\n"
@@ -385,10 +386,12 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 	for name, config := range map[string]string{"with places": "", "at the pace": "[parallel]\nlimit = 1\n"} {
 		t.Run(name, func(t *testing.T) {
 			proc(t)
+			want := "it is short of memory: free memory is 6% and the least is 30%"
 			w := newSmall(t)
 			w.apply()
 			if config != "" {
 				w.parallel("[machine]\n", "[machine]\n"+config)
+				want = "the factory works on 1 of 1 items; " + want
 			}
 			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 				must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
@@ -406,7 +409,7 @@ func TestStatusGivesTheShortageOfMemoryAtEachItemThatWaits(t *testing.T) {
 			must(t, err)
 			for _, id := range []string{"sto_2", "sto_3"} {
 				if !slices.ContainsFunc(s.Places, func(l Line) bool {
-					return l.Item == id && l.What == "it is short of memory: free memory is 6% and the least is 30%"
+					return l.Item == id && l.What == want
 				}) {
 					t.Errorf("%s waits for %+v and %+v", id, s.Places, s.Waits)
 				}
@@ -547,7 +550,7 @@ func (fl *fleet) pass(ids ...string) {
 }
 
 func TestTheLimitOfWorkWithoutAPlaceLeavesOutWhatComesBeforeAndAfterItsScript(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it needs a real process: the script of a secret is held for longer than the limit")
 	const longer = 11 * time.Second
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.holdsUp("10s")

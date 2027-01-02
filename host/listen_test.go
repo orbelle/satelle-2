@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 type wired int
@@ -374,27 +375,29 @@ func TestAStepIsDoneOnceWhenTheConnectionForNoticesIsLost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fl := outageOf(newSite(t, cloudtest.Migrated(t)), "")
-			a, b := fl.hosts[0], fl.hosts[1]
-			fl.ready()
-			fl.works(a, "sto_1")
-			a.listens()
-			b.listens()
-			do(fl, a, b)
-			a.until("its result counts", func() bool { return a.ended(id) })
-			fl.begins(id, 1)
-			if started := a.did(id, engine.OpStarted); len(started) == 0 || started[0].Step != "first" || started[0].Worker != "host 2" {
-				t.Errorf("the step was started as %+v", started)
-			}
-			if done, lapsed := a.finished(id, "first"), a.did(id, engine.OpLapsed); len(done) != 1 || done[0].Verdict != engine.Passed || len(lapsed) != 0 {
-				t.Errorf("the step was finished as %+v, and lapsed as %+v", done, lapsed)
-			}
-			a.opens("sto_1")
-			a.until("the other step ends", func() bool { return a.ended("sto_1") })
+			virtually(t, func(t *testing.T) {
+				fl := outageOf(memorySite(t), "")
+				a, b := fl.hosts[0], fl.hosts[1]
+				fl.ready()
+				fl.works(a, "sto_1")
+				a.listens()
+				b.listens()
+				do(fl, a, b)
+				a.until("its result counts", func() bool { return a.ended(id) })
+				fl.begins(id, 1)
+				if started := a.did(id, engine.OpStarted); len(started) == 0 || started[0].Step != "first" || started[0].Worker != "host 2" {
+					t.Errorf("the step was started as %+v", started)
+				}
+				if done, lapsed := a.finished(id, "first"), a.did(id, engine.OpLapsed); len(done) != 1 || done[0].Verdict != engine.Passed || len(lapsed) != 0 {
+					t.Errorf("the step was finished as %+v, and lapsed as %+v", done, lapsed)
+				}
+				a.opens("sto_1")
+				a.until("the other step ends", func() bool { return a.ended("sto_1") })
+			})
 		})
 	}
 	t.Run("an answer that a person gives meanwhile", func(t *testing.T) {
-		t.Parallel()
+		testutil.OnTheRealClock(t, "it needs Postgres: the answer comes in through the server of the pages, which keeps it there")
 		d := newDesk(t)
 		d.a.serve()
 		d.a.listens()

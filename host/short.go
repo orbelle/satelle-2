@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
 )
 
 func (f *Factory) loadAt(h cloud.Host) (l cloud.Load) {
@@ -172,16 +173,18 @@ func (f *Factory) keptBack(h cloud.Host, a engine.Action) string {
 	return cmp.Or(f.shortFor(h, a), f.heldFor(h, a))
 }
 
-func (f *Factory) shortages(r engine.Running, a engine.Action) (whys string) {
+func (f *Factory) shortages(c Config, a engine.Action) (whys string) {
 	if !f.role.many() {
 		if why := f.keptBack(cloud.Host{This: true}, a); why != "" {
 			return "; " + why
 		}
 		return ""
 	}
-	hosts := f.role.known()
+	ctx := context.Background()
+	hosts, w := f.role.known(), f.workFor(ctx, c, nil, a)
 	for _, h := range hosts {
-		if h.Gone || a.Prime && !h.This || f.rests(r, h, a) != "" || f.lacksRole(a, h, h.This) != "" || f.bound(a.Item, h.Worker()) != "" {
+		m := f.machineFor(ctx, c, w, h, offer{}, false, nil)
+		if h.Gone || placing.Says(w, m, placing.PrimeOnly, placing.Rests, placing.Role, placing.Bound).Why != "" {
 			continue
 		}
 		if why := f.keptBack(h, a); why != "" {

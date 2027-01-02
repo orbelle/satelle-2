@@ -43,6 +43,7 @@ type file struct {
 	} `toml:"can_run"`
 	Groups   []Group
 	Waiting  *Waiting
+	Items    *Items
 	Requests *Requests
 	Criteria *Criteria
 	Inbox    *Inbox
@@ -190,6 +191,10 @@ func (s *Set) add(name string) error {
 	if f.Waiting != nil {
 		once("table waiting")
 		s.Waiting = f.Waiting
+	}
+	if f.Items != nil {
+		once("table items")
+		s.Items = f.Items
 	}
 	if f.Requests != nil {
 		once("table requests")

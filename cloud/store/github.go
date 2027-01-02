@@ -65,23 +65,9 @@ func (g GitHub) Connected(ctx context.Context, who Holder, factory string) (l cl
 }
 
 func (g GitHub) Held(ctx context.Context, who Holder, factory string, changes bool) (l cloud.GitHubLink, err error) {
-	if err := who.reaches(factory); err != nil {
-		return l, err
-	}
-	a, err := g.access(ctx, g.pool, who.ID, factory)
+	a, err := g.manages(ctx, who, factory, changes, "GitHub")
 	if err != nil {
 		return l, err
-	}
-	if err := joinedStill(ctx, g.pool, a.id, who.Host); err != nil {
-		return l, err
-	}
-	switch {
-	case !a.May(staff.Manage) && a.May(staff.See):
-		return l, cloud.Refuse(http.StatusForbidden, "%s has not got the right %s in the factory %s, and nothing was changed", a.Name, staff.Manage, factory)
-	case !a.May(staff.Manage):
-		return l, cloud.ErrNotFound
-	case changes && who.Works:
-		return l, cloud.Refuse(http.StatusForbidden, "this machine is signed in for work only, and changes nothing of GitHub")
 	}
 	return g.connection(ctx, a)
 }

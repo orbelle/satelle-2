@@ -17,6 +17,10 @@ const noGrace = "work_grace = \"0s\"\n"
 
 func (s *site) silent(d time.Duration, hosts ...int) {
 	s.t.Helper()
+	if s.memory != nil {
+		s.memory.Silent(d, hosts...)
+		return
+	}
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
 	change := "BEGIN; SELECT pg_advisory_xact_lock(id) FROM cloud.factories; "
 	for _, id := range hosts {
@@ -174,36 +178,38 @@ func TestWorkIsKeptForTheWholeGraceAlsoWhenItsMachineHasLeftTheList(t *testing.T
 
 func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(3, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "true\n"})
-	a, b, c := fl.hosts[0], fl.hosts[1], fl.hosts[2]
-	fl.ready()
-	fl.works(a, "sto_1")
-	fl.works(b, "sto_2")
-	fl.works(c, "sto_3")
-	a.sentAll()
-	s.cutsOffPrime(a)
-	b.stop()
-	c.cutOff()
-	a.cut.Store(false)
-	a.until("the prime is heard again", func() bool { return a.at().Away.IsZero() })
-	s.silent(time.Minute, 2, 3)
-	a.until("the work of the one that stopped is given up", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
-	a.keepsWorkOf(3, time.Minute)
-	if lapsed := a.did("sto_3", engine.OpLapsed); len(lapsed) != 0 {
-		t.Errorf("the work of the one that is out of reach lapsed as %+v", lapsed)
-	}
-	if u := a.unheardOf(2); !u.Since.IsZero() {
-		t.Errorf("status says that the one that stopped is waited for: %+v", u)
-	}
-	c.cut.Store(false)
-	for _, m := range fl.hosts {
-		for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-			m.opens(id)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(3, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "true\n"})
+		a, b, c := fl.hosts[0], fl.hosts[1], fl.hosts[2]
+		fl.ready()
+		fl.works(a, "sto_1")
+		fl.works(b, "sto_2")
+		fl.works(c, "sto_3")
+		a.sentAll()
+		s.cutsOffPrime(a)
+		b.stop()
+		c.cutOff()
+		a.cut.Store(false)
+		a.until("the prime is heard again", func() bool { return a.at().Away.IsZero() })
+		s.silent(time.Minute, 2, 3)
+		a.until("the work of the one that stopped is given up", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+		a.keepsWorkOf(3, time.Minute)
+		if lapsed := a.did("sto_3", engine.OpLapsed); len(lapsed) != 0 {
+			t.Errorf("the work of the one that is out of reach lapsed as %+v", lapsed)
 		}
-	}
-	a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
-	fl.begins("sto_3", 1)
+		if u := a.unheardOf(2); !u.Since.IsZero() {
+			t.Errorf("status says that the one that stopped is waited for: %+v", u)
+		}
+		c.cut.Store(false)
+		for _, m := range fl.hosts {
+			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+				m.opens(id)
+			}
+		}
+		a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
+		fl.begins("sto_3", 1)
+	})
 }
 
 func (s *site) removes(at *member, id int64) {

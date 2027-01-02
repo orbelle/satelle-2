@@ -155,8 +155,8 @@ func TestStatusNamesTheRoleThatNoMachineThereCanRun(t *testing.T) {
 		t.Errorf("a machine alone can run %+v", s.CanRun)
 	}
 	w.sets(name, "max_stories=0")
-	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {tester + "gate one; " + nothingNew}, "sto_two": {builder + "gate two; " + nothingNew},
-		"sto_asked": {outside + ", and nobody looks for it: " + tester + "gate asked; " + nothingNew}, "sto_plain": {nothingNew}})
+	says("a machine alone that takes nothing new", map[string][]string{"sto_one": {nothingNew}, "sto_two": {nothingNew},
+		"sto_asked": {outside + ", and nobody looks for it: " + nothingNew}, "sto_plain": {nothingNew}})
 	w.sets(name, "max_stories=")
 	among := func(prime bool, roles ...string) {
 		t.Helper()
@@ -419,7 +419,7 @@ func TestAMachineAloneThatTakesNothingNewSaysSoOfEachItemThatWaits(t *testing.T)
 	must(t, err)
 	w.recorded(tasks[0])
 	w.sets(hostname(), "max_stories=0")
-	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": nothingNew, "sto_agent": nothingNew, "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
+	says("with nothing new", map[string]string{tasks[0]: "is due, and serve is not running", "sto_command": nothingNew, "sto_agent": "agent writer is at its limit until ", "sto_asked": "gate asked waits for an answer from outside, and nobody looks for it: " + nothingNew})
 	w.sets(hostname(), "max_stories=")
 	says("given work again", map[string]string{"sto_command": "is due, and serve is not running", "sto_agent": "agent writer is at its limit until "})
 }
@@ -1177,6 +1177,10 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			must(t, w.takeSettings(t.Context()))
 			must(t, w.notePace(t.Context()))
 			w.sets(hostname(), "machine_type=dedicated", "machine_tags=b")
+			w.sets("", "heavy_gates=2")
+			write(t, filepath.Join(at, machinesFile), "max_stories = 2\nheavy_gates = 1\n")
+			git(t, w.Root, "commit", "--quiet", "--all", "-m", "Heavy gates")
+			w.apply()
 
 			a, b := s.member(w, false), s.member(w.clone(), false)
 			a.begun.Tags = []string{"machine:container"}
@@ -1186,7 +1190,7 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 			must(t, a.send(t.Context()))
 			_, err = b.Join(t.Context(), b.server, "")
 			must(t, err)
-			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings"}
+			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings", "progress", "ended_settings"}
 			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
 
 			a.serve()

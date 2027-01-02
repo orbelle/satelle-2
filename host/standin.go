@@ -75,21 +75,6 @@ func (f *Factory) aloneOffer(ctx context.Context) (o offer, err error) {
 	return o, nil
 }
 
-func (f *Factory) doneAlone(ctx context.Context, a engine.Action) (name, why string, missing []string) {
-	if a.Agent == "" {
-		return "", "", nil
-	}
-	o, err := f.aloneOffer(ctx)
-	if err != nil {
-		return "", err.Error(), nil
-	}
-	name, why, is := f.doneBy(ctx, o, a)
-	if is == wanting {
-		return "", nobody + why, append(missingIn(o, []string{f.needOf(ctx, a.Item, a.Agent)}), f.missingCommands(ctx, o, a)...)
-	}
-	return name, why, nil
-}
-
 func (f *Factory) offerAt(ctx context.Context, worker string) (o offer, machine string, err error) {
 	if !f.role.many() {
 		o, err = f.aloneOffer(ctx)

@@ -40,7 +40,7 @@ func (w *web) checkSignIn() service.Do {
 			return refused("it came from a page of another site")
 		case unread != nil || unsigned != nil:
 			return refused("what was signed cannot be read")
-		case said.Server != w.Base:
+		case !w.own(said.Server):
 			return refused("it was signed for another server")
 		}
 		secret, factory, err := w.store.SignInCheck(r.Context(), said, func(public []byte) bool {

@@ -514,38 +514,40 @@ func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 
 func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.line = shelf.newer
-	fl := s.held()
-	a, b := fl.hosts[0], fl.hosts[1]
-	b.serveProgram(installed(t, shelf.older), shelf.older)
-	fl.ready()
-	source, err := b.source()
-	must(t, err)
-	dir, err := b.substrate(t.Context(), source)
-	must(t, err)
-	write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
-	fault := fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source)
-	want := "it runs " + shelf.older + ", which cannot read " + fault + ", and the lead runs " + shelf.newer
-	a.until("the prime knows", func() bool { return a.ofHost(2).Unread == want })
-	a.raise("sto_1")
-	a.until("the prime works", a.started("sto_1"))
-	a.raise("sto_2")
-	for _, m := range fl.hosts {
-		m.until("status says why no work goes there", func() bool {
-			now, err := m.Status(t.Context())
-			must(t, err)
-			return slices.ContainsFunc(append(now.Places, now.Waits...), func(l Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "m2: "+want) }) ||
-				m == b && now.Unread == fault && now.Name == "trial" && m.ofHost(2).Unread == want
-		})
-	}
-	fl.open("sto_1", "sto_2")
-	for _, step := range append(a.did("sto_1", engine.OpStarted), a.did("sto_2", engine.OpStarted)...) {
-		if step.Worker != "host 1" {
-			t.Errorf("%s was given %s", step.Worker, step.Step)
+	virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		s := memorySite(t)
+		s.line = shelf.newer
+		fl := s.held()
+		a, b := fl.hosts[0], fl.hosts[1]
+		b.serveProgram(installed(t, shelf.older), shelf.older)
+		fl.ready()
+		source, err := b.source()
+		must(t, err)
+		dir, err := b.substrate(t.Context(), source)
+		must(t, err)
+		write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
+		fault := fmt.Sprintf("the applied commit %.12s: satelle.toml: unknown key of_a_later_release", source)
+		want := "it runs " + shelf.older + ", which cannot read " + fault + ", and the lead runs " + shelf.newer
+		a.until("the prime knows", func() bool { return a.ofHost(2).Unread == want })
+		a.raise("sto_1")
+		a.until("the prime works", a.started("sto_1"))
+		a.raise("sto_2")
+		for _, m := range fl.hosts {
+			m.until("status says why no work goes there", func() bool {
+				now, err := m.Status(t.Context())
+				must(t, err)
+				return slices.ContainsFunc(append(now.Places, now.Waits...), func(l Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "m2: "+want) }) ||
+					m == b && now.Unread == fault && now.Name == "trial" && m.ofHost(2).Unread == want
+			})
 		}
-	}
+		fl.open("sto_1", "sto_2")
+		for _, step := range append(a.did("sto_1", engine.OpStarted), a.did("sto_2", engine.OpStarted)...) {
+			if step.Worker != "host 1" {
+				t.Errorf("%s was given %s", step.Worker, step.Step)
+			}
+		}
+	})
 }
 
 func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {

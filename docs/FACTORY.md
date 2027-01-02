@@ -142,6 +142,8 @@ failed because there was one line, `write` ran again, and `check` passed.
 
 ## Where to go on
 
+- Set up a factory with commands, as the next page to read:
+  [From nothing to the first finished story](START.md#from-nothing-to-the-first-finished-story).
 - Have an agent do the step: [agents.toml](SUBSTRATE.md#agentstoml), and `agent` and `skill` under [Steps](SUBSTRATE.md#steps).
 - Have another agent judge it: `review` and `agents` under [Gates](SUBSTRATE.md#gates).
 - Work on another repository: `repositories` under [satelle.toml](SUBSTRATE.md#satelletoml), and

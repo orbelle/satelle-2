@@ -25,6 +25,7 @@ type Set struct {
 	Offers        *Offers `json:",omitempty"`
 	Groups        []Group
 	Waiting       *Waiting                       `json:",omitempty"`
+	Items         *Items                         `json:",omitempty"`
 	Inbox         *Inbox                         `json:",omitempty"`
 	People        map[string][]string            `json:",omitempty"`
 	Roles         map[string][]string            `json:",omitempty"`
@@ -177,6 +178,7 @@ type Step struct {
 	Stuck      string
 	Hold       *Hold
 	Limit      Duration
+	Memory     *Memory  `json:",omitempty"`
 	AgentWait  Duration `toml:"agent_wait" json:",omitempty"`
 	When       When
 	End        bool
@@ -252,6 +254,7 @@ type Gate struct {
 	Carry       bool
 	CarryPaths  bool `toml:"carry_paths" json:",omitempty"`
 	Limit       Duration
+	Memory      *Memory  `json:",omitempty"`
 	Every       Duration `json:",omitempty"`
 	Room        Duration `json:",omitempty"`
 	Criteria    bool     `json:",omitempty"`
@@ -341,6 +344,10 @@ type Waiting struct {
 	Window     Duration
 	Categories []string `json:",omitempty"`
 	Tags       []string `json:",omitempty"`
+}
+
+type Items struct {
+	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 }
 
 type Inbox struct {

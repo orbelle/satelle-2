@@ -177,7 +177,7 @@ func waitsFor(workflow string, roles []string) string {
 	return "waits for a machine that can run " + strings.Join(roles, " or ")
 }
 
-func (c Crew) withoutRole(a engine.Action, stays bool) string {
+func (c Crew) WithoutRole(a engine.Action, stays bool) string {
 	if !a.Works() && a.Kind != engine.KindCheck {
 		return ""
 	}

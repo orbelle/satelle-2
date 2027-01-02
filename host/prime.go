@@ -646,24 +646,9 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		}
 	}
 	halt()
-	from := max(min(j.Sent, last, head.Sequence), 1) - 1
-	mine, err := f.store.Read(from)
+	mine, theirs, same, err := f.branched(ctx, s, j, last, head)
 	if err != nil {
 		return err
-	}
-	if len(mine) == 0 {
-		return errors.New("this machine has joined and its ledger is gone")
-	}
-	theirs, err := Fetched(ctx, s, j.Name, from, mine[0].Prev)
-	if err != nil {
-		return err
-	}
-	same := 0
-	for same < min(len(mine), len(theirs)) && mine[same].Hash == theirs[same].Hash {
-		same++
-	}
-	if same == 0 {
-		return fmt.Errorf("the hub holds another ledger as %s, and this one is left as it is", j.Name)
 	}
 	common, _ := ledger.Head(mine[:same])
 	theirs = theirs[same:]
@@ -692,6 +677,26 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		common, _ = ledger.Head(theirs)
 	}
 	return f.sent(j, common)
+}
+
+func (f *Factory) branched(ctx context.Context, s client.SignIn, j *joined, last uint64, head cloud.Head) (mine, theirs []ledger.Event, same int, err error) {
+	from := max(min(j.Sent, last, head.Sequence), 1) - 1
+	if mine, err = f.store.Read(from); err != nil {
+		return nil, nil, 0, err
+	}
+	if len(mine) == 0 {
+		return nil, nil, 0, errors.New("this machine has joined and its ledger is gone")
+	}
+	if theirs, err = Fetched(ctx, s, j.Name, from, mine[0].Prev); err != nil {
+		return nil, nil, 0, err
+	}
+	for same < min(len(mine), len(theirs)) && mine[same].Hash == theirs[same].Hash {
+		same++
+	}
+	if same == 0 {
+		return nil, nil, 0, fmt.Errorf("the hub holds another ledger as %s, and this one is left as it is", j.Name)
+	}
+	return mine, theirs, same, nil
 }
 
 func (f *Factory) setAside(events []ledger.Event) error {

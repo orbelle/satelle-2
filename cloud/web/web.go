@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,7 @@ const (
 
 type Config struct {
 	Base      string
+	Former    []string
 	Hub       string
 	Namespace string
 	Email     string
@@ -212,6 +214,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
 	machine("POST "+cloud.GitTokenPath, w.gitToken)
 	machine("POST "+cloud.GitHubPath, w.gitHub)
+	machine("POST "+cloud.InvitationsPath, w.invitations)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
 	at(service.KindMachine, "GET "+cloud.ItemsPath+"{item}", w.turns.gate(w.Machine(w.item)))
@@ -231,7 +234,28 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	client("POST "+registerPath, w.register)
 	client("POST "+tokenPath, w.token)
 	client(mcpPath, w.mcp())
-	return Site{mux, w}
+	return Site{w.moved(mux), w}
+}
+
+func (w *web) former(address string) bool {
+	return slices.Contains(w.Former, strings.TrimSuffix(address, ":443"))
+}
+
+func (w *web) own(server string) bool { return server == w.Base || w.former(server) }
+
+func (w *web) moved(next http.Handler) http.Handler {
+	if len(w.Former) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		reads := r.Method == http.MethodGet || r.Method == http.MethodHead
+		called := strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == mcpPath || strings.HasPrefix(r.URL.Path, "/.well-known/")
+		if reads && !called && w.former("https://"+strings.ToLower(r.Host)) {
+			http.Redirect(out, r, w.Base+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+			return
+		}
+		next.ServeHTTP(out, r)
+	})
 }
 
 func (w *web) secure() bool { return strings.HasPrefix(w.Base, "https:") }

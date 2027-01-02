@@ -2,6 +2,9 @@
 
 ## One machine
 
+[From nothing to the first finished story](START.md) leads an agent through the whole set-up with commands, on one
+machine and then on a remote one. `satelle help start` prints it. This page is the reference for it.
+
 Satelle needs git 2.39 or later. [What a machine needs](MACHINES.md#what-a-machine-needs) has the whole list.
 
 `make build` builds the program, `bin/satelle`. In the root of a Git
@@ -34,6 +37,20 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
+The last line under an item that has not ended, `next:`, has the one thing that moves it next: a step or gate that is
+under way or waits for a place, a time, another item with its ID and how it stands, a person, or the orchestrator. Or it
+says that nothing moves it. `satelle story show` has it as `next`. Trials have none: their end belongs to the change
+that they try.
+The line that begins with `not done:` says how many items have not ended, which one has gone longest without coming
+nearer to its end and for how long, and how many have nothing that moves them, by themselves or by what they wait for. An
+item comes nearer to its end when it gets to a step that is new to it and not parked, see
+[How long an item may stand still](SUBSTRATE.md#how-long-an-item-may-stand-still).
+With `--json`, `Progress` of `satelle status` has the three as `Open`, `Longest` and `Nothing`, and each item in `Items`.
+`Next` of `satelle story show` has the item. `By` says what moves it: `runs`, `place`, `time`, `item`, `person` or
+`agent`, and is not there when nothing does. `Name`, `Items` and `Until` say which, and `Says` says it in words.
+The server says the same as `progress` of [the part `status`](#ask-the-server). For a factory whose rows an earlier
+release wrote, it is right only after they are
+[written anew](HOSTING.md#the-live-rows) once: those rows do not hold when an item last came nearer to its end.
 The line that begins with `orchestrator:` says
 [whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
 in a factory that sets `session.gone_after`.
@@ -418,7 +435,8 @@ satelle explain 412 --meant "the site was down"
 - `seen` says only that a person saw it. `explain` also says to which story it belongs or that it was meant, and why. It
   can be said again, and the last word counts. After `seen` alone the commit still lowers Compliance.
   Everything that was said stays in `satelle log`.
-- Only a person of the factory does either, not an agent or a script, on
+- For such a commit only a person of the factory does either, not an agent or a script. The orchestrator says `seen` only
+  for [a running setting that a commit ended](#change-how-much-runs). Both commands work on
   [any joined machine](#give-a-command-on-any-machine) where a person is signed in.
 - What landed is what belongs to a story or task that passed to its end: all its commits when the branch holds them, a
   merge of it, or the one commit that holds its change, as when a git server squashes it. The same change pushed once more
@@ -942,7 +960,9 @@ confirm. You need the right `manage`.
   `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
 - The stories and `satelle log` still name it, and the log says who removed it and when.
 - To bring it back, run `satelle join` in its checkout of the factory. It is listed
-  again and gets work.
+  again and gets work. Events that it had not sent when another machine became the
+  lead are kept there in a file `ledger-aside-*` of the runtime folder, and
+  `satelle log` names that file.
 - A worker in a container joins each time it starts. Stop the container before you
   remove it.
 
@@ -1283,7 +1303,10 @@ satelle unhold sto_1
   for its revision still stands.
 - With `--after` it goes on by itself when that story has ended, at whatever end.
   With `--until` it goes on at that time, which is local unless it names a zone.
-  Without either it waits until it is taken off. `unhold` ends any hold.
+  Without either it waits until it is taken off, and nothing moves it, which is an action for the orchestrator.
+  `unhold` ends any hold.
+- In a factory that sets [a time for all items](SUBSTRATE.md#how-long-an-item-may-stand-still) a hold needs `--until` or
+  `--after`, and is refused without. A second hold does not start that time anew.
 - A hold is made and taken off at a terminal. On the web you
   [write to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story).
 - The time on hold does not use up the limit of a step.
@@ -1412,6 +1435,28 @@ its `can_run`, an alias or the number for all. This holds also when the commit t
 apply ends `parallel.limit`. `satelle log` shows the values that ended as `running.set`, right after the apply, and shows
 none when none ended. The program of the machine that applies decides: with an earlier release any change of the file may
 still end all values of the three keys, so update the machines that apply first.
+
+`satelle status` names each running setting that a commit ended, until somebody has seen it: the key, the machine or that
+it was for the factory, the value that it had, and the commit. `satelle status --json` has the same as `EndedSettings`.
+With the number that stands there, say that you saw it:
+
+```sh
+satelle seen 412
+```
+
+- It stays there until then, also after further applies and when the value was set again meanwhile. Each apply that ended
+  settings has a number of its own.
+- Whoever may change a running setting says it: a person with the right `answer`, or the orchestrator. The agent of a
+  step that does not act as the orchestrator, a script and an AI client do not.
+- `satelle log` has it as `running.seen`, with who saw it and when.
+- A value that was taken back with `satelle setting` is not named there, nor is one that an apply ended with an earlier
+  release.
+- Releases up to 2.3.499 do not know this record. The first one that does is the first whose `satelle help` names running
+  settings at `seen N`. An earlier one reads a ledger that holds the record and passes over it, but shows no such end.
+  While it is prime, its apply records an end that no release names, and it refuses `seen` for the orchestrator. So update
+  every machine and the server before the next apply that changes `machines.toml`. An end that an earlier server took in
+  is missing in the answers of the server until [its live rows](HOSTING.md#the-live-rows) are written anew. The machines
+  name it all the same.
 
 `machine_tags` gives a machine tags, with which you tell kinds of machine apart. A tag is one word without white space or
 a comma, and may hold a colon. Satelle attaches no meaning to a tag, and which work a machine is given does not depend on
@@ -2541,6 +2586,21 @@ changes waiting on the server, where they hold already, until it is updated.
 `satelle log` shows them, and `satelle check` names each member who has less than `people`
 says.
 
+A machine does the same without a browser, with `POST /v1/invitations` and its sign-in. The request holds `factory` and:
+
+- nothing more, to list the open invitations. The answer has `invitations`, each with its `id`, `address`, `name`, `role`,
+  `by`, which is who invited, `expires`, and `mail` with the words of the table above, and `why` where there is a reason.
+  It never has a link.
+- `"do": "invite"`, with `address`, `name` and `role`. The answer has the `link`, only then. A role with the right `manage`
+  is refused, unless the request also holds `"sure": true`.
+- `"do": "again"`, with the `id` as `invitation`, which does what "Send again" does on the page. The answer has the new
+  `link`. The invitation has a new `id` from then on, which the list gives.
+- `"do": "withdraw"`, with the `id` as `invitation`, which does what "Take back" does on the page.
+
+What the page refuses is refused here with the same reason. Whoever may only `see` the factory is told that the right
+`manage` is missing. A key for one factory reaches only the invitations of that factory. A machine that is signed in only
+for work lists them, when its person has the right `manage`, and changes nothing.
+
 ## Connect a factory to GitHub
 
 When the server has [the GitHub App](HOSTING.md#github), whoever has the right `manage` says which
@@ -2570,9 +2630,11 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
 - A machine that may [lead or work](#sign-a-machine-in) in the factory can ask the server for a git token,
   with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
   writes the contents, the pull requests and the commit statuses of the repositories that belong to
-  the factory and that the installation still reaches, reads their metadata, and has no other right.
-  Where the installation has not accepted write on pull requests or on commit statuses, the token
-  lacks that right, and git works with it all the same. Without write on contents there is no token.
+  the factory and that the installation still reaches, and reads their metadata. Where the organisation
+  has accepted read and write on Actions, it can also start their workflows and read the runs. It has
+  no other right. Where the installation has not accepted write on pull requests, on commit statuses
+  or on Actions, the token lacks that right, and git works with it all the same. Without write on
+  contents there is no token.
   The answer holds `token`, `ends`, which is one hour later, and `host`, the only address that the
   token is for.
   - Without a token the answer says why: the factory is not connected, the App was uninstalled or
@@ -2580,7 +2642,9 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - The server keeps no token. One that was given stays good until its end, also after the sign-in
     was revoked or the factory disconnected. To end access at once, suspend or uninstall the App at
     GitHub.
-  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
+  - With Actions GitHub also lets the token cancel, repeat and delete runs, and switch a workflow off or on.
+  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them. The server
+    does not ask for it, also when the installation has it.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
   - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself when
     git or gh needs a sign-in. Git uses the token until 10 minutes before its end, and then the worker asks for the next
@@ -3027,8 +3091,20 @@ Some are for the whole factory or for a place in it:
 - `full`: stories wait to get in at a step that is full.
 - `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed
   its machine check within `pool.idle`. No further machine of the pool is replaced until it has.
-- `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
+- `nothing moves it`: the item has nothing that moves it next, such as a hold with neither a time nor a story, or a
+  parked step that waits for nobody or that no route leaves.
+- `each waits for the other`: the named items wait for each other in a circle, by holds, by the tag of `depends` or by both.
+- `others wait for it, and it does not go on`: items wait for one that is at a parked step, is on hold, is not in the
+  ledger, or ended without what was awaited. All that wait for it are in the one action.
+- `no nearer to its end`: the item has come no nearer to its end for longer than
+  [the time that the factory sets](SUBSTRATE.md#how-long-an-item-may-stand-still).
 - `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
+
+`nothing moves it`, `each waits for the other`, `others wait for it, and it does not go on` and `no nearer to its end`
+say of each item what moves it next. They come within a minute, the first three also in a factory that sets no
+time, and end by themselves when the cause is gone: the item ended, came nearer to its end or was moved. An item that is
+in one of the first three gets no other when its time is over: the one that it has says so, and is for the orchestrator
+again if somebody had resolved it.
 
 While no machine is prime, nothing is raised and nothing ends. The pages then say by themselves which machines do not
 answer: each has a row with `no answer`, for the operator, that leads to the machine and cannot be cleared. A machine whose
@@ -3298,6 +3374,16 @@ satelle query '{"version":1,"parts":{"events":{"where":{"did":["moved","paused"]
 
 `min` includes the number that it names, so the events after 412 begin at 413. A script goes on with the number after
 the `id` of the last event that it read. `id` is always given, also when `give` does not name it.
+
+The gate and the verdict of the last five results, which are single fields of `evidence`:
+
+```sh
+satelle query '{"version":1,"parts":{"events":{"where":{"did":"finished"},"give":["item","evidence.Gate","evidence.Verdict"],"order":["-id"],"most":5}}}'
+```
+
+They come under `evidence`, at the same place as in the whole of it. A name can go deeper, such as
+`evidence.Revision.ID`, and a field that an event does not have is left out of its row. Ask for the whole `evidence`
+only when you need all of it: it can be long. `satelle query --server` and the AI clients take no such name.
 
 The work that has run for more than two hours:
 
@@ -3586,6 +3672,9 @@ under `.github/workflows`. A token from the server signs `gh` in too, anew at ea
 and only for its own address. A secret of the step or gate that signs `gh` in and a sign-in that `gh` has on
 the machine go before it, and with `SATELLE_GIT_TOKEN` on the worker that token is used. One call of `gh` that
 itself runs past the end of its token does not get another.
+
+Where the organisation has accepted Actions, the token of the server also starts workflows and reads their runs, so
+a script does that with `gh` without another sign-in. It cannot change the files under `.github/workflows`.
 
 How long a token is used, and what happens when the server is away:
 
@@ -4778,8 +4867,10 @@ curl -sS -c cookies --data-urlencode "statement=$STATEMENT" --data-urlencode "si
 curl -sS -b cookies "$SERVER/f/NAME/now"
 ```
 
-`SERVER` is written exactly as the setting of the server for its own address has it, without a
-slash at the end. A script that drives a browser sends the same two fields as a form to
+`SERVER` is written exactly as the setting of the server for its own address has it, or the one for
+its former addresses, without a slash at the end. Pages open only at its own address, so a check
+that reads pages is given that one: [Another address](HOSTING.md#another-address). A script that
+drives a browser sends the same two fields as a form to
 `/auth/check` from a page of the server, and the browser keeps the cookie.
 
 - The sign-in lasts an hour. It opens the pages of that factory as
@@ -5161,6 +5252,8 @@ holds one test for each of these paths and no other:
 36. An operator starts one container for two factories, it leads both and does a story of each, and one whose key is revoked leaves the other at work.
 37. A person starts a factory from the small one of this repository on one machine, and a request in its inbox becomes a story that lands. A change of its process lands reviewed too, and a review by the family that made a change is refused.
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
+39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
+40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
 
 Anything smaller is a unit test, beside the code.
 

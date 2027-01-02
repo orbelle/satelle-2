@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
@@ -225,6 +226,68 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 	}
 	if after := w.entries("", ""); len(after) != len(before) {
 		t.Errorf("a question has changed the ledger from %d events to %d", len(before), len(after))
+	}
+}
+
+func TestEachQuestionThatTheHelpOfQueryShowsGetsAnAnswerAsItIsPrinted(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	done := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	w.at("done", done)
+	w.stop()
+	help := w.ok("query", "--help")
+	first := len(help)
+	for _, option := range []string{"--follow", "--wait", "--server", "--parts"} {
+		at := strings.Index(help, option)
+		if at < 0 {
+			t.Fatalf("the help does not name %s:\n%s", option, help)
+		}
+		first = min(first, at)
+	}
+	var shown []string
+	for _, line := range strings.Split(help[:first], "\n") {
+		if line = strings.TrimSpace(line); strings.HasPrefix(line, "satelle query ") {
+			shown = append(shown, line)
+		}
+	}
+	if len(shown) != 3 || strings.Count(help, "satelle query ") != 3 {
+		t.Fatalf("before its options the help shows %q:\n%s", shown, help)
+	}
+	bin := t.TempDir()
+	w.must(os.Symlink(w.program, filepath.Join(bin, "satelle")))
+	rowsOf := func(line string) []map[string]any {
+		cmd := exec.Command("sh", "-c", line)
+		cmd.Dir, cmd.Env = w.factory, append(slices.Clone(w.env), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", line, err, out)
+		}
+		return w.answered(strings.TrimSpace(string(out))).Parts["events"].Rows
+	}
+	all := w.entries("", "")
+	span, newest, single := rowsOf(shown[0]), rowsOf(shown[1]), rowsOf(shown[2])
+	if want := min(20, len(all)); len(span) != want || span[0]["id"] != 1.0 || span[want-1]["id"] != float64(want) {
+		t.Errorf("the range gets %v", span)
+	}
+	if last := float64(len(all)); len(newest) != 5 || newest[0]["id"] != last || newest[4]["id"] != last-4 {
+		t.Errorf("of %d events the newest are %v", len(all), newest)
+	}
+	if len(single) == 0 {
+		t.Error("no result of a gate is given")
+	}
+	for _, row := range single {
+		evidence, _ := row["evidence"].(map[string]any)
+		want := map[string]any{"Verdict": "passed"}
+		if gate, has := evidence["Gate"]; has {
+			want["Gate"] = gate
+		}
+		if !reflect.DeepEqual(evidence, want) {
+			t.Errorf("the single fields of the evidence are %v", row)
+		}
+	}
+	if !slices.ContainsFunc(single, func(row map[string]any) bool { return row["evidence"].(map[string]any)["Gate"] != nil }) {
+		t.Errorf("no result names its gate: %v", single)
 	}
 }
 

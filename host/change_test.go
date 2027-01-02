@@ -420,22 +420,24 @@ func TestAHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *test
 
 func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = "change_wait = \"1s\"\n"
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	a, b, replace, over := fl.shares()
-	replace()
-	b.goesOn(over)
-	a.until("what was cut off has lapsed", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
-	for _, id := range []string{"sto_1", "sto_2"} {
-		write(t, filepath.Join(fl.stage, "open-"+id), "")
-	}
-	for i, id := range []string{"sto_1", "sto_2"} {
-		a.until(id+" ends", func() bool { return a.ended(id) })
-		if n := a.starts(id, "first"); n != i+1 || len(a.did(id, engine.OpLapsed)) != i {
-			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = "change_wait = \"1s\"\n"
+		fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+		a, b, replace, over := fl.shares()
+		replace()
+		b.goesOn(over)
+		a.until("what was cut off has lapsed", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+		for _, id := range []string{"sto_1", "sto_2"} {
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
 		}
-	}
+		for i, id := range []string{"sto_1", "sto_2"} {
+			a.until(id+" ends", func() bool { return a.ended(id) })
+			if n := a.starts(id, "first"); n != i+1 || len(a.did(id, engine.OpLapsed)) != i {
+				t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+			}
+		}
+	})
 }
 
 func (s *site) handing(config string, flows, scripts map[string]string) (fl *fleet, a, b *member) {

@@ -222,6 +222,13 @@ func (f *factory) described(ctx context.Context, fresh []ledger.Event) error {
 	return nil
 }
 
+func (s *Server) Crew(ctx context.Context, who Holder, factory string, changes bool) (c cloud.Crew, err error) {
+	if _, err := s.manages(ctx, who, factory, changes, "the invitations"); err != nil {
+		return c, err
+	}
+	return s.Members(ctx, who.ID, factory)
+}
+
 func (s *Server) Members(ctx context.Context, account int64, factory string) (c cloud.Crew, err error) {
 	a, err := s.access(ctx, s.pool, account, factory)
 	if err != nil {

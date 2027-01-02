@@ -207,6 +207,99 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 	}
 }
 
+func TestGiveTakesSingleFieldsOfTheEvidence(t *testing.T) {
+	t.Parallel()
+	f := facts()
+	f.Events = func(_ ledger.Span, each func(ledger.Event) bool) error {
+		for i, evidence := range []string{`{"Gate":"dry","Count":12345678901234567890,"None":null,"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}`, `{"Revision":"e"}`, ``} {
+			each(ledger.Event{Sequence: uint64(i + 1), Evidence: evidence})
+		}
+		return nil
+	}
+	const whole = `[{"id":1,"evidence":{"Gate":"dry","Count":12345678901234567890,"None":null,"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}},{"id":2,"evidence":{"Revision":"e"}},{"id":3,"evidence":null}]`
+	for give, want := range map[string]string{
+		`"evidence.Gate"`:     `[{"id":1,"evidence":{"Gate":"dry"}},{"id":2,"evidence":{}},{"id":3,"evidence":{}}]`,
+		`"evidence.Revision"`: `[{"id":1,"evidence":{"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}},{"id":2,"evidence":{"Revision":"e"}},{"id":3,"evidence":{}}]`,
+		`"evidence.Revision.ID","evidence.Count","evidence.None","evidence.Revision.Base"`: `[{"id":1,"evidence":{"Count":12345678901234567890,"None":null,"Revision":{"Base":"c","ID":"a<b"}}},{"id":2,"evidence":{}},{"id":3,"evidence":{}}]`,
+		`"evidence.Revision.ID","evidence.Revision"`:                                       `[{"id":1,"evidence":{"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}},{"id":2,"evidence":{"Revision":"e"}},{"id":3,"evidence":{}}]`,
+		`"evidence"`:                 whole,
+		`"evidence.Gate","evidence"`: whole,
+		`"evidence","evidence.Gate"`: whole,
+	} {
+		line, err := reads(t, `"events":{"give":[`+give+`]}`).Tell().Whole(f)
+		if err != nil {
+			t.Fatalf("%s: %v", give, err)
+		}
+		var rows []string
+		for _, row := range line.Parts["events"].Rows {
+			rows = append(rows, string(row))
+		}
+		if got := "[" + strings.Join(rows, ",") + "]"; got != want {
+			t.Errorf("%s gets\n%s\nand not\n%s", give, got, want)
+		}
+	}
+}
+
+func TestASingleFieldOfTheEvidenceIsOfferedAndTakenOnlyForTheLedgerOfThisMachine(t *testing.T) {
+	t.Parallel()
+	onServer := func(asks string) error {
+		_, err := query.ReadAsked([]byte(`{"version":1,"parts":{"events":` + asks + `}}`))
+		return err
+	}
+	ofClient := func(asks string) error {
+		_, err := query.ReadShort(map[string]json.RawMessage{"events": json.RawMessage(asks)}, true)
+		return err
+	}
+	here := func(asks string) error {
+		_, err := query.Read([]byte(`{"version":1,"parts":{"events":` + asks + `}}`))
+		return err
+	}
+	const asks = `{"give":["evidence","NAME"]}`
+	for _, c := range []struct {
+		who   string
+		reads func(string) error
+		names []string
+	}{
+		{"the server", onServer, []string{"evidence.Gate", "evidence.Revision.ID"}},
+		{"an AI client", ofClient, []string{"evidence.Gate", "evidence.Revision.ID"}},
+		{"this machine", here, []string{"evidence.", "evidence..ID", "reason.Gate", ".Gate"}},
+	} {
+		unknown := c.reads(strings.Replace(asks, "NAME", "wrong", 1))
+		if unknown == nil {
+			t.Fatalf("%s takes a field that is not there", c.who)
+		}
+		for _, name := range c.names {
+			if err := c.reads(strings.Replace(asks, "NAME", name, 1)); err == nil || err.Error() != strings.Replace(unknown.Error(), "wrong", name, 1) {
+				t.Errorf("%s refuses %s with %v, and a field that is not there with %v", c.who, name, err, unknown)
+			}
+		}
+	}
+	saysOf := func(list query.PartList) string {
+		for _, p := range list.Parts {
+			for _, f := range p.Fields {
+				if p.Name == "events" && f.Name == "evidence" {
+					return f.Says
+				}
+			}
+		}
+		return ""
+	}
+	text, err := query.Parts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list query.PartList
+	if err := json.Unmarshal(text, &list); err != nil {
+		t.Fatal(err)
+	}
+	if says := saysOf(list); !strings.Contains(says, "single fields") || !strings.Contains(says, "evidence.Gate") {
+		t.Errorf("the parts say of the evidence %q", says)
+	}
+	if says := saysOf(query.PartsOf("events")); says == "" || strings.Contains(says, "evidence.Gate") {
+		t.Errorf("an AI client is told of the evidence %q", says)
+	}
+}
+
 func TestAPartForMachinesIsReadForAMachineAloneAndOfferedToNobodyElse(t *testing.T) {
 	t.Parallel()
 	names := query.Names()

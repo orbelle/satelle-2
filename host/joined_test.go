@@ -157,6 +157,8 @@ func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) 
 	}
 	must(t, other.setJoined(func(*joined) *joined { return &joined{Server: server, Name: "trial", Sent: 0} }))
 	holds(t, other.send(t.Context()), "not the first of this ledger")
+	_, err = other.Join(t.Context(), server, "")
+	holds(t, err, "another factory has joined as trial")
 }
 
 func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {

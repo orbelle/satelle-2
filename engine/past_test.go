@@ -165,6 +165,7 @@ func TestACommitPastTheWorkflowIsRecordedOnceAndKeepsWhatWasSaidOfIt(t *testing.
 	n := len(w.store.events)
 	w.refused(w.book.SawPast(1, owner), "event 1 is nothing that waits to be seen")
 	w.refused(w.book.SawPast(one, satelle), "only a person says that they saw it")
+	w.refused(w.book.SawPast(one, orchestrator), "only a person says that they saw it")
 	w.refused(w.book.Explain(one, "sto_1", " ", owner), "it needs a reason")
 	w.refused(w.book.Explain(1, "sto_1", "mine", owner), "event 1 is no commit that reached a branch without a story")
 	w.refused(w.book.Explain(one, "sto_9", "mine", owner), "there is no story sto_9")

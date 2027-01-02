@@ -420,7 +420,7 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (stuck []stri
 		stuck = b.deciding().sticks(version, set, by)
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
 		if ended := applied.Running.endedBy(applied.set(applied.Current), set); len(ended) != 0 {
-			all = append(all, entry{op: OpRunningSet, payload: runningEvent{ended, fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile)}})
+			all = append(all, entry{op: OpRunningSet, payload: runningEvent{Changes: ended, Reason: fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile), Ends: set.Source}})
 		}
 		return all, nil
 	})
@@ -1350,6 +1350,8 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 			return entry{}, refuse("a hold needs a reason")
 		case after != "" && !until.IsZero():
 			return entry{}, refuse("a hold waits for a story or for a time, not for both")
+		case after == "" && until.IsZero() && b.f.applied.set(b.f.applied.Current).forAll() != 0:
+			return entry{}, refuse("this factory sets how long an item may stand still, so a hold needs an end: give it a time with --until, or the story that it waits for")
 		case after == id:
 			return entry{}, refuse("%s cannot wait for itself", id)
 		case after != "" && other == nil:
