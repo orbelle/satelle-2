@@ -929,7 +929,7 @@ func (f *Factory) runsEnd() map[string]time.Time {
 }
 
 func (f *Factory) runEnds(a engine.Action) time.Time {
-	end := f.Book.RunsUntil(a)
+	end := f.Book.RunsUntil(a, f.scripts.at(a.Event()))
 	own, started := f.share.deadline(a)
 	if !started && a.Agent != "" {
 		if agents, err := f.agentsFor(context.Background(), a); err == nil && agents[a.Agent].Limit != 0 {

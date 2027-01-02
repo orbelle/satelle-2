@@ -405,6 +405,7 @@ var (
 	uuids   = regexp.MustCompile(`\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
 	commits = regexp.MustCompile(`\b[0-9a-f]{12,64}\b`)
 	madeIDs = regexp.MustCompile(`\b(sto|tsk|que|exc)_[0-9a-z]+\b`)
+	stayed  = regexp.MustCompile(`("ByClock":\{"Of":"[^"]*","For":)\d+`)
 )
 
 func (c *penned) plainly() func(string) string {
@@ -417,6 +418,7 @@ func (c *penned) plainly() func(string) string {
 			}
 			return order[id]
 		})
+		text = stayed.ReplaceAllString(text, "${1}DURATION")
 		return commits.ReplaceAllString(uuids.ReplaceAllString(times.ReplaceAllString(text, "TIME"), "UUID"), "COMMIT")
 	}
 }

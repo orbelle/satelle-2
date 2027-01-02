@@ -1,6 +1,9 @@
 package engine
 
-import "time"
+import (
+	"cmp"
+	"time"
+)
 
 func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 	turns := func(at time.Time) {
@@ -21,8 +24,10 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 	for _, id := range state.Live {
 		v := d.view(state.Items[id])
 		it := v.it
-		for _, since := range []time.Time{it.Began, it.Entered.Add(it.Rested)} {
-			after(v.step.stay(), since)
+		if !it.Unbegun && len(it.telling()) == 0 {
+			for _, since := range []time.Time{it.Began, it.Entered.Add(it.Rested)} {
+				after(v.step.stay(), since)
+			}
 		}
 		after(v.step.Limit, it.Since)
 		for _, set := range []*Set{current, v.set} {
@@ -35,7 +40,9 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 			turns(it.Paused.Until)
 		}
 		for _, open := range it.Open {
-			after(v.set.Gates[open.Gate].most(open.Asked), open.Started)
+			if open.Asked || !open.Tells {
+				after(v.set.Gates[open.Gate].most(open.Asked), cmp.Or(open.Began, open.Started))
+			}
 		}
 		if len(it.Waiting) == 0 {
 			continue

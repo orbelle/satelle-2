@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -162,10 +163,16 @@ esac
 	if tags := len(strings.Fields(w.git(w.child, "tag"))); tasks != 2 || tags != 2 || strings.Count(w.read("notes"), "published ") != 2 {
 		t.Errorf("%d releases, %d tags, and these notes:\n%s", tasks, tags, w.read("notes"))
 	}
-	visits := map[string]int{}
+	type pass struct {
+		item, step, gate string
+		part, visit      int
+	}
+	visits := map[pass]int{}
 	for _, e := range w.entries("", "finished") {
 		if strings.Contains(string(e.Evidence), `"passed"`) {
-			key := e.Item + string(e.Evidence[:strings.Index(string(e.Evidence), `"Attempt"`)]) + e.Step
+			var of engine.Result
+			w.must(json.Unmarshal(e.Evidence, &of))
+			key := pass{e.Item, e.Step, of.Gate, of.Part, of.Visit}
 			if visits[key]++; visits[key] > 1 {
 				t.Errorf("%s passed %s twice: %s", e.Item, e.Step, e.Evidence)
 			}

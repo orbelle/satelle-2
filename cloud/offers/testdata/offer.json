@@ -245,9 +245,12 @@
   "scripts": [
     {
       "event": 60876,
-      "ended": true
+      "ended": true,
+      "ago": 76537,
+      "took": 7794
     }
   ],
+  "begins": true,
   "session": "2027-01-01T06:10:48Z",
   "check": {
     "state": "Check.State",

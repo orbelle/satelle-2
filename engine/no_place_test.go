@@ -140,7 +140,7 @@ func TestWorkWithoutAPlaceEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome(t 
 				w.loop.Overstays = func(a Action) string {
 					if over == unreported {
 						began := w.item("sto_1").Open[key(gate, 0)].Started
-						return w.overstays(a, Script{began, began.Add(time.Minute)})
+						return w.overstays(a, Script{Began: began, Ended: began.Add(time.Minute)})
 					}
 					return w.overstays(a, Script{})
 				}
@@ -232,7 +232,7 @@ func TestWorkWithoutAPlaceEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome(t 
 		t.Errorf("a gate that waits for a place after the command is ended: %+v", gate)
 	}
 
-	for over, s := range map[string]func(time.Time) Script{unstarted: func(time.Time) Script { return Script{} }, unreported: func(now time.Time) Script { return Script{now, now} }} {
+	for over, s := range map[string]func(time.Time) Script{unstarted: func(time.Time) Script { return Script{} }, unreported: func(now time.Time) Script { return Script{Began: now, Ended: now} }} {
 		w, a := light("", 0)
 		s := s(w.now())
 		w.pass(time.Minute)

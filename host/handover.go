@@ -65,6 +65,8 @@ func handOf(ctx context.Context) *hand {
 	return h
 }
 
+func (h *hand) event() uint64 { return cmp.Or(h.action.Event(), h.lease.Event) }
+
 func (h *hand) goes(phase string) bool {
 	if h == nil {
 		return true
@@ -555,6 +557,8 @@ type handover struct {
 	Concealed []int                  `json:",omitempty"`
 	GitAsked  int                    `json:",omitempty"`
 	GitKept   []int                  `json:",omitempty"`
+	Scripts   []scriptAt             `json:",omitempty"`
+	Written   time.Time              `json:",omitzero"`
 }
 
 func beganAt(pid int) string {
@@ -591,6 +595,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 			r.Results = append(r.Results, done)
 		}
 	}
+	r.Scripts, r.Written = f.scripts.list(), time.Now()
 	f.able.mu.Lock()
 	r.Items, r.Unread, r.Found = f.able.items, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
@@ -713,6 +718,7 @@ func (f *Factory) takeOver(ctx context.Context, r *handover, mine bool, unread e
 	if r != nil {
 		if mine {
 			f.takeKnown(ctx, r, tell)
+			f.scripts.takes(r.Scripts, r.Written)
 		}
 		open := f.Book.Begun(func(engine.Action) bool { return true })
 		for _, e := range r.Work {
@@ -803,6 +809,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		h.lease = *e.Lease
 	}
 	if p != nil {
+		f.scripts.notes(h.action.Event(), false)
 		h.free = f.occupy(h.action)
 		if e.Kind != engine.KindAgent && e.Kind != engine.KindCold {
 			found, _ := f.turns.LoadOrStore(e.Item, &turn{})

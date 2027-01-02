@@ -13,9 +13,13 @@ import (
 
 type scripts struct {
 	mu   sync.Mutex
-	here map[uint64]bool
+	here map[uint64]ranHere
 	seen map[uint64]engine.Script
 }
+
+type ranHere struct{ began, ended time.Time }
+
+func ago(ms int64) time.Duration { return time.Duration(ms) * time.Millisecond }
 
 func (s *scripts) notes(event uint64, ended bool) {
 	if event == 0 {
@@ -24,18 +28,57 @@ func (s *scripts) notes(event uint64, ended bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.here == nil {
-		s.here = map[uint64]bool{}
+		s.here = map[uint64]ranHere{}
 	}
-	s.here[event] = s.here[event] || ended
+	at, now := s.here[event], time.Now()
+	if at.began.IsZero() {
+		at.began = now
+	}
+	if ended && at.ended.IsZero() {
+		at.ended = now
+	}
+	s.here[event] = at
+}
+
+func (s *scripts) takes(all []scriptAt, written time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.here == nil {
+		s.here = map[uint64]ranHere{}
+	}
+	now := time.Now()
+	for _, o := range all {
+		at := ranHere{began: now.Add(-max(0, now.Sub(written)) - ago(o.Ago))}
+		if o.Ended {
+			at.ended = at.began.Add(ago(o.Took))
+		}
+		s.here[o.Event] = at
+	}
 }
 
 func (s *scripts) list() (all []scriptAt) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
 	for _, event := range slices.Sorted(maps.Keys(s.here)) {
-		all = append(all, scriptAt{Event: event, Ended: s.here[event]})
+		at := s.here[event]
+		o := scriptAt{Event: event, Ended: !at.ended.IsZero(), Ago: now.Sub(at.began).Milliseconds()}
+		if o.Ended {
+			o.Took = at.ended.Sub(at.began).Milliseconds()
+		}
+		all = append(all, o)
 	}
 	return all
+}
+
+func (s *scripts) at(event uint64) engine.Script {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, is := s.here[event]
+	if !is {
+		return engine.Script{}
+	}
+	return engine.Script{Began: at.began, Ended: at.ended, Ran: cmp.Or(at.ended, time.Now()).Sub(at.began)}
 }
 
 func (s *scripts) keepOnly(open []engine.Action) {
@@ -44,7 +87,7 @@ func (s *scripts) keepOnly(open []engine.Action) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	maps.DeleteFunc(s.here, func(event uint64, _ bool) bool { return closed(event) })
+	maps.DeleteFunc(s.here, func(event uint64, _ ranHere) bool { return closed(event) })
 	maps.DeleteFunc(s.seen, func(event uint64, _ engine.Script) bool { return closed(event) })
 }
 
@@ -56,11 +99,12 @@ func (s *scripts) sees(event uint64, all []scriptAt, now time.Time) engine.Scrip
 	if i < 0 {
 		return at
 	}
-	if at.Began.IsZero() {
-		at.Began = now
+	if began := now.Add(-ago(all[i].Ago)); at.Began.IsZero() || began.Before(at.Began) {
+		at.Began = began
 	}
-	if all[i].Ended && at.Ended.IsZero() {
-		at.Ended = now
+	if at.Ran = ago(all[i].Ago); all[i].Ended {
+		at.Ran = ago(all[i].Took)
+		at.Ended = cmp.Or(at.Ended, now)
 	}
 	if s.seen == nil {
 		s.seen = map[uint64]engine.Script{}
@@ -93,7 +137,27 @@ func (s *scripts) putsOff(event uint64, now time.Time) {
 	if s.seen == nil {
 		s.seen = map[uint64]engine.Script{}
 	}
-	s.seen[event] = engine.Script{Began: cmp.Or(s.seen[event].Began, now), Ended: now}
+	at := s.seen[event]
+	at.Began, at.Ended = cmp.Or(at.Began, now), now
+	s.seen[event] = at
+}
+
+func (f *Factory) tells(who string) bool {
+	id, away := f.away(who)
+	return !away || slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool {
+		o, _ := offered(h)
+		return h.ID == id && !h.Gone && o.Begins
+	})
+}
+
+func (f *Factory) hears() {
+	heard, now := map[uint64]engine.Script{}, time.Now()
+	for _, a := range f.Book.Begun(func(a engine.Action) bool { return a.Tells && a.Kind != engine.KindCheck }) {
+		if s := f.scripts.sees(a.Event(), f.scriptsOf(a.Worker), now); !s.Began.IsZero() || f.tells(a.Worker) {
+			heard[a.Event()] = s
+		}
+	}
+	f.Book.Hears(heard, cmp.Or(f.aroundWork, engine.Around))
 }
 
 func (f *Factory) stillBrings(a engine.Action, now time.Time) bool {

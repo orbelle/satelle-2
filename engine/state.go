@@ -334,6 +334,11 @@ type Item struct {
 	Away     time.Time
 	Rests    bool
 	Yielded  time.Time `json:",omitzero"`
+	Unbegun  bool      `json:",omitempty"`
+	InTime   bool      `json:",omitempty"`
+	Clock    string    `json:",omitempty"`
+	Told     time.Time `json:",omitzero"`
+	Turned   time.Time `json:",omitzero"`
 
 	LeftSince time.Time
 	Overdue   bool
@@ -443,6 +448,7 @@ type Author struct {
 	Shows   string
 	Machine string
 	Overdue bool
+	Tells   bool `json:",omitempty"`
 
 	MachineTags []string `json:",omitempty"`
 }
@@ -450,6 +456,8 @@ type Author struct {
 type Attempt struct {
 	Action
 	Started time.Time
+	Began   time.Time     `json:",omitzero"`
+	Rest    time.Duration `json:",omitempty"`
 	Asked   bool
 	Call    *OpenCall
 	place   string
@@ -1071,9 +1079,15 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
+	if err := it.clocked(e, at); err != nil {
+		return err
+	}
 	it.standsStill(at)
 	if it.Rests {
 		f.passesBy(it, at)
+	}
+	if err := it.begunFor(e, at); err != nil {
+		return err
 	}
 	switch e.Operation {
 	case OpDescribed:
@@ -1247,8 +1261,8 @@ func (f *folder) fold(e ledger.Event) error {
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
 			}
-			if it.Began.IsZero() && it.Request == nil && !beside {
-				it.Began = at
+			if it.InTime = false; it.Request == nil && !beside && (it.Began.IsZero() || it.Unbegun && !v.Tells) {
+				it.Began, it.Unbegun = at, v.Tells
 			}
 		case OpLapsed:
 			for _, of := range slices.Sorted(maps.Keys(it.Open)) {
@@ -1465,6 +1479,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Entered = at
 	it.Since = at
 	it.Began = time.Time{}
+	it.Unbegun, it.InTime, it.Turned = false, false, time.Time{}
 	it.Open = map[string]Attempt{}
 	it.Spoiled = nil
 	it.Waiting = nil
@@ -1512,7 +1527,7 @@ func (it *Item) waited() time.Time {
 
 func (it *Item) resume(at time.Time) {
 	if len(it.Waiting) != 0 && !it.Began.IsZero() {
-		from := it.Waited
+		from := cmp.Or(it.Turned, it.Waited)
 		if it.Began.After(from) {
 			from = it.Began
 		}
@@ -1522,6 +1537,9 @@ func (it *Item) resume(at time.Time) {
 		it.yieldsFrom(at)
 	}
 	it.Waiting = nil
+	if it.Paused == nil {
+		it.Turned = time.Time{}
+	}
 }
 
 func (it *Item) unpause(at time.Time) {
@@ -1533,7 +1551,11 @@ func (it *Item) unpause(at time.Time) {
 		from = it.Entered
 	}
 	away := max(0, at.Sub(from))
-	for _, since := range []*time.Time{&it.Began, &it.Since} {
+	worked := away
+	if !it.Turned.IsZero() {
+		worked = at.Sub(it.Turned)
+	}
+	for since, away := range map[*time.Time]time.Duration{&it.Began: worked, &it.Since: away} {
 		if since.IsZero() {
 			continue
 		}
@@ -1544,6 +1566,9 @@ func (it *Item) unpause(at time.Time) {
 	it.yieldsFrom(at)
 	it.Rested += away
 	it.Paused = nil
+	if len(it.Waiting) == 0 {
+		it.Turned = time.Time{}
+	}
 }
 
 func (it *Item) tally(at time.Time, asked bool) {
@@ -1587,7 +1612,12 @@ func (it *Item) away(from, at time.Time) {
 		}
 	}
 	for k, open := range it.Open {
-		open.Started = moved(open.Started)
+		if open.Started = moved(open.Started); open.Tells {
+			if since := later(from, open.Began); at.After(since) {
+				open.Rest += at.Sub(since)
+			}
+			open.Began = moved(open.Began)
+		}
 		it.Open[k] = open
 	}
 	it.Away, it.Tallied = at, at
@@ -1679,6 +1709,9 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 	open := it.Open[k]
 	f.state.ends(seq, open)
 	it.settlesAnswer(WorkOf(v.Gate)+" had its result", at)
+	if it.InTime = open.Tells && !open.Asked; it.InTime && it.Unbegun && it.ofStay(open) {
+		it.Began, it.Unbegun = at, false
+	}
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
 	}

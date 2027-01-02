@@ -696,7 +696,7 @@ func TestWorkOnAnotherMachineEndsWhenItsScriptDoesNotStartOrItsResultDoesNotCome
 		a.until("the prime hears that the script has ended", func() bool {
 			b.share.hurry.Store(true)
 			a.share.hurry.Store(true)
-			return slices.Contains(a.scriptsOf("host 2"), scriptAt{Event: fl.lastStart("sto_late"), Ended: true})
+			return slices.ContainsFunc(a.scriptsOf("host 2"), func(at scriptAt) bool { return at.Ended && at.Event == fl.lastStart("sto_late") })
 		})
 		stuck("sto_late", "slow cannot: it was tried twice: first its script ended, and its result did not come within 20s; then its script did not start within 20s")
 	})

@@ -554,6 +554,7 @@ func (f *Factory) leadsAgain(j *joined) error {
 		return err
 	}
 	if from := j.Unled.Add(silence); time.Now().After(from) {
+		f.hears()
 		if err := f.Book.Away(from, satelle); err != nil {
 			return err
 		}

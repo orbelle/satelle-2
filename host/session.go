@@ -321,7 +321,11 @@ func (f *Factory) starts(ctx context.Context, c *child, program string, g *start
 		f.removes(file, c.scratch)
 		return fmt.Errorf("%s ended with %w", c.agent.Program, err)
 	}
-	handOf(ctx).works(c)
+	h := handOf(ctx)
+	h.works(c)
+	if h != nil {
+		f.scripts.notes(h.event(), false)
+	}
 	return nil
 }
 

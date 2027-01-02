@@ -392,6 +392,8 @@ func (c Cut) Of(a engine.Action) bool { return a.Prime && a.Item == c.Item && a.
 type ScriptAt struct {
 	Event uint64 `json:"event"`
 	Ended bool   `json:"ended,omitempty"`
+	Ago   int64  `json:"ago,omitempty"`
+	Took  int64  `json:"took,omitempty"`
 }
 
 type Ask struct {
