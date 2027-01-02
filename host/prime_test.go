@@ -53,6 +53,9 @@ type member struct {
 
 type site struct {
 	*cloudtest.Stage
+	memory *cloudtest.Memory
+	hubs   http.Handler
+
 	t     *testing.T
 	hub   string
 	line  string
@@ -77,10 +80,21 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	m := &member{trial: w, line: s.line, stop: func() {}}
 	m.cut.wire = &m.wire
 	w.left(9, time.Now())
+	if s.memory != nil {
+		s.remembers(m, m.front(s.hubs), asDevice)
+		return m
+	}
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
-	forward := httputil.NewSingleHostReverseProxy(to)
-	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	hub := httptest.NewServer(m.front(httputil.NewSingleHostReverseProxy(to)))
+	s.t.Cleanup(hub.Close)
+	m.server = s.StartServer(cloudtest.Ann, hub.URL).URL
+	s.signsIn(m, m.server, asDevice)
+	return m
+}
+
+func (m *member) front(forward http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == cloud.NoticesPath {
 			m.wire.carry(w, r, &m.cut, forward)
 			return
@@ -99,11 +113,7 @@ func (s *site) member(w *trial, asDevice bool) *member {
 			return
 		}
 		forward.ServeHTTP(w, r)
-	}))
-	s.t.Cleanup(hub.Close)
-	m.server = s.StartServer(cloudtest.Ann, hub.URL).URL
-	s.signsIn(m, m.server, asDevice)
-	return m
+	})
 }
 
 func (s *site) signsIn(m *member, pages string, asDevice bool) {
@@ -1326,51 +1336,53 @@ func TestAMachineWhoseKeyIsRevokedTakesNoWorkWhileTheServerDoesNotAnswer(t *test
 
 func TestALoneMachineThatDoesNotLeadDoesNotActAsPrime(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	m := s.member(w, false)
-	_, err := m.Join(t.Context(), m.server, staff.Work)
-	holds(t, err, "events that the server has not got, and only the prime sends them: join as lead and run satelle serve first")
-	if j, err := m.Joined(); j != nil || err != nil {
-		t.Errorf("a join that was refused is kept: %+v %v", j, err)
-	}
-	_, err = m.Join(t.Context(), m.server, staff.Lead)
-	must(t, err)
-	m.serve()
-	const leads = "this machine is prime under number"
-	m.says(leads)
-	j, err := m.Join(t.Context(), m.server, staff.Work)
-	must(t, err)
-	if h := thisOf(j.Hosts); h.Does != staff.Work || h.Chose != "" || !h.Manages {
-		t.Fatalf("the machine that was joined for work is %+v", h)
-	}
-	m.says("no machine is prime now, and this machine stands by for work")
-	if j, err = m.Joined(); err != nil || j.Unsent != 0 {
-		t.Errorf("it stands by with %+v %v", j, err)
-	}
-	const refusal = "apply is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does work"
-	holds(t, m.MayChange(t.Context(), "apply"), refusal)
-	m.cut.Store(true)
-	if err := m.MayChange(t.Context(), "apply"); err == nil {
-		t.Error("without the server a machine that does not lead changes the factory")
-	}
-	m.cut.Store(false)
-	var beats atomic.Int64
-	count := func(r *http.Request) {
-		if r.URL.Path == cloud.PrimePath {
-			beats.Add(1)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		w := newSmall(t)
+		w.apply()
+		m := s.member(w, false)
+		_, err := m.Join(t.Context(), m.server, staff.Work)
+		holds(t, err, "events that the server has not got, and only the prime sends them: join as lead and run satelle serve first")
+		if j, err := m.Joined(); j != nil || err != nil {
+			t.Errorf("a join that was refused is kept: %+v %v", j, err)
 		}
-	}
-	m.asked.Store(&count)
-	m.until("the server was asked again", func() bool { return beats.Load() >= 3 })
-	holds(t, m.MayChange(t.Context(), "apply"), refusal)
-	_, err = m.Join(t.Context(), m.server, staff.Lead)
-	must(t, err)
-	m.until("once it leads it is prime again", func() bool { return strings.Count(m.said.String(), leads) == 2 })
-	must(t, m.MayChange(t.Context(), "apply"))
-	m.raise("sto_1")
-	m.until("it does the work", func() bool { return m.ended("sto_1") })
+		_, err = m.Join(t.Context(), m.server, staff.Lead)
+		must(t, err)
+		m.serve()
+		const leads = "this machine is prime under number"
+		m.says(leads)
+		j, err := m.Join(t.Context(), m.server, staff.Work)
+		must(t, err)
+		if h := thisOf(j.Hosts); h.Does != staff.Work || h.Chose != "" || !h.Manages {
+			t.Fatalf("the machine that was joined for work is %+v", h)
+		}
+		m.says("no machine is prime now, and this machine stands by for work")
+		if j, err = m.Joined(); err != nil || j.Unsent != 0 {
+			t.Errorf("it stands by with %+v %v", j, err)
+		}
+		const refusal = "apply is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does work"
+		holds(t, m.MayChange(t.Context(), "apply"), refusal)
+		m.cut.Store(true)
+		if err := m.MayChange(t.Context(), "apply"); err == nil {
+			t.Error("without the server a machine that does not lead changes the factory")
+		}
+		m.cut.Store(false)
+		var beats atomic.Int64
+		count := func(r *http.Request) {
+			if r.URL.Path == cloud.PrimePath {
+				beats.Add(1)
+			}
+		}
+		m.asked.Store(&count)
+		m.until("the server was asked again", func() bool { return beats.Load() >= 3 })
+		holds(t, m.MayChange(t.Context(), "apply"), refusal)
+		_, err = m.Join(t.Context(), m.server, staff.Lead)
+		must(t, err)
+		m.until("once it leads it is prime again", func() bool { return strings.Count(m.said.String(), leads) == 2 })
+		must(t, m.MayChange(t.Context(), "apply"))
+		m.raise("sto_1")
+		m.until("it does the work", func() bool { return m.ended("sto_1") })
+	})
 }
 
 func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {

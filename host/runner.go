@@ -304,8 +304,8 @@ func (f *Factory) working(id string) bool {
 }
 
 type turn struct {
-	work     sync.RWMutex
-	files    sync.RWMutex
+	work     doors
+	files    doors
 	refs     sync.Mutex
 	mu       sync.Mutex
 	commands int

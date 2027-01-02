@@ -370,7 +370,7 @@ func TestWorkWhoseAgentIsAtItsLimitWaitsForNoMachine(t *testing.T) {
 }
 
 func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it needs a real process: the script of the pool is held while the lead gives out work")
 	s := newSite(t, cloudtest.Migrated(t))
 	h := s.hires(3, "4s", "", "", "orchestrator")
 	s.onlyWorks(h.a, 2, "builder-1")

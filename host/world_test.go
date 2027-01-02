@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -130,6 +131,8 @@ func TestMain(m *testing.M) {
 	}
 	procDir = filepath.Join(home, "proc")
 	keepsApart = func() error { return nil }
+	pauses = pausesForReal
+	http.DefaultTransport.(*http.Transport).DisableKeepAlives = true
 	config := filepath.Join(home, "gitconfig")
 	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
 	os.Setenv("GIT_CONFIG_GLOBAL", config)
