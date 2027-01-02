@@ -121,7 +121,7 @@ func TestACommitOfInterruptedWorkIsNotPushedBeforeItIsJudged(t *testing.T) {
 	halves := func(t *testing.T, stage string) string {
 		t.Helper()
 		model := "interrupted-" + filepath.Base(filepath.Dir(stage))
-		hosttest.RunsAs(t, model, "cat > "+stage+"/asked-$$\nif ! grep -q sto_1 "+stage+"/asked-$$; then\n\t:\nelif mv "+stage+"/asked-$$ "+stage+"/prompt && [ ! -e "+stage+"/again ]; then\n\techo half > half\n\ttouch "+stage+"/again\n\texec sleep 300\nelse\n\techo more > more\nfi\n"+
+		hosttest.RunsAs(t, model, "cat > "+stage+"/asked-$$\nif ! grep -q sto_1 "+stage+"/asked-$$; then\n\t:\nelif mv "+stage+"/asked-$$ "+stage+"/prompt && [ ! -e "+stage+"/again ]; then\n\ttouch "+stage+"/again\n\techo half > half\n\texec sleep 300\nelse\n\techo more > more\nfi\n"+
 			"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 		return strings.Replace(agents, "interrupted-work", model, 1)
 	}

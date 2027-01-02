@@ -998,8 +998,8 @@ func TestWorkOfAStoppedAgentReachesTheNextPrimeFromAMachineThatIsNotPrime(t *tes
 	bin := t.TempDir()
 	hosttest.Write(t, filepath.Join(bin, "claude"), `#!/bin/sh
 cat > /dev/null
-[ -e half ] || echo half > half
 echo $$ >> ../pids
+[ -e half ] || echo half > half
 [ ! -e ../asleep ] || exec sleep 300
 echo more > more
 echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
