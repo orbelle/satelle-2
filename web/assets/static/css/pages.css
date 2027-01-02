@@ -107,6 +107,11 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .write .ticks label { flex-direction: row; align-items: baseline; gap: var(--space-2); }
 .write .ticks label > span { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
 .write .ticks input { flex: none; width: auto; height: auto; }
+.write .lined { grid-template-columns: minmax(0, 1fr); gap: 0; }
+.write .lined label { padding: 9px 0; }
+.write .lined label + label { border-top: 1px solid var(--line); }
+.write .lined label > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); }
+.write .lined small { color: var(--muted); }
 .write p { margin: 0; }
 .write #preview { min-width: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); scroll-margin-top: 6rem; }
 summary { cursor: pointer; }
@@ -197,11 +202,13 @@ details .write { margin-top: var(--space-3); }
 .picked .chip:hover { border-color: var(--muted); color: var(--ink); filter: none; }
 .dash .kv-category { --kv: var(--kv-category); }
 .dash .kv-assignee { --kv: var(--kv-assignee); }
-.dash .kv-orchestrator { --kv: var(--kv-orchestrator); }
+.dash .kv-lead { --kv: var(--kv-lead); }
 .dash .kv-check { --kv: var(--kv-check); }
 .dash .kv-max { --kv: var(--kv-max); }
 .dash .kv-type { --kv: var(--kv-type); }
 .dash .kv-role { --kv: var(--kv-role); }
+.dash .kv-workflow { --kv: var(--kv-workflow); }
+.dash .kv-gate { --kv: var(--kv-gate); }
 .dash .kv-does { --kv: var(--kv-does); }
 .dash .kv-alias { --kv: var(--kv-alias); }
 .dash .kv-version { --kv: var(--kv-version); }
@@ -240,6 +247,7 @@ details .write { margin-top: var(--space-3); }
 .listed .ids { width: var(--id-wide); }
 .listed .ages { width: var(--ages-wide); }
 .measured { --measure-wide: calc(12rem + 2 * var(--beside)); }
+.measured.wide { --measure-wide: calc(55cqi + 2 * var(--beside)); }
 .measured .measures { width: var(--measure-wide); }
 .listed .id { font-family: var(--mono); font-size: 12.5px; line-height: 22px; color: var(--muted); }
 .listed .updated { font-family: var(--mono); font-size: 12px; line-height: 22px; color: var(--muted); text-align: right; }
@@ -279,11 +287,13 @@ details .write { margin-top: var(--space-3); }
 .measure .bar { display: block; width: 100%; height: 12px; margin-top: 4px; }
 .bar rect { fill: currentColor; }
 .measure .meter { font-size: 12px; }
+.wide .measure .progress { flex: 0 0 100%; }
 @container (max-width: 44rem) {
   .listed { --id-wide: 5.7rem; }
   .listed :is(.id, .updated) { font-size: 11px; }
   .listed .under { width: calc(100cqi - 2 * var(--beside)); margin-left: calc(-1 * var(--id-wide)); font-size: 11.5px; }
   .measured { --measure-wide: calc(8rem + 2 * var(--beside)); }
+  .measured.wide { --measure-wide: calc(40cqi + 2 * var(--beside)); }
   .measured .under { width: calc(100cqi - var(--measure-wide) - var(--ages-wide) - 2 * var(--beside)); }
   .rows .row .measure { font-size: 11.5px; }
   .measure .progress { flex-basis: 4.5rem; }

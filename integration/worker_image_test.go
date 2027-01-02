@@ -334,19 +334,23 @@ func (s *started) commandLines() string {
 func (s *started) listening() (ports []string) {
 	t := s.w.t
 	t.Helper()
-	own := map[string]bool{}
-	for _, pid := range testutil.ProcessesUnder(s.root) {
-		folder := fmt.Sprintf("/proc/%d/fd", pid)
-		if _, err := os.ReadDir(folder); errors.Is(err, fs.ErrPermission) {
-			t.Fatalf("the ports of a process of the worker cannot be read: %v", err)
-		}
-		open, _ := filepath.Glob(folder + "/*")
-		for _, fd := range open {
-			if to, err := os.Readlink(fd); err == nil {
-				own[to] = true
+	var own map[string]bool
+	s.w.await("the ports of each process of the worker can be read", func() bool {
+		own = map[string]bool{}
+		for _, pid := range testutil.ProcessesUnder(s.root) {
+			folder := fmt.Sprintf("/proc/%d/fd", pid)
+			if _, err := os.ReadDir(folder); errors.Is(err, fs.ErrPermission) {
+				return false
+			}
+			open, _ := filepath.Glob(folder + "/*")
+			for _, fd := range open {
+				if to, err := os.Readlink(fd); err == nil {
+					own[to] = true
+				}
 			}
 		}
-	}
+		return true
+	})
 	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
 		text, err := os.ReadFile(table)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -393,7 +397,7 @@ func (s *started) diskHolds(secret string) (files string) {
 	return files
 }
 
-func gitHost(t *testing.T, repositories string, good func(token string) bool, statuses chan<- string) *httptest.Server {
+func gitHost(t *testing.T, repositories string, good func(path, token string) bool, api http.Handler) *httptest.Server {
 	t.Helper()
 	at, err := fixtureCommand(t, "git", "--exec-path").Output()
 	if err != nil {
@@ -401,16 +405,11 @@ func gitHost(t *testing.T, repositories string, good func(token string) bool, st
 	}
 	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/"); ok {
-			if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); r.Method != http.MethodPost || !signed || !good(word) {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			statuses <- at + " " + r.FormValue("context") + " " + r.FormValue("state")
-			w.WriteHeader(http.StatusCreated)
+		if api != nil && strings.HasPrefix(r.URL.Path, "/api/v3/") {
+			api.ServeHTTP(w, r)
 			return
 		}
-		if _, word, _ := r.BasicAuth(); !good(word) {
+		if _, word, _ := r.BasicAuth(); !good(r.URL.Path, word) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -480,13 +479,22 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	t.Cleanup(tools.Close)
 	statuses := make(chan string, 8)
 	watch := &lineWatch{}
-	host := gitHost(t, w.remotes, func(token string) bool {
+	good := func(_, token string) bool {
 		if token != gitToken {
 			return false
 		}
 		watch.looks("/child.git", token)
 		return true
-	}, statuses)
+	}
+	host := gitHost(t, w.remotes, good, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/")
+		if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); !ok || r.Method != http.MethodPost || !signed || !good(r.URL.Path, word) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		statuses <- at + " " + r.FormValue("context") + " " + r.FormValue("state")
+		w.WriteHeader(http.StatusCreated)
+	}))
 	repositories, downloads := gateTo(t, host.Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
 	gitURL, toolURL := "https://"+repositories.address, "https://"+downloads.address
 	tool := func(name, file, more string) string {
@@ -632,7 +640,13 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	writeFile(t, filepath.Join(m.factory, ".satelle", "tools.toml"), toolsWith("quill-3.3", "3.3"))
 	git(t, m.factory, "commit", "-q", "-a", "-m", "A newer quill")
 	git(t, m.factory, "push", "-q", "origin", "main")
-	m.ok("apply")
+	w.await("a prime applies the newer tool", func() bool {
+		out, err := m.satelle("apply")
+		if err != nil && !strings.Contains(out, "apply is refused here: only the prime changes the factory, no machine is prime now, and nothing was changed") {
+			t.Fatalf("satelle apply on %s: %v\n%s", m.name, err, out)
+		}
+		return err == nil
+	})
 	w.await("the worker installs the newer tool", func() bool { second.Alive(); return strings.Contains(second.Said(), "tool quill 3.3: installed") })
 	writeFile(t, filepath.Join(second.home, "open"), "")
 	w.await("the page shows the held story done", func() bool { return w.pageShows(held, "last") })

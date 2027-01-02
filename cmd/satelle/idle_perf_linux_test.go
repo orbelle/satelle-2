@@ -44,7 +44,7 @@ func (w *world) agesTo(length int) {
 	events, err := store.Read(0)
 	w.must(err)
 	kept, clock := &inMemory{events}, time.Now().AddDate(-1, 0, 0)
-	book, err := engine.Open(kept, "before", func() time.Time { clock = clock.Add(time.Minute); return clock })
+	book, err := engine.Open(kept, "before", func() time.Time { clock = clock.Add(time.Second); return clock })
 	w.must(err)
 	ann, satelle := engine.Actor{Name: "ann", Kind: ledger.KindPerson}, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
 	tip := w.git(w.factory, "rev-parse", "HEAD")

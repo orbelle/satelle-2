@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -193,7 +194,7 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 		w.begin(id, worker)
 	}
 
-	other := func(takes int) json.RawMessage {
+	other := func(takes int) offertest.Received {
 		text, err := offerText(offer{Items: takes, Load: &cloud.Load{Number: takes, Most: 4, Why: "it is hot"}})
 		must(t, err)
 		return text
@@ -249,6 +250,7 @@ func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
 		t.Errorf("with all places taken the seventh goes to %q: %s", who, why)
 	}
 	w.put(map[string]string{machinesFile: "[machines.nut]\nmax_stories = 2\n[machines.home]\nmax_stories = 1\n"})
+	w.sets("work", "max_stories=")
 	w.threeMachines(2, offer{Items: 3, MaxStories: 5}, home)
 	is("with one that said 5 and works on 3", engine.Pace{Number: 6, Limit: 8, Reach: 8, By: engine.ByLoad})
 }
@@ -389,7 +391,7 @@ func (w *trial) readyItems(n int) {
 		id := fmt.Sprintf("sto_%d", i+1)
 		must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 		must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
-		w.pushed.Store(id, "made")
+		w.pushes(id, "made")
 	}
 }
 

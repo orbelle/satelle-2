@@ -129,12 +129,15 @@ func TestThePrimeKeepsTheLeadWhileItsCallIsPutTogether(t *testing.T) {
 
 func TestAMachineThatCannotTakeOverDoesNotKeepTheLeadByRenewing(t *testing.T) {
 	t.Parallel()
-	for name, fails := range map[string]func(b *member, goesOn func(bool)){
-		"the ledger cannot be fetched": func(_ *member, goesOn func(bool)) { goesOn(true) },
-		"it hangs for too long": func(b *member, _ func(bool)) {
+	for name, fails := range map[string]func(s *site, b *member, goesOn func(bool)){
+		"the ledger cannot be fetched": func(_ *site, _ *member, goesOn func(bool)) { goesOn(true) },
+		"it hangs for too long": func(s *site, b *member, _ func(bool)) {
+			b.tenure.calls.Lock()
 			b.tenure.mu.Lock()
-			defer b.tenure.mu.Unlock()
 			b.tenure.until = time.Now()
+			b.tenure.mu.Unlock()
+			b.tenure.calls.Unlock()
+			s.passes(time.Minute)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -144,7 +147,7 @@ func TestAMachineThatCannotTakeOverDoesNotKeepTheLeadByRenewing(t *testing.T) {
 			term := b.at().Term
 			b.actsAtNoTimeFor(pastTheLease)
 			s.stillLeads(lead, b)
-			fails(b, goesOn)
+			fails(s, b, goesOn)
 			a.until("the other machine leads", func() bool {
 				if b.mayAct() {
 					t.Fatal("the one that cannot take over acts as prime")
@@ -208,4 +211,31 @@ func TestWhatThePrimeSaidLastStandsWhenItKeepsTheLead(t *testing.T) {
 	if !listed() {
 		t.Error("a renewal of the lead took back what the prime had said")
 	}
+}
+
+func TestThePrimeKeepsTheLeadWhileItWritesItsState(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serveNext(takes)
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	a.sentAll()
+	lead := s.lead()
+	letGo := a.comesBack("satelle 2.9.2")
+	b.until("the other machine knows that the prime makes its state", func() bool {
+		prime, _ := cloud.PrimeOf(b.role.known())
+		return prime.ID == 1 && prime.Making()
+	})
+	time.Sleep(pastTheLease)
+	s.stillLeads(lead, a)
+	a.raise("sto_1")
+	a.until("it leads the work", func() bool { return a.ended("sto_1") })
+	if !a.makesState() {
+		t.Fatal("its state is in place already, so this shows nothing")
+	}
+	letGo()
+	a.keepsItsState()
+	s.stillLeads(lead, a)
 }

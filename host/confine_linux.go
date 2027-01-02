@@ -8,7 +8,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -16,6 +18,16 @@ import (
 const (
 	runSlice  = "satelle.slice"
 	evenSlice = "app-satelle.slice"
+
+	fastest   = 16 << 30
+	seldom    = 250 * time.Millisecond
+	perSecond = 100
+)
+
+var (
+	sharesOf = "/proc/%s/smaps_rollup"
+	shares   = []string{"Pss_Anon", "Pss_Shmem", "SwapPss"}
+	resident = []string{"RssAnon", "RssShmem", "VmSwap"}
 )
 
 func ownGroup() (string, error) {
@@ -110,4 +122,110 @@ func hasSeen(file, event string) bool {
 		}
 	}
 	return false
+}
+
+func counting(limit int64) (*confined, error) {
+	if _, err := figures(fmt.Sprintf(sharesOf, "self"), shares...); err != nil {
+		return nil, err
+	}
+	var above atomic.Bool
+	return &confined{
+		enter: func(*syscall.SysProcAttr) {},
+		spent: above.Load,
+		watch: func() {
+			for {
+				began := time.Now()
+				left := limit - takenBy(allBelow(), limit)
+				if left < 0 {
+					above.Store(true)
+				}
+				if above.Load() {
+					for _, pid := range allBelow() {
+						syscall.Kill(pid, syscall.SIGKILL)
+					}
+				}
+				rest := time.Duration(min(float64(left)/fastest, seldom.Seconds()) * float64(time.Second))
+				time.Sleep(max(rest, between, time.Since(began)))
+			}
+		},
+	}, nil
+}
+
+func takenBy(pids []int, limit int64) (sum int64) {
+	for _, pid := range pids {
+		of, _ := figures(statusOf(pid), resident...)
+		sum += bytesIn(of)
+	}
+	if sum <= limit {
+		return sum
+	}
+	sum = 0
+	for _, pid := range pids {
+		if isInItsParent(pid) {
+			continue
+		}
+		of, err := figures(fmt.Sprintf(sharesOf, strconv.Itoa(pid)), shares...)
+		if err != nil {
+			of, _ = figures(statusOf(pid), resident...)
+		}
+		sum += bytesIn(of)
+	}
+	return sum
+}
+
+func bytesIn(kilobytes []int64) (sum int64) {
+	for _, n := range kilobytes {
+		sum += n << 10
+	}
+	return sum
+}
+
+func statusOf(pid int) string { return fmt.Sprintf("/proc/%d/status", pid) }
+
+func isInItsParent(pid int) bool {
+	parent, _, err := above(pid)
+	if err != nil {
+		return false
+	}
+	before, first := figures(statusOf(parent), "VmSize")
+	own, second := figures(statusOf(pid), "VmSize")
+	after, third := figures(statusOf(parent), "VmSize")
+	if errors.Join(first, second, third) != nil {
+		return false
+	}
+	return min(before[0], after[0]) <= own[0] && own[0] <= max(before[0], after[0]) && ageOf(pid) < seldom
+}
+
+func ageOf(pid int) time.Duration {
+	data, _ := os.ReadFile(fmt.Sprintf(statOf, pid))
+	said := strings.Fields(string(data[strings.LastIndexByte(string(data), ')')+1:]))
+	var now unix.Timespec
+	if len(said) < 20 || unix.ClockGettime(unix.CLOCK_BOOTTIME, &now) != nil {
+		return seldom
+	}
+	began, err := strconv.ParseInt(said[19], 10, 64)
+	if err != nil {
+		return seldom
+	}
+	return time.Duration(now.Nano()) - time.Duration(began)*(time.Second/perSecond)
+}
+
+func figures(file string, names ...string) ([]int64, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	said := map[string]string{}
+	for line := range strings.Lines(string(data)) {
+		name, value, _ := strings.Cut(line, ":")
+		said[name] = value
+	}
+	found := make([]int64, len(names))
+	for i, name := range names {
+		value, _, _ := strings.Cut(strings.TrimSpace(said[name]), " ")
+		if found[i], err = strconv.ParseInt(value, 10, 64); err != nil {
+			return nil, fmt.Errorf("%s has no %s", file, name)
+		}
+	}
+	return found, nil
 }

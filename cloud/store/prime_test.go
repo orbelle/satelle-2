@@ -2,7 +2,6 @@ package store_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -46,17 +46,17 @@ func (s stage) beat(t *testing.T, who store.Machine, leaves bool) cloud.Naming {
 
 func (s stage) lapse(t *testing.T) {
 	t.Helper()
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'", "UPDATE cloud.hosts SET serves = clock_timestamp()")
 }
 
 func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}} {
+	for _, c := range []struct{ first, offer string }{{"person", ""}, {"key", ""}, {"person", `{"can_run":["orchestrator","tester"]}`}, {"key", `{"can_run":["orchestrator","tester"]}`}, {"person", `{"can_run":["lead","tester"]}`}, {"key", `{"can_run":["lead"]}`}} {
 		first := c.first
 		s := open(t)
 		beat := func(who store.Machine, leaves bool) cloud.Naming {
 			t.Helper()
-			return s.with(t, who, cloud.Beat{Leaves: leaves, Offer: json.RawMessage(c.offer)})
+			return s.with(t, who, cloud.Beat{Leaves: leaves, Offer: offertest.Of(c.offer)})
 		}
 		account, _ := s.ann(t)
 		device, better := s.joined(t, account, "device"), s.joined(t, account, first)
@@ -96,7 +96,7 @@ func TestAC2AHostOfAPersonOrAKeyComesBeforeADeviceAndOneThatHandedBackComesLast(
 	}
 }
 
-var onlyTests = json.RawMessage(`{"can_run":["tester"]}`)
+var onlyTests = offertest.Of(`{"can_run":["tester"]}`)
 
 func TestAMachineStartedWithoutOrchestratorLeadsOnlyWhileNoOtherCan(t *testing.T) {
 	t.Parallel()
@@ -179,14 +179,15 @@ func TestAC2TwoCopiesOfTheHubNeverNameTwo(t *testing.T) {
 		hosts = append(hosts, s.joined(t, account, "device"))
 	}
 	last := uint64(0)
-	for range 8 {
+	for round := range 8 {
 		var all sync.WaitGroup
 		var mu sync.Mutex
 		var terms []uint64
 		for i, who := range hosts {
 			hub := []*store.Hub{s.hub, copied}[i%2]
+			offer := []offertest.Received{{}, shortNow}[(round+i/2)%2]
 			all.Go(func() {
-				n, err := hub.Beat(t.Context(), who, "trial", cloud.Beat{})
+				n, err := hub.Beat(t.Context(), who, "trial", cloud.Beat{Offer: offer})
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil {
@@ -347,7 +348,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 44 {
+	if at, err := server.Known(t.Context()); err != nil || at != 49 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -466,7 +467,7 @@ func TestAMachineThatAPersonSignedInStaysInTheListHoweverLongItIsOff(t *testing.
 	account, _ := s.ann(t)
 	prime := s.joined(t, account, cloud.ByPerson)
 	off := []store.Machine{s.joined(t, account, cloud.ByPerson), s.joined(t, account, cloud.ByKey), s.joined(t, account, cloud.ByDevice), s.joined(t, account, cloud.ByDevice)}
-	s.with(t, off[3], cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_old"}`)})
+	s.with(t, off[3], cloud.Beat{Offer: offertest.Of(`{"places":1,"remote":"rem_old"}`)})
 	s.unseen(t, 400*24*time.Hour, off...)
 	want := []int64{prime.Host}
 	for _, who := range off {
@@ -546,7 +547,7 @@ func TestAMachineThatLeftIsStillToldOfWhileItAloneKnowsWhenASessionWasLastHeard(
 	early, late := s.enters(t, s.withKey(t, key, "")), s.enters(t, s.withKey(t, key, ""))
 	hears := func(who store.Machine, at string) cloud.Naming {
 		t.Helper()
-		return s.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"session":"2026-12-25T` + at + `Z"}`)})
+		return s.with(t, who, cloud.Beat{Offer: offertest.Of(`{"session":"2026-12-25T` + at + `Z"}`)})
 	}
 	hears(early, "10:00:00")
 	hears(late, "10:00:00.5")
@@ -825,7 +826,7 @@ func TestMachinesThatLeftAddNoRowsToACall(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	left := func(who store.Machine) {
-		d.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"session":"2026-12-25T10:00:00Z"}`)})
+		d.with(t, who, cloud.Beat{Offer: offertest.Of(`{"session":"2026-12-25T10:00:00Z"}`)})
 		d.unseen(t, 11*time.Minute, who)
 	}
 	first := d.box(t, d.ann.ID)
@@ -866,5 +867,42 @@ func TestMachinesThatLeftAddNoRowsToACall(t *testing.T) {
 	d.unseen(t, 11*time.Minute, works, asks)
 	if n, _ := calls(); !slices.Equal(idsOf(n.Left), []int64{first.Host, works.Host, asks.Host}) {
 		t.Errorf("of those that hold work or an order it is told %v", idsOf(n.Left))
+	}
+}
+
+func TestABeatAsksAsManyStatementsWhateverKindsAMachineNames(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	address, asked := cloudtest.Asks(t, d.Hub)
+	hub, err := store.OpenHub(t.Context(), address, nil)
+	must(t, err)
+	defer hub.Close()
+	beat := func(b cloud.Beat) cloud.Naming {
+		t.Helper()
+		n, err := hub.Beat(t.Context(), d.prime, "trial", b)
+		must(t, err)
+		return n
+	}
+	for name, b := range map[string]cloud.Beat{
+		"no flag of a kind":         d.says([]string{"acts", "commands"}, nil),
+		"every flag and no kind":    d.says(allFlags, nil),
+		"every flag and every kind": d.says(allFlags, slices.Concat(ownKinds, otherKinds)),
+	} {
+		beat(b)
+		id := "act " + name
+		d.send(id)
+		for _, c := range []struct {
+			when       string
+			statements int
+		}{{"that hands an act out", 16}, {"with nothing new", 15}} {
+			asked.Take()
+			n := beat(b)
+			if got := asked.Take().Statements; got != c.statements {
+				t.Errorf("a beat %s with %s takes %d statements, and not %d", c.when, name, got, c.statements)
+			}
+			if !slices.ContainsFunc(n.Acts, func(a cloud.Act) bool { return a.ID == id }) {
+				t.Errorf("a beat %s with %s is handed %+v", c.when, name, n.Acts)
+			}
+		}
 	}
 }

@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -346,6 +348,12 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	d.open(home + "status")
 	follows("once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
 		says("machine-5", "switched off"))
+	const items = "document.querySelector('#progress').innerText.replace(/\\s+/g, ' ')"
+	d.is("with no item", items+".includes('Not ended 0 Nothing moves 0')")
+	follows("once an item is held with no end", func() {
+		w.create("sto_1", engine.Created{Title: "Ode"})
+		w.must(w.book.Pause("sto_1", "", time.Time{}, "no paper", keeper))
+	}, items+".includes('Not ended 1 ') && "+items+".includes('Nothing moves 1 This is a fault')")
 }
 
 func TestAChosenFilterStaysThroughARefreshAndIsGoneBackTo(t *testing.T) {
@@ -673,10 +681,11 @@ const unread = 6500
 
 func unreadWorld(t *testing.T) (w *world, trouble uint64) {
 	t.Helper()
-	w = before(swept(t))
+	w = swept(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	trouble, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
+	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.lengthens()
 	return w, trouble
 }
@@ -686,7 +695,7 @@ func (w *world) lengthens() {
 	for len(events) < unread {
 		events = ledger.Append(events, events[len(events)-1])
 	}
-	w.source.events["fac_1"] = events
+	w.source.events["fac_1"], w.source.unfilled = events, true
 }
 
 func (w *world) asItIs(path string) string {
@@ -699,21 +708,56 @@ func (w *world) asItIs(path string) string {
 	return rec.Body.String()
 }
 
+type filling struct {
+	parts chan struct{}
+	goes  chan struct{}
+	ends  chan error
+	stop  context.CancelFunc
+}
+
 func (w *world) round() {
 	w.t.Helper()
-	_, err := w.source.held.pages.Round(w.t.Context(), w.source, false)
-	w.must(err)
+	if w.fills == nil {
+		factory, err := w.source.holds("fac_1")
+		w.must(err)
+		ctx, stop := context.WithCancel(context.Background())
+		f := &filling{parts: make(chan struct{}), goes: make(chan struct{}), ends: make(chan error, 1), stop: stop}
+		go func() {
+			f.ends <- w.source.held.server.Fill(ctx, kept.Unfilled{Factory: factory}, func() {
+				select {
+				case f.parts <- struct{}{}:
+				case <-ctx.Done():
+				}
+				select {
+				case <-f.goes:
+				case <-ctx.Done():
+				}
+			})
+			close(f.parts)
+		}()
+		w.fills = f
+		w.t.Cleanup(func() {
+			stop()
+			for range f.parts {
+			}
+		})
+	} else {
+		w.fills.goes <- struct{}{}
+	}
+	<-w.fills.parts
 }
 
 func (w *world) makes() {
 	w.t.Helper()
-	for made := false; !made; {
-		w.must(w.source.settled(w.t.Context()))
-		w.source.held.mu.Lock()
-		err := w.source.held.conn.QueryRow(w.t.Context(), "SELECT made FROM cloud.states WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&made)
-		w.source.held.mu.Unlock()
-		w.must(err)
+	if f := w.fills; f != nil {
+		close(f.goes)
+		for range f.parts {
+		}
+		w.must(<-f.ends)
+		w.fills = nil
 	}
+	w.source.unfilled = false
+	w.must(w.source.settled(w.t.Context()))
 }
 
 func readSoFar(n int) string {
@@ -774,7 +818,7 @@ func TestThePageOfAFactoryThatIsReadCountsUpUntilThePageComes(t *testing.T) {
 	}
 }
 
-func TestAPageThatMetADamagedStateComesByItself(t *testing.T) {
+func TestAPageOfAFactoryThatIsNotFilledComesByItself(t *testing.T) {
 	t.Parallel()
 	for _, o := range []struct {
 		rights      []string
@@ -784,17 +828,15 @@ func TestAPageThatMetADamagedStateComesByItself(t *testing.T) {
 		{[]string{engine.RightFollow}, home, "document.querySelector('#main').innerText.includes('Ode to rain')"},
 		{[]string{engine.RightSee, engine.RightManage}, home + "github", "document.querySelector('#main').innerText.includes('Choose an installation at GitHub')"},
 	} {
-		w := before(filled(t))
+		w := filled(t)
 		w.page(home)
 		w.source.rights, w.source.github = o.rights, &cloud.GitHubLink{}
-		w.source.held.mu.Lock()
-		_, err := w.source.held.conn.Exec(t.Context(), "WITH menus AS (UPDATE cloud.states SET menu = '\\x00' WHERE factory = $1) UPDATE cloud.state_items SET body = '\\x00' WHERE factory = $1", w.source.held.of["fac_1"])
-		w.source.held.mu.Unlock()
-		w.must(err)
+		w.empties()
 		w.restart()
 		d := w.desk(o.path)
-		d.is(fmt.Sprintf("%s with the rights %q met the damage", o.path, o.rights), "document.querySelector('[data-reading]')")
+		d.is(fmt.Sprintf("%s with the rights %q met a factory that is not filled", o.path, o.rights), "document.querySelector('[data-reading]')")
 		w.makes()
+		w.restart()
 		d.Run("void tick(10000)", nil)
 		d.Wait("!document.querySelector('[data-reading]') && " + o.comes)
 	}
@@ -905,7 +947,6 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 			t.Errorf("%s: the list asks for %q, and not %q", what, got, want)
 		}
 	}
-	read := w.source.read
 	asks("nothing new", "changes")
 	d.change(func() {
 		beat := nut
@@ -917,9 +958,6 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 		w.source.beat(beat)
 	})
 	asks("a beat with a new check of an agent", "changes")
-	if w.source.read != read {
-		t.Errorf("with nothing new the ledgers were read %d times", w.source.read-read)
-	}
 	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	asks("an event", "changes page")
 	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '1' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
@@ -958,6 +996,32 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	d.Wait(quiet)
 	if got := d.requests(); got != "page" {
 		t.Errorf("a press asks for %q", got)
+	}
+}
+
+func TestThePageIsLaidOutOnceASecondHoweverManyAgesItCounts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i := range 20 {
+		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Category: "verse"})
+	}
+	d := w.desk(listed)
+	var before, after []string
+	const ages = "[...document.querySelectorAll('time[data-ago][datetime]')].map(e => e.textContent)"
+	d.tick(time.Second)
+	d.Run(ages, &before)
+	laid := d.Layouts()
+	d.tick(time.Second)
+	laid = d.Layouts() - laid
+	d.Run(ages, &after)
+	gone := 0
+	for i := range before {
+		if before[i] != after[i] {
+			gone++
+		}
+	}
+	if gone < 20 || laid >= gone/2 {
+		t.Errorf("in a second %d ages go on, and the page is laid out %d times", gone, laid)
 	}
 }
 

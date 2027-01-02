@@ -20,19 +20,7 @@ const (
 	leastGone   = time.Minute
 )
 
-type Orchestrates struct {
-	There     bool
-	Heard     *time.Time `json:",omitempty"`
-	GoneAfter engine.Duration
-}
-
-func orchestrates(heard time.Time, after engine.Duration, now time.Time) *Orchestrates {
-	o := &Orchestrates{GoneAfter: after}
-	if !heard.IsZero() {
-		o.Heard, o.There = &heard, !now.After(heard.Add(time.Duration(after)))
-	}
-	return o
-}
+type Orchestrates = query.Orchestrates
 
 func (f *Factory) sessionHeard() (at time.Time, err error) {
 	path := f.runtime(sessionFile)
@@ -92,7 +80,7 @@ func (f *Factory) presence() (engine.Presence, error) {
 	if err := errors.Join(err, unread); err != nil {
 		return p, err
 	}
-	p.There = after == 0 || orchestrates(heard, after, time.Now()).There
+	p.There = after == 0 || query.Orchestrating(heard, after, time.Now()).There
 	if j != nil {
 		if !f.Serving() {
 			if hosts, err := f.askHosts(context.Background(), j.Server, j.Name); err == nil {
@@ -109,11 +97,10 @@ func (f *Factory) presence() (engine.Presence, error) {
 	if err != nil {
 		return p, err
 	}
-	lines, err := f.withoutFiles(context.Background(), j.Hosts, j.Others, due)
-	for _, l := range lines {
+	for _, l := range f.withoutFiles(context.Background(), j.Hosts, j.Others, due) {
 		p.Lacks = append(p.Lacks, engine.Matter{What: l.Item, Item: l.Item, Title: l.What, Since: *l.Since})
 	}
-	return p, err
+	return p, nil
 }
 
 func (f *Factory) standsIn(item, session string) (by engine.Actor, stands bool) {
@@ -123,7 +110,10 @@ func (f *Factory) standsIn(item, session string) (by engine.Actor, stands bool) 
 	if !stands {
 		return by, false
 	}
-	p, _ := f.presence()
+	p := engine.Presence{There: true}
+	if f.pull == nil {
+		p, _ = f.presence()
+	}
 	by.Kind, by.Roles = ledger.KindAgent, []string{engine.Orchestrator}
 	by.StandsIn = &engine.StandsIn{Item: item, Session: session, Presence: p}
 	return by, true

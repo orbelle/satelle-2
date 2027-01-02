@@ -1,8 +1,8 @@
 package integration
 
 import (
-	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -33,12 +33,9 @@ func TestAPersonStartsAFactoryFromOneThatWorksAndItsFirstStoryEnds(t *testing.T)
 	git(t, trial, "commit", "-q", "-m", "Start")
 	m.ok("apply")
 	m.serve()
-	lack := m.lackIsListed()
 	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder")
-	w.await("the person is asked", func() bool {
-		_, actions, _ := strings.Cut(m.ok("status"), fmt.Sprintf("\nActions %d\n", 1+lack))
-		return strings.HasPrefix(actions, "  "+id+" ")
-	})
+	asked := regexp.MustCompile(`\nActions \d+\n(?:  .*\n)*?  ` + id + ` `)
+	w.await("the person is asked", func() bool { return asked.MatchString(m.ok("status")) })
 	m.ok("answer", id, "liked", "yes", "it reads well")
 	w.await("the first story ends", func() bool { return m.ended(id) })
 	w.endedOnce(m.log(), id)

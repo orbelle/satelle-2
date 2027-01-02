@@ -10,6 +10,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -53,6 +54,9 @@ const (
 
 type Config struct {
 	Base      string
+	Former    []string
+	Leads     []string
+	Ended     []string
 	Hub       string
 	Namespace string
 	Email     string
@@ -62,7 +66,7 @@ type Config struct {
 	Slack     *slack.Carrier
 	GitHub    *github.App
 	Contents  *blob.Store
-	Form      string
+	Fills     time.Duration
 	Still     bool
 }
 
@@ -93,9 +97,7 @@ type Site struct {
 	web *web
 }
 
-func (s Site) Round(ctx context.Context) (more bool, err error) {
-	return s.web.pages.Round(s.web.Report.Under(ctx, service.KindService, "state"), s.web.store, false)
-}
+func (s Site) Round(ctx context.Context) error { return s.web.fills(ctx) }
 
 func (s Site) Run(ctx context.Context) {
 	var clearing sync.WaitGroup
@@ -104,11 +106,24 @@ func (s Site) Run(ctx context.Context) {
 	}
 	if !s.web.Still {
 		clearing.Go(func() {
-			ctx := s.web.Report.Under(ctx, service.KindService, "state")
-			s.web.pages.Run(ctx, s.web.store, func(err error) {
-				s.web.Log.Printf("the state of a factory cannot be brought forward: %v", err)
-				service.Fail(ctx, err)
-			})
+			unnamed := time.Time{}
+			for once := time.NewTicker(cmp.Or(s.web.Fills, fillEach)); ; {
+				if time.Since(unnamed) > unnameEach {
+					unnamed = time.Now()
+					if err := s.web.unnames(ctx); err != nil && ctx.Err() == nil {
+						s.web.Log.Printf("the names of files of the release before cannot be taken away: %v", err)
+					}
+				}
+				if err := s.web.fills(ctx); err != nil && ctx.Err() == nil {
+					s.web.Log.Printf("the live rows of a factory cannot be filled: %v", err)
+				}
+				select {
+				case <-ctx.Done():
+					once.Stop()
+					return
+				case <-once.C:
+				}
+			}
 		})
 	}
 	<-ctx.Done()
@@ -119,8 +134,7 @@ func (s Site) Run(ctx context.Context) {
 	s.web.replays.Wait()
 }
 
-func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
-	c.Hub = cmp.Or(c.Hub, c.Base)
+func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) Site {
 	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(atWork, atWait), sends: newTurns(sending, toSend), uploads: make(chan struct{}, uploading), drops: make(chan struct{}, dropping), holding: waits{of: map[int64]int{}}}
 	w.over, w.stop = context.WithCancel(context.Background())
 	w.pages = w.newPages()
@@ -175,8 +189,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 		page("POST "+mailPath, w.signedIn(w.changeMail))
 		at(service.KindService, "POST "+cloud.HookPath, w.Machine(w.hook))
 	}
-	page("GET "+invitationPath+"{secret}", w.signedIn(w.invitation))
-	page("POST "+invitationPath+"{secret}", w.signedIn(w.accept))
+	page("GET "+cloud.InvitationPath+"{secret}", w.signedIn(w.invitation))
+	page("POST "+cloud.InvitationPath+"{secret}", w.signedIn(w.accept))
 	factory := w.signedIn(w.factory)
 	page("GET "+pages.Root, factory)
 	page("POST "+pages.Root, factory)
@@ -184,7 +198,14 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("GET "+pages.Root+"{factory}/acts/{act}/"+pages.AtFiles+"/{n}", w.attachment)
 	page("GET "+eventsPath, w.signedIn(w.events))
 	at(service.KindPage, "GET "+assets.Prefix, assets.Handler())
-	mux.Handle("/v1/", machines)
+	machine("/v1/", func(http.ResponseWriter, *http.Request) error {
+		return cloud.Refuse(http.StatusNotFound, "the server has nothing here")
+	})
+	for _, path := range cloud.HubPaths {
+		machine(path, func(http.ResponseWriter, *http.Request) error {
+			return cloud.Refuse(http.StatusMisdirectedRequest, "the work of a machine is done at %s, and not here: update satelle on this machine", w.Hub)
+		})
+	}
 	machine("GET "+cloud.AddressPath, func(out http.ResponseWriter, _ *http.Request) error {
 		service.Write(out, http.StatusOK, cloud.Address{Hub: w.Hub})
 		return nil
@@ -200,6 +221,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.ChallengePath, w.challenge)
 	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
 	machine("POST "+cloud.GitTokenPath, w.gitToken)
+	machine("POST "+cloud.GitHubPath, w.gitHub)
+	machine("POST "+cloud.InvitationsPath, w.invitations)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
 	at(service.KindMachine, "GET "+cloud.ItemsPath+"{item}", w.turns.gate(w.Machine(w.item)))
@@ -219,7 +242,32 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	client("POST "+registerPath, w.register)
 	client("POST "+tokenPath, w.token)
 	client(mcpPath, w.mcp())
-	return Site{mux, w}
+	return Site{w.parked(w.moved(w.past(mux))), w}
+}
+
+func among(addresses []string, address string) bool {
+	return slices.Contains(addresses, strings.TrimSuffix(address, ":443"))
+}
+
+func secured(name string) string { return "https://" + strings.ToLower(name) }
+
+func (w *web) former(address string) bool { return among(w.Former, address) }
+
+func (w *web) own(server string) bool { return server == w.Base || w.former(server) }
+
+func (w *web) moved(next http.Handler) http.Handler {
+	if len(w.Former) == 0 {
+		return next
+	}
+	return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+		reads := r.Method == http.MethodGet || r.Method == http.MethodHead
+		called := strings.HasPrefix(r.URL.Path, "/v1/") || r.URL.Path == mcpPath || strings.HasPrefix(r.URL.Path, "/.well-known/")
+		if reads && !called && w.former(secured(r.Host)) {
+			http.Redirect(out, r, w.Base+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+			return
+		}
+		next.ServeHTTP(out, r)
+	})
 }
 
 func (w *web) secure() bool { return strings.HasPrefix(w.Base, "https:") }
@@ -286,10 +334,10 @@ func (s session) maker(factory string) string {
 func (s session) form() string { return derived(s.secret, "form") }
 
 func (w *web) session(r *http.Request) (session, error) {
-	return w.opened(r.Context(), w.get(r, "session"))
+	return w.opened(r.Context(), w.get(r, "session"), visits(r))
 }
 
-func (w *web) opened(ctx context.Context, secret string) (session, error) {
+func (w *web) opened(ctx context.Context, secret, factory string) (session, error) {
 	if secret == "" {
 		return session{}, cloud.ErrNotFound
 	}
@@ -301,7 +349,7 @@ func (w *web) opened(ctx context.Context, secret string) (session, error) {
 		account, err := w.store.Checking(ctx, secret)
 		return session{Account: account, secret: secret, reader: true, check: true}, err
 	}
-	account, err := w.store.Session(ctx, secret)
+	account, err := w.store.Visits(ctx, secret, factory)
 	return session{Account: account, secret: secret}, err
 }
 

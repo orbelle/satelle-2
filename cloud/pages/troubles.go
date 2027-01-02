@@ -20,6 +20,7 @@ type trouble struct {
 	engine.Trouble
 	since uint64
 	turns []turned
+	whole bool
 	ended time.Time
 }
 
@@ -29,19 +30,27 @@ type turned struct {
 	turns bool
 }
 
-func (k *kept) troubled(e ledger.Event) {
-	id, err := strconv.ParseUint(e.Subject, 10, 64)
-	if err != nil || !strings.HasPrefix(e.Operation, "trouble.") {
-		return
+func (k *kept) troubleOf(id uint64) *trouble {
+	if t := k.troubles[id]; t != nil && t.whole {
+		return t
 	}
-	t, i := k.troubleOf(id), slices.IndexFunc(k.state.Troubles, func(o engine.Trouble) bool { return o.ID == id })
-	k.wrote.troubles[id] = t != nil || i >= 0
-	if t == nil {
-		if i >= 0 {
-			k.troubles[id] = &trouble{Trouble: k.state.Troubles[i], since: e.Sequence}
+	events, err := k.live.TroubleEvents(id)
+	k.fails(err)
+	var t *trouble
+	k.fails(engine.OrdealBy(events, func(e ledger.Event, now engine.Ordeal) {
+		if t == nil {
+			t = &trouble{Trouble: now.Trouble, since: e.Sequence, whole: true}
+			return
 		}
-		return
+		t.follow(e, now)
+	}))
+	if t != nil {
+		k.troubles[id] = t
 	}
+	return t
+}
+
+func (t *trouble) follow(e ledger.Event, now engine.Ordeal) {
 	by := e.Actor
 	if e.ActorKind == ledger.KindAgent {
 		by = "the orchestrator, " + by
@@ -53,7 +62,14 @@ func (k *kept) troubled(e ledger.Event) {
 	json.Unmarshal([]byte(e.Evidence), &act)
 	switch e.Operation {
 	case engine.OpTroubleResolved:
-		did(by + " resolved it: " + act.Reason)
+		switch {
+		case act.Until.IsZero():
+			did(by + " resolved it: " + act.Reason)
+		case act.Passes:
+			did(by + " answered that it still waits until " + utc(act.Until) + ", and it went to the operator: " + act.Reason)
+		default:
+			did(by + " answered that it still waits until " + utc(act.Until) + ": " + act.Reason)
+		}
 	case engine.OpTroubleAsked:
 		if act.Call != nil {
 			did(by + " put a question to the operator: " + act.Call.Title)
@@ -61,26 +77,26 @@ func (k *kept) troubled(e ledger.Event) {
 	case engine.OpTroubleAnswered:
 		did(by + " answered " + act.Replied().Says() + ": " + act.Note)
 	}
-	if i < 0 {
-		t.ended, t.Call = moment(e), nil
+	if t.ended = now.Over; !t.ended.IsZero() {
+		t.Call = nil
 		return
 	}
 	was := t.Kind
-	if t.Trouble = k.state.Troubles[i]; t.Kind != was {
+	if t.Trouble = now.Trouble; t.Kind != was {
 		t.since = e.Sequence
 		t.turns = append(t.turns, turned{"became a " + t.Kind, moment(e), true})
 	}
 }
 
 func (k *kept) clears(t *trouble) bool {
-	return t.Kind == engine.KindLimit && !t.Asked() && slices.Contains(k.cleared, t.since)
+	return t.Kind == engine.KindLimit && !t.Passed() && slices.Contains(k.cleared, t.since)
 }
 
 func (k *kept) turnedInto(issue string, began time.Time) string {
-	bodies, err := k.stock.TroublesSince(began)
+	all, err := k.live.TroublesSince(began)
 	k.fails(err)
-	for _, body := range bodies {
-		if t := k.keepsTrouble(body); (t.ended.IsZero() || t.ended.After(began)) && query.Was(issue, t.Trouble) {
+	for _, t := range all {
+		if query.Was(issue, t.Trouble) {
 			return demandAt(t.ID)
 		}
 	}
@@ -228,12 +244,14 @@ func (p page) showTrouble(v *item, t *trouble) {
 		v.Over = "This action stays: it became a blocker after the page was shown."
 		if t.Asked() {
 			v.Over = "This action stays: the operator was asked about it after the page was shown."
+		} else if t.Passed() {
+			v.Over = "This action stays: it went to the operator after the page was shown."
 		}
 	}
-	if t.Kind == engine.KindLimit && !t.Asked() && p.Account != nil {
+	if t.Kind == engine.KindLimit && !t.Passed() && p.Account != nil {
 		v.Deeds = []deed{{Action: p.Base + demandAt(t.ID) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "event", Value: fmt.Sprint(t.since)}},
 			Button: "Clear", Label: "Clear " + t.Title,
-			Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when it becomes a blocker, while the operator is asked about it, or when it ends and begins again."}}
+			Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when it becomes a blocker, while the operator has it, or when it ends and begins again."}}
 	}
 }
 
@@ -375,7 +393,7 @@ func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 			return Answer{}, errNotWhole
 		case !t.ended.IsZero():
 			return Answer{}, nil
-		case t.Kind == engine.KindLimit && !t.Asked() && t.since == event:
+		case t.Kind == engine.KindLimit && !t.Passed() && t.since == event:
 			return Answer{}, h.source.Clear(r.Context(), f.ID, event)
 		}
 		stays = true

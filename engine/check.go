@@ -224,6 +224,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.Command == "" && len(s.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
 	}
+	if s.Command == "" && s.Memory != nil {
+		c.faults.add("%s: it has memory, and only a step with command runs a script", at)
+	}
+	if s.Memory != nil && s.Memory.most == 0 {
+		c.faults.add("%s: its memory is a table, and it is a whole number above 0 with M, G or T, such as \"8G\"", at)
+	}
 	if s.Criteria && s.Agent == "" {
 		c.faults.add("%s: it has criteria, and only an agent judges them", at)
 	}
@@ -240,6 +246,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	if s.NoPlace && s.Agent == "" && s.Command == "" {
 		c.faults.add("%s: it has no_place, and only a step with an agent or a command can go without a place", at)
+	}
+	if s.OnlyReads && s.Command == "" {
+		c.faults.add("%s: it has only_reads, and only of a command is that said: an agent without writes only reads", at)
+	}
+	if s.OnlyReads && len(s.Writes) != 0 {
+		c.faults.add("%s: it has only_reads and writes, and a command that only reads leaves no commit", at)
 	}
 	c.orchestrates(at, s)
 	if s.Trials < 0 {
@@ -261,8 +273,8 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.For != "" && !s.Park {
 		c.faults.add("%s: it has for, and only a parked step says for whom its items wait", at)
 	}
-	if s.IssueAfter != 0 && !s.Park {
-		c.faults.add("%s: it has issue_after, and only a parked step has items set aside", at)
+	if s.IssueAfter != 0 && s.End {
+		c.faults.add("%s: it has issue_after, and nothing waits at an end", at)
 	}
 	if !reflect.DeepEqual(s.When, When{}) && s.Pass == "" {
 		c.faults.add("%s: when can skip it, and it has no pass to skip to", at)
@@ -293,8 +305,8 @@ func (c *checker) beforePush(at string, s Step) {
 		c.faults.add("%s: it has before_push, and only the work of an agent or a command makes a commit", at)
 	}
 	for _, name := range s.BeforePush {
-		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart) {
-			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room and apart, is judged before the push", at, name)
+		if g, ok := c.set.Gates[name]; ok && (g.Command == "" || g.Room != 0 || g.Apart || g.Heavy) {
+			c.faults.add("%s: before_push names gate %s, and only a gate with command, and without room, apart and heavy, is judged before the push", at, name)
 		}
 	}
 }
@@ -420,6 +432,12 @@ func (c *checker) gate(name string, g Gate) {
 	if g.Command == "" && g.Ask == "" && len(g.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
 	}
+	if g.Command == "" && g.Ask == "" && g.Memory != nil {
+		c.faults.add("%s: it has memory, and only a gate with command or ask runs a script", at)
+	}
+	if g.Memory != nil && g.Memory.most == 0 {
+		c.faults.add("%s: its memory is a table, and it is a whole number above 0 with M, G or T, such as \"8G\"", at)
+	}
 	if g.Ask == "" && g.Every != 0 {
 		c.faults.add("%s: it has every, and only a gate with an ask and its answer looks again", at)
 	}
@@ -431,6 +449,12 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	if g.Satelle && g.Review == "" {
 		c.faults.add("%s: it has satelle, and only a cold reader runs its commands", at)
+	}
+	if g.NoTools && g.Review == "" {
+		c.faults.add("%s: it has no_tools, and only a cold reader can go without tools", at)
+	}
+	if g.NoTools && g.Satelle {
+		c.faults.add("%s: it has no_tools and satelle, and a reader without tools runs no command", at)
 	}
 	if g.Criteria && g.Room != 0 {
 		c.faults.add("%s: it has criteria and room, and what judges the room does not judge the story", at)
@@ -460,8 +484,14 @@ func (c *checker) gate(name string, g Gate) {
 	if g.Apart && g.Person != "" {
 		c.faults.add("%s: it has apart = true, and a person is no machine", at)
 	}
+	if g.Heavy && g.Command == "" {
+		c.faults.add("%s: it has heavy = true, and only a gate with command is counted as heavy", at)
+	}
 	if g.NoPlace && g.Command == "" && g.Review == "" {
 		c.faults.add("%s: it has no_place, and only a gate with a command or a cold reader can go without a place", at)
+	}
+	if g.OnlyReads && g.Command == "" && g.Ask == "" {
+		c.faults.add("%s: it has only_reads, and only of a gate with a command or an ask is that said: every other gate only reads", at)
 	}
 	if g.NoPlace && g.Apart {
 		c.faults.add("%s: it has no_place and apart, and a gate that needs no place is not marked to run apart", at)

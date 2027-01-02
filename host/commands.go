@@ -26,6 +26,8 @@ type Carried struct {
 	Head  cloud.Head
 }
 
+type Carries func(context.Context, *Factory, Carried) (cloud.Answer, error)
+
 type NotYet struct{ Why error }
 
 func (n NotYet) Error() string { return n.Why.Error() }
@@ -156,7 +158,7 @@ func (f *Factory) CallerOf(c Carried) (Caller, error) {
 		return by, err
 	}
 	if by.Kind == ledger.KindAgent {
-		by.Roles = []string{engine.Orchestrator}
+		by.Roles, by.Session = []string{engine.Orchestrator}, sessionNamed(c.Session)
 		return by, nil
 	}
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
@@ -245,7 +247,7 @@ func (f *Factory) carryOnce(ctx context.Context, c Carried) (done carried, err e
 	if err := f.hearsFrom(ctx, c); err != nil {
 		return carried{}, err
 	}
-	a, err := f.Carry(ctx, c)
+	a, err := f.Carry(ctx, f, c)
 	if err != nil {
 		return carried{}, err
 	}

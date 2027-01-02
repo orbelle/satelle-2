@@ -2,6 +2,8 @@ package host
 
 import (
 	"encoding/json"
+	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -236,6 +238,113 @@ func TestOnlyATaskOfItsOwnGoesToAMachineThatTakesNothingNew(t *testing.T) {
 	}
 }
 
+func TestAMachineShortOfMemoryAndFullStillStartsItsOwnScheduledTask(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	flow := strings.Replace(tidy, "command = \"tidy\"", "command = \"small\"", 1) + "on = \"machine\"\n"
+	flow += "[schedules.common]\nworkflow = \"tidy\"\nevery = \"24h\"\nrepository = \"child\"\non = \"factory\"\n"
+	w.put(map[string]string{"workflows/tidy.toml": flow, machinesFile: "max_stories = 1\n"})
+	w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 2\n")
+	w.readyItems(3)
+	joins := func(this, other *cloud.Load) {
+		t.Helper()
+		w.gauge.last = this
+		w.joinedBy(map[string]offer{"attic": {Items: 1, Full: "its places are taken", Load: other}})
+		must(t, w.setJoined(func(*joined) *joined {
+			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
+		}))
+	}
+	calm := func() *cloud.Load { return &cloud.Load{Number: 1, Most: 1} }
+	short := func() *cloud.Load {
+		l := calm()
+		l.Short = &cloud.Shortage{Measure: freeMemory, Why: "it is so"}
+		return l
+	}
+	joins(calm(), calm())
+	starts := func(schedule string) []string {
+		t.Helper()
+		ids, err := w.StartSchedule(schedule, "", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+		must(t, err)
+		return ids
+	}
+	own, common := starts("tidy"), starts("common")[0]
+	w.allSent()
+	w.begin("sto_1", "host 1")
+	w.begin("sto_2", "host 2")
+	w.pace()
+	placed := []string{"a step", "a gate"}
+	for _, id := range own {
+		for _, what := range placed {
+			w.goes(what+" of a task while no memory is short", workOf(id, "tidy")[what], "", "the factory works on 2 of 2 items")
+		}
+	}
+	held := func(measure string) func() *cloud.Load {
+		return func() *cloud.Load {
+			l := calm()
+			l.Held = []cloud.Shortage{{Measure: measure, Why: "it is so"}, {Measure: "load", Why: "it is so"}}
+			return l
+		}
+	}
+	joins(short(), short())
+	must(t, w.Book.Revise(own[1], engine.Revision{ID: "made"}, satelle))
+	w.pushes(own[1], "made")
+	w.allSent()
+	states := []func() *cloud.Load{held("swap"), held("memory disk /tmp"), short}
+	for _, state := range states {
+		joins(state(), state())
+		w.allSent()
+		for i, who := range []string{"host 1", "host 2"} {
+			for what, a := range workOf(own[i], "tidy") {
+				w.goes(what+" of the task of "+who, a, who, "")
+			}
+		}
+	}
+	for what, a := range workOf(common, "tidy") {
+		w.goes(what+" of a task of the factory", a, "", "m1: it is short of memory: it is so; m2: it is short of memory: it is so")
+	}
+
+	p := &places{}
+	must(t, p.joins([]string{w.Root, "other"}, time.Now()))
+	must(t, p.says("other", func() atHand { return atHand{busy: []string{"one"}, own: 1, most: 1} }, time.Now()))
+	_, err := p.begins("other", "one", time.Now(), func() (bool, error) { return true, nil })
+	must(t, err)
+	w.lentBy(p)
+	program, err := os.Executable()
+	must(t, err)
+	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
+	must(t, err)
+	var begun map[string]string
+	given := sh.loop.Starts
+	sh.loop.Goes = nil
+	sh.loop.Starts = func(a engine.Action, who string, _ func() (bool, error)) (bool, error) {
+		_, err := given(a, who, func() (bool, error) {
+			begun[a.Item] = who
+			return false, nil
+		})
+		return false, err
+	}
+	for _, state := range states {
+		begun = map[string]string{}
+		joins(state(), state())
+		w.allSent()
+		must(t, sh.loop.Settle(t.Context()))
+		if want := map[string]string{own[0]: "host 1", own[1]: "host 2"}; !maps.Equal(begun, want) {
+			t.Errorf("behind a story that waits, with the shared places taken, %v begin, and not %v: %+v", begun, want, state())
+		}
+		if why, got := w.getsPlace(t.Context(), workOf(own[0], "tidy")["a step"]); !got {
+			t.Errorf("handed over by another prime the task does not begin: %s", why)
+		}
+	}
+
+	a := workOf(own[0], "tidy")["a step"]
+	h := w.enter(a, cloud.Lease{})
+	defer w.countsBeside(t.Context(), h, a)()
+	p.crests.rises(3)
+	if most := p.crests.most(h); most != 0 {
+		t.Errorf("a limit of the task, which has no place, would count as beside %d places", most)
+	}
+}
+
 func TestAScheduledTaskWaitsForAPlaceWhileAStoryRuns(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -275,7 +384,7 @@ func TestAPrimeThatIsCutOffBeginsNoRunThatTheServerDoesNotKnow(t *testing.T) {
 		return ok && strings.Contains(o.why, "the server does not hold yet that "+lost+" was made")
 	})
 	a.role.set(false, true, 1, time.Now())
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	made := b.begins("tidy", "")[0]
 	b.until("the next prime does the run", func() bool { return b.ended(made) })

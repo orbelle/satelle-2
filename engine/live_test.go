@@ -6,6 +6,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,6 +220,69 @@ func (s *liveTables) Events(sequences []uint64) (events []ledger.Event, err erro
 	return events, nil
 }
 
+func (s *liveTables) Told(ids []string) (all []ledger.Event, err error) {
+	for _, e := range s.events {
+		if slices.Contains(ids, e.Subject) {
+			all = append(all, e)
+		}
+	}
+	return all, nil
+}
+
+func (s *liveTables) Carriers(ids []string, spans []Span) ([]ledger.Event, error) {
+	for id, it := range s.items {
+		if it.Closed != 0 && !slices.Contains(ids, id) && slices.ContainsFunc(spans, func(of Span) bool { return of.From < it.Closed && it.Closed < of.To }) {
+			ids = append(ids, id)
+		}
+	}
+	return s.Told(ids)
+}
+
+func (s *liveTables) tellsAlike(t *testing.T, batch int) {
+	t.Helper()
+	staff, about := s.told()
+	for id, it := range s.items {
+		alone, err := TaleOf(s.head, s, id, about[id], func() ([]Crew, error) { return Crews(staff) })
+		if err != nil {
+			t.Errorf("the history of %s from its own events: %v", id, err)
+			continue
+		}
+		text, err := alone.Text()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if it.Tale != string(text) {
+			t.Errorf("the history of %s written %d events at a time breaks the rules with %+v and from its own events with %+v, and is\n%s\nand\n%s", id, batch, broken(it.Tale), alone.Breaches, it.Tale, text)
+		}
+	}
+}
+
+func (s *liveTables) told() (staff []ledger.Event, about map[string][]ledger.Event) {
+	about = map[string][]ledger.Event{}
+	for _, e := range s.events {
+		if e.Operation == OpApplied || strings.HasPrefix(e.Operation, "member.") {
+			staff = append(staff, e)
+		}
+		if s.items[e.Subject].Item != nil {
+			about[e.Subject] = append(about[e.Subject], e)
+		}
+		if takes := TakenBy(e); takes != nil {
+			for _, id := range takes.Requests {
+				about[id] = append(about[id], e)
+			}
+		}
+	}
+	return staff, about
+}
+
+func broken(tale string) []Breach {
+	t, err := ReadTale([]byte(tale))
+	if err != nil {
+		return []Breach{{Missing: err.Error()}}
+	}
+	return t.Breaches
+}
+
 func livesFrom(events []ledger.Event, filled, batch int) (*liveTables, error) {
 	s := &liveTables{whole: true, events: events, head: LiveHead{Turns: &Turns{}}, items: map[string]LiveItem{}, revisions: map[string][]LiveRevision{}, schedules: map[string]json.RawMessage{}, sets: map[string]LiveSet{}}
 	if filled != 0 {
@@ -291,6 +355,9 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 		t.Errorf("live rows filled at event %d and written %d events at a time: %v", filled, batch, err)
 		return
 	}
+	if filled == 0 {
+		s.tellsAlike(t, batch)
+	}
 	b, err := OpenLive(&memory{events: events}, s.head, s, func() time.Time { return now }, func(Applied, State) []uint64 { return nil })
 	if err != nil {
 		t.Errorf("the live rows cannot be opened: %v", err)
@@ -334,10 +401,39 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 		return actions
 	}
 	same("due", pathless(seen["due"]), pathless(want["due"]))
-	for _, what := range []string{"live", "unheard", "views", "next", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "schedules", "failures"} {
+	for _, what := range []string{"live", "unheard", "views", "next", "progress", "holding", "intake", "waiting", "stuck", "current", "set", "line", "limits", "finished", "moved", "timetables", "troubles", "orchestrating", "asks", "exceptions", "pool", "roll", "schedules", "failures", "ended settings"} {
 		same(what, seen[what], want[what])
 	}
 	same("the strays that nobody ruled on", append([]Stray{}, unsaid(b.f.state)...), append([]Stray{}, unsaid(all.f.state)...))
+	same("the members", b.f.applied.Members, all.f.applied.Members)
+	same("the running settings", b.f.applied.Running, all.f.applied.Running)
+	same("what brought the applied commit", b.f.applied.Brought[b.f.applied.Current], all.f.applied.Brought[all.f.applied.Current])
+	for _, id := range all.f.state.Order {
+		few, err := OpenStories(s.head, s, []string{id})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		numbers := few.TextsOf(id)
+		var its []ledger.Event
+		for _, e := range events {
+			if e.Subject == id && (slices.Contains(numbers, e.Sequence) || slices.Contains(WithWords(), e.Operation)) {
+				its = append(its, e)
+			}
+		}
+		it, _, err := few.WholeItem(id, its)
+		if err != nil {
+			t.Errorf("%s cannot be told whole: %v", id, err)
+			return
+		}
+		got, err := WriteItem(it)
+		want, fault := WriteItem(*all.f.state.Items[id])
+		if err != nil || fault != nil {
+			t.Error(err, fault)
+			return
+		}
+		same("the whole state of "+id, string(got), string(want))
+	}
 	untold := func(of any) []Unanswered {
 		wishes := slices.Clone(of.([]Unanswered))
 		for i := range wishes {
@@ -383,6 +479,22 @@ func livesLike(t *testing.T, events []ledger.Event, all *Book, want map[string]a
 	}
 	for _, id := range kept {
 		same("item "+id+", read whole", bare(b.f.state.Items[id]), bare(all.f.state.Items[id]))
+	}
+	if filled != 0 {
+		return
+	}
+	_, about := s.told()
+	for id, it := range b.f.state.Items {
+		if b.f.small[id] {
+			continue
+		}
+		if err := b.Restores(id, about[id]); err != nil {
+			t.Errorf("the texts of %s from its own events: %v", id, err)
+		}
+		texts := func(it *Item) any {
+			return []any{it.Text, it.Messages, it.Wishes, it.Entries, it.Attached, it.Talk.Lines, it.Talk.Drafts, it.Alerts, it.Revision.Files}
+		}
+		same("what "+id+" says", texts(it), texts(all.f.state.Items[id]))
 	}
 }
 
@@ -443,7 +555,7 @@ func TestALimitThatBecameABlockerKeepsTheEventOfItsChange(t *testing.T) {
 	w.raisesAs(orchestrator, blockerOn("sto_2"), raised)
 	joined := now()
 	keeps("once a blocker joined what was raised by hand", map[uint64]uint64{found: became, raised: joined})
-	w.must(w.book.Resolve(raised, "a faster disk", orchestrator))
+	w.must(w.book.Resolve(raised, "a faster disk", time.Time{}, orchestrator))
 	keeps("once what was raised by hand is resolved", map[uint64]uint64{found: became})
 	w.finds()
 	keeps("once nothing is open", nil)

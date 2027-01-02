@@ -1,12 +1,12 @@
 package pages_test
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"html"
+	"maps"
+	"math"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -16,9 +16,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -27,8 +26,8 @@ import (
 func varied(t *testing.T) *world {
 	t.Helper()
 	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true, Offer: json.RawMessage(`{"items":1}`)},
-		{ID: 9, Machine: "old", Gone: true, Offer: json.RawMessage(`{"items":1}`)}}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nut", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true, Offer: offertest.Of(`{"items":1}`)},
+		{ID: 9, Machine: "old", Gone: true, Offer: offertest.Of(`{"items":1}`)}}
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
@@ -114,7 +113,7 @@ func varied(t *testing.T) *world {
 	read.jumps("sto_leap", "printed", engine.CausePass)
 	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed", Mends: "another shop"}, 0, keeper)
 	w.must(err)
-	w.must(w.book.Resolve(number, "it opened", keeper))
+	w.must(w.book.Resolve(number, "it opened", time.Time{}, keeper))
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	set.Source, set.Trial = strings.Repeat("b", 40), &engine.Trials{Ends: []string{"inking"}}
@@ -125,6 +124,12 @@ func varied(t *testing.T) *world {
 	w.create("sto_back", engine.Created{Title: "A song that comes back", Repository: "mill"})
 	w.must(w.book.Move("sto_back", "binned", "", "it is dull", patron))
 	w.must(w.book.Move("sto_back", "inking", "", "it is not", patron))
+	w.create("sto_found", engine.Created{Title: "A song that ends twice", Repository: "mill"})
+	read.clock = time.Now()
+	read.jumps("sto_found", "binned", engine.CauseRequest)
+	time.Sleep(10 * time.Minute)
+	read.clock = time.Now()
+	read.jumps("sto_found", "printed", engine.CauseRequest)
 	time.Sleep(10 * time.Minute)
 	return w
 }
@@ -188,16 +193,6 @@ func (w *world) everyAnswer() map[string]string {
 	return all
 }
 
-func (w *world) itemsWritten() map[string]string {
-	w.t.Helper()
-	rows, err := w.source.held.conn.Query(w.t.Context(), "SELECT id, (to_jsonb(i) - 'factory')::text FROM cloud.state_items i WHERE factory = $1", w.source.held.of["fac_1"])
-	w.must(err)
-	all, id, row := map[string]string{}, "", ""
-	_, err = pgx.ForEachRow(rows, []any{&id, &row}, func() error { all[id] = row; return nil })
-	w.must(err)
-	return all
-}
-
 func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := varied(t)
@@ -226,7 +221,6 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 		if len(shown) < 100 {
 			t.Fatalf("only %d pages were opened", len(shown))
 		}
-		written := w.itemsWritten()
 		for _, way := range []struct {
 			step int
 			anew bool
@@ -264,7 +258,6 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 			}
 			compares("page", shown, opened(other))
 			compares("answer", answered, other.everyAnswer())
-			compares("row of", written, other.itemsWritten())
 		}
 		time.Sleep(time.Hour)
 	})
@@ -272,7 +265,23 @@ func TestThePagesShowWhatTheWholeLedgerGives(t *testing.T) {
 
 var ofTheFilling = regexp.MustCompile(`"[0-9a-f]{32}"|(\?|&amp;)(late=1|turn=[0-9]+)`)
 
-func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
+const stillRead = "Stories are still being read. These figures leave out those that are not read yet."
+
+func (w *world) lacks() {
+	w.t.Helper()
+	w.newestLack(math.MaxInt32)
+}
+
+func (w *world) newestLack(most int) {
+	w.t.Helper()
+	for _, do := range []string{"UPDATE cloud.live SET added = NULL, turned = NULL, turned_to = NULL WHERE factory = $1", "DELETE FROM cloud.live_troubles WHERE factory = $1", "DELETE FROM cloud.live_strays WHERE factory = $1", "DELETE FROM cloud.live_values WHERE factory = $1",
+		"UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 45) WHERE factory = $1 AND id IN (SELECT id FROM cloud.live_items WHERE factory = $1 ORDER BY place DESC LIMIT " + strconv.Itoa(most) + ")"} {
+		_, err := w.source.held.conn.Exec(w.t.Context(), do, w.source.held.of["fac_1"])
+		w.must(err)
+	}
+}
+
+func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		w := varied(t)
 		w.source.beat(working(4, "nut"))
@@ -287,7 +296,7 @@ func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 		}
 		w.source.cleared = map[string][]uint64{"ann": {turned.Sequence}}
 		w.must(w.source.settled(t.Context()))
-		paths := []string{home, home + "?cleared=1", "/f/", "/f/switch?of=fac_1&at=", home + "status", home + "epics", home + "workflows", home + "agents", listed + "/sto_1", listed + "/sto_song", listed}
+		paths := []string{home, home + "?cleared=1", "/f/", "/f/switch?of=fac_1&at=", home + "status", home + "epics", home + "workflows", home + "agents", home + "performance", home + "performance?days=28", performance + "/repository-Scriptorium", performance + "/repository-mill", home + "inbox", tasks, listed + "/sto_1", listed + "/sto_song", listed}
 		for _, l := range w.everyView() {
 			if at := reach(l); !strings.HasPrefix(at, listed) && !slices.Contains(paths, at) {
 				paths = append(paths, at)
@@ -323,8 +332,7 @@ func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 				paths = append(paths, listed+"?q="+url.QueryEscape(q)+more)
 			}
 		}
-		reads := func(unfilled bool) map[string]string {
-			w.source.unfilled = unfilled
+		reads := func() map[string]string {
 			all := map[string]string{}
 			for name, rights := range map[string][]string{"ann": nil, "bo": {"see"}, "cy": {"see", "change"}} {
 				w.source.person, w.source.rights = name, rights
@@ -348,7 +356,34 @@ func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 			}
 			return all
 		}
-		before, after := reads(true), reads(false)
+		added := func() (all string) {
+			t.Helper()
+			w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT string_agg(concat_ws(' ', id, tale, visited, stood, checked, breached, talks), E'\\n' ORDER BY id) FROM cloud.live_items WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&all))
+			return all
+		}
+		after, written := reads(), added()
+		if n := len(entriesOf(w.page(listed+"?ended=1"))) - len(entriesOf(w.page(listed))); n == 0 || !strings.Contains(w.page(listed), fmt.Sprintf("(%d ended)", n)) {
+			t.Errorf("the list hides %d stories that ended, and does not say so", n)
+		}
+		w.lacks()
+		before := reads()
+		began := func() (at string) {
+			t.Helper()
+			w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT filled::text || coalesce((SELECT began::text FROM cloud.replays WHERE factory = $1), '') FROM cloud.live WHERE factory = $1", w.source.held.of["fac_1"]).Scan(&at))
+			return at
+		}
+		first := began()
+		w.must(w.source.settled(t.Context()))
+		if now := began(); now != first {
+			t.Errorf("what the rows lacked was filled by a replay: %s and before %s", now, first)
+		}
+		if filled := added(); filled != written {
+			t.Errorf("the filling gives rows that differ from those written with their events:\n%s", apart(written, filled))
+		}
+		maps.DeleteFunc(before, func(at, said string) bool {
+			_, path, _ := strings.Cut(at, " ")
+			return (strings.HasPrefix(path, plants) || strings.HasPrefix(path, performance)) && strings.Contains(said, stillRead)
+		})
 		for at, want := range before {
 			if got := after[at]; got != want {
 				i := 0
@@ -356,37 +391,11 @@ func TestTheListShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
 					i++
 				}
 				cut := func(s string) string { return s[max(0, min(i, len(s))-200):min(len(s), i+300)] }
-				t.Errorf("%s says from the live rows\n%s\nand said before\n%s", at, cut(got), cut(want))
+				t.Errorf("%s says from filled rows\n%s\nand without what the release before did not write\n%s", at, cut(got), cut(want))
 			}
 		}
 		time.Sleep(time.Hour)
 	})
-}
-
-func TestAnEventCountsAsWorkedInOnceItIsKept(t *testing.T) {
-	t.Parallel()
-	w := filled(t)
-	w.must(w.source.settled(t.Context()))
-	read := w.source.read
-	conn, err := pgx.Connect(t.Context(), database.Server)
-	w.must(err)
-	defer conn.Close(context.Background())
-	holds, err := conn.Begin(t.Context())
-	w.must(err)
-	_, err = holds.Exec(t.Context(), "SELECT FROM cloud.states WHERE factory = $1 FOR UPDATE", w.source.held.of["fac_1"])
-	w.must(err)
-	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	if rec := w.get(listed + "/sto_1"); rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "lock timeout") {
-		t.Errorf("while the state is locked the page answers %d:\n%s", rec.Code, rec.Body)
-	}
-	if w.source.read != read {
-		t.Errorf("%d events count as worked in while none could be kept", w.source.read-read)
-	}
-	w.must(holds.Rollback(t.Context()))
-	w.shows(listed+"/sto_1", "category :prose")
-	if w.source.read != read+1 {
-		t.Errorf("one event counts as %d", w.source.read-read)
-	}
 }
 
 func TestAnAnswerWhoseEventIsNotWorkedInYetStaysOnThePage(t *testing.T) {
@@ -403,154 +412,11 @@ func TestAnAnswerWhoseEventIsNotWorkedInYetStaysOnThePage(t *testing.T) {
 	w.shows(listed+"/sto_7", "This page is behind", "the answer of ann waits for a machine")
 }
 
-func TestAStateWithADamagedRowIsMadeAgainByTheCountAndByAPage(t *testing.T) {
-	t.Parallel()
-	w := before(filled(t))
-	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
-	w.must(w.source.settled(t.Context()))
-	conn, err := pgx.Connect(t.Context(), database.Server)
-	w.must(err)
-	defer conn.Close(context.Background())
-	id := w.source.held.of["fac_1"]
-	damages := func() {
-		t.Helper()
-		done, err := conn.Exec(t.Context(), "UPDATE cloud.state_items SET stays = '\\xff' WHERE factory = $1 AND id = 'sto_5' AND NOT held", id)
-		w.must(err)
-		if done.RowsAffected() != 1 {
-			t.Fatalf("%d rows were damaged", done.RowsAffected())
-		}
-	}
-	whole := func() int {
-		w.source.read = 0
-		return len(w.source.events["fac_1"])
-	}
-	damages()
-	w.must(w.book.Describe("sto_1", "prose", nil, patron))
-	all := whole()
-	for range 2 {
-		w.must(w.source.settled(t.Context()))
-	}
-	if w.source.read != all {
-		t.Errorf("after the count met a damaged row %d events were worked in, and not all %d", w.source.read, all)
-	}
-	w.source.old = false
-	w.must(w.source.settled(t.Context()))
-	damages()
-	all = whole()
-	w.shows(listed+"/sto_5", "Untouched haiku", "step :binned")
-	if w.source.read != all {
-		t.Errorf("after a page met a damaged row %d events were worked in, and not all %d", w.source.read, all)
-	}
-}
-
-const openOnes = 40
-
-func manyOpen(t *testing.T) *world {
-	t.Helper()
-	w := newWorld(t)
-	for i := range openOnes {
-		w.create(fmt.Sprintf("sto_%d", i), engine.Created{Title: "Ode"})
-	}
-	w.must(w.source.settled(t.Context()))
-	return w
-}
-
-func (w *world) news(n int) {
-	w.t.Helper()
-	for i := range n {
-		w.must(w.book.Describe("sto_1", fmt.Sprintf("verse-%d", i), nil, patron))
-	}
-}
-
-func (w *world) once(path string) (body string, worked, readings int) {
-	w.t.Helper()
-	read, before := w.source.read, w.source.held.items.readings(openOnes)
-	rec := httptest.NewRecorder()
-	w.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
-	if rec.Code != http.StatusOK {
-		w.t.Fatalf("%s answers %d:\n%s", path, rec.Code, rec.Body)
-	}
-	const toShowThePage = 1
-	return words(rec.Body.String()), w.source.read - read, w.source.held.items.readings(openOnes) - before - toShowThePage
-}
-
-func TestASlowMachineReadsTheOpenStoriesOnceForEach100NewEvents(t *testing.T) {
-	const flows = home + "workflows"
-	for _, c := range []struct {
-		events, pages int
-		takes         time.Duration
-	}{{1200, 2, time.Millisecond}, {1200, 12, 4 * time.Millisecond}, {1200, 12, 9 * time.Millisecond}, {160, 1, 4 * time.Millisecond}} {
-		t.Run(fmt.Sprintf("%d events of %s", c.events, c.takes), func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				w := manyOpen(t)
-				if _, worked, readings := w.once(flows); worked != 0 || readings != 0 {
-					t.Fatalf("a page with nothing new works %d events in and reads the open stories %d times more than once", worked, readings)
-				}
-				w.news(c.events)
-				w.source.takes = c.takes
-				head := len(w.source.events["fac_1"])
-				left, pages := c.events, 0
-				if body := words(w.page(listed)); strings.Contains(body, "The menu is behind") {
-					t.Errorf("the list says that its menu is behind:\n%s", body)
-				}
-				for ; left > 0 && pages < c.events; pages++ {
-					began := time.Now()
-					body, worked, readings := w.once(flows)
-					if ended := time.Now(); ended.After(began.Add(time.Second)) {
-						t.Errorf("page %d began at %s and ended at %s", pages+1, began, ended)
-					}
-					if most := (worked + 99) / 100; readings > most {
-						t.Errorf("page %d works %d events in with %d readings of the open stories, and may take %d", pages+1, worked, readings, most)
-					}
-					left -= worked
-					says := fmt.Sprintf("This page is behind: the events from %d on are still being read.", head-left+1)
-					if behind := strings.Contains(body, "This page is behind"); behind != (left != 0) || behind && !strings.Contains(body, says) {
-						t.Errorf("with %d events left page %d does not say so:\n%s", left, pages+1, body)
-					}
-				}
-				if left != 0 || pages != c.pages {
-					t.Errorf("%d pages leave %d events, and %d pages leave none", pages, left, c.pages)
-				}
-				time.Sleep(time.Hour)
-			})
-		})
-	}
-}
-
-func TestAPageReachesAnEventThatCannotBeReadWithOneReadingOfTheOpenStories(t *testing.T) {
-	t.Parallel()
-	w := manyOpen(t)
-	w.news(59)
-	events := w.source.events["fac_1"]
-	bad := events[len(events)-1]
-	bad.Evidence = "{"
-	w.source.events["fac_1"] = ledger.Append(events, bad)
-	body, worked, readings := w.once(listed + "/sto_1")
-	if worked != 59 || readings != 1 {
-		t.Errorf("%d events are worked in with %d readings of the open stories, and not 59 with one", worked, readings)
-	}
-	w.has("the page before the event", body, "category :verse-58", fmt.Sprintf("This page is behind: event %d cannot be read", len(events)+1))
-}
-
 func TestAnEventThatArrivesWhileAPageReadsIsLeftToTheNextPage(t *testing.T) {
 	t.Parallel()
-	w := manyOpen(t)
-	arrives := site
-	arrived := false
-	arrives.Folded = func(int) {
-		if !arrived {
-			arrived = true
-			w.must(w.book.Describe("sto_1", "prose", nil, patron))
-		}
-	}
-	w.serve(arrives)
-	w.news(1)
-	body, worked, readings := w.once(listed + "/sto_1")
-	if worked != 1 || readings != 1 {
-		t.Errorf("%d events are worked in with %d readings of the open stories, and not one with one", worked, readings)
-	}
-	w.has("the first page", body, "category :verse-0", fmt.Sprintf("This page is behind: the events from %d on are still being read.", len(w.source.events["fac_1"])))
-	if body, _, _ = w.once(listed + "/sto_1"); !strings.Contains(body, "category :prose") || strings.Contains(body, "This page is behind") {
-		t.Errorf("the next page does not show the event:\n%s", body)
-	}
+	w := filled(t)
+	w.page(listed + "/sto_1")
+	w.source.settles = func() { w.must(w.book.Describe("sto_1", "prose", nil, patron)) }
+	w.has("the first page", words(w.page(listed+"/sto_1")), "category :verse")
+	w.has("the next page", words(w.page(listed+"/sto_1")), "category :prose")
 }

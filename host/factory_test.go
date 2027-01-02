@@ -81,23 +81,29 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`delivery.toml: workflow delivery, route 1, when names repository "moon", and satelle.toml`:           {"workflows/delivery.toml", "to = \"blocked\"\n\n", "to = \"blocked\"\nwhen = { repository = \"moon\" }\n\n"},
 		`factory.toml: gate vet, when names repository "moon", and satelle.toml`:                              {"workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nwhen = { repository = \"moon\" }"},
 		"gate legal: it has no_place, and only a gate with a command or a cold reader can go without a place": {"workflows/factory.toml", "[gates.legal]", "[gates.legal]\nno_place = true"},
-		`gate facts names skill "gone"`:                                                      {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
-		`gate facts names agent "gone"`:                                                      {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
-		"actions.do: it needs an agent, a skill, and refusals of at least 1":                 {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nskill = \"plan\"\nrefusals = 1\n"},
-		"actions.decide: it needs an agent, a skill, and refusals of at least 1":             {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nrefusals = 1\n"},
-		"actions.decide: it needs an agent, a skill, and refusals of":                        {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan\"\n"},
-		"actions.do: it needs an agent, a skill, and refusals of at least":                   {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 0\n"},
-		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:      {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1\n"},
-		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`: {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
-		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "[machine]\n", "[machine]\n[actions]\ndealt = -1\n"},
-		`actions: first is "owner", and only "orchestrator" can be`:                          {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nfirst = \"owner\"\n"},
-		"actions: at_once is 0, which is below 1":                                            {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = 0\n"},
-		`roles.user: "aks" is not a right: the rights are ask, follow`:                       {"satelle.toml", "[machine]\n", "[machine]\n[roles]\nuser = [\"aks\"]\nadmin = [\"manage\"]\n[people]\nann = [\"admin\"]\n"},
-		"actions.allow: it needs an agent, a skill, and refusals of at least 1":              {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nrefusals = 1\n"},
-		`satelle.toml: actions.allow names agent "gone", and agents.toml does not hold it`:   {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1\n"},
-		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:  {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
-		"actions: allow_at_once is 0, which is below 1":                                      {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nallow_at_once = 0\n"},
-		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = -1\n"},
+		`gate facts names skill "gone"`: {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
+		`gate facts names agent "gone"`: {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
+		"agents.toml: agents.reviewer has no_tools, and Satelle cannot take all tools away from grok":                 {"agents.toml", "[agents.reviewer]", "[agents.reviewer]\nno_tools = true"},
+		"agents.toml: agents.planner has no_tools, and Satelle cannot take all tools away from agy":                   {"agents.toml", "[agents.planner]", "[agents.planner]\nno_tools = true"},
+		"agents.toml: agents.coder has no_tools, and its fallback writer has not":                                     {"agents.toml", "[agents.coder]", "[agents.coder]\nno_tools = true\nfallback = \"writer\""},
+		"workflow delivery, step code: agent coder has no_tools, and only a cold reader can go without tools":         {"agents.toml", "[agents.coder]", "[agents.coder]\nno_tools = true"},
+		"gate facts: it has no_tools, and Satelle cannot take all tools away from grok, which agent reviewer runs on": {"workflows/factory.toml", `review = "fact-check"`, "review = \"fact-check\"\nno_tools = true"},
+		"gate facts: it has no_tools, and Satelle cannot take all tools away from agy, which agent planner runs on":   {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nno_tools = true\nagents = [\"planner\"]"},
+		"actions.do: it needs an agent, a skill, and refusals of at least 1":                                          {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nskill = \"plan\"\nrefusals = 1\n"},
+		"actions.decide: it needs an agent, a skill, and refusals of at least 1":                                      {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nrefusals = 1\n"},
+		"actions.decide: it needs an agent, a skill, and refusals of":                                                 {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan\"\n"},
+		"actions.do: it needs an agent, a skill, and refusals of at least":                                            {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 0\n"},
+		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:                               {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1\n"},
+		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`:                          {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
+		"actions: dealt is -1, which is below 0":                                                                      {"satelle.toml", "[machine]\n", "[machine]\n[actions]\ndealt = -1\n"},
+		`actions: first is "owner", and only "orchestrator" can be`:                                                   {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nfirst = \"owner\"\n"},
+		"actions: at_once is 0, which is below 1":                                                                     {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = 0\n"},
+		`roles.user: "aks" is not a right: the rights are ask, follow`:                                                {"satelle.toml", "[machine]\n", "[machine]\n[roles]\nuser = [\"aks\"]\nadmin = [\"manage\"]\n[people]\nann = [\"admin\"]\n"},
+		"actions.allow: it needs an agent, a skill, and refusals of at least 1":                                       {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nrefusals = 1\n"},
+		`satelle.toml: actions.allow names agent "gone", and agents.toml does not hold it`:                            {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1\n"},
+		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:                           {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
+		"actions: allow_at_once is 0, which is below 1":                                                               {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nallow_at_once = 0\n"},
+		"actions: at_once is -1, which is below 1":                                                                    {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = -1\n"},
 
 		`satelle.toml: pool needs command, secret and idle, and both idle and time are above 0`: {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\nsecret = \"KEY\"\nidle = \"15m\"\n[machine]\n"},
 		`satelle.toml: pool needs command, secret and idle, and both idle and time are above `:  {"satelle.toml", "[machine]\n", "[secrets.KEY]\ncommand = \"build\"\n[pool]\ncommand = \"build\"\nidle = \"15m\"\n[machine]\n"},
@@ -552,6 +558,19 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 	}
 }
 
+func TestCheckTakesOnlyAWholeNumberOfAtLeastOneForHeavyGates(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"heavy_gates": "", "machines.nut.heavy_gates": "[machines.nut]\n"} {
+		for value, good := range map[string]bool{"1": true, "7": true, "0": false, "-1": false, "1.5": false, "\"4\"": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"heavy_gates = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + strings.Trim(value, "\"") + ", and it is a whole number of at least 1"; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
 func TestCheckTakesOnlyAnAmountOfMemoryForARun(t *testing.T) {
 	w := newTrial(t)
 	for key, at := range map[string]string{"run_memory": "", "machines.nut.run_memory": "[machines.nut]\n"} {
@@ -834,6 +853,17 @@ func TestHowLongWorkIsKeptIsASettingOfTheFactory(t *testing.T) {
 	holds(t, err, "is not a length of time")
 }
 
+func TestHowLongWorkWaitsToBeBroughtOverIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 30 * time.Minute, "push_wait = \"3h\"\n": 3 * time.Hour, "push_wait = \"0s\"\n": 2 * time.Minute} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.pushWait() != want {
+			t.Errorf("with %q work waits for %s: %v", text, c.Machine.pushWait(), err)
+		}
+	}
+	_, err := config(t, "[machine]\npush_wait = \"-1m\"\n")
+	holds(t, err, "is not a length of time")
+}
+
 func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "quiet_after = \"10m\"\n": 10 * time.Minute} {
@@ -856,6 +886,19 @@ func TestHowLongTheSessionsOfARunAreKeptIsASettingOfTheFactory(t *testing.T) {
 	}
 	for text, want := range map[string]string{"59m": "machine.sessions_kept is 59m", "-1m": "is not a length of time"} {
 		_, err := config(t, "[machine]\nsessions_kept = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
+func TestHowLongNothingMayStartIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "standstill_after = \"10m\"\n": 10 * time.Minute} {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.standstillAfter() != want {
+			t.Errorf("with %q a standstill is raised after %s: %v", text, c.Machine.standstillAfter(), err)
+		}
+	}
+	for text, want := range map[string]string{"0s": "machine.standstill_after is 0", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nstandstill_after = \""+text+"\"\n")
 		holds(t, err, want)
 	}
 }
@@ -1102,5 +1145,31 @@ func TestAConfigReadAgainIsNotChangedByItsReader(t *testing.T) {
 	write(t, file, strings.Replace(string(text), "branch = \"main\"", "branch = \"another\"", 1))
 	if _, c, _ := read(); c.Repositories["child"].Branch != "another" {
 		t.Errorf("after the file was written again it is read as %+v", c.Repositories["child"])
+	}
+}
+
+func TestTheSourceOfAFactoryIsNamedWhole(t *testing.T) {
+	t.Parallel()
+	commit := strings.Repeat("0123456789", 4)
+	whole := "[from]\nsource = \"../shop\"\nfolder = \"factories/small\"\ncommit = \"" + commit + "\"\n"
+	c, err := config(t, whole)
+	must(t, err)
+	if want := (Origin{Source: "../shop", Folder: "factories/small", Commit: commit}); c.From == nil || *c.From != want {
+		t.Errorf("it is %+v and not %+v", c.From, want)
+	}
+	for _, x := range []struct{ from, to, reason string }{
+		{"source = \"../shop\"\n", "", "it needs both source and commit"},
+		{"commit = \"" + commit + "\"\n", "", "it needs both source and commit"},
+		{commit, "main", `commit is "main"`},
+		{commit, commit[:12], "the whole ID of a commit"},
+		{"factories/small", "../small", "leads out of the source"},
+		{"../shop", "https://ann:hush@git.example.com/a.git", "the address of the source holds a sign-in"},
+	} {
+		_, err := config(t, strings.Replace(whole, x.from, x.to, 1))
+		holds(t, err, "satelle.toml: from: ")
+		holds(t, err, x.reason)
+		if strings.Contains(err.Error(), "hush") {
+			t.Errorf("the sign-in is printed: %v", err)
+		}
 	}
 }

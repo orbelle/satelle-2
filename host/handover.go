@@ -50,8 +50,12 @@ type hand struct {
 	child  *child
 	parcel *parcel
 	since  time.Time
+	long   bool
 	free   func()
 	done   func()
+	within *hand
+	gate   *child
+	had    int
 }
 
 type inHand struct{}
@@ -81,6 +85,9 @@ func (h *hand) works(c *child) {
 	h.f.share.mu.Lock()
 	defer h.f.share.mu.Unlock()
 	h.child, h.phase = c, atProcess
+	if h.within != nil {
+		h.within.gate = c
+	}
 }
 
 func (h *hand) sends(p *parcel, since time.Time) {
@@ -94,11 +101,53 @@ func (h *hand) sends(p *parcel, since time.Time) {
 	}
 }
 
+func (h *hand) began() time.Time {
+	if h == nil {
+		return time.Now()
+	}
+	h.f.share.mu.Lock()
+	defer h.f.share.mu.Unlock()
+	if h.since.IsZero() {
+		h.since = time.Now()
+	}
+	return h.since
+}
+
+func (h *hand) waitsLong() (since time.Time) {
+	since = h.began()
+	if h != nil {
+		h.f.share.mu.Lock()
+		defer h.f.share.mu.Unlock()
+		h.long = true
+	}
+	return since
+}
+
+func (h *hand) isLong() bool {
+	if h == nil {
+		return false
+	}
+	h.f.share.mu.Lock()
+	defer h.f.share.mu.Unlock()
+	return h.long
+}
+
 func (h *hand) at() *child {
 	if h == nil {
 		return nil
 	}
 	return h.child
+}
+
+func (s *share) deadline(a engine.Action) (at time.Time, started bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hands {
+		if h.child != nil && sameWork(h.action, a) {
+			return h.child.deadline, true
+		}
+	}
+	return at, false
 }
 
 func (h *hand) release() {
@@ -338,6 +387,7 @@ type spoken struct {
 	Missed   *string           `json:",omitempty"`
 	Commands []string          `json:",omitempty"`
 	Dir      string            `json:",omitempty"`
+	Unbegun  bool              `json:",omitempty"`
 }
 
 type process struct {
@@ -359,6 +409,9 @@ type process struct {
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
 	Activity *activity `json:",omitempty"`
+
+	Again []int           `json:",omitempty"`
+	First json.RawMessage `json:",omitempty"`
 }
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
@@ -381,7 +434,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 		missed = &said
 	}
 	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), veiled(a.because), veil(a.ran), engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}, json.RawMessage(veil(string(a.action))),
-		json.RawMessage(veil(string(a.stories))), json.RawMessage(veil(string(a.joins))), json.RawMessage(veil(string(a.rulings))), veil(a.lacks), json.RawMessage(veil(string(a.tags))), missed, a.commands, a.dir}
+		json.RawMessage(veil(string(a.stories))), json.RawMessage(veil(string(a.joins))), json.RawMessage(veil(string(a.rulings))), veil(a.lacks), json.RawMessage(veil(string(a.tags))), missed, a.commands, a.dir, !a.began}
 	for _, o := range c.outs {
 		fd := -1
 		if !o.over && !c.exited {
@@ -394,6 +447,22 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 			return nil, err
 		}
 		p.Pipes, p.Rests = append(p.Pipes, fd), append(p.Rests, rest)
+	}
+	if c.first != nil {
+		first, err := json.Marshal(c.first)
+		if err != nil {
+			return nil, err
+		}
+		p.First = json.RawMessage(veil(string(first)))
+	}
+	if c.again != nil {
+		again, err := json.Marshal(c.again)
+		if err != nil {
+			return nil, err
+		}
+		if p.Again, err = l.text(again); err != nil {
+			return nil, err
+		}
 	}
 	return p, nil
 }
@@ -411,13 +480,20 @@ func (p *process) child(f *Factory) (*child, error) {
 	if p.Said != nil {
 		a := p.Said
 		c.last = a.Last
-		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran, a.Branch, a.Action, a.Stories, a.Joins, a.Rulings, "", a.Lacks, a.Tags, a.Missed, a.Commands, a.Dir}
+		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, !a.Unbegun, false, a.Until, a.Answer, a.Because, a.Ran, a.Branch, a.Action, a.Stories, a.Joins, a.Rulings, "", a.Lacks, a.Tags, a.Missed, a.Commands, a.Dir}
 	}
 	if c.answer.calls == nil {
 		c.answer.calls = map[string]string{}
 	}
 	outs, rests := make([]*os.File, 2), make([][]byte, 2)
 	var faults []error
+	if len(p.Again) != 0 {
+		again, err := poured(p.Again)
+		faults = append(faults, err, json.Unmarshal(again, &c.again))
+	}
+	if len(p.First) != 0 {
+		faults = append(faults, json.Unmarshal(p.First, &c.first))
+	}
 	for i := range min(len(p.Pipes), len(p.Rests), 2) {
 		rest, err := poured(p.Rests[i])
 		outs[i], rests[i] = inherited(p.Pipes[i]), rest
@@ -444,6 +520,8 @@ type entry struct {
 	Process *process     `json:",omitempty"`
 	Parcel  *parcel      `json:",omitempty"`
 	Since   time.Time    `json:",omitzero"`
+	Most    int          `json:",omitempty"`
+	Long    bool         `json:",omitempty"`
 }
 
 func (e entry) work() engine.Action {
@@ -458,6 +536,7 @@ type keptFinding struct {
 	None  bool      `json:",omitempty"`
 	Late  time.Time `json:",omitzero"`
 	Slow  string    `json:",omitempty"`
+	Said  string    `json:",omitempty"`
 }
 
 type handover struct {
@@ -474,6 +553,8 @@ type handover struct {
 	Parts     []string               `json:",omitempty"`
 	Passed    bool                   `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
+	GitAsked  int                    `json:",omitempty"`
+	GitKept   []int                  `json:",omitempty"`
 }
 
 func beganAt(pid int) string {
@@ -488,7 +569,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	for _, h := range s.hands {
 		a := h.action
 		e := entry{Item: a.Item, Visit: a.Visit, Step: a.Step, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Kind: a.Kind, Session: a.Session,
-			Phase: h.phase, Parcel: h.parcel, Since: h.since}
+			Phase: h.phase, Parcel: h.parcel, Since: h.since, Long: h.long, Most: f.crests().most(h)}
 		if h.lease.ID != 0 {
 			e.Lease = &h.lease
 		}
@@ -513,7 +594,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	f.able.mu.Lock()
 	r.Items, r.Unread, r.Found = f.able.items, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none, found.late, found.slow}
+		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none, found.late, found.slow, found.said}
 	}
 	r.Source, r.Parts, r.Passed = f.able.listed, f.able.parts, f.able.passed
 	f.able.mu.Unlock()
@@ -523,8 +604,10 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	if err != nil {
 		return err
 	}
-	r.Concealed, err = l.text(values)
-	return err
+	if r.Concealed, err = l.text(values); err != nil {
+		return err
+	}
+	return f.git.lends(r, l)
 }
 
 func (f *Factory) hand(jobs []engine.Action) (err error) {
@@ -557,6 +640,7 @@ func (f *Factory) hand(jobs []engine.Action) (err error) {
 	defer func() {
 		if err != nil {
 			lending.close()
+			f.git.stays()
 			for _, c := range children {
 				c.listen()
 			}
@@ -668,7 +752,7 @@ func (f *Factory) takeKnown(ctx context.Context, r *handover, tell func(string))
 	defer f.able.mu.Unlock()
 	f.able.items, f.able.unread, f.able.parts, f.able.passed = r.Items, r.Unread, r.Parts, r.Passed
 	for need, found := range r.Found {
-		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None, late: found.Late, slow: found.Slow}
+		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None, late: found.Late, slow: found.Slow, said: found.Said}
 		if name, is := strings.CutPrefix(need, cloud.OfAgent); is && !found.Late.IsZero() {
 			f.able.awaits(name, found.Late)
 		}
@@ -688,7 +772,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		return "another serve started it"
 	}
 	i := slices.IndexFunc(open, func(a engine.Action) bool { return sameWork(a, e.work()) })
-	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since}
+	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, long: e.Long, had: e.Most}
 	if p != nil {
 		var err error
 		if h.child, err = p.child(f); err != nil {

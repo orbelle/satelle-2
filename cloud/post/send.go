@@ -25,6 +25,7 @@ const (
 	settling    = 5 * time.Second
 	refusedKey  = time.Hour
 	account     = " (needs an account)"
+	invites     = "no-reply"
 )
 
 var (
@@ -56,7 +57,16 @@ func linksOf(base string) *regexp.Regexp {
 	return regexp.MustCompile(`(?i)(?:https?://)?` + regexp.QuoteMeta(u.Host) + `/([a-z]+)[^\s<>"]*`)
 }
 
+func (o *Office) invitation(d store.Draft) ([]byte, error) {
+	said := line(d.By) + " invites you to the factory " + line(d.Factory)
+	return json.Marshal(email{From: "Satelle <" + o.Address(invites) + ">", To: []string{d.To}, Subject: within(said, subjectMost), Tags: []labelled{{tag, d.Key}},
+		Text: said + ".\n\nJoin with this link. It holds until " + d.Expires.UTC().Format("2006-01-02 15:04") + " UTC:\n" + o.base + cloud.InvitationPath + d.Secret + "\n"})
+}
+
 func (o *Office) compose(d store.Draft) ([]byte, error) {
+	if d.Secret != "" {
+		return o.invitation(d)
+	}
 	from := (&mail.Address{Name: d.Factory, Address: o.Address(d.Name)}).String()
 	if simple.MatchString(d.Factory) {
 		from = d.Factory + " <" + o.Address(d.Name) + ">"
@@ -236,9 +246,29 @@ func (o *Office) Resume(ctx context.Context, account int64, factory string, id i
 	if err != nil {
 		return err
 	}
+	if err := o.unlists(ctx, address); err != nil {
+		return err
+	}
+	return o.store.Resume(ctx, account, factory, id)
+}
+
+func (o *Office) unlists(ctx context.Context, address string) error {
 	if err := o.resend.unsuppress(ctx, address); err != nil {
 		o.log.Printf("an address was not taken off the list of Resend: %v", err)
 		return cloud.Refuse(http.StatusServiceUnavailable, "Resend did not take the address off its list, so nothing goes there yet. Try again later.")
 	}
-	return o.store.Resume(ctx, account, factory, id)
+	return nil
+}
+
+func (o *Office) Again(ctx context.Context, account int64, factory string, invitation int64) (secret string, err error) {
+	address, err := o.store.StoppedInvitation(ctx, account, factory, invitation)
+	if err != nil {
+		return "", err
+	}
+	if address != "" {
+		if err := o.unlists(ctx, address); err != nil {
+			return "", err
+		}
+	}
+	return o.store.Again(ctx, account, factory, invitation)
 }

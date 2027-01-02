@@ -134,6 +134,7 @@ type Standing struct {
 	Account      string
 	Gone         bool
 	Suspended    bool
+	Permissions  map[string]string
 	Repositories []cloud.GitHubRepository
 }
 
@@ -146,8 +147,9 @@ func (a *App) Look(ctx context.Context, installation int64) (s Standing, err err
 	}
 	at := a.installation(installation)
 	var said struct {
-		Account   account
-		Suspended *time.Time `json:"suspended_at"`
+		Account     account
+		Suspended   *time.Time `json:"suspended_at"`
+		Permissions map[string]string
 	}
 	_, err = call(ctx, "read an installation", http.MethodGet, at, proof, "", "", &said)
 	var fault Fault
@@ -157,7 +159,7 @@ func (a *App) Look(ctx context.Context, installation int64) (s Standing, err err
 	if err != nil {
 		return s, err
 	}
-	s.Account, s.Suspended = said.Account.Login, said.Suspended != nil
+	s.Account, s.Suspended, s.Permissions = said.Account.Login, said.Suspended != nil, said.Permissions
 	if s.Suspended {
 		return s, nil
 	}
@@ -269,7 +271,7 @@ func ReadIssue(body []byte) (i Issue, err error) {
 		Open: of.State == "open", PullRequest: of.PullRequest != nil}, nil
 }
 
-func (a *App) Token(ctx context.Context, installation int64, repositories []int64) (given cloud.GitToken, err error) {
+func (a *App) Token(ctx context.Context, installation int64, repositories []int64, accepted map[string]string) (given cloud.GitToken, err error) {
 	if len(repositories) == 0 {
 		return given, errors.New("a token for git needs the repositories that it is for")
 	}
@@ -283,7 +285,13 @@ func (a *App) Token(ctx context.Context, installation int64, repositories []int6
 	if err != nil {
 		return given, err
 	}
-	asked, err := json.Marshal(map[string]any{"repository_ids": repositories, "permissions": map[string]string{"contents": "write"}})
+	rights := map[string]string{"contents": "write"}
+	for _, right := range []string{"actions", "pull_requests", "statuses"} {
+		if accepted[right] == "write" {
+			rights[right] = "write"
+		}
+	}
+	asked, err := json.Marshal(map[string]any{"repository_ids": repositories, "permissions": rights})
 	if err != nil {
 		return given, err
 	}

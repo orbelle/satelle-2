@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -339,4 +340,151 @@ func TestAC6OneKeyIsOneRowInOneTable(t *testing.T) {
 			t.Errorf("AC6: a confirm that races a take-back ends with %v and %+v", confirmed, a)
 		}
 	}
+}
+
+var (
+	ownKinds = []string{cloud.ActMove, cloud.ActAnswer, cloud.ActReply, cloud.ActTakeBack, cloud.ActStart, cloud.ActNew, cloud.ActRequest, cloud.ActChange, cloud.ActSchedule, cloud.ActSetting, cloud.ActHold,
+		cloud.ActUnhold, cloud.ActMessage, cloud.ActTell, cloud.ActContributor, cloud.ActTalk, cloud.ActWording, cloud.ActRaise, cloud.ActHandIn, cloud.ActTake, cloud.ActDecline}
+	otherKinds = []string{cloud.ActMember, cloud.ActAlert, cloud.ActMail, cloud.ActLetter, cloud.ActHeard, cloud.ActCarried, cloud.ActSlack, cloud.ActGitHub, cloud.ActMachine, cloud.ActKey, cloud.ActIssue, cloud.ActDetach}
+	allFlags   = []string{"acts", "clients", "members", "mail", "letters", "services", "readers", "duties", "slack", "github", "machines", "issues", "keys", "commands", "questions", "attachments", "answer_attachments"}
+)
+
+func (d *desk) says(flags, kinds []string) (b cloud.Beat) {
+	d.t.Helper()
+	said := map[string]any{"term": d.term}
+	for _, flag := range flags {
+		said[flag] = true
+	}
+	if len(kinds) != 0 {
+		said["kinds"] = kinds
+	}
+	text, err := json.Marshal(said)
+	must(d.t, err)
+	must(d.t, json.Unmarshal(text, &b))
+	return b
+}
+
+func (d *desk) sendOfEachKind() (ids []string) {
+	d.t.Helper()
+	for _, what := range slices.Concat(ownKinds, otherKinds) {
+		must(d.t, d.server.Send(d.t.Context(), d.ann, "trial", cloud.Act{ID: what, What: what, About: "of " + what}))
+		ids = append(ids, what)
+	}
+	return ids
+}
+
+func TestAPersonSeesAsTheirOwnOnlyWhatPeopleSend(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	acts, err := d.server.Acts(t.Context(), d.ann.ID, "trial", d.sendOfEachKind()...)
+	must(t, err)
+	var seen []string
+	for _, a := range acts {
+		seen = append(seen, a.What)
+	}
+	if want := slices.Sorted(slices.Values(ownKinds)); !slices.Equal(slices.Sorted(slices.Values(seen)), want) {
+		t.Errorf("a person sees %q as their own, and not %q", seen, want)
+	}
+}
+
+func TestAMachineIsHandedWhatItsFlagsSay(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.with(t, d.prime, d.says(allFlags, nil))
+	all := d.sendOfEachKind()
+	const client, service, reader, question, attached = "of a client", "of a service", "of a reader", "a question", "with attachments"
+	must(t, d.sendFor(d.letIn(), cloud.Act{ID: client, What: cloud.ActMove, About: "sto_1"}, false))
+	for _, a := range []cloud.Act{
+		{ID: service, What: cloud.ActMove, Service: true},
+		{ID: reader, What: cloud.ActMove, Reader: true},
+		{ID: question, What: cloud.ActAlert, Alert: &cloud.Alert{Kind: cloud.KindQuestion}},
+		{ID: attached, What: cloud.ActTell, Attachments: []ledger.Attachment{{Name: "a.png", Type: "image/png", Size: 3, SHA256: strings.Repeat("0a", 32)}}},
+	} {
+		a.About = "sto_1"
+		must(t, d.server.Send(t.Context(), d.ann, "trial", a))
+	}
+	all = append(all, client, service, reader, question, attached)
+	withheld := map[string][]string{
+		"acts":               all,
+		"clients":            {client},
+		"members":            {cloud.ActMember},
+		"services":           {cloud.ActAlert, service, question},
+		"mail":               {cloud.ActMail},
+		"letters":            {cloud.ActLetter},
+		"slack":              {cloud.ActHeard, cloud.ActCarried, cloud.ActSlack},
+		"github":             {cloud.ActGitHub},
+		"machines":           {cloud.ActMachine},
+		"issues":             {cloud.ActIssue},
+		"keys":               {cloud.ActKey},
+		"questions":          {question},
+		"readers":            {reader},
+		"answer_attachments": {cloud.ActDetach, attached},
+		"duties":             nil,
+		"attachments":        nil,
+		"commands":           nil,
+	}
+	without := func(from []string, out ...string) []string {
+		return slices.DeleteFunc(slices.Clone(from), func(s string) bool { return slices.Contains(out, s) })
+	}
+	for _, kinds := range [][]string{nil, slices.Concat(ownKinds, otherKinds)} {
+		handed := func(when string, flags, want []string) {
+			t.Helper()
+			var got []string
+			for _, a := range d.with(t, d.prime, d.says(flags, kinds)).Acts {
+				got = append(got, a.ID)
+			}
+			slices.Sort(got)
+			if want = slices.Sorted(slices.Values(want)); !slices.Equal(got, want) {
+				t.Errorf("a machine %s that names %d kinds is handed %q, and not %q", when, len(kinds), got, want)
+			}
+		}
+		handed("with every flag", allFlags, all)
+		handed("that says only that it takes acts", []string{"acts"}, ownKinds)
+		for _, flag := range allFlags {
+			out, known := withheld[flag]
+			if !known {
+				t.Fatalf("nothing is said of the flag %s", flag)
+			}
+			handed("without "+flag, without(allFlags, flag), without(all, out...))
+		}
+	}
+}
+
+func TestANewKindWaitsForAMachineThatNamesIt(t *testing.T) {
+	d := newDesk(t)
+	const wave = "wave"
+	before, known := cloud.Kinds, slices.Concat(ownKinds, otherKinds)
+	t.Cleanup(func() { cloud.Kinds = before })
+	cloud.Kinds = append(slices.Clone(before), cloud.Kind{Name: wave, Own: true, Holds: func(a cloud.Act) bool { return a.To != "" }})
+
+	act := cloud.Act{ID: "act_" + strings.Repeat("0a", 16), What: wave, About: "sto_1"}
+	if act.Whole() {
+		t.Error("an act of the new kind is taken without what it must hold")
+	}
+	if act.To = "bo"; !act.Whole() {
+		t.Error("an act of the new kind is refused with all that it must hold")
+	}
+	other := d.joined(t, d.ann.ID, cloud.ByPerson)
+	follows := func(hub string, act cloud.Act, names func() cloud.Beat) {
+		t.Helper()
+		must(t, d.server.Send(t.Context(), d.ann, "trial", act))
+		d.beat(t, other, true)
+		d.term = d.beat(t, d.prime, false).Term
+		for _, kinds := range [][]string{nil, known} {
+			if given := d.with(t, d.prime, d.says(allFlags, kinds)).Acts; len(given) != 0 || d.act(act.ID).Handed {
+				t.Errorf("a hub that %s hands a machine that names %d kinds, and not this one, %+v", hub, len(kinds), given)
+			}
+		}
+		d.beat(t, d.prime, true)
+		d.term = d.beat(t, other, false).Term
+		b := names()
+		b.Acts, b.Term = true, d.term
+		if given := d.with(t, other, b).Acts; !slices.ContainsFunc(given, func(a cloud.Act) bool { return a.ID == act.ID && a.What == wave && a.To == "bo" }) {
+			t.Errorf("a hub that %s hands a machine that names the kind %+v", hub, given)
+		}
+	}
+	follows("knows the kind", act, cloud.Knowing)
+	cloud.Kinds = before
+	act.ID = "act_" + strings.Repeat("0b", 16)
+	follows("does not know the kind", act, func() cloud.Beat { return d.says(allFlags, append(slices.Clone(known), wave)) })
 }

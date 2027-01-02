@@ -43,11 +43,11 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 	})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers")
+	key := person.keyOf("trial", "containers")
 
 	leads := w.container("leads", key, "SATELLE_CAN_RUN=orchestrator,worker", "SATELLE_MACHINE_TAGS=")
 	w.await("the container that can orchestrate is prime", func() bool { return leads.status().prime() })
-	if said := leads.ok("status"); !strings.Contains(said, "this machine: orchestrator, ") || !strings.Contains(said, "can run orchestrator, worker") {
+	if said := leads.ok("status"); !strings.Contains(said, "this machine: lead, leads now, ") || !strings.Contains(said, "can run lead, worker") {
 		t.Errorf("status does not say what the container is and can run:\n%s", said)
 	}
 	both := func(m *machine) []string { return []string{"first on " + m.worker(), "first neat on " + m.worker()} }
@@ -78,8 +78,8 @@ func TestAFactoryKeepsAContainerForItsTests(t *testing.T) {
 		t.Errorf("of the story with a gate for tests these were started: %q, and not %q", did, want)
 	}
 	w.await("the views of the machines say what each can run", func() bool {
-		return strings.Contains(w.opened("machines", leads.shownAs()), "Role orchestrator, worker, from its start") &&
-			strings.Contains(w.opened("machines", tests.shownAs()), "Role tester, from its start")
+		return strings.Contains(w.opened("machines", leads.shownAs()), "Role lead Can run lead, worker, from its start") &&
+			strings.Contains(w.opened("machines", tests.shownAs()), "Role worker Can run tester, from its start")
 	})
 	if said, err := os.ReadFile(asked); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("on the machine for tests an agent was called: %s %v", said, err)
@@ -142,7 +142,7 @@ func TestAMachineAloneTakesTheWorkItLeavesToOthersAfterItsTime(t *testing.T) {
 	)
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
-		"machines.toml":        fmt.Sprintf("max_stories = 2\n[machines.%q]\nleaves = { small = %q }\n", name, long),
+		"machines.toml":        fmt.Sprintf("max_stories = 2\nmachine_type = \"server\"\n[machines.%q]\nleaves = { small = %q }\n", name, long),
 		"workflows/small.toml": flow,
 		"workflows/plain.toml": strings.Replace(flow, "\"small\"", "\"plain\"", 1),
 		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"plain\"\nworkflow = \"plain\"\n[[workflows.rule]]", 1),

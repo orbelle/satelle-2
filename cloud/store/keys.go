@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -34,18 +35,51 @@ type Holder struct {
 	Account
 	Factory string
 	Host    int64
+	Works   bool
+}
+
+func (h Holder) reaches(factory string) error {
+	if h.Factory != "" && h.Factory != factory {
+		return cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", h.Factory)
+	}
+	return nil
+}
+
+func (s *Server) manages(ctx context.Context, who Holder, factory string, changes bool, of string) (a Access, err error) {
+	if err := who.reaches(factory); err != nil {
+		return a, err
+	}
+	if a, err = s.access(ctx, s.pool, who.ID, factory); err != nil {
+		return a, err
+	}
+	if err := joinedStill(ctx, s.pool, a.id, who.Host); err != nil {
+		return a, err
+	}
+	switch {
+	case !a.May(staff.Manage) && a.May(staff.See):
+		return a, cloud.Refuse(http.StatusForbidden, "%s has not got the right %s in the factory %s, and nothing was changed", a.Name, staff.Manage, factory)
+	case !a.May(staff.Manage):
+		return a, cloud.ErrNotFound
+	case changes && who.Works:
+		return a, cloud.Refuse(http.StatusForbidden, "this machine is signed in for work only, and changes nothing of %s", of)
+	}
+	return a, nil
 }
 
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host)
+	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id, c.signed = '`+cloud.ByDevice+`' FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
+		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host, &h.Works)
 	return h, missing(err)
 }
 
 func (s *Server) Reads(ctx context.Context, who Holder) (Account, error) {
+	return reads(ctx, s.pool, who)
+}
+
+func reads(ctx context.Context, q querier, who Holder) (Account, error) {
 	a := who.Account
 	var all []reach
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), a.ID).Scan(&all); err != nil {
+	if err := q.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), a.ID).Scan(&all); err != nil {
 		return a, err
 	}
 	a.Access = accesses(all, a.ID)
@@ -290,7 +324,11 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 	if err := s.endUnused(ctx); err != nil {
 		return c, err
 	}
-	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	joined, err := s.hasJoined(ctx, replaces)
+	if err != nil {
+		return c, err
+	}
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var key, account int64
 		var factory string
 		var public []byte
@@ -311,7 +349,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if c.Work {
 			as = cloud.ByDevice
 		}
-		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
+		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key, joined: joined}); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE cloud.keys SET used = clock_timestamp() WHERE id = $1 AND unconfirmed IS NOT NULL", key); err != nil {

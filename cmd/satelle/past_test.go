@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,6 +56,11 @@ func TestStatusNamesACommitPastTheWorkflowUntilAPersonSaysWhatItWas(t *testing.T
 	named("newer", 1)
 
 	newer := fmt.Sprint(past.Event)
+	person := w.env
+	w.env = append(slices.Clone(person), "CLAUDECODE=1")
+	w.refused("only a person says that they saw it", "seen", newer)
+	w.env = person
+	named("newer", 1)
 	w.ok("seen", newer)
 	named("older", 0)
 	older := fmt.Sprint(past.Event)

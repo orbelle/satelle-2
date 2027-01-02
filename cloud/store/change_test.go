@@ -105,6 +105,9 @@ func TestAC2AChangeHoldsNoTableWhileItWaits(t *testing.T) {
 					if len(held) != 0 {
 						t.Errorf("AC2: while the change waits for %s it holds %q", c.lock, held)
 					}
+					if there := column(t, watcher, "SELECT relname::text FROM pg_class WHERE oid = to_regclass('cloud.later')"); len(there) != 0 {
+						t.Errorf("AC2: the change was made before it waited for %s", c.lock)
+					}
 					break
 				}
 				if time.Now().After(deadline) {

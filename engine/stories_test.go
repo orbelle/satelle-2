@@ -354,3 +354,36 @@ func TestAnItemGoesOnWhenItsStoriesHaveEnded(t *testing.T) {
 		})
 	}
 }
+
+func TestAnItemAwaitsItsStoriesOnlyWhileOneOfThemIsOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, requests(t))
+	w.sorts(func(item string) *Given {
+		if item != "req_1" {
+			return nil
+		}
+		return w.gives(aChore("sto_1", "child"), aChore("sto_2", "site"))
+	})
+	awaits := func(when, id string, want bool) {
+		t.Helper()
+		applied, state := w.fold()
+		if got := AwaitsStories(applied, state, id); got != want {
+			t.Errorf("%s %s at %s awaits its stories: %t", when, id, w.item(id).Step, got)
+		}
+	}
+	w.asked("req_1")
+	awaits("before it has a story", "req_1", false)
+	w.settle()
+	awaits("with two open stories", "req_1", true)
+	awaits("a story without stories,", "sto_1", false)
+	applied, state := w.fold()
+	if state.Items["req_1"].Step = "sort"; AwaitsStories(applied, state, "req_1") {
+		t.Error("it awaits its stories at a step that does not wait for them")
+	}
+	w.must(w.book.Move("sto_1", "done", "", "so be it", owner))
+	awaits("with one open story", "req_1", true)
+	w.must(w.book.Move("sto_2", "cancelled", "", "so be it", owner))
+	awaits("with no open story", "req_1", false)
+	w.settle()
+	awaits("once it ended", "req_1", false)
+}

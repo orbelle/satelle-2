@@ -12,6 +12,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const drained = 2 * time.Second
@@ -43,6 +45,8 @@ type child struct {
 	agent    Agent
 	session  string
 	deadline time.Time
+	again    *startedWith
+	first    *engine.Report
 
 	mu     sync.Mutex
 	killed bool
@@ -150,9 +154,11 @@ func (c *child) look() (goesOn bool) {
 	return true
 }
 
+var pauses = func(*child) { time.Sleep(between) }
+
 func (c *child) watch() {
 	for c.look() {
-		time.Sleep(between)
+		pauses(c)
 	}
 	c.mu.Lock()
 	left := c.left

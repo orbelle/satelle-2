@@ -21,6 +21,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -30,12 +31,15 @@ const (
 	remotesFile  = "remotes.toml"
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
+	stoodStill   = 5 * time.Minute
 	worksOn      = 5 * time.Minute
+	pushesOn     = 30 * time.Minute
 )
 
 type Config struct {
 	Name         string
 	Machine      Machine
+	Checks       map[string]NamedCheck
 	Parallel     *engine.Parallel
 	Repositories map[string]Repository
 	Roles        map[string][]string
@@ -50,6 +54,7 @@ type Config struct {
 	Session      Session
 	Machines     map[string]string
 	Pool         *Pool
+	From         *Origin
 
 	source  string                 `toml:"-"`
 	written []engine.RunningChange `toml:"-"`
@@ -57,6 +62,7 @@ type Config struct {
 	runs    map[string][]string                   `toml:"-"`
 	leaves  map[string]map[string]engine.Duration `toml:"-"`
 	stories map[string]int                        `toml:"-"`
+	heavy   map[string]int                        `toml:"-"`
 	types   map[string]string                     `toml:"-"`
 	memory  map[string]int64                      `toml:"-"`
 	idle    []string                              `toml:"-"`
@@ -78,6 +84,7 @@ type Named struct {
 	CanRun     []string `toml:"can_run"`
 	Leaves     any      `toml:"leaves"`
 	MaxStories any      `toml:"max_stories"`
+	HeavyGates any      `toml:"heavy_gates"`
 	Type       any      `toml:"machine_type"`
 	RunMemory  any      `toml:"run_memory"`
 }
@@ -92,8 +99,11 @@ type Machine struct {
 
 	PrimeGrace *engine.Duration `toml:"prime_grace"`
 	WorkGrace  *engine.Duration `toml:"work_grace"`
+	PushWait   *engine.Duration `toml:"push_wait"`
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
+
+	StandstillAfter *engine.Duration `toml:"standstill_after"`
 
 	SessionsKept *engine.Duration `toml:"sessions_kept"`
 
@@ -121,11 +131,25 @@ func (m Machine) workGrace() time.Duration {
 	return time.Duration(*m.WorkGrace)
 }
 
+func (m Machine) pushWait() time.Duration {
+	if m.PushWait == nil {
+		return pushesOn
+	}
+	return max(time.Duration(*m.PushWait), stubborn)
+}
+
 func (m Machine) quietAfter() time.Duration {
 	if m.QuietAfter == nil {
 		return quiet
 	}
 	return time.Duration(*m.QuietAfter)
+}
+
+func (m Machine) standstillAfter() time.Duration {
+	if m.StandstillAfter == nil {
+		return stoodStill
+	}
+	return time.Duration(*m.StandstillAfter)
 }
 
 func (m Machine) sessionsKept() time.Duration {
@@ -141,6 +165,10 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+
+	Swap float64 `toml:"-"`
+	Disk float64 `toml:"-"`
+	Load float64 `toml:"-"`
 }
 
 type Pressure struct {
@@ -176,22 +204,26 @@ type Agent struct {
 	Check    engine.Duration
 	AtOnce   int      `toml:"at_once"`
 	SignIn   []string `toml:"sign_in"`
+	NoTools  bool     `toml:"no_tools"`
 }
 
 type Factory struct {
 	Root    string
 	Version string
-	Carry   func(context.Context, Carried) (cloud.Answer, error)
+	Carry   Carries
 	scratch string
 	exports string
 	Book    *engine.Book
 	store   *Store
 	reads   *snapshot
+	start   startState
+	pull    *pull
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
 	turns   sync.Map
 	gitSaid gitSaid
+	git     *gitKeeper
 	configs readings[Config]
 	staffed readings[map[string]Agent]
 	tooled  readings[map[string]Tool]
@@ -202,8 +234,10 @@ type Factory struct {
 	role    role
 	tenure  tenure
 	checks  map[string]int
+	readers map[string]int
 	kept    sync.Mutex
 	told    told
+	saidAt  atomic.Pointer[told]
 	talks   talks
 	asides  asides
 	abroad  otherAsks
@@ -215,16 +249,19 @@ type Factory struct {
 	hearing  noticeLine
 	able     able
 	crowd    crowd
+	still    standstill
 	hiring   hiring
 	supplied supplied
 	fits     fits
 	program  program
 	gauge    gauge
+	overruns overruns
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
 	gone     sync.Map
 	tried    sync.Map
+	reasons  reasons
 	troubles troubles
 
 	questions sync.Map
@@ -253,16 +290,19 @@ type Factory struct {
 	compared time.Time
 	stood    map[string]*stood
 	lent     *lent
+	seats    map[string]bool
 	called   bool
 	folded   engine.Running
 	took     bool
 	tell     func(string)
 	notices  func(string)
 	moved    sync.Map
+	fetching sync.Map
 
 	begun     begun
 	trusting  sync.Mutex
 	untrusted map[string]string
+	gathering gathering
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -312,16 +352,16 @@ func mainCheckout(root string) string {
 }
 
 func Look(ctx context.Context, root, exports string) (*Factory, error) {
-	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, readers: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
-		return nil, errNothingApplied
+		return nil, cmp.Or(f.lacksLedger(), errNothingApplied)
 	}
 	store, err := openStore(path, "ro")
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, readsInTurn(ctx))
+	return f.opened(store, onlyWhole(readsInTurn(ctx)))
 }
 
 func readsAll(f *Factory, host string) (err error) {
@@ -330,18 +370,35 @@ func readsAll(f *Factory, host string) (err error) {
 }
 
 func Open(root string) (*Factory, error) {
-	return open(root, func(f *Factory, host string) error {
-		defer f.goesAhead()()
-		return readsAll(f, host)
-	})
+	return open(root, readsAhead)
+}
+
+func OpenToJoin(root string) (*Factory, error) { return newFactory(root).storesIn(readsAhead) }
+
+func readsAhead(f *Factory, host string) error {
+	defer f.goesAhead()()
+	return readsAll(f, host)
 }
 
 func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 	return open(root, readsInTurn(ctx))
 }
 
+func newFactory(root string) *Factory {
+	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, readers: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+}
+
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	f := newFactory(root)
+	if !exists(f.runtime("ledger.db")) {
+		if err := f.lacksLedger(); err != nil {
+			return nil, err
+		}
+	}
+	return f.storesIn(onlyWhole(read))
+}
+
+func (f *Factory) storesIn(read func(f *Factory, host string) error) (*Factory, error) {
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}
@@ -356,6 +413,11 @@ func (f *Factory) opened(store *Store, read func(f *Factory, host string) error)
 	f.store = store
 	f.tell = func(string) {}
 	host, _ := os.Hostname()
+	defer func() {
+		if err != nil {
+			f.start.letGo(false)
+		}
+	}()
 	if err = read(f, host); err != nil {
 		f.store.Close()
 		return nil, err
@@ -500,14 +562,22 @@ func filesIn(dir string) (Config, error) {
 	case c.Parallel != nil && c.Parallel.Limit < 0:
 		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
 	}
-	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" {
-		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check may take, so it is more than nothing and stands beside that key", configFile, c.Machine.CheckTime)
+	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" && len(c.Checks) == 0 {
+		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check and of each named check may take, so it is more than nothing and stands beside that key or a table of checks", configFile, c.Machine.CheckTime)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		if err := c.Checks[name].fault(name); err != nil {
+			return c, fmt.Errorf("%s: checks.%q%w", configFile, name, err)
+		}
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
+	}
+	if s := c.Machine.StandstillAfter; s != nil && *s == 0 {
+		return c, fmt.Errorf("%s: machine.standstill_after is 0: it is how long nothing starts before an action says so and the lead moves", configFile)
 	}
 	if p := c.Pool; p != nil && (p.Command == "" || p.Secret == "" || p.Idle == 0 || p.Time != nil && *p.Time == 0) {
 		return c, fmt.Errorf("%s: pool needs command, secret and idle, and both idle and time are above 0", configFile)
@@ -526,6 +596,11 @@ func filesIn(dir string) (Config, error) {
 		whole.Limit = max(1, p.Limit)
 		if fault := assume(&whole); fault != "" {
 			return c, fmt.Errorf("%s: %s", configFile, fault)
+		}
+	}
+	if c.From != nil {
+		if err := c.From.fault(); err != nil {
+			return c, fmt.Errorf("%s: from: %w", configFile, err)
 		}
 	}
 	for name, r := range c.Repositories {
@@ -577,6 +652,7 @@ func (c *Config) name(dir string) error {
 	}
 	var file struct {
 		MaxStories any `toml:"max_stories"`
+		HeavyGates any `toml:"heavy_gates"`
 		Type       any `toml:"machine_type"`
 		RunMemory  any `toml:"run_memory"`
 		Machines   map[string]struct {
@@ -589,14 +665,14 @@ func (c *Config) name(dir string) error {
 		return err
 	}
 	c.Machines, c.runs, c.leaves, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]map[string]engine.Duration{}, map[string]int{}, map[string]string{}
-	c.memory = map[string]int64{}
-	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
+	c.memory, c.heavy = map[string]int64{}, map[string]int{}
+	if err := errors.Join(numberIn(c.stories, engine.RunningStories, "", engine.RunningMax, file.MaxStories), numberIn(c.heavy, engine.RunningCount, "", engine.RunningHeavy, file.HeavyGates), c.isOf("", engine.RunningType, file.Type), c.limitsMemory("", memoryKey, file.RunMemory)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
 		of := "machines." + name + "."
-		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
+		if err := errors.Join(numberIn(c.stories, engine.RunningStories, name, of+engine.RunningMax, m.MaxStories), numberIn(c.heavy, engine.RunningCount, name, of+engine.RunningHeavy, m.HeavyGates), c.isOf(name, of+engine.RunningType, m.Type), c.limitsMemory(name, of+memoryKey, m.RunMemory), c.leavesFor(name, of+"leaves", m.Leaves)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {
@@ -615,6 +691,9 @@ func (c *Config) name(dir string) error {
 		}
 		if len(m.CanRun) != 0 {
 			c.runs[name] = m.CanRun
+			if slices.Contains(m.CanRun, staff.Orchestrator) {
+				c.idle = append(c.idle, fmt.Sprintf("%s: %scan_run: %s", machinesFile, of, staff.LeadNow))
+			}
 		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias
@@ -623,15 +702,15 @@ func (c *Config) name(dir string) error {
 	return wrongNames(machinesFile, c.Machines)
 }
 
-func (c *Config) takes(machine, key string, value any) error {
+func numberIn(into map[string]int, kind engine.RunningKind, machine, key string, value any) error {
 	if value == nil {
 		return nil
 	}
 	n, whole := value.(int64)
-	if _, ok := engine.RunningStories.Plain(fmt.Sprint(n)); !whole || !ok {
-		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, engine.RunningStories.Says)
+	if _, ok := kind.Plain(fmt.Sprint(n)); !whole || !ok {
+		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, kind.Says)
 	}
-	c.stories[machine] = int(n)
+	into[machine] = int(n)
 	return nil
 }
 

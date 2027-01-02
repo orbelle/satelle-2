@@ -72,7 +72,7 @@ func lived(t *testing.T, events, reason, end int, with ...func(*engine.Set)) []l
 	if set.Applies != nil {
 		how = engine.Brought{As: engine.AsFirst, Reason: "a new factory"}
 	}
-	_, err = f.book.Bring(set, how, "", nil, patron)
+	_, err = f.book.Bring(set, how, "", patron)
 	f.must(err)
 	f.must(f.book.Create("sto_1", engine.Created{Title: "The title of a story, which is as long as titles are", Text: strings.Repeat("The text of a story. ", 70), Revision: engine.Revision{ID: "rev"}}, patron))
 	said := strings.Repeat("What a gate said, <b>&</b>. ", reason/28)
@@ -124,6 +124,19 @@ func many(t *testing.T, size, stories int) (events []ledger.Event) {
 		}
 	}
 	return events
+}
+
+func aged(t *testing.T, events []ledger.Event, by time.Duration) (old []ledger.Event) {
+	t.Helper()
+	for _, e := range events {
+		at, err := time.Parse(time.RFC3339Nano, e.At)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.At = at.Add(-by).UTC().Format(time.RFC3339Nano)
+		old = ledger.Append(old, e)
+	}
+	return old
 }
 
 func over(t *testing.T, life []ledger.Event, met bool) []ledger.Event {
@@ -252,6 +265,9 @@ func (l *large) finds(found engine.Trouble) uint64 {
 func (l *large) metrics() string {
 	rec := httptest.NewRecorder()
 	l.Report.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	if l.HubReport != nil {
+		l.HubReport.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	}
 	return rec.Body.String()
 }
 
@@ -262,7 +278,7 @@ func (l *large) metric(name, route string) float64 {
 
 func metricIn(t *testing.T, text, name, route string) float64 {
 	t.Helper()
-	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q,kind=", name, "satelle-server", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(text)
+	m := regexp.MustCompile(name + `\{service="[a-z-]+",` + regexp.QuoteMeta(fmt.Sprintf("route=%q,kind=", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(text)
 	if m == nil {
 		return 0
 	}
@@ -306,14 +322,17 @@ func (l *large) fetch(path, tag string) cost {
 
 func (l *large) ask(path, route, tag string) cost {
 	l.t.Helper()
-	rows, statements := l.metric("satelle_database_rows_total", route), l.metric("satelle_database_statements_total", route)
+	rows, statements := l.used(route)
 	c := l.fetch(path, tag)
-	for end := time.Now().Add(5 * time.Second); l.metric("satelle_database_statements_total", route) == statements && time.Now().Before(end); {
-		time.Sleep(time.Millisecond)
-	}
-	c.rows = int(l.metric("satelle_database_rows_total", route) - rows)
-	c.statements = int(l.metric("satelle_database_statements_total", route) - statements)
+	c.rows, c.statements = l.used(route)
+	c.rows, c.statements = c.rows-rows, c.statements-statements
 	return c
+}
+
+func (l *large) used(route string) (rows, statements int) {
+	l.t.Helper()
+	l.Answered()
+	return int(l.metric("satelle_database_rows_total", route)), int(l.metric("satelle_database_statements_total", route))
 }
 
 var routes = map[string]string{
@@ -333,15 +352,17 @@ var routes = map[string]string{
 func itself(got cost) bool { return got.status == http.StatusOK && !strings.Contains(got.body, isRead) }
 
 func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
-	l := newLarge(t, manyEvents, manyStories)
+	l := largeOf(t, aged(t, many(t, manyEvents, manyStories), 60*time.Hour))
 	const (
 		home       = "/f/north/"
 		held, more = manyStories + 10, 20
 
-		askedStories                             = manyStories / 4
-		rowsOfALiveReading, rowsOfTheList        = manyStories + askedStories + 10, 103
-		statementsOfTheMenu, statementsOfCatchUp = 8, 15
-		mostCaughtUp, rowsOfACaughtUpEvent       = 500, 2
+		askedStories                      = manyStories / 4
+		rowsOfALiveReading, rowsOfTheList = manyStories + askedStories + 10, 103
+		statementsOfTheMenu               = 9
+
+		eventsOfAPart, rowsOfAnEvent   = 500, 2
+		rowsOfAPart, statementsOfAPart = 20, 40
 	)
 
 	l.restart()
@@ -369,10 +390,6 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			t.Errorf("AC2: with nothing new, %s read %d rows in %d statements", path, got.rows, got.statements)
 		}
 		again := l.ask(path, routes[path], got.tag)
-		for n := 0; n < 5 && itself(again); n++ {
-			got = again
-			again = l.ask(path, routes[path], got.tag)
-		}
 		if got.tag == "" || again.status != http.StatusNotModified || again.body != "" {
 			t.Errorf("AC5: with nothing new, %s answers %d with %d bytes:\n%s", path, again.status, len(again.body), again.body)
 		}
@@ -382,18 +399,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	if !itself(quiet) {
 		t.Errorf("AC2: with nothing new the page answers %d:\n%s", quiet.status, quiet.body)
 	}
-	cloudtest.Exec(t, l.Owner, "CREATE SEQUENCE cloud.parts",
-		"CREATE FUNCTION cloud.part() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN PERFORM nextval('cloud.parts'); RETURN NULL; END $$",
-		"CREATE TRIGGER part AFTER UPDATE ON cloud.states FOR EACH ROW WHEN (old.sequence < new.sequence) EXECUTE FUNCTION cloud.part()")
-	const (
-		main              = "db70b746"
-		eventsOfAPart     = 100
-		rowsOfAPage       = 1_006
-		statementsOfAPage = 14
-		rowsOfAPart       = 1_009
-		statementsOfAPart = 17
-	)
-	reads := func(n, leastParts, rowsOfMain, statementsOfMain int) {
+	reads := func(n int) {
 		t.Helper()
 		var news []ledger.Event
 		for range n {
@@ -401,38 +407,31 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			news = append(news, l.events[len(l.events)-1])
 		}
 		cloudtest.Hold(t, l.Server, l.id, news)
-		cloudtest.Exec(t, l.Owner, "ALTER SEQUENCE cloud.parts RESTART")
-		pages, rows, statements := 0, 0, 0
-		for late := true; late; pages++ {
-			got := l.ask(home+"machines", routes[home+"machines"], "")
-			if !itself(got) || !strings.Contains(got.body, fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, manyStories)) {
-				t.Fatalf("AC2: after %d new events the page answers %d:\n%s", n, got.status, got.body)
-			}
-			if late = strings.Contains(got.body, "This page is behind"); late && (pages+1)*eventsOfAPart >= n {
-				t.Fatalf("AC2: %d new events are not read after %d pages:\n%s", n, pages+1, got.body)
-			}
-			rows, statements = rows+got.rows, statements+got.statements
+		rows, statements := l.used("fill")
+		l.Settle()
+		filled, asked := l.used("fill")
+		rows, statements = filled-rows, asked-statements
+		parts := n/eventsOfAPart + 1
+		mostRows, mostStatements := rowsOfAnEvent*n+rowsOfAPart*parts, statementsOfAPart*parts
+		t.Logf("AC2: %d new events cost %d rows and %d statements, and may cost %d and %d", n, rows, statements, mostRows, mostStatements)
+		if rows == 0 || rows > mostRows || statements > mostStatements {
+			t.Errorf("AC2: %d new events cost %d rows and %d statements, and may cost %d and %d", n, rows, statements, mostRows, mostStatements)
 		}
-		var parts int
-		if err := cloudtest.Connect(t, l.Owner).QueryRow(t.Context(), "SELECT nextval('cloud.parts') - 1").Scan(&parts); err != nil {
-			t.Fatal(err)
+		got := l.ask(home+"machines", routes[home+"machines"], "")
+		if !itself(got) || strings.Contains(got.body, "This page is behind") || !strings.Contains(got.body, fmt.Sprintf(`stories">Stories <span class="count">%d</span>`, manyStories)) {
+			t.Fatalf("AC2: after %d new events the page answers %d:\n%s", n, got.status, got.body)
 		}
-		mostRows := rowsOfMain + (pages-1)*rowsOfAPage + (parts-leastParts)*rowsOfAPart + pages*(rowsOfALiveReading+rowsOfACaughtUpEvent*min(n, mostCaughtUp))
-		mostStatements := statementsOfMain + (pages-1)*statementsOfAPage + (parts-leastParts)*statementsOfAPart + pages*(statementsOfTheMenu+statementsOfCatchUp)
-		t.Logf("AC2: %d new events cost %d rows and %d statements in %d pages and %d parts, and at %s with the live rows of the menu %d and %d", n, rows, statements, pages, parts, main, mostRows, mostStatements)
-		if parts < leastParts || rows > mostRows || statements > mostStatements {
-			t.Errorf("AC2: %d new events in %d pages and %d parts cost %d rows and %d statements, and may cost the %d and %d of %s", n, pages, parts, rows, statements, mostRows, mostStatements, main)
+		if got.rows > others.rows || got.statements > others.statements {
+			t.Errorf("AC2: after %d new events the page read %d rows in %d statements, and before them %d in %d", n, got.rows, got.statements, others.rows, others.statements)
 		}
 	}
-	reads(1, 1, 2_016, 31)
-	for range 12 {
-		reads(eventsOfAPart, 1, 2_115, 31)
+	for _, n := range []int{1, 100, 100, 1_200} {
+		reads(n)
 	}
-	reads(1_200, 4, 6_242, 82)
 
-	l.Settle()
 	l.machine("nut", `,"lacks":{"tool quill":"it is not installed"}`)
 	number := l.finds(missing("quill", engine.KindLimit))
+	l.Settle()
 	actions := func(body string) int {
 		t.Helper()
 		m := regexp.MustCompile(`Actions <span class="count">(\d+)</span>`).FindStringSubmatch(body)
@@ -462,6 +461,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	}
 
 	l.sizes()
+	l.Answered()
 
 	if text := l.metrics(); strings.Contains(text, "north") || strings.Contains(text, "sto_") {
 		t.Errorf("AC7: the metrics name a factory or a story:\n%s", text)
@@ -487,7 +487,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		})
 	}
 	wait.Wait()
-	if rows, statements := int(l.metric("satelle_database_rows_total", routes[home])), int(l.metric("satelle_database_statements_total", routes[home])); rows > 2*rowsOfALiveReading || statements > 2*more {
+	if rows, statements := l.used(routes[home]); rows > 2*rowsOfALiveReading || statements > 2*more {
 		t.Errorf("AC3: two requests at once read %d rows in %d statements, of a ledger of %d", rows, statements, len(l.events))
 	}
 }
@@ -628,10 +628,10 @@ func countedIn(text, name string) (n int) {
 	return n
 }
 
-func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
+func TestAPageTakesAtMostTenStatementsAndTheSameRowsHoweverLargeTheFactoryIs(t *testing.T) {
 	t.Parallel()
 	const most = 10
-	life := lived(t, 10, 100, 0, everyPage)
+	life := lived(t, 10, 100, 0, everyPage, func(set *engine.Set) { set.Rules.Faults = []string{"verse"} })
 	f := &factory{t: t, kept: slices.Clone(life)}
 	var err error
 	f.book, err = engine.Open(&f.kept, "nut", time.Now)
@@ -644,7 +644,7 @@ func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
 		return time.Now().AddDate(0, 0, -30).Add(time.Duration(minutes) * time.Minute).UTC().Format(time.RFC3339Nano)
 	}
 	life[0].At = past(0)
-	events, stories := ledger.Append(nil, life[0]), 0
+	events, stories, hidden := ledger.Append(nil, life[0]), 0, 0
 	adds := func(n int, of []ledger.Event, ended bool) {
 		for range n {
 			for _, e := range of[1:] {
@@ -653,7 +653,9 @@ func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
 				}
 				events = ledger.Append(events, e)
 			}
-			stories++
+			if stories++; ended {
+				hidden++
+			}
 		}
 	}
 	adds(1_896, short, true)
@@ -666,6 +668,7 @@ func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
 	type load struct {
 		statements, rows int
 		touched          map[string]int64
+		pages            map[string]load
 	}
 	made := func() int {
 		text := l.metrics()
@@ -705,6 +708,26 @@ func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
 		if last.touched["live_items"] == 0 {
 			t.Errorf("among %d stories a load reads no live row: %v", stories, last.touched)
 		}
+		last.pages = map[string]load{}
+		for _, path := range []string{"needs", "inbox", "process", "machines", "agents", "epics", "performance", "workflows", "tasks", "status", "stories", fmt.Sprintf("stories/sto_%08x", moved), "stories/sto_00000000"} {
+			route, _, _ := strings.Cut(path, "/")
+			if route != path {
+				route += "/{item}"
+			}
+			var one load
+			one.touched = l.touches(func(*relay) {
+				l.fetch("/f/north/"+path, "")
+				before := made()
+				got := l.ask("/f/north/"+path, "GET /f/{factory}/"+route, "")
+				if one.statements, one.rows = made()-before, got.rows; !itself(got) || one.statements == 0 || one.statements > most {
+					t.Errorf("among %d stories %s answers %d after %d statements, and may take %d:\n%s", stories, path, got.status, one.statements, most, got.body)
+				}
+				if path == "stories" && !strings.Contains(got.body, fmt.Sprintf("%d ended", hidden)) {
+					t.Errorf("among %d stories the list does not say that it hides %d:\n%s", stories, hidden, got.body)
+				}
+			})
+			last.pages[path] = one
+		}
 		return last
 	}
 	grows := func(n int, of []ledger.Event, ended bool) {
@@ -712,14 +735,20 @@ func TestActiveTakesAtMostTenStatementsHoweverLargeTheFactoryIs(t *testing.T) {
 		held := len(events)
 		adds(n, of, ended)
 		today := life[len(life)-1]
-		today.Subject = fmt.Sprintf("sto_%08x", moved)
+		today.Subject = fmt.Sprintf("sto_%08x", moved+1)
 		events = ledger.Append(events, today)
 		cloudtest.Hold(t, l.Server, l.id, events[held:])
 		l.restart()
 	}
 	few := loads(12)
 	grows(18_000, short, true)
-	if all := loads(12); !reflect.DeepEqual(few, all) {
+	all := loads(12)
+	for path, one := range all.pages {
+		if was := few.pages[path]; !reflect.DeepEqual(was, one) {
+			t.Errorf("with 104 open stories %s takes %+v among 2000 stories, and %+v among 20000", path, was, one)
+		}
+	}
+	if few.pages, all.pages = nil, nil; !reflect.DeepEqual(few, all) {
 		t.Errorf("with 104 open stories a load of Active takes %+v among 2000 stories, and %+v among 20000", few, all)
 	}
 	grows(936, life, false)

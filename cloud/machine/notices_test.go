@@ -25,6 +25,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/machine"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
@@ -198,7 +199,7 @@ func TestAMachineIsToldWithinASecondOfEachThingThatIsForIt(t *testing.T) {
 				}},
 				{"a lease has a result", both[:1], func() { f.beat(worker, cloud.Beat{Holds: []cloud.Lease{{ID: lease, Result: "done"}}}) }},
 				{"a lease is taken", both[1:], func() { f.beat(prime, cloud.Beat{Term: term, Commands: true, Ends: []int64{lease}}) }},
-				{"a machine has more places", both[:1], func() { f.beat(worker, cloud.Beat{Offer: json.RawMessage(`{"items":2}`)}) }},
+				{"a machine has more places", both[:1], func() { f.beat(worker, cloud.Beat{Offer: offertest.Of(`{"items":2}`)}) }},
 				{"an act", both[:1], func() { send(cloud.ActMove, "act_a") }},
 				{"an answer", both[:1], func() { send(cloud.ActAnswer, "act_b") }},
 				{"an act that was handed over is taken back", both[:1], func() {

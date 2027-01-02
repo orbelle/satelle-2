@@ -178,11 +178,8 @@ func TestAC1AStubOfATimedOutTestIsKilledWhenTheBinaryEnds(t *testing.T) {
 		t.Fatalf("the helper test did not time out: %v\n%s", err, log)
 	}
 	pids := stubPids(t, out)
-	for deadline := time.Now().Add(10 * time.Second); len(alive(pids)) != 0; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("stub processes outlived the timed-out test: %v\n%s", alive(pids), log)
-		}
-	}
+	Until(t, 50*time.Millisecond, "the stub processes of the timed-out test are gone", func() bool { return len(alive(pids)) == 0 },
+		func() string { return fmt.Sprintf("%v run\n%s", alive(pids), log) })
 }
 
 func TestAC3ProcessesLeftAfterTheSuiteAreStoppedAndShown(t *testing.T) {

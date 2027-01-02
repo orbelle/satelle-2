@@ -2,6 +2,7 @@ package query
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const Version = 1
@@ -50,12 +52,14 @@ type Question struct {
 	After *Mark
 	asks  []ask
 	size  size
+	said  map[string]json.RawMessage
 }
 
 type ask struct {
 	part   *part
 	where  []condition
 	give   []int
+	inner  [][]string
 	chosen bool
 	order  []sorting
 	most   int
@@ -79,14 +83,14 @@ type condition struct {
 func (c condition) moves() bool { return c.older != nil || c.newer != nil }
 
 func Read(data []byte) (*Question, error) {
-	q, asked, err := opened(data)
+	q, asked, err := opened(data, parts)
 	if err != nil {
 		return nil, err
 	}
-	return q, q.take(asked, "where", "give", "order", "most")
+	return q, q.take(asked, parts, "where", "give", "order", "most")
 }
 
-func opened(data []byte) (q *Question, asked map[string]json.RawMessage, err error) {
+func opened(data []byte, parts []part) (q *Question, asked map[string]json.RawMessage, err error) {
 	version, err := versionOf(data)
 	if err != nil {
 		return nil, nil, err
@@ -104,7 +108,7 @@ func opened(data []byte) (q *Question, asked map[string]json.RawMessage, err err
 			return nil, nil, err
 		}
 	}
-	names := Names()
+	names := namesOf(parts)
 	if asked, err = object(whole["parts"], "parts"); err != nil {
 		return nil, nil, err
 	}
@@ -116,10 +120,45 @@ func opened(data []byte) (q *Question, asked map[string]json.RawMessage, err err
 	if len(asked) == 0 {
 		return nil, nil, fmt.Errorf("the question names no part: the parts are %s", strings.Join(names, ", "))
 	}
+	q.said = asked
 	return q, asked, nil
 }
 
-func (q *Question) take(asked map[string]json.RawMessage, keys ...string) error {
+type OnePart struct {
+	*Question
+	Part    string
+	Where   map[string]json.RawMessage
+	Order   []string
+	Most    int
+	ByID    bool
+	Span    ledger.Span
+	Numbers []uint64
+	Items   []string
+}
+
+func (q *Question) ByPart() (all []OnePart, err error) {
+	for _, a := range q.asks {
+		one := OnePart{Question: &Question{asks: []ask{a}}, Part: a.part.name, ByID: a.byID()}
+		if err := json.Unmarshal(q.said[a.part.name], &one); err != nil {
+			return nil, err
+		}
+		if a.part.stream {
+			one.Span = a.span()
+			for _, id := range a.namesOf("id") {
+				one.Numbers = append(one.Numbers, uint64(max(id.(int64), 0)))
+			}
+		}
+		for _, of := range []string{"item", a.part.needs} {
+			for _, id := range a.namesOf(of) {
+				one.Items = append(one.Items, id.(string))
+			}
+		}
+		all = append(all, one)
+	}
+	return all, nil
+}
+
+func (q *Question) take(asked map[string]json.RawMessage, parts []part, keys ...string) error {
 	for i := range parts {
 		if choice, ok := asked[parts[i].name]; ok {
 			a, err := parts[i].asked(choice, keys...)
@@ -245,9 +284,13 @@ func (p *part) asked(data json.RawMessage, keys ...string) (a ask, err error) {
 	}
 	a.give = []int{0}
 	for _, name := range give {
-		i := slices.Index(names, name)
-		if i < 0 {
+		path := strings.Split(name, ".")
+		i := slices.Index(names, path[0])
+		if i < 0 || len(path) > 1 && (path[0] != p.opens || slices.Contains(path, "")) {
 			return a, unknown("give of "+p.name, name, names)
+		}
+		if path[0] == p.opens {
+			a.inner = append(a.inner, path[1:])
 		}
 		if !slices.Contains(a.give, i) {
 			a.give = append(a.give, i)
@@ -263,7 +306,7 @@ func (p *part) asked(data json.RawMessage, keys ...string) (a ask, err error) {
 		if i < 0 {
 			return a, unknown("order of "+p.name, name, names)
 		}
-		if k := p.fields[i].kind; k == texts || k == nested {
+		if k := p.fields[i].kind; k == texts || k == nested || k == made {
 			return a, fmt.Errorf("order of %s: %s holds %s, and nothing is put in order by that", p.name, name, k)
 		}
 		a.order = append(a.order, sorting{i, down})
@@ -290,7 +333,7 @@ func (a ask) names(field string) bool {
 }
 
 func (f column) condition(data json.RawMessage) (c condition, err error) {
-	if f.kind == nested {
+	if f.kind == nested || f.kind == made {
 		return c, fmt.Errorf("holds %s, and no row is chosen by that", f.kind)
 	}
 	switch data = bytes.TrimSpace(data); data[0] {
@@ -450,22 +493,119 @@ func (t *Telling) At(f *Facts) Line {
 	return Line{Version: Version, Last: t.last}
 }
 
-func (t *Telling) Whole(f *Facts) (Line, error) {
+func (t *Telling) Stands(f *Facts) (map[string]Given, error) {
 	t.turn, t.restTurn = time.Time{}, time.Time{}
 	given, all := map[string]Given{}, []told{}
 	for _, a := range t.question.asks {
+		if a.part.stream {
+			continue
+		}
 		rows, err := t.rows(a, f, true)
 		if err != nil {
-			return Line{}, err
+			return nil, err
 		}
 		if given[a.part.name] = whole(rows); a.part.rest {
 			all = append(all, rows...)
 		}
 	}
 	t.digests(all)
+	return given, nil
+}
+
+func (t *Telling) Whole(f *Facts, anew bool, out io.Writer) error {
+	given, err := t.Stands(f)
+	if err != nil {
+		return err
+	}
 	line := t.At(f)
-	line.Parts = given
-	return line, nil
+	line.Anew = anew
+	head, err := line.JSON()
+	if err != nil {
+		return err
+	}
+	before := string(bytes.TrimSuffix(head, []byte("}\n"))) + `,"parts":{`
+	asks := slices.SortedFunc(slices.Values(t.question.asks), func(a, b ask) int { return strings.Compare(a.part.name, b.part.name) })
+	for _, a := range asks {
+		if _, err := fmt.Fprintf(out, "%s%q:", before, a.part.name); err != nil {
+			return err
+		}
+		if before = ","; a.part.stream {
+			err = a.streams(f, out)
+		} else {
+			err = writes(out, given[a.part.name])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(out, "}}\n")
+	return err
+}
+
+func writes(out io.Writer, g Given) error {
+	text, err := encoded(g)
+	if err == nil {
+		_, err = out.Write(bytes.TrimSpace(text))
+	}
+	return err
+}
+
+func (a ask) streams(f *Facts, out io.Writer) error {
+	if _, err := io.WriteString(out, `{"whole":true,"rows":[`); err != nil {
+		return err
+	}
+	given, before := 0, ""
+	write := func(r row) (more bool, err error) {
+		text, err := a.text(r)
+		if err == nil {
+			_, err = io.WriteString(out, before+text)
+		}
+		given, before = given+1, ","
+		return a.most == 0 || given < a.most, err
+	}
+	var err error
+	if a.byID() {
+		err = a.fitting(f, write)
+	} else {
+		err = a.sorted(f, write)
+	}
+	if err == nil {
+		_, err = io.WriteString(out, "]}")
+	}
+	return err
+}
+
+func (a ask) fitting(f *Facts, see func(row) (more bool, err error)) (err error) {
+	failed := a.part.each(f, looking{a, true, func(of any) bool {
+		r, more := row{a.part, of}, true
+		if fits, _ := a.fits(f, r); fits {
+			more, err = see(r)
+		}
+		return more && err == nil
+	}})
+	return cmp.Or(err, failed)
+}
+
+func (a ask) sorted(f *Facts, see func(row) (more bool, err error)) error {
+	var down []bool
+	for _, by := range a.order {
+		down = append(down, by.down)
+	}
+	return f.Sorted(down, func(add func(id int64, by []any) error) error {
+		return a.fitting(f, func(r row) (bool, error) { return true, add(r.value(0).(int64), a.by(r)) })
+	}, func(id int64) (more bool, err error) {
+		found := false
+		one := ask{part: a.part, where: []condition{{one: []any{id}}}}
+		err = one.fitting(f, func(r row) (bool, error) {
+			found = true
+			more, err = see(r)
+			return false, err
+		})
+		if err == nil && !found {
+			err = fmt.Errorf("entry %d of the ledger was there, and is gone", id)
+		}
+		return more, err
+	})
 }
 
 func (t *Telling) From(f *Facts, rest string) error {
@@ -580,6 +720,29 @@ func (t *Telling) digests(rows []told) {
 	t.last.Rest = hex.EncodeToString(sum.Sum(nil)[:8])
 }
 
+func (a ask) fits(f *Facts, r row) (fits bool, next time.Time) {
+	for _, c := range a.where {
+		if !c.moves() && !c.fits(r.value(c.field), f.At) {
+			return false, next
+		}
+	}
+	fits = true
+	for _, c := range a.where {
+		if c.moves() {
+			next = sooner(next, c.turns(r.value(c.field), f.At), f.At)
+			fits = fits && c.fits(r.value(c.field), f.At)
+		}
+	}
+	return fits, next
+}
+
+func (a ask) by(r row) (values []any) {
+	for _, by := range a.order {
+		values = append(values, r.value(by.field))
+	}
+	return values
+}
+
 func (t *Telling) rows(a ask, f *Facts, whole bool) (given []told, err error) {
 	turn := &t.turn
 	if a.part.rest {
@@ -595,29 +758,13 @@ func (t *Telling) rows(a ask, f *Facts, whole bool) (given []told, err error) {
 	var fit []chosen
 	see := func(of any) bool {
 		r := row{a.part, of}
-		for _, c := range a.where {
-			if !c.moves() && !c.fits(r.value(c.field), f.At) {
-				return true
-			}
-		}
-		next, fits := time.Time{}, true
-		for _, c := range a.where {
-			if c.moves() {
-				next = sooner(next, c.turns(r.value(c.field), f.At), f.At)
-				fits = fits && c.fits(r.value(c.field), f.At)
-			}
-		}
+		fits, next := a.fits(f, r)
 		if !a.part.stream {
 			*turn = sooner(*turn, next, f.At)
 		}
-		if !fits {
-			return true
+		if fits {
+			fit = append(fit, chosen{r, a.by(r)})
 		}
-		one := chosen{row: r}
-		for _, by := range a.order {
-			one.by = append(one.by, r.value(by.field))
-		}
-		fit = append(fit, one)
 		return !a.part.stream || !whole || a.most == 0 || !a.byID() || len(fit) < a.most
 	}
 	if err := a.part.each(f, looking{a, whole, see}); err != nil {
@@ -664,14 +811,45 @@ func (a ask) text(r row) (string, error) {
 		if i != 0 {
 			text.WriteByte(',')
 		}
-		value, err := encoded(r.plain(field))
+		name, v := a.part.fields[field].name, r.plain(field)
+		if name == a.part.opens && !namesWhole(a.inner) {
+			v = within(v, a.inner)
+		}
+		value, err := encoded(v)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&text, "%q:%s", a.part.fields[field].name, bytes.TrimSpace(value))
+		fmt.Fprintf(&text, "%q:%s", name, bytes.TrimSpace(value))
 	}
 	text.WriteByte('}')
 	return text.String(), nil
+}
+
+func namesWhole(paths [][]string) bool {
+	return slices.ContainsFunc(paths, func(path []string) bool { return len(path) == 0 })
+}
+
+func within(v any, paths [][]string) map[string]any {
+	var all map[string]json.RawMessage
+	if text, ok := v.(json.RawMessage); !ok || json.Unmarshal(text, &all) != nil {
+		return map[string]any{}
+	}
+	below, some := map[string][][]string{}, map[string]any{}
+	for _, path := range paths {
+		below[path[0]] = append(below[path[0]], path[1:])
+	}
+	for name, paths := range below {
+		value, has := all[name]
+		if !has {
+			continue
+		}
+		if namesWhole(paths) {
+			some[name] = value
+		} else if inner := within(value, paths); len(inner) != 0 {
+			some[name] = inner
+		}
+	}
+	return some
 }
 
 func (r row) plain(field int) any {

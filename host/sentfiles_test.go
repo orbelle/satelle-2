@@ -3,7 +3,9 @@ package host
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestAResultWhoseFilesCannotBeSentDoesNotCount(t *testing.T) {
@@ -130,36 +133,38 @@ func TestServeTakesTheFilesOfAnEndedItemFromTheRemoteAndLeavesThoseOfAnOpenOne(t
 
 func TestFilesThatAreSentAndFetchedSeveralTimesAtOnceArrive(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.published()
-	c := w.clone()
-	w.apply()
-	c.apply()
-	git(t, c.Root, "remote", "set-url", "origin", git(t, w.Root, "remote", "get-url", "origin"))
-	p, to := w.story("sto_1", ""), c.story("sto_1", "")
-	write(t, filepath.Join(p.dir, "paper"), "made\n")
-	files := w.revision("sto_1").ID
-	must(t, w.sendFiles(t.Context(), p, files))
-	var all sync.WaitGroup
-	for range 8 {
-		for what, does := range map[string]func() error{
-			"sent":    func() error { return w.sendFiles(t.Context(), p, files) },
-			"fetched": func() error { return c.fetchFiles(t.Context(), to, files) },
-		} {
-			all.Go(func() {
-				if err := does(); err != nil {
-					t.Errorf("the files are not %s: %v", what, err)
-				}
-			})
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.published()
+		c := w.clone()
+		w.apply()
+		c.apply()
+		git(t, c.Root, "remote", "set-url", "origin", git(t, w.Root, "remote", "get-url", "origin"))
+		p, to := w.story("sto_1", ""), c.story("sto_1", "")
+		write(t, filepath.Join(p.dir, "paper"), "made\n")
+		files := w.revision("sto_1").ID
+		must(t, w.sendFiles(t.Context(), p, files))
+		var all sync.WaitGroup
+		for range 8 {
+			for what, does := range map[string]func() error{
+				"sent":    func() error { return w.sendFiles(t.Context(), p, files) },
+				"fetched": func() error { return c.fetchFiles(t.Context(), to, files) },
+			} {
+				all.Go(func() {
+					if err := does(); err != nil {
+						t.Errorf("the files are not %s: %v", what, err)
+					}
+				})
+			}
 		}
-	}
-	all.Wait()
-	must(t, c.hasWork(t.Context(), to, files))
-	for _, at := range []string{w.Root, p.gitDir, c.Root, to.gitDir} {
-		if left := git(t, at, "for-each-ref", "refs/satelle/files/"); left != "" {
-			t.Errorf("%s still has %s", at, left)
+		all.Wait()
+		must(t, c.hasWork(t.Context(), to, files))
+		for _, at := range []string{w.Root, p.gitDir, c.Root, to.gitDir} {
+			if left := git(t, at, "for-each-ref", "refs/satelle/files/"); left != "" {
+				t.Errorf("%s still has %s", at, left)
+			}
 		}
-	}
+	})
 }
 
 func (m *member) lastOn(id, step string) (who string) {
@@ -170,4 +175,36 @@ func (m *member) lastOn(id, step string) (who string) {
 		}
 	}
 	return who
+}
+
+func TestNothingThatCarriedFilesStaysWhenAnotherGitHoldsTheRefsForLong(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.published()
+	w.apply()
+	p := w.story("sto_1", "")
+	write(t, filepath.Join(p.dir, "paper"), "made\n")
+	files := w.revision("sto_1").ID
+	git(t, w.Root, "config", "core.packedRefsTimeout", "0")
+	held := filepath.Join(w.Root, ".git", "packed-refs.lock")
+	write(t, held, "")
+	ended := make(chan error, 1)
+	go func() { ended <- w.sendFiles(t.Context(), p, files) }()
+	removes := func() bool {
+		locks, err := filepath.Glob(filepath.Join(w.Root, ".git", "refs", "satelle", "files", "sto_1", "*.lock"))
+		must(t, err)
+		return slices.ContainsFunc(locks, func(lock string) bool { return exists(strings.TrimSuffix(lock, ".lock")) })
+	}
+	testutil.Until(t, time.Millisecond, "what carried the files is being removed", func() bool { return removes() || len(ended) == 1 }, nil)
+	if out, err := exec.Command("git", "-C", w.Root, "-c", "core.packedRefsTimeout=1000", "pack-refs").CombinedOutput(); err == nil || !strings.Contains(string(out), "packed-refs.lock") {
+		t.Fatalf("a git that waits a second for the refs did not give up: %v %s", err, out)
+	}
+	if len(ended) == 1 || !removes() {
+		t.Error("what carried the files is not waited for while another git holds the refs")
+	}
+	must(t, os.Remove(held))
+	must(t, <-ended)
+	if left := git(t, w.Root, "for-each-ref", "refs/satelle/files/"); left != "" {
+		t.Errorf("the factory still has %s", left)
+	}
 }

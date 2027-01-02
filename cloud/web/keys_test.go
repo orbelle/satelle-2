@@ -437,7 +437,7 @@ func TestAC1AKeyForWorkSaysWhatItCanDoAndCountsOnceConfirmed(t *testing.T) {
 		t.Fatalf("AC1: %+v %v", made, err)
 	}
 	for _, want := range []string{"<h1>Make the key remotes?</h1>", "signs machines in for the factory trial, with nobody present", "Several machines may use it at once.",
-		"They may join the factory trial, take its work, record what they did and leave.", "While one of them is prime, it leads the factory as its orchestrator.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
+		"They may join the factory trial, take its work, record what they did and leave.", "While one of them is prime, it leads the factory.", "reaches no other factory, does no act of a person, and makes or lists no key", "<dd>the factory trial only, for work only</dd>"} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC1: the page lacks %s:\n%s", want, page.Body)
 		}
@@ -786,5 +786,23 @@ func TestSettingsSaysWhichKeyNobodyConfirmed(t *testing.T) {
 	}
 	if _, err := at.Head(t.Context(), "trial"); client.Status(err) != http.StatusUnauthorized {
 		t.Errorf("a sign-in of the key that was revoked: %v", err)
+	}
+}
+
+func TestAKeySignsInForTheMainAddressOrAFormerOne(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Former = []string{old}
+	m := newMaker(t, s)
+	key, _ := m.key("ci", "")
+	f := front{t, m.server}
+	for _, at := range []string{m.server, old} {
+		for server, want := range map[string]int{m.server: http.StatusOK, old: http.StatusOK, old + ":443": http.StatusOK, "https://another.example": http.StatusForbidden} {
+			said := m.statement(key)
+			said.Server = server
+			if status, _, body := f.asks(asksWith(http.MethodPost, at+cloud.KeyTokenPath, encoded(t, signed(key, said)), "Content-Type", "application/json")); status != want {
+				t.Errorf("what was signed for %s is answered %d at %s: %s", server, status, at, body)
+			}
+		}
 	}
 }

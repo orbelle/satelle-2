@@ -25,7 +25,7 @@ import (
 
 const patience = testutil.Patience
 
-var program string
+var program, calm string
 
 type built struct{ m *testing.M }
 
@@ -35,7 +35,8 @@ func (b built) Run() int {
 		panic(err)
 	}
 	program = filepath.Join(dir, "satelle")
-	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
+	calm = "-X github.com/orbelle/satelle/v2/host.procDir=" + filepath.Join(dir, "proc")
+	if out, err := exec.Command("go", "build", "-ldflags", calm, "-o", program, ".").CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "%s", out)
 		return 1
 	}
@@ -330,17 +331,6 @@ func (w *world) status() host.Status {
 func (w *world) lacksForWork() []cloud.Lack {
 	w.t.Helper()
 	return slices.DeleteFunc(w.status().Lacks, func(l cloud.Lack) bool { return l.What == "agents kept from secrets" })
-}
-
-func (w *world) lackIsListed() (actions int) {
-	w.t.Helper()
-	if testutil.LandlockLacks() == nil {
-		return 0
-	}
-	w.until("status lists that agents are not kept from secrets", func() bool {
-		return slices.ContainsFunc(w.status().Troubles, func(t engine.Trouble) bool { return t.Title == "agents kept from secrets: missing" })
-	})
-	return 1
 }
 
 func countIn(text, heading string) (n int) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +11,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/post"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/slack"
 	"github.com/orbelle/satelle/v2/cloud/store"
@@ -31,7 +32,7 @@ type source struct {
 	store  *store.Server
 	base   string
 	report *service.Report
-	mail   bool
+	mail   *post.Office
 	slack  *slack.Carrier
 	github *github.App
 	log    cloud.Log
@@ -49,16 +50,12 @@ func listed(held []cloud.Factory) (list []pages.Factory) {
 	return list
 }
 
-func (o source) State(ctx context.Context, factory, form string) (*store.State, error) {
-	return o.store.State(ctx, sessionOf(ctx).In(factory), form)
+func (o source) Live(ctx context.Context, factory string, dated bool, shown string) (*store.Live, error) {
+	return o.store.Live(ctx, sessionOf(ctx).In(factory), dated, shown)
 }
 
-func (o source) CatchUp(ctx context.Context, factory string) error {
-	return o.store.CatchUp(ctx, sessionOf(ctx).In(factory))
-}
-
-func (o source) Live(ctx context.Context, factory string, dated bool) (*store.Live, error) {
-	return o.store.Live(ctx, sessionOf(ctx).In(factory), dated)
+func (o source) Asked(ctx context.Context, factory string, q *query.Question, own *string) (*store.Live, error) {
+	return o.store.Asked(ctx, sessionOf(ctx).In(factory), q, own)
 }
 
 func (source) Sent(l *store.Live, about ...string) ([]cloud.Act, error) { return l.Sent(about...) }
@@ -69,24 +66,6 @@ func (o source) Stamps(ctx context.Context) ([]store.Stamp, error) {
 	return o.store.Stamps(ctx, sessionOf(ctx).ID)
 }
 
-func (source) Around(o *store.State) pages.Around { return o }
-
-func (o source) Numbers(ctx context.Context, form string) ([]store.Numbers, error) {
-	return o.store.Numbers(ctx, sessionOf(ctx).ID, form)
-}
-
-func (o source) Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
-	return o.store.Ledger(ctx, sessionOf(ctx).ID, factory, span, most, each)
-}
-
-func (o source) Picked(ctx context.Context, factory string, sequences []uint64) ([]ledger.Event, error) {
-	events, err := o.store.Picked(ctx, sessionOf(ctx).ID, factory, sequences)
-	if err != nil {
-		o.log.Printf("the history of an item cannot be read: %v", err)
-	}
-	return events, err
-}
-
 func (o source) Settings(ctx context.Context, factory string) (ledger.Event, bool, error) {
 	return o.store.Settings(ctx, sessionOf(ctx).ID, factory)
 }
@@ -95,11 +74,11 @@ func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
 }
 
-func (o source) Look(ctx context.Context, factory, form string) func(context.Context) (pages.Seen, error) {
+func (o source) Look(ctx context.Context, factory string) func(context.Context) (pages.Seen, error) {
 	person := sessionOf(ctx)
 	return func(ctx context.Context) (seen pages.Seen, err error) {
 		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
-			seen.Head, seen.Reached, seen.Hosts, err = o.store.Look(ctx, person.ID, person.In(factory), form)
+			seen.Head, seen.Reached, seen.Hosts, err = o.store.Look(ctx, person.ID, person.In(factory))
 			return err
 		})
 		return seen, err
@@ -118,7 +97,7 @@ func (o source) Remove(ctx context.Context, factory string, host int64) error {
 	return o.store.Remove(ctx, sessionOf(ctx).ID, factory, host)
 }
 
-func (o source) LookAll(ctx context.Context, form string) func(context.Context) (pages.Seen, error) {
+func (o source) LookAll(ctx context.Context) func(context.Context) (pages.Seen, error) {
 	person := sessionOf(ctx)
 	return func(ctx context.Context) (seen pages.Seen, err error) {
 		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
@@ -127,12 +106,7 @@ func (o source) LookAll(ctx context.Context, form string) func(context.Context) 
 				return err
 			}
 			seen.Factories = listed(held)
-			if seen.Stamps, err = o.store.Stamps(ctx, person.ID); err != nil {
-				return err
-			}
-			if slices.ContainsFunc(seen.Stamps, func(s store.Stamp) bool { return !s.Ready }) {
-				seen.Numbers, err = o.store.Numbers(ctx, person.ID, form)
-			}
+			seen.Stamps, err = o.store.Stamps(ctx, person.ID)
 			return err
 		})
 		return seen, err
@@ -192,7 +166,7 @@ func (o source) mayChange(s *session, factory string, err error) error {
 }
 
 func (w *web) newPages() *pages.Pages {
-	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail != nil, w.Slack, w.GitHub, w.Log, w}, pages.Site{
+	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail, w.Slack, w.GitHub, w.Log, w}, pages.Site{
 		Base:   w.Base,
 		Files:  w.Contents != nil,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context()), r.URL.Path) },
@@ -204,18 +178,21 @@ func (w *web) newPages() *pages.Pages {
 				return err
 			}, w.fault).ServeHTTP(out, r)
 		},
-		Version: w.Version,
-		Form:    w.Form,
-		Folded:  w.Report.Folded,
-		Shown:   w.Report.Shown,
 	})
+}
+
+func visits(r *http.Request) (factory string) {
+	path, of := strings.CutPrefix(r.URL.Path, pages.Root)
+	if name, at, in := strings.Cut(path, "/"); of && in && at != "changes" && r.Header.Get(pages.Refreshes) == "" {
+		factory = name
+	}
+	return factory
 }
 
 func (w *web) factory(out http.ResponseWriter, r *http.Request, s session) error {
 	w.strict(out)
-	name, at, in := strings.Cut(strings.TrimPrefix(r.URL.Path, pages.Root), "/")
-	if in && at != "changes" && r.Header.Get(pages.Refreshes) == "" {
-		w.visit(r.Context(), service.KindPage, &s, name)
+	if visits(r) != "" && s.reader {
+		w.visit(r.Context(), service.KindPage, &s, visits(r))
 	}
 	asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
 	w.pages.ServeHTTP(out, asked)

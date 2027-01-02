@@ -17,13 +17,14 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
-	OpAside   = "host.set-aside"
+	OpAside   = query.OpAside
 	asideFile = "ledger-aside-"
 )
 
@@ -282,7 +283,9 @@ func (s *shift) turn(ctx context.Context) {
 }
 
 func Says() cloud.Beat {
-	return cloud.Beat{Acts: true, Clients: true, Members: true, Services: true, Readers: true, Questions: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Issues: true, Keys: true, Attachments: true, AnswerAttachments: true, Commands: true}
+	b := cloud.Knowing()
+	b.Acts, b.Duties, b.Attachments, b.Commands = true, true, true, true
+	return b
 }
 
 func Rests(left time.Duration, busy bool) time.Duration {
@@ -314,7 +317,7 @@ func (s *shift) take(ctx context.Context) error {
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
 	b := Says()
-	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves()
+	b.Leaves = lacks != nil && s.done == nil || drains && f.role.leaves() || f.standsBack(j, j.Hosts)
 	b.Commands = f.Carry != nil
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
@@ -375,6 +378,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.hearing.goes(now, j.Name)
 	}
 	f.role.know(n.Hosts)
+	f.still.hears(n.Hosts)
 	f.role.expects(n.Others)
 	everyone := slices.Concat(n.Hosts, n.Left)
 	if lacks == nil {
@@ -467,7 +471,7 @@ func (s *shift) take(ctx context.Context) error {
 		limited, cancel := context.WithTimeout(ctx, bringing)
 		err := f.follow(limited, at, j, n.Head, true, s.halt)
 		cancel()
-		behind := err == nil && s.done == nil && f.lacks(ctx) != nil
+		behind := err == nil && s.done == nil && (f.lacks(ctx) != nil || f.standsBack(j, n.Hosts))
 		if err == nil && !behind {
 			err = f.amend(j, func(now *joined) { now.Until = f.role.good(n.Term, until) })
 		}
@@ -487,7 +491,7 @@ func (s *shift) take(ctx context.Context) error {
 		noted := errors.Join(f.record(n.Hosts), f.settleAsides(), f.recount(ctx))
 		f.role.set(false, others, n.Term, f.role.good(n.Term, until))
 		if s.done == nil {
-			noted = errors.Join(noted, f.endsCut())
+			noted = errors.Join(noted, f.endsCut(func(a engine.Action) bool { _, away := f.away(a.Worker); return away }))
 		}
 		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
 		taken := f.take(s.ctx, n.Leases)
@@ -531,6 +535,12 @@ func (s *shift) take(ctx context.Context) error {
 		return errors.Join(err, left)
 	}
 	return err
+}
+
+func (f *Factory) standsBack(j *joined, hosts []cloud.Host) bool {
+	making, failed := f.start.now()
+	return making && !before(j.Until) && thisOf(hosts).Leads() &&
+		slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This && h.Leads() && (!failed || h.Serves && !h.Making()) })
 }
 
 func (f *Factory) leaving() cloud.Beat {
@@ -580,6 +590,7 @@ func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (s client
 		return s, asked, n, err
 	}
 	err = answered(whole, err)
+	f.still.calls(asked, !unanswered(err))
 	return s, asked, n, errors.Join(err, f.heardOf(j, asked, err))
 }
 
@@ -635,24 +646,9 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		}
 	}
 	halt()
-	from := max(min(j.Sent, last, head.Sequence), 1) - 1
-	mine, err := f.store.Read(from)
+	mine, theirs, same, err := f.branched(ctx, s, j, last, head)
 	if err != nil {
 		return err
-	}
-	if len(mine) == 0 {
-		return errors.New("this machine has joined and its ledger is gone")
-	}
-	theirs, err := Fetched(ctx, s, j.Name, from, mine[0].Prev)
-	if err != nil {
-		return err
-	}
-	same := 0
-	for same < min(len(mine), len(theirs)) && mine[same].Hash == theirs[same].Hash {
-		same++
-	}
-	if same == 0 {
-		return fmt.Errorf("the hub holds another ledger as %s, and this one is left as it is", j.Name)
 	}
 	common, _ := ledger.Head(mine[:same])
 	theirs = theirs[same:]
@@ -665,10 +661,12 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 				return err
 			}
 			f.told = told{}
+			f.saidAt.Store(nil)
 			f.pending.forget()
 			f.restarts.Add(1)
 			return nil
 		})
+		f.looksAtStart()
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
 	}
@@ -679,6 +677,26 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		common, _ = ledger.Head(theirs)
 	}
 	return f.sent(j, common)
+}
+
+func (f *Factory) branched(ctx context.Context, s client.SignIn, j *joined, last uint64, head cloud.Head) (mine, theirs []ledger.Event, same int, err error) {
+	from := max(min(j.Sent, last, head.Sequence), 1) - 1
+	if mine, err = f.store.Read(from); err != nil {
+		return nil, nil, 0, err
+	}
+	if len(mine) == 0 {
+		return nil, nil, 0, errors.New("this machine has joined and its ledger is gone")
+	}
+	if theirs, err = Fetched(ctx, s, j.Name, from, mine[0].Prev); err != nil {
+		return nil, nil, 0, err
+	}
+	for same < min(len(mine), len(theirs)) && mine[same].Hash == theirs[same].Hash {
+		same++
+	}
+	if same == 0 {
+		return nil, nil, 0, fmt.Errorf("the hub holds another ledger as %s, and this one is left as it is", j.Name)
+	}
+	return mine, theirs, same, nil
 }
 
 func (f *Factory) setAside(events []ledger.Event) error {
@@ -703,20 +721,11 @@ func (f *Factory) setAside(events []ledger.Event) error {
 	return os.Rename(part.Name(), f.runtime(name))
 }
 
-type setAside struct {
-	Host   string
-	File   string
-	Events int
-	Reason string
-
-	Results []outcome `json:",omitempty"`
-}
-
 func (f *Factory) recorded(file string) (bool, error) {
 	_, err := f.pended()
 	f.pending.mu.Lock()
 	defer f.pending.mu.Unlock()
-	return f.pending.files[file], err
+	return f.pending.sides.Files[file], err
 }
 
 func (f *Factory) record(hosts []cloud.Host) error {
@@ -734,7 +743,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				results = resultsOf(h, a.File)
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, cloud.Short(h.Worker(), hosts), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, results}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{Host: cloud.NameOf(hosts, h.ID), File: a.File, Events: a.Events, Reason: why, Results: results}, satelle); err != nil {
 				return err
 			}
 		}
@@ -760,6 +769,14 @@ func (e Elsewhere) Error() string {
 }
 
 func (f *Factory) MayChange(ctx context.Context, act string) error {
+	err := f.mayChange(ctx, act)
+	if f.pull != nil && (err == nil || errors.As(err, new(Away))) {
+		return f.Whole(act)
+	}
+	return err
+}
+
+func (f *Factory) mayChange(ctx context.Context, act string) error {
 	j, err := f.joined()
 	if j == nil || err != nil {
 		return err

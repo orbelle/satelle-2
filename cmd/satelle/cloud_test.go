@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -22,6 +23,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -36,10 +39,17 @@ type cloudStandIn struct {
 	old    bool
 	rights []string
 	work   bool
+	only   string
+	gives  cloud.GitToken
+	shut   bool
+
+	questions int
+	orders    []cloud.Order
 
 	commands []cloud.Command
 	carries  func(c cloud.Command) cloud.Answer
 	back     []string
+	leads    map[string]*ledStandIn
 
 	contents map[string]string
 	items    map[string]cloud.FoundItem
@@ -47,14 +57,23 @@ type cloudStandIn struct {
 
 	services *cloud.Services
 
+	gitHub      func(cloud.AskGitHub) (cloud.GitHubTold, error)
+	askedGitHub []cloud.AskGitHub
+
 	answers http.Handler
 	named   string
 	reached map[string]int
 }
 
+type ledStandIn struct {
+	commands bool
+	handed   []cloud.Command
+	answers  map[string]cloud.Answer
+}
+
 func newCloud(t *testing.T) *cloudStandIn {
 	t.Helper()
-	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}, reached: map[string]int{}}
+	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}, reached: map[string]int{}, leads: map[string]*ledStandIn{}}
 	mux := http.NewServeMux()
 	handle := func(pattern string, answer func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -112,7 +131,7 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		for name, public := range s.keys {
 			if cloud.Fingerprint(public) == said.Key && said.Value == "a-challenge" && ed25519.Verify(public, signed.Message(), signed.Signature) {
-				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name, Work: s.work}, nil
+				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name, Work: s.work, Factory: s.only}, nil
 			}
 		}
 		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
@@ -121,6 +140,9 @@ func newCloud(t *testing.T) *cloudStandIn {
 		var join cloud.Join
 		if err := json.NewDecoder(r.Body).Decode(&join); err != nil {
 			return nil, err
+		}
+		if s.shut {
+			return nil, cloud.Refuse(http.StatusForbidden, "the factory is shut")
 		}
 		if join.Does != "" && staff.Fits(join.Does, s.rights) != join.Does {
 			return nil, cloud.Refuse(http.StatusForbidden, "%s needs the right %s", join.Does, staff.Needs(join.Does))
@@ -132,6 +154,20 @@ func newCloud(t *testing.T) *cloudStandIn {
 			s.events[join.Name] = []ledger.Event{join.First}
 		}
 		return s.head(join.Name), nil
+	})
+	of("POST "+cloud.GitTokenPath, func(*http.Request, *cloud.Host, string) (any, error) {
+		if s.gives.Token == "" {
+			return nil, cloud.Refuse(http.StatusNotFound, "there is no git token")
+		}
+		return s.gives, nil
+	})
+	of("POST "+cloud.GitHubPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		var ask cloud.AskGitHub
+		if err := json.NewDecoder(r.Body).Decode(&ask); err != nil {
+			return nil, err
+		}
+		s.askedGitHub = append(s.askedGitHub, ask)
+		return s.gitHub(ask)
 	})
 	of("GET "+cloud.HeadPath, func(_ *http.Request, _ *cloud.Host, factory string) (any, error) { return s.head(factory), nil })
 	of("GET "+cloud.EventsPath, func(r *http.Request, _ *cloud.Host, factory string) (any, error) {
@@ -151,6 +187,10 @@ func newCloud(t *testing.T) *cloudStandIn {
 		return s.head(factory), nil
 	})
 	of("GET "+cloud.HostsPath, func(_ *http.Request, this *cloud.Host, _ string) (any, error) { return s.seenBy(this), nil })
+	of("POST "+cloud.HandBackPath, func(_ *http.Request, this *cloud.Host, _ string) (any, error) {
+		this.HandedBack = true
+		return s.seenBy(this), nil
+	})
 	of("POST "+cloud.PrimePath, func(r *http.Request, this *cloud.Host, factory string) (any, error) {
 		var beat cloud.Beat
 		if err := json.NewDecoder(r.Body).Decode(&beat); err != nil {
@@ -160,7 +200,11 @@ func newCloud(t *testing.T) *cloudStandIn {
 			s.prime = this.ID
 		}
 		this.Seen, this.Serves, this.Version, this.Agents, this.Offer, this.Aside = time.Now().UTC(), !beat.Leaves, beat.Version, beat.Agents, beat.Offer, beat.Aside
-		return cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}, nil
+		n := cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}
+		if n.Prime && beat.Term == n.Term {
+			n.Commands = s.led(factory).hands(beat)
+		}
+		return n, nil
 	})
 	commanded := func(id string) (any, error) {
 		for _, c := range s.commands {
@@ -180,6 +224,16 @@ func newCloud(t *testing.T) *cloudStandIn {
 		c.Host, c.Account = this.ID, this.Principal
 		s.commands = append(s.commands, c)
 		return commanded(c.ID)
+	})
+	of("POST "+cloud.OrdersPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		var o cloud.Order
+		err := json.NewDecoder(r.Body).Decode(&o)
+		s.orders = append(s.orders, o)
+		return cloud.Answer{ID: o.ID, Story: "12"}, err
+	})
+	of("POST "+cloud.QueryPath, func(r *http.Request, this *cloud.Host, factory string) (any, error) {
+		s.questions++
+		return s.answersQuestion(r.Body, this, factory)
 	})
 	of("GET "+cloud.CommandsPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
 		return commanded(r.URL.Query().Get("id"))
@@ -222,6 +276,86 @@ func newCloud(t *testing.T) *cloudStandIn {
 	s.Server = httptest.NewServer(s.answers)
 	t.Cleanup(s.Close)
 	return s
+}
+
+func (s *cloudStandIn) led(factory string) *ledStandIn {
+	if s.leads[factory] == nil {
+		s.leads[factory] = &ledStandIn{answers: map[string]cloud.Answer{}}
+	}
+	return s.leads[factory]
+}
+
+func (l *ledStandIn) hands(beat cloud.Beat) (open []cloud.Command) {
+	l.commands = beat.Commands
+	for _, a := range beat.Answers {
+		l.answers[a.ID] = a
+	}
+	for _, c := range l.handed {
+		if _, answered := l.answers[c.ID]; !answered && l.commands {
+			open = append(open, c)
+		}
+	}
+	return open
+}
+
+func (s *cloudStandIn) answersQuestion(question io.Reader, this *cloud.Host, factory string) (any, error) {
+	data, err := io.ReadAll(question)
+	if err != nil {
+		return nil, err
+	}
+	q, err := query.ReadAsked(data)
+	if err != nil {
+		return nil, err
+	}
+	events, now := s.events[factory], time.Now()
+	applied, state, err := engine.Fold(events)
+	if err != nil {
+		return nil, err
+	}
+	of := func(part string, named []any) (rows []query.Values, err error) {
+		switch part {
+		case "applied":
+			return []query.Values{query.InForce(applied, state)}, nil
+		case "status":
+			o := query.StatusOf{At: now, Due: engine.Decide(applied, state, now), Crew: query.Crew{Applied: applied, State: state, Hosts: s.seenBy(this)}}
+			return []query.Values{o.Says(query.Asides{}, func(engine.Action) (time.Duration, bool) { return 0, false })}, nil
+		}
+		for _, one := range named {
+			switch id, _ := one.(string); {
+			case part == "record":
+				if n := one.(int64); n > 0 && n <= int64(len(events)) {
+					rows = append(rows, query.Values{"id": n, "hash": events[n-1].Hash, "prev": events[n-1].Prev, "event": events[n-1]})
+				}
+			case part == query.Versions && applied.Sets[id] != nil:
+				rows = append(rows, query.Values{"id": id, "commit": query.CommitOf(applied.Sets[id]), "set": applied.Sets[id]})
+			case part == "item" && state.Items[id] != nil:
+				text, err := engine.WriteItem(*state.Items[id])
+				if err != nil {
+					return nil, err
+				}
+				rows = append(rows, query.Values{"id": id, "state": json.RawMessage(text)})
+			}
+		}
+		return rows, nil
+	}
+	head := s.head(factory)
+	f := &query.Facts{Event: head.Sequence, Hash: head.Hash, At: now, Applied: applied, State: state, Hosts: s.seenBy(this), Reads: func(string) error { return nil }, Of: of,
+		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
+			for _, e := range events {
+				if e.Sequence >= span.From && e.Sequence <= span.To && !each(e) {
+					break
+				}
+			}
+			return nil
+		}}
+	r, err := query.Begin(factory, q.After, head.Sequence, head.Hash, func(uint64) (string, error) { return "", nil })
+	if err == nil {
+		_, err = r.Answers(q, f, q.Room())
+	}
+	if err != nil {
+		return nil, err
+	}
+	return r.Says(""), nil
 }
 
 func (s *cloudStandIn) names(address string) {

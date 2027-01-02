@@ -26,7 +26,7 @@ func TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt(t *testing.T) {
 	})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOf("containers", "--work")
+	key := person.keyOf("trial", "containers", "--work")
 	leads := w.container("leads", key, "SATELLE_CAN_RUN=orchestrator")
 	w.await("the container that can orchestrate is prime", func() bool { return leads.status().prime() })
 
@@ -35,7 +35,7 @@ func TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt(t *testing.T) {
 	waits := regexp.MustCompile(`\n +builder +1 waiting +0 there, 0 of them on their way +1 wanted +fewest 0, most 1\n +used today: 1 of 9 hours\n +asked to start builder since `)
 	w.await("status says that the story waits for a machine of the pool", func() bool { return waits.MatchString(leads.ok("status")) })
 	builder := w.container("builder", key, "SATELLE_CAN_RUN=builder")
-	w.await("the machine is listed", func() bool { return strings.Contains(builder.ok("status"), "this machine: stands by") })
+	w.await("the machine is listed", func() bool { return strings.Contains(builder.ok("status"), "this machine: worker, ") })
 	cloudtest.Exec(t, w.db.Owner, "UPDATE cloud.credentials SET machine = 'builder-1' WHERE id = "+strings.TrimPrefix(builder.shownAs(), "machine-"))
 	w.await("the container that leads knows the machine by its name", func() bool { return strings.Contains(leads.ok("status"), "builder-1") })
 	did := []string{"first on " + builder.worker(), "first neat on " + builder.worker()}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -113,7 +114,7 @@ func TestWhenAnAgentAtItsLimitIsAskedAgainAndWhere(t *testing.T) {
 		at(3, "placed", func(h *hearing) { h.host.Does = "watch" }),
 		at(4, "placed", func(h *hearing) { h.offer.Has = nil }),
 		at(5, "placed", func(h *hearing) { h.offer.Lacks[agentOf("placed")] = "cannot: Not logged in" }),
-		at(6, "placed", func(h *hearing) { h.host.Offer = json.RawMessage(`{"cannot":"it has no factory"}`) }),
+		at(6, "placed", func(h *hearing) { h.host.Offer = offertest.Of(`{"cannot":"it has no factory"}`) }),
 		at(7, "placed", func(h *hearing) { h.offer.Absent = []string{"placed"} }),
 	}
 	is("where none can", look("placed", a, 61*time.Minute, never...))
@@ -176,9 +177,8 @@ func TestAMachineWithoutTheProgramOfAnAgentAtItsLimitIsNotToAskIt(t *testing.T) 
 		must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: of, Until: time.Now().Add(100 * time.Hour), Named: true}, satelle))
 	}
 	must(t, w.learn(t.Context()))
-	text := w.offer(t.Context())
-	var o offer
-	must(t, json.Unmarshal(text, &o))
+	sent := w.offer(t.Context())
+	o := sent.Said()
 	if !slices.Contains(o.Has, agentOf("here")) || !slices.Contains(o.Has, agentOf("lost")) {
 		t.Fatalf("at their limit the machine offers %v", o.Has)
 	}
@@ -191,7 +191,7 @@ func TestAMachineWithoutTheProgramOfAnAgentAtItsLimitIsNotToAskIt(t *testing.T) 
 	}
 	is("this machine", cloud.Host{Machine: "nut", This: true}, 1)
 	t.Setenv("PATH", path)
-	is("another machine", cloud.Host{ID: 2, Machine: "box", Serves: true, Offer: text}, 2)
+	is("another machine", cloud.Host{ID: 2, Machine: "box", Serves: true, Offer: sent}, 2)
 }
 
 func limitedAgents(model string) string {
@@ -224,56 +224,59 @@ func TestALimitStandsWhenTheAgentDoesNotAnswer(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			model := "stands-" + strings.ReplaceAll(name, " ", "-")
-			asked := filepath.Join(t.TempDir(), "asked")
-			runsAs(t, model, "echo asked >> "+asked+"\n"+c.script)
-			w := newSmall(t)
-			w.put(map[string]string{agentsFile: limitedAgents(model)})
-			w.story("sto_1", "child")
-			coder, err := w.agent(t.Context(), "", "coder")
-			must(t, err)
-			must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: engine.AtMachine{Account: engine.Account{Agent: "coder", Program: "claude", Model: model}}, Until: until, Named: true}, satelle))
-			here := []cloud.Host{{Machine: "nut", This: true}}
-			turn := func() {
-				t.Helper()
-				must(t, w.learn(t.Context()))
-				must(t, w.noteAgents(t.Context(), here, false))
-				must(t, w.noteLimits(t.Context(), here, time.Now().Add(coder.again())))
-				w.round(time.Now())
-				must(t, w.noteLimits(t.Context(), here, time.Now()))
-			}
-			turn()
-			if n := w.agentNow("coder", coder, w.keptOf("coder"), time.Now()); n.State != cloud.AtLimit || !n.Until.Equal(c.want) {
-				t.Errorf("it is %+v", n)
-			}
-			if limit, _ := w.limit("coder", coder); !limit.Until.Equal(c.want) || w.doneByNow("coder") != "spare" {
-				t.Errorf("the limit is %+v, and %s does the work", limit, w.doneByNow("coder"))
-			}
-			times := func() int {
-				said, err := os.ReadFile(asked)
+			virtually(t, func(t *testing.T) {
+				model := "stands-" + strings.ReplaceAll(name, " ", "-")
+				asked := filepath.Join(t.TempDir(), "asked")
+				runsAs(t, model, "echo asked >> "+asked+"\n"+c.script)
+				w := newSmall(t)
+				w.put(map[string]string{agentsFile: limitedAgents(model)})
+				w.story("sto_1", "child")
+				coder, err := w.agent(t.Context(), "", "coder")
 				must(t, err)
-				return strings.Count(string(said), "asked")
-			}
-			if n := times(); n != 1 {
-				t.Errorf("it was asked %d times", n)
-			}
-			if c.script != signedOut {
-				return
-			}
-			if o := w.able.offer(nil); !strings.Contains(o.Lacks[agentOf("coder")], "Not logged in") {
-				t.Errorf("the machine offers the agent: %+v", o)
-			}
-			turn()
-			if n := times(); n != 1 {
-				t.Errorf("where it is not signed in it was asked again: %d", n)
-			}
-			runsAs(t, model, "echo asked >> "+asked+"\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
-			w.able.hears(map[string]bool{"a check": true}, time.Now())
-			must(t, w.learn(t.Context()))
-			must(t, w.noteLimits(t.Context(), here, time.Now()))
-			if who := w.doneByNow("coder"); who != "coder" || !slices.Contains(w.able.offer(nil).Has, agentOf("coder")) {
-				t.Errorf("after a check of the machine %s does the work", who)
-			}
+				must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: engine.AtMachine{Account: engine.Account{Agent: "coder", Program: "claude", Model: model}}, Until: until, Named: true}, satelle))
+				here := []cloud.Host{{Machine: "nut", This: true}}
+				turn := func() {
+					t.Helper()
+					must(t, w.learn(t.Context()))
+					must(t, w.noteAgents(t.Context(), here, false))
+					must(t, w.noteLimits(t.Context(), here, time.Now().Add(coder.again())))
+					w.round(time.Now())
+					must(t, w.noteLimits(t.Context(), here, time.Now()))
+				}
+				turn()
+				if n := w.agentNow("coder", coder, w.keptOf("coder"), time.Now()); n.State != cloud.AtLimit || !n.Until.Equal(c.want) {
+					t.Errorf("it is %+v", n)
+				}
+				if limit, _ := w.limit("coder", coder); !limit.Until.Equal(c.want) || w.doneByNow("coder") != "spare" {
+					t.Errorf("the limit is %+v, and %s does the work", limit, w.doneByNow("coder"))
+				}
+				times := func() int {
+					said, err := os.ReadFile(asked)
+					must(t, err)
+					return strings.Count(string(said), "asked")
+				}
+				if n := times(); n != 1 {
+					t.Errorf("it was asked %d times", n)
+				}
+				if c.script != signedOut {
+					return
+				}
+				if o := w.able.offer(nil); !strings.Contains(o.Lacks[agentOf("coder")], "Not logged in") {
+					t.Errorf("the machine offers the agent: %+v", o)
+				}
+				turn()
+				if n := times(); n != 1 {
+					t.Errorf("where it is not signed in it was asked again: %d", n)
+				}
+				runsAs(t, model, "echo asked >> "+asked+"\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+				time.Sleep(time.Millisecond)
+				w.able.hears(map[string]bool{"a check": true}, time.Now())
+				must(t, w.learn(t.Context()))
+				must(t, w.noteLimits(t.Context(), here, time.Now()))
+				if who := w.doneByNow("coder"); who != "coder" || !slices.Contains(w.able.offer(nil).Has, agentOf("coder")) {
+					t.Errorf("after a check of the machine %s does the work", who)
+				}
+			})
 		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -30,9 +31,10 @@ const (
 
 const (
 	theHub    = "the hub"
-	setApart  = "agents kept from secrets"
+	setApart  = cloud.KeptApart
 	holdsRun  = "limit of memory of a run"
 	ofTool    = "tool "
+	toRead    = ", to read"
 	lacksFile = "lacks.json"
 )
 
@@ -40,6 +42,7 @@ func agentOf(name string) string      { return cloud.OfAgent + name }
 func secretOf(name string) string     { return cloud.OfSecret + name }
 func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return cloud.OfRemote + name }
+func readOf(name string) string       { return remoteOf(name) + toRead }
 
 type finding struct {
 	at    time.Time
@@ -48,8 +51,10 @@ type finding struct {
 	fault string
 	none  bool
 	tool  bool
+	reads bool
 	late  time.Time
 	slow  string
+	said  string
 }
 
 func (n finding) lacksSecret(need string) bool {
@@ -75,6 +80,9 @@ type able struct {
 	parts  []string
 	agents map[string]Agent
 	tools  map[string]Tool
+	others []string
+	tries  map[string]bool
+	spare  map[string]bool
 	passed bool
 	many   bool
 	asking map[string]time.Time
@@ -93,11 +101,17 @@ func (a *able) offer(load *cloud.Load) offer {
 	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
 		switch found := a.found[need]; {
-		case found.none && !a.many:
+		case strings.HasPrefix(need, ofShown), found.none && !a.many:
 		case found.fault != "":
 			o.Lacks[need] = found.fault
+			if found.reads {
+				o.Has = append(o.Has, need+toRead)
+			}
 		default:
 			o.Has = append(o.Has, need)
+			if strings.HasPrefix(need, cloud.OfRemote) && !strings.HasSuffix(need, toRead) {
+				o.Has = append(o.Has, need+toRead)
+			}
 		}
 	}
 	for need, s := range a.stuck {
@@ -180,6 +194,33 @@ func (a *able) misses(need string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.found[need].fault != ""
+}
+
+func (a *able) cannotReach(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.ContainsFunc([]string{remoteOf(name), readOf(name)}, func(need string) bool {
+		found := a.found[need]
+		return found.fault != "" && !found.none
+	})
+}
+
+func (a *able) neverPushes(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	tries, looked := a.tries[name]
+	return looked && (!tries || a.found[remoteOf(name)].reads)
+}
+
+func (a *able) untried() (names []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for name, tries := range a.tries {
+		if !tries {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (a *able) reads(names []string) bool {
@@ -294,22 +335,6 @@ func (a *able) hasLooked() bool {
 	return a.looked
 }
 
-func (o offer) hasNot(needs []string) (why string, surely bool) {
-	for _, need := range needs {
-		if why := o.Lacks[need]; why != "" {
-			return fmt.Sprintf("it has not got %s: %s", need, why), true
-		}
-		if !slices.Contains(o.Has, need) {
-			return "it has not said that it has " + need, false
-		}
-	}
-	return "", false
-}
-
-func (o offer) missing(needs []string) []string {
-	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool { return o.Lacks[need] == "" })
-}
-
 func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	began := time.Now()
 	a.mu.Lock()
@@ -337,14 +362,17 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	ended := time.Now()
 	now := finding{at: began, again: ended.Add(good / 2), until: ended.Add(good)}
 	var late slowly
+	var well saysWell
 	switch {
+	case errors.As(err, &well):
+		now.said = veil(string(well))
 	case errors.As(err, &late):
 		now.late, now.slow, now.fault = late.at, veil(late.why), was.fault
 		now.again, now.until = late.at.Add(agentLate), late.at.Add(agentLate)
 	case err != nil:
 		now.again, now.until = ended.Add(bad), ended.Add(bad)
 		now.fault, now.none = veil(err.Error()), errors.As(err, new(noRemote))
-		now.tool = lacksOnlyTool(err)
+		now.tool, now.reads = lacksOnlyTool(err), errors.As(err, new(takesNoPush))
 	}
 	a.found[need] = now
 }
@@ -385,17 +413,17 @@ func (a *able) unreadSecrets() (names []string) {
 
 type learner func(need string, good, bad time.Duration, do func() error)
 
-func (a *able) keepOnly(known map[string]bool, parts []string, began time.Time) {
+func (a *able) keepOnly(l *learning, parts []string, began time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	maps.DeleteFunc(a.found, func(need string, was finding) bool {
-		return !known[need] && !(was.lacksSecret(need) && was.at.After(began))
+		return !l.known[need] && !(was.lacksSecret(need) && was.at.After(began))
 	})
-	a.parts = parts
+	a.parts, a.tries, a.spare = parts, l.tries, l.spare
 }
 
 func (r Repository) gives(ctx context.Context, remote string) error {
-	ctx, cancel := context.WithTimeout(ctx, trying)
+	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "ls-remote", "--exit-code", remote, "refs/heads/"+r.Branch); err != nil {
 		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
@@ -403,14 +431,29 @@ func (r Repository) gives(ctx context.Context, remote string) error {
 	return nil
 }
 
-func (r Repository) lets(ctx context.Context, remote string) error {
+type takesNoPush struct {
+	remote string
+	reads  bool
+	cause  error
+}
+
+func (t takesNoPush) Error() string {
+	if t.reads {
+		return fmt.Sprintf("the remote %s takes no push, and it can be read: only work that pushes is kept away: %v", t.remote, t.cause)
+	}
+	return fmt.Sprintf("the remote %s takes no push: %v", t.remote, t.cause)
+}
+
+func (t takesNoPush) Unwrap() error { return t.cause }
+
+func (r Repository) lets(ctx context.Context, remote string, narrow bool) error {
 	if err := r.gives(ctx, remote); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, trying)
+	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
-		return fmt.Errorf("the remote %s%s%w", remote, takesNoPush, err)
+		return takesNoPush{remote, narrow, err}
 	}
 	return nil
 }
@@ -484,7 +527,39 @@ func (f *Factory) drains() (items []string) {
 	return items
 }
 
-func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
+func (f *Factory) notSent(refusals, notes, exceptions int, unread error) string {
+	last, ahead := f.store.last()
+	j, unjoined := f.joined()
+	asides, unrecorded := f.unrecorded()
+	stories, unkept := f.keptStories()
+	if err := errors.Join(ahead, unjoined, unrecorded, unkept, unread); err != nil {
+		return veil("what cannot be read, and so may be missing elsewhere: " + err.Error())
+	}
+	switch {
+	case j != nil && last > j.Sent:
+		return fmt.Sprintf("events %d to %d of the ledger", j.Sent+1, last)
+	case len(asides) != 0:
+		return "events of the ledger that were set aside"
+	case len(stories) != 0:
+		return "story " + stories[0].ID
+	case notes != 0:
+		return "that a note was given"
+	case refusals != 0:
+		return "that an act was refused"
+	case exceptions != 0:
+		return "what ran under an exception"
+	}
+	f.able.mu.Lock()
+	defer f.able.mu.Unlock()
+	for _, need := range slices.Sorted(maps.Keys(f.able.stuck)) {
+		if s := f.able.stuck[need]; s.sends {
+			return need + ": " + s.why
+		}
+	}
+	return ""
+}
+
+func (f *Factory) offer(ctx context.Context) offers.Received { return f.offerWith(ctx, nil) }
 
 func (f *Factory) given(ctx context.Context) string {
 	c, err := f.Config(ctx)
@@ -504,11 +579,22 @@ func (f *Factory) fullName() string {
 	return name
 }
 
-func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
+func (f *Factory) offerWith(ctx context.Context, aside *ofAside) offers.Received {
+	counted := f.countedOverrun()
 	o := f.ownOffer()
+	o.Overrun = counted
 	o.Runs, o.Room = f.running(), f.crowd.now()
-	refused, notes, drains, missing := f.refusals(), f.givens(), f.drains(), f.missingNow()
-	stops, kept, exceptions := f.stops.Load(), f.share.kept(), f.offeredExceptions()
+	still := f.still.says()
+	drains, missing, stops, kept := f.drains(), f.missingNow(), f.stops.Load(), f.share.kept()
+	refused, unreadRefusals := f.refusals()
+	notes, unreadNotes := f.givens()
+	exceptions, unreadExceptions := f.offeredExceptions()
+	for said, err := range map[string]error{refusalsUnread: unreadRefusals, givensUnread: unreadNotes, "what ran under an exception here is not told: ": unreadExceptions} {
+		if err != nil {
+			f.tell(said + err.Error())
+		}
+	}
+	unsent := f.notSent(len(refused), len(notes), len(exceptions), errors.Join(unreadRefusals, unreadNotes, unreadExceptions))
 	does, short := f.doing(time.Now()), ""
 	session, _ := f.sessionHeard()
 	if err := f.lacks(ctx); err != nil {
@@ -519,14 +605,16 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		short = f.given(ctx)
 	}
 	o.Short, o.Type, o.Tags, o.MaxStories, o.CanRun, o.Missing, o.Does = short, f.begun.Type, f.begun.Tags, f.begun.MaxStories, f.begun.CanRun, missing, does
+	o.Unbrought, o.Still = f.share.allUnbrought(), still
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
-	o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = stops, kept, notes, exceptions, f.hiring.offer()
-	o.Scripts = f.scripts.list()
+	o.Unsent, o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = unsent, stops, kept, notes, exceptions, f.hiring.offer()
+	o.Scripts, o.Heavy, o.Turns, o.Making = f.scripts.list(), f.share.heavy(), f.turnsOffered(), f.makesState()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {
 		o.Heard = append(o.Heard, heard[name])
 	}
 	if prime, _ := cloud.PrimeOf(f.role.known()); prime.This {
+		o.Turn = f.program.given()
 		if due, err := f.Book.Due(); err == nil {
 			o.Files = f.filesMissing(ctx, f.overdueWork(due))
 		}
@@ -539,13 +627,14 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	agents := f.able.agents
 	f.able.mu.Unlock()
 	o.Absent = f.absentOf(agents)
-	o.Waits = map[string]string{}
+	o.Waits, o.PlacesAt = map[string]string{}, map[string][]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {
 			if it := state.Items[id.(string)]; it != nil && !it.Ended {
 				o.Waits[it.ID] = veil(why.(obstacle).why)
 				if why.(obstacle).full {
 					o.Places = append(o.Places, it.ID)
+					o.PlacesAt[it.ID] = why.(obstacle).at
 				}
 				if strings.HasPrefix(why.(obstacle).why, nobody) {
 					o.Nowhere = append(o.Nowhere, it.ID)
@@ -554,9 +643,6 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 			return true
 		})
 	})
-	text, err := json.Marshal(o)
-	if err != nil {
-		return nil
-	}
-	return text
+	said, _ := offers.Write(o)
+	return said
 }

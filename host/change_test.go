@@ -2,6 +2,7 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -213,11 +214,7 @@ func (m *member) replace() { must(m.t, os.Rename(m.next, strings.TrimSuffix(m.ne
 
 func (m *member) serveNext(next string) {
 	m.t.Helper()
-	m.stop()
-	must(m.t, m.Close())
-	var err error
-	m.Factory, err = Open(m.Root)
-	must(m.t, err)
+	m.reopens()
 	program := filepath.Join(m.t.TempDir(), "satelle")
 	write(m.t, program, "the program that runs")
 	m.next = program + ".next"
@@ -230,7 +227,7 @@ func (m *member) serveNext(next string) {
 	go func() {
 		defer close(ended)
 		over <- whenFree(func() error {
-			return m.serveAs(ctx, program, "satelle 2.9.1", func(s string) {
+			return m.serveAs(ctx, program, cmp.Or(m.form, "satelle 2.9.1"), func(s string) {
 				m.said.Write([]byte(s + "\n"))
 				if m.hears != nil {
 					m.hears(s)
@@ -321,22 +318,24 @@ func TestAHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *test
 
 func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = "change_wait = \"1s\"\n"
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	a, b, replace, over := fl.shares()
-	replace()
-	b.goesOn(over)
-	a.until("what was cut off has lapsed", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
-	for _, id := range []string{"sto_1", "sto_2"} {
-		write(t, filepath.Join(fl.stage, "open-"+id), "")
-	}
-	for i, id := range []string{"sto_1", "sto_2"} {
-		a.until(id+" ends", func() bool { return a.ended(id) })
-		if n := a.starts(id, "first"); n != i+1 || len(a.did(id, engine.OpLapsed)) != i {
-			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = "change_wait = \"1s\"\n"
+		fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+		a, b, replace, over := fl.shares()
+		replace()
+		b.goesOn(over)
+		a.until("what was cut off has lapsed", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+		for _, id := range []string{"sto_1", "sto_2"} {
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
 		}
-	}
+		for i, id := range []string{"sto_1", "sto_2"} {
+			a.until(id+" ends", func() bool { return a.ended(id) })
+			if n := a.starts(id, "first"); n != i+1 || len(a.did(id, engine.OpLapsed)) != i {
+				t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+			}
+		}
+	})
 }
 
 func (s *site) handing(config string, flows, scripts map[string]string) (fl *fleet, a, b *member) {
@@ -456,7 +455,7 @@ func TestAPrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
 	}
 	a.handsOver()
 	a.hears = nil
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 	b.says("this machine is prime under number")
 	a.cut.Store(false)
 	a.serveNext(takes)
@@ -564,7 +563,13 @@ func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	if len(r.Work) != 1 || r.Work[0].Item != two || r.Work[0].Kind != engine.KindCold || r.Work[0].Session == "" {
 		t.Fatalf("%+v was handed over", r.Work)
 	}
+	over, empty, reads := b.runtime("sessions", "over", "repositories"), b.runtime("sessions", "over", "start"), filepath.Join(b.sessionDir(r.Work[0].Session), "repositories")
+	must(t, errors.Join(os.MkdirAll(over, 0o700), os.MkdirAll(empty, 0o700)))
 	b.serveNext(takes)
+	b.until("the files of a reader that is over are removed", func() bool { return !exists(over) && !exists(empty) })
+	if !exists(filepath.Join(reads, "child")) {
+		t.Error("the reader that goes on has lost the files of the repositories")
+	}
 	for _, let := range goOn {
 		let()
 	}
@@ -578,6 +583,9 @@ func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	}
 	if exists(filepath.Join(b.sessionDir(r.Work[0].Session), "checkout")) {
 		t.Error("the files that were reviewed are still there")
+	}
+	if exists(reads) {
+		t.Error("the files of the repositories are still there")
 	}
 }
 

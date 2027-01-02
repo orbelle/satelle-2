@@ -88,7 +88,7 @@ func (c call) init(here string) error {
 	if err != nil {
 		return err
 	}
-	c.briefs(top)
+	c.firstHooks(top)
 	return nil
 }
 
@@ -100,13 +100,49 @@ func (c call) initFrom(here, from, within, revision string) error {
 	c.say("wrote .satelle from %s at %s", s.Source, s.Commit)
 	c.say("nothing of it was run. Its scripts will run on this machine once they are applied:")
 	c.say("read .satelle/scripts and .satelle/skills first, also for names and addresses of the source")
-	c.briefs(s.Top)
+	c.firstHooks(s.Top)
 	if len(s.Missing) != 0 {
 		c.say("this is still to be filled in or looked at, and satelle check names it too:")
 	}
 	for _, line := range s.Missing {
 		c.say("  %s", line)
 	}
+	return nil
+}
+
+func (c call) newer(here string) error {
+	revision, args, err := option(c.args, "--revision")
+	if err != nil {
+		return err
+	}
+	if len(args) > 1 {
+		return errUsage
+	}
+	if len(args) == 1 {
+		change, err := host.NewerIn(c.ctx, here, revision, args[0])
+		if err == nil {
+			_, err = fmt.Fprint(c.out, change)
+		}
+		return err
+	}
+	news, err := host.Newer(c.ctx, here, revision)
+	if err != nil {
+		return err
+	}
+	c.say("%s at %s, compared with %s:", news.Source, news.Commit, news.Since)
+	if len(news.Files) == 0 {
+		c.say("nothing is newer there that is not here already")
+		return nil
+	}
+	var rows [][]string
+	for _, file := range news.Files {
+		here := "not changed here"
+		if file.ChangedHere {
+			here = "changed here too"
+		}
+		rows = append(rows, []string{file.Change, file.Name, here})
+	}
+	c.table(rows)
 	return nil
 }
 
@@ -775,6 +811,9 @@ func (c call) begin(f *host.Factory) error {
 		}
 		return f.BeginOn(c.args[0], by.Actor)
 	}
+	if err := f.Whole("satelle begin without a name"); err != nil {
+		return err
+	}
 	by, err := f.Caller(c.ctx, "begin")
 	if err != nil {
 		return err
@@ -870,7 +909,34 @@ func (c call) actionWithdraw(f *host.Factory) error {
 }
 
 func (c call) actionResolve(f *host.Factory) error {
-	return c.rules(f, "action resolve", f.ResolveAction)
+	action, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	at, reason, err := option(c.args[1:], "--until")
+	if err != nil {
+		return err
+	}
+	var until time.Time
+	if at != "" {
+		if until, err = moment(at); err != nil {
+			return err
+		}
+		c.given.args = absolute(c.given.args, at, until)
+	}
+	by, err := c.change(f, "action resolve")
+	if err != nil {
+		return err
+	}
+	if err := f.ResolveAction(action, strings.Join(reason, " "), until, by.Actor); err != nil || at == "" {
+		return err
+	}
+	if f.Trouble(action).Passed() {
+		c.say("action %d was put off three times and is not closed: it is with the operator now", action)
+		return nil
+	}
+	c.say("action %d is closed until %s", action, clock(until))
+	return nil
 }
 
 func (c call) findingSettle(f *host.Factory) error {
@@ -922,6 +988,9 @@ func (c call) setting(f *host.Factory) error {
 	if len(changes) == 0 {
 		if len(reason) != 0 {
 			return errUsage
+		}
+		if err := f.Whole("satelle setting without a change"); err != nil {
+			return err
 		}
 		if err := mayRead(f, ""); err != nil {
 			return err
@@ -1105,7 +1174,7 @@ func (c call) serve(f *host.Factory) error {
 	if err := host.GiveWay(c.ctx); err != nil {
 		logged("this serve does not give way to your other programs: " + host.Veiled(err).Error())
 	}
-	f.Version, f.Carry = Version, c.carries(f)
+	f.Version, f.Carry = Version, c.carries
 	return c.goesOn(f.Serve(c.ctx, version(), logged), f)
 }
 

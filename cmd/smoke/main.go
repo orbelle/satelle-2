@@ -81,9 +81,7 @@ func (c command) run(ctx context.Context, args []string) int {
 	if err == nil {
 		said, unsaid = at.services(ctx, session.Value)
 	}
-	if !said.Hub.Own || at.hub != at.server {
-		tell(cloud.HubName, "answers well", at.healthy(ctx, at.hub, cloud.HubName))
-	}
+	tell(cloud.HubName, "answers well", at.healthy(ctx, at.hub, cloud.HubName))
 	if !tell("the sign-in at "+cloud.ServerName, "is done", err) {
 		fmt.Fprintln(c.err, "smoke: how the services do, the head and the pages were not tried, because nobody is signed in")
 		return code

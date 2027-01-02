@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/user"
 	"regexp"
@@ -16,7 +17,7 @@ import (
 
 func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9\nheavy_gates = 1")
 	u, err := user.Current()
 	w.must(err)
 	machine, err := os.Hostname()
@@ -73,6 +74,20 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 	w.ok("setting", "max_stories=", "--machine", machine, "it stays")
 	unusual("max_stories=2")
 	w.ok("setting", "max_stories=9", "as usual")
+	unusual()
+
+	shows("heavy_gates 1 written in machines.toml$")
+	w.ok("setting", "heavy_gates=2", "two are worth it")
+	w.ok("setting", "heavy_gates=3", "--machine", machine, "it has many processors")
+	shows("heavy_gates 2 by " + u.Username + " at .*: two are worth it")
+	shows("heavy_gates on "+quoted+" 3 by "+u.Username+" at .*: it has many processors", "--machine", machine)
+	unusual("heavy_gates=2", "heavy_gates=3 "+machine)
+	if text := w.ok("status"); !strings.Contains(text, "\nheavy_gates 3\n") {
+		t.Errorf("status does not say the number of heavy gates:\n%s", text)
+	}
+	w.ok("setting", "heavy_gates=", "--machine", machine, "as the others")
+	w.ok("setting", "heavy_gates=", "as the file says")
+	shows("heavy_gates 1 written in machines.toml$")
 	unusual()
 
 	log := w.ok("log")
@@ -146,20 +161,102 @@ func TestTheLogShowsWhichSettingsAnApplyEnded(t *testing.T) {
 	if len(ended) != 1 {
 		t.Fatalf("the log shows %d ends of settings:\n%s", len(ended), log)
 	}
-	for _, want := range []string{"machine_type from dedicated to not set", "max_stories from 2 to not set", "max_stories on " + machine + " from 3 to not set",
-		"commit " + w.git(w.factory, "rev-parse", "HEAD")[:12] + " changes machines.toml"} {
+	for _, want := range []string{"max_stories from 2 to not set", "commit " + w.git(w.factory, "rev-parse", "HEAD")[:12] + " changes machines.toml"} {
 		if !strings.Contains(ended[0], want) {
 			t.Errorf("the log does not say %q: %s", want, ended[0])
 		}
 	}
-	if strings.Contains(ended[0], "parallel.limit") {
-		t.Errorf("the log says that the limit ended: %s", ended[0])
+	for _, other := range []string{"parallel.limit", "machine_type", "max_stories on "} {
+		if strings.Contains(ended[0], other) {
+			t.Errorf("the log says that %s ended: %s", other, ended[0])
+		}
 	}
 	if _, after, _ := strings.Cut(log, "applied commit "+w.git(w.factory, "rev-parse", "HEAD")); !strings.Contains(after, ended[0]) {
 		t.Errorf("the end of the settings is not after the apply:\n%s", log)
 	}
 	if out := w.ok("setting"); !regexp.MustCompile(`(?m)^ *max_stories +8 +written in machines\.toml$`).MatchString(out) || !regexp.MustCompile(`(?m)^ *parallel\.limit +7 +by `).MatchString(out) {
 		t.Errorf("setting says\n%s", out)
+	}
+}
+
+func TestStatusNamesASettingThatACommitEndedUntilSomebodyHasSeenIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 9")
+	u, err := user.Current()
+	w.must(err)
+	machine, err := os.Hostname()
+	w.must(err)
+	applies := func(from, to string) string {
+		t.Helper()
+		w.edit("machines.toml", from, to)
+		w.commit(w.factory, "Other machines")
+		w.ok("apply")
+		return w.git(w.factory, "rev-parse", "HEAD")
+	}
+	type end struct {
+		commit   string
+		settings []engine.EndedSetting
+	}
+	names := func(when string, want ...end) (events []string) {
+		t.Helper()
+		text, now := w.ok("status"), w.status().EndedSettings
+		if len(now) != len(want) || strings.Count(text, " ended these running settings at ") != len(want) {
+			t.Fatalf("%s status names %+v, and not %+v:\n%s", when, now, want, text)
+		}
+		for i, e := range now {
+			if e.Commit != want[i].commit || !slices.Equal(e.Settings, want[i].settings) {
+				t.Errorf("%s status names %+v, and not %+v", when, e, want[i])
+			}
+			lines := fmt.Sprintf("commit %.12s ended these running settings at %s:\n", e.Commit, clock(e.At))
+			for _, s := range want[i].settings {
+				of := "for the factory"
+				if s.Machine != "" {
+					of = "on " + s.Machine
+				}
+				lines += "  " + s.Key + " " + of + ", which was " + s.Value + "\n"
+			}
+			event := fmt.Sprint(e.Event)
+			if lines += "  satelle seen " + event + "\n"; !strings.Contains(text, lines) {
+				t.Errorf("%s status does not hold\n%s\nbut\n%s", when, lines, text)
+			}
+			events = append(events, event)
+		}
+		return events
+	}
+	w.ok("setting", "max_stories=2", "it is hot")
+	w.ok("setting", "max_stories=0", "--machine", machine, "it is to be mended")
+	w.ok("setting", "heavy_gates=3", "--machine", machine, "it bears more")
+	w.ok("setting", "machine_type=server", "they only do stories")
+	w.ok("setting", "heavy_gates=", "--machine", machine, "as the others")
+	names("after one was taken back by hand")
+
+	first := end{applies("max_stories = 9", fmt.Sprintf("max_stories = 8\n[machines.%q]\nmax_stories = 7", machine)),
+		[]engine.EndedSetting{{Key: "max_stories", Value: "2"}, {Key: "max_stories", Machine: machine, Value: "0"}}}
+	names("after an apply that ended two", first)
+	applies("max_stories = 7", "max_stories = 7\nalias = \"desk\"")
+	names("after an apply that ended none", first)
+	second := end{applies("max_stories = 8", "max_stories = 8\nmachine_type = \"balanced\""), []engine.EndedSetting{{Key: "machine_type", Value: "server"}}}
+	names("after one more that ended one", first, second)
+	for range 2 {
+		w.serve()
+		w.until("the factory is served", func() bool { return w.status().Serving })
+		names("while it is served", first, second)
+		w.stop()
+	}
+	events := names("after a restart", first, second)
+
+	w.ok("seen", events[0])
+	names("after the first was seen", second)
+	w.refused("event "+events[0]+" is nothing that waits to be seen", "seen", events[0])
+	w.env = append(slices.Clone(w.env), "CLAUDECODE=1")
+	w.ok("seen", events[1])
+	names("after both were seen")
+
+	log := w.ok("log")
+	for by, commit := range map[string]string{u.Username: first.commit, "claude as orchestrator": second.commit} {
+		if !regexp.MustCompile(`(?m)^.*\d\d:\d\d.* ` + by + ` .*running\.seen .*the end of the running settings by commit ` + commit[:12] + ` was seen`).MatchString(log) {
+			t.Errorf("the log does not say that %s saw the end by %.12s, and when:\n%s", by, commit, log)
+		}
 	}
 }
 
@@ -321,7 +418,7 @@ func TestALedgerWithRemotesFromBeforeIsReadAndOnlyTheLogStillShowsThem(t *testin
 	w.must(f.Close())
 	for _, change := range []string{"remotes.far.on=true", "remotes.far.on=", "remotes.far.limit=1", "remotes.far.limit="} {
 		key, _, _ := strings.Cut(change, "=")
-		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, parallel.limit`, "setting", change, "why")
+		w.refused(`"`+key+`" is no running setting: they are max_stories, machine_type, heavy_gates, parallel.limit`, "setting", change, "why")
 	}
 	for _, args := range [][]string{{"status"}, {"setting"}} {
 		if out := w.ok(args...); regexp.MustCompile(`remotes|rem_[12]`).MatchString(out) {

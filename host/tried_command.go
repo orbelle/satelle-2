@@ -24,11 +24,6 @@ const (
 	knocks   = 100 * time.Millisecond
 )
 
-type ranCommand struct {
-	At  time.Time `json:"at"`
-	Why string    `json:"why,omitempty"`
-}
-
 func commandsOf(name string) string { return cloud.OfCommands + name }
 
 func (f *Factory) needsCommands(agents map[string]Agent) (needs map[string]bool) {
@@ -67,13 +62,13 @@ func (f *Factory) commandNeed(ctx context.Context, a engine.Action) string {
 }
 
 func (f *Factory) missingCommands(ctx context.Context, o offer, a engine.Action) (missing []string) {
-	missing = o.missing([]string{f.commandNeed(ctx, a)})
+	missing = missingIn(o, []string{f.commandNeed(ctx, a)})
 	if len(a.Commands) == 0 || len(missing) == 0 && o.Lacks[f.needOf(ctx, a.Item, a.Agent)] == "" {
 		return missing
 	}
 	if agent, err := f.agent(ctx, a.Item, a.Agent); err == nil && agent.Fallback != "" {
 		a.Agent = agent.Fallback
-		missing = append(missing, o.missing([]string{f.commandNeed(ctx, a)})...)
+		missing = append(missing, missingIn(o, []string{f.commandNeed(ctx, a)})...)
 	}
 	return missing
 }

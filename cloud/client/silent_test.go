@@ -138,6 +138,7 @@ func TestARequestIsAnsweredAfterItsConnectionWentSilent(t *testing.T) {
 		{"Hosts", func(ctx context.Context) error { _, err := s.Hosts(ctx, "one"); return err }},
 		{"HandBack", func(ctx context.Context) error { _, err := s.HandBack(ctx, "one"); return err }},
 		{"Order", func(ctx context.Context) error { _, err := s.Order(ctx, "one", cloud.Order{}); return err }},
+		{"Query", func(ctx context.Context) error { _, err := s.Query(ctx, "one", json.RawMessage("{}")); return err }},
 		{"LoginWithKey", func(ctx context.Context) error { _, err := LoginWithKey(ctx, address, key); return err }},
 	}
 	for _, version := range []int{2, 1} {
@@ -159,6 +160,9 @@ func TestARequestIsAnsweredAfterItsConnectionWentSilent(t *testing.T) {
 							}
 							if r.URL.Query().Get("factory") == slow {
 								time.Sleep(55 * time.Second)
+							}
+							if r.URL.Query().Get("factory") == "never" {
+								time.Sleep(2 * time.Minute)
 							}
 							var answer any
 							if r.URL.Path == cloud.KeyTokenPath {
@@ -221,6 +225,12 @@ func TestARequestIsAnsweredAfterItsConnectionWentSilent(t *testing.T) {
 					if err := request.send(ctx); err != nil {
 						t.Errorf("60 seconds after the connection went silent: %v", err)
 					}
+					longer, end := context.WithTimeout(t.Context(), 70*time.Second)
+					defer end()
+					if _, err := s.Query(longer, "never", json.RawMessage("{}")); err == nil || longer.Err() != nil {
+						t.Errorf("a question that is never answered ends with %v, and later than after its minute: %v", err, longer.Err())
+					}
+					time.Sleep(2 * time.Minute)
 				})
 			})
 		}

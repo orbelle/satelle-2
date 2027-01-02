@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"slices"
@@ -100,7 +101,8 @@ func (s *Server) SendDetached(ctx context.Context) error {
 			UPDATE cloud.detached d SET sent = true FROM cloud.acts a LEFT JOIN cloud.events e ON e.factory = a.factory AND e.sequence = a.event
 			WHERE NOT d.sent AND a.factory = d.factory AND a.id = d.act AND (a.event IS NOT NULL OR a.back IS NOT NULL AND NOT a.handed AND a.act->>'what' <> '`+cloud.ActReply+`')
 			RETURNING d.factory, d.account, d.principal, d.detach || jsonb_build_object('for', a.event, 'about', e.event::json->>'Subject') AS detach, strpos(e.event::json->>'Evidence', '"Attachments":[') > 0 AS came)
-		`+sendDetach+`SELECT factory, detach->>'id', account, principal, detach->>'about', detach FROM due WHERE came ON CONFLICT DO NOTHING`)
+, put AS (`+sendDetach+`SELECT factory, detach->>'id', account, principal, detach->>'about', detach FROM due WHERE came ON CONFLICT DO NOTHING RETURNING factory, subject)
+		SELECT cloud.raises(factory, names, 0) FROM (SELECT factory, array_agg('`+itemSection+`' || subject) || $1::text[] AS names FROM put GROUP BY factory ORDER BY factory) f`, raisedByAct(""))
 	return err
 }
 
@@ -113,6 +115,22 @@ func (s *Server) DueContent(ctx context.Context) ([]Content, error) {
 		err = row.Scan(&c.factory, &c.sum)
 		return c, err
 	})
+}
+
+func raisesDetached(ctx context.Context, tx pgx.Tx, c Content) error {
+	rows, err := tx.Query(ctx, "SELECT DISTINCT a.subject FROM cloud.detached d JOIN cloud.acts a ON a.factory = d.factory AND a.id = d.act WHERE d.factory = $1 AND d.sha256 = $2", c.factory, c.sum)
+	if err != nil {
+		return err
+	}
+	about, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return err
+	}
+	var names []string
+	for _, item := range about {
+		names = append(names, raisedByAct(item)...)
+	}
+	return raises(ctx, tx, c.factory, 0, names...)
 }
 
 func (s *Server) DropContent(ctx context.Context, c Content, drop func(ctx context.Context, key string) error) error {
@@ -129,7 +147,7 @@ func (s *Server) DropContent(ctx context.Context, c Content, drop func(ctx conte
 		}
 		if has {
 			_, err := tx.Exec(ctx, "UPDATE cloud.detached SET gone = clock_timestamp() WHERE factory = $1 AND sha256 = $2 AND gone IS NULL", c.factory, c.sum)
-			return err
+			return cmp.Or(err, raisesDetached(ctx, tx, c))
 		}
 		asking, cancel := context.WithTimeout(ctx, deleting)
 		defer cancel()
@@ -138,7 +156,7 @@ func (s *Server) DropContent(ctx context.Context, c Content, drop func(ctx conte
 			how = "tries = tries + 1, next = clock_timestamp() + least(interval '5 minutes', interval '2 seconds' * 2 ^ least(tries, 8))"
 		}
 		_, err := tx.Exec(ctx, "UPDATE cloud.detached SET tried = clock_timestamp(), "+how+" WHERE factory = $1 AND sha256 = $2 AND gone IS NULL", c.factory, c.sum)
-		return err
+		return cmp.Or(err, raisesDetached(ctx, tx, c))
 	})
 	if err != nil {
 		return err

@@ -122,11 +122,16 @@ const (
 	beforeCommand = "PreToolUse"
 	afterActs     = "PostToolBatch"
 	runsCommands  = "Bash|Monitor"
+	orGoesOn      = " || exit 1"
 )
 
 func claudeCalls(line string) string {
-	command, _ := json.Marshal(line + " || exit 1")
+	command, _ := json.Marshal(line + orGoesOn)
 	return `{"type":"command","command":` + string(command) + `,"timeout":30}`
+}
+
+func asksOwner(matcher string) hook {
+	return hook{name: ownsName, event: beforeCommand, matcher: matcher, handler: claudeCalls("satelle " + ChangesCommand), calls: []string{ChangesCommand}}
 }
 
 func (h hook) group() json.RawMessage {
@@ -155,6 +160,14 @@ func claudeCall(command string) (words []string, ours bool) {
 		}
 	}
 	return callOf(command)
+}
+
+func (h hook) isCalledBy(command string) bool {
+	if strings.Contains(h.handler, orGoesOn) {
+		command = strings.TrimSuffix(command, orGoesOn)
+	}
+	words, ours := callOf(command)
+	return ours && len(h.calls) != 0 && slices.Equal(words, h.calls)
 }
 
 func claudeHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, []Hook, error) {
@@ -190,8 +203,8 @@ func claudeHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, 
 				ours = ours && does.Type == "command"
 				replaced := ours && !known(words)
 				is := fits && sameJSON(handler, []byte(wanted.handler))
-				if ours && event.name == wanted.event && len(wanted.calls) != 0 && slices.Equal(words, wanted.calls) {
-					replaced = there || !is
+				if does.Type == "command" && event.name == wanted.event && wanted.isCalledBy(does.Command) {
+					words, replaced = wanted.calls, there || !is
 				}
 				there = there || is && !replaced
 				if replaced {
@@ -314,11 +327,11 @@ func claudeEmpties(home, dir string) error {
 
 func init() {
 	hooked["claude"] = &hooks{
-		file:   ".claude/settings.json",
-		dir:    "CLAUDE_PROJECT_DIR",
-		key:    "hooks",
-		brief:  hook{event: "SessionStart", handler: briefHook, calls: []string{"brief"}},
-		owns:   hook{event: beforeCommand, matcher: runsCommands, handler: claudeCalls("satelle " + ChangesCommand)},
+		file: ".claude/settings.json",
+		dir:  "CLAUDE_PROJECT_DIR",
+		key:  "hooks",
+		each: []hook{{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}, again: true}, asksOwner(runsCommands),
+			{name: stopName, event: "Stop", handler: claudeCalls("satelle " + StopCommand), calls: []string{StopCommand}}},
 		change: claudeHooks,
 	}
 }
@@ -332,6 +345,8 @@ var claude = adapter{
 		empties:  claudeEmpties,
 	},
 	stdin:    func(s session) string { return s.prompt },
+	goesOn:   func(args []string, _, _, prompt string) ([]string, string) { return resuming(args), prompt },
+	session:  "CLAUDE_CODE_SESSION_ID",
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	levels:   []string{"low", "medium", "high", "xhigh", "max"},
 	outranks: []string{"CLAUDE_CODE_EFFORT_LEVEL"},
@@ -344,7 +359,8 @@ var claude = adapter{
 		read:    claudeAllows,
 		write:   claudeAllow,
 	},
-	atWork: &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
+	toolless: &toolless{sets: []string{"CLAUDE_CODE_DISABLE_ATTACHMENTS=1", "DISABLE_COMPACT=1"}, most: 400000},
+	atWork:   &atWork{most: 10000, ends: claudeEnds, gives: claudeGives},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {
@@ -353,12 +369,18 @@ var claude = adapter{
 		if len(s.commands)+len(s.reads) != 0 {
 			tools = append(tools, "Bash")
 		}
+		if s.noTools {
+			tools = nil
+		}
 		args := slices.Concat([]string{"--print", "--session-id", s.id}, s.option("--model", s.model), s.option("--effort", s.effort), []string{
 			"--output-format", "stream-json", "--verbose",
 			"--permission-mode", s.mode("dontAsk", "dontAsk", "auto"), "--permission-prompts", "none",
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", s.schema(), "--tools", strings.Join(tools, ","),
-		}, s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
+		}, s.option("--add-dir", s.facts), s.option("--add-dir", s.repositories), s.option("--add-dir", s.attached))
+		if s.reader {
+			args = append(args, "--add-dir", filepath.Dir(s.file))
+		}
 		rules := s.rules([]string{"Edit"}, "/", "Bash")
 		if len(s.reads) != 0 {
 			args = append(args, "--settings", claudeJudges(s.reads))
@@ -370,6 +392,9 @@ var claude = adapter{
 		}
 		if len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)
+		}
+		if s.noTools {
+			args = append(args, "--disallowedTools", "mcp__*")
 		}
 		return args
 	},

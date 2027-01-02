@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -36,6 +37,13 @@ func (r Repository) remote(ctx context.Context) (string, error) {
 
 func shared(id, commit string) string { return fmt.Sprintf("refs/heads/satelle/%s.%.12s", id, commit) }
 
+func (f *Factory) pushes(id, commit string) { f.pushed.Store(shared(id, commit), id) }
+
+func (f *Factory) hasPushed(id, commit string) bool {
+	_, has := f.pushed.Load(shared(id, commit))
+	return has
+}
+
 func (p place) publish(ctx context.Context, commit string) error {
 	remote, err := p.repository.remote(ctx)
 	if err != nil {
@@ -51,7 +59,7 @@ func (f *Factory) brings(ctx context.Context, p place, commit string) error {
 	if !p.hasCommits() {
 		return f.sendFiles(ctx, p, commit)
 	}
-	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, sends: true, try: func(ctx context.Context) error {
 		return p.publish(ctx, commit)
 	}})
 }
@@ -106,7 +114,7 @@ func (f *Factory) publish(ctx context.Context, id string) {
 		return
 	}
 	if head != "" && p.publish(ctx, head) == nil {
-		f.pushed.Store(id, head)
+		f.pushes(id, head)
 	}
 }
 
@@ -229,12 +237,13 @@ func (f *Factory) steady(id string) (free func()) {
 }
 
 func (r Repository) latest(ctx context.Context, remote, to string) error {
-	asked, cancel := context.WithTimeout(ctx, trying)
+	limit := gitLimit()
+	asked, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	_, err := r.tree().git(asked, "fetch", "--quiet", "--keep", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
 		"+refs/heads/"+r.Branch+":"+to)
 	if err != nil && ctx.Err() == nil && asked.Err() != nil {
-		return gitFault(fmt.Sprintf("there was no answer within %s", trying))
+		return gitFault(fmt.Sprintf("there was no answer within %s", limit))
 	}
 	return err
 }
@@ -417,6 +426,13 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 			return err
 		}
 	}
+	if err := f.setsTo(ctx, p, to, at, now); err != nil || !crosses {
+		return err
+	}
+	return p.crosses(ctx)
+}
+
+func (f *Factory) setsTo(ctx context.Context, p place, to engine.Revision, at, now aligned) error {
 	if err := p.unlock(ctx); err != nil {
 		return err
 	}
@@ -429,10 +445,64 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	if err := f.mark(ctx, p, at, now, true); err != nil {
 		return err
 	}
-	if err := p.rebase(ctx, to.Base); err != nil || !crosses {
+	return p.rebase(ctx, to.Base)
+}
+
+func (f *Factory) setsBack(ctx context.Context, a engine.Action) error {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || a.Revision.ID == "" || !p.ready() || f.hasWork(ctx, p, a.Revision.ID) != nil {
+		return ctx.Err()
+	}
+	defer f.steady(p.id)()
+	f.seen.Delete(p.id)
+	return f.setsTo(ctx, p, a.Revision, f.lastAt(ctx, p), aligned{a.Revision.ID, f.settled(p.id)})
+}
+
+func gateAgain(a engine.Action) bool {
+	return a.Gate != "" && a.Second != nil && a.Kind == engine.KindCommand
+}
+
+func (f *Factory) headBack(ctx context.Context, a engine.Action, to engine.Revision) error {
+	if a.Kind == engine.KindCold || to.ID == "" {
+		return nil
+	}
+	p, err := f.place(ctx, a.Item)
+	if err != nil {
 		return err
 	}
-	return p.crosses(ctx)
+	if !p.hasCommits() {
+		defer f.filesAlone(a)()
+		defer f.steady(p.id)()
+		return f.laysOut(ctx, p, to.ID)
+	}
+	defer f.steady(p.id)()
+	f.seen.Delete(p.id)
+	if p.commit(ctx, "HEAD") == to.ID {
+		return nil
+	}
+	if err := f.leaves(ctx, p, to.ID); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"update-ref", "refs/heads/" + p.branch(), to.ID}} {
+		if _, err := p.git(ctx, args...); err != nil {
+			return err
+		}
+	}
+	if err := p.rebase(ctx, to.Base); err != nil {
+		return err
+	}
+	return f.cleans(ctx, p, a.Visit)
+}
+
+func (f *Factory) cleans(ctx context.Context, p place, visit int) error {
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.commands != 0 || p.ref(ctx, p.start(visit)) != "" {
+		return nil
+	}
+	return p.restore(ctx)
 }
 
 func (f *Factory) resets(ctx context.Context, p place, to string) error {
@@ -586,7 +656,7 @@ func (f *Factory) ended(id string) (revision string, ended bool) {
 }
 
 func (f *Factory) forgets() {
-	for _, of := range []*sync.Map{&f.got, &f.pushed, &f.absent, &f.unpushed, &f.waits} {
+	for _, of := range []*sync.Map{&f.got, &f.absent, &f.unpushed, &f.waits} {
 		of.Range(func(id, _ any) bool {
 			if _, over := f.ended(id.(string)); over {
 				of.Delete(id)
@@ -594,12 +664,19 @@ func (f *Factory) forgets() {
 			return true
 		})
 	}
+	f.pushed.Range(func(at, id any) bool {
+		if _, over := f.ended(id.(string)); over {
+			f.pushed.Delete(at)
+		}
+		return true
+	})
 	f.tried.Range(func(of, _ any) bool {
 		if _, over := f.ended(of.(piece).item); over {
 			f.tried.Delete(of)
 		}
 		return true
 	})
+	f.reasons.forgets(f)
 }
 
 type endings struct {
@@ -662,11 +739,11 @@ func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(
 		rounds[p.name] = append(rounds[p.name], s)
 	}
 	for _, round := range rounds {
-		beside(func() { f.shareRound(ctx, round, tell, beside) })
+		beside(func() { f.shareRound(ctx, round, prime, tell, beside) })
 	}
 }
 
-func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(string), beside func(func())) {
+func (f *Factory) shareRound(ctx context.Context, round []saved, prime bool, tell func(string), beside func(func())) {
 	r := round[0].repository
 	remote, err := r.remote(ctx)
 	var there map[string]string
@@ -685,6 +762,10 @@ func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(strin
 			at := there[s.ref()] == s.revision
 			var err error
 			switch {
+			case s.held && !at && !prime && f.able.neverPushes(s.name):
+				if !s.within(ctx, s.revision, s.remoteTip()) {
+					err = errors.New("this machine may not push to it")
+				}
 			case s.held && !at:
 				err = f.brings(ctx, s.place, s.revision)
 			case !s.held:
@@ -707,7 +788,7 @@ func (f *Factory) sharedNow(ctx context.Context, s saved, err error, missing boo
 			return
 		}
 		if err == nil {
-			f.pushed.Store(s.id, s.revision)
+			f.pushes(s.id, s.revision)
 			f.got.Store(s.id, s.revision)
 			f.paused.Delete(s.ref())
 			f.absent.Delete(s.id)
@@ -742,13 +823,7 @@ func (f *Factory) missingNow() (ids []string) {
 }
 
 func (f *Factory) overdueWork(due []engine.Action) (ids []string) {
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, a := range due {
-			if a.Works() && !slices.Contains(ids, a.Item) && time.Since(state.Items[a.Item].Since) >= overdue {
-				ids = append(ids, a.Item)
-			}
-		}
-	})
+	f.Book.View(func(_ engine.Applied, state engine.State) { ids = query.OverdueWork(state, due, time.Now()) })
 	return ids
 }
 
@@ -769,31 +844,26 @@ func (f *Factory) filesMissing(ctx context.Context, ids []string) (missing []str
 	return missing
 }
 
-func (f *Factory) withoutFiles(ctx context.Context, hosts []cloud.Host, others bool, due []engine.Action) (lines []Line, err error) {
-	ids := f.overdueWork(due)
+func (f *Factory) lacksFiles(ctx context.Context, hosts []cloud.Host, others bool, due []engine.Action) (ids []string) {
+	ids = f.overdueWork(due)
 	prime, named := cloud.PrimeOf(hosts)
 	switch many := f.role.started || others || len(hosts) > 1; {
 	case !many || prime.This:
-		ids = f.filesMissing(ctx, ids)
+		return f.filesMissing(ctx, ids)
 	case named:
 		o, _ := offered(prime)
-		ids = slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(o.Files, id) })
-	default:
-		return nil, nil
+		return slices.DeleteFunc(ids, func(id string) bool { return !slices.Contains(o.Files, id) })
 	}
-	saved, err := f.whoSaved(ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range ids {
-		it, err := f.item(id)
-		if err != nil {
-			return nil, err
-		}
-		lines = append(lines, Line{Item: id, Step: it.Step, Since: &it.Since,
-			What: fmt.Sprintf("waits for its files at revision %.12s, which the orchestrator does not hold: %s did the last work on them", it.Revision.ID, cloud.Short(f.recalled(saved[id]), hosts))})
-	}
-	return lines, nil
+	return nil
+}
+
+func (f *Factory) withoutFiles(ctx context.Context, hosts []cloud.Host, others bool, due []engine.Action) (lines []Line) {
+	ids := f.lacksFiles(ctx, hosts, others, due)
+	f.crew(false, func(c query.Crew) {
+		c.Hosts = hosts
+		lines = c.WithoutFiles(ids)
+	})
+	return lines
 }
 
 func (f *Factory) exchange(ctx context.Context, tell func(string)) {

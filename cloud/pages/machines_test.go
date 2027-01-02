@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -82,8 +83,8 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	w.has("the opened machine without an alias", words(w.opened("machine-5")), "omarchy-ann-agents")
 	active := w.page(home)
 	for _, c := range []struct{ key, name, alias, shows string }{
-		{"machine-4", "omarchy-ann-nut", "home", "version :2.3.32 orchestrator :active check :unchecked role :all"}, {"machine-5", "omarchy-ann-agents", "m5", "version :2.3.32 check :unchecked does :own role :all"}, {"machine-6", "omarchy-ann-shed", "—", "version :2.3.32 check :unchecked role :all"},
-		{"machine-7", "omarchy-ann-barn", "—", "version :2.3.32 check :unchecked role :all"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "version :2.3.32 check :unchecked role :all"},
+		{"machine-4", "omarchy-ann-nut", "home", "version :2.3.32 lead :active check :unchecked role :lead workflow :all"}, {"machine-5", "omarchy-ann-agents", "m5", "version :2.3.32 check :unchecked does :own role :worker workflow :all"}, {"machine-6", "omarchy-ann-shed", "—", "version :2.3.32 check :unchecked role :worker workflow :all"},
+		{"machine-7", "omarchy-ann-barn", "—", "version :2.3.32 check :unchecked role :worker workflow :all"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "version :2.3.32 check :unchecked role :worker workflow :all"},
 	} {
 		row := rowsOf(body)[c.key]
 		number := strings.Replace(c.key, "machine-", "m", 1)
@@ -112,16 +113,16 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 }
 
 func listsRoles(set *engine.Set) {
-	set.CanRun = &engine.CanRun{Roles: []string{"orchestrator", "worker", "tester"}, Workflows: map[string][]string{"worker": slices.Sorted(maps.Keys(set.Workflows))}}
+	set.CanRun = &engine.CanRun{Roles: []string{"orchestrator", "worker", "tester"}, Workflows: map[string][]string{"worker": slices.Sorted(maps.Keys(set.Workflows))}, Gates: map[string][]string{"tester": {"critic"}}}
 }
 
-func running(roles string) json.RawMessage {
-	return json.RawMessage(`{"items":1,"can_run":[` + roles + `]}`)
+func running(roles string) offertest.Received {
+	return offertest.Of(`{"items":1,"can_run":[` + roles + `]}`)
 }
 
 var aState = regexp.MustCompile(`<span class="chip kv-state [^>]*>.*?</span>`)
 
-func TestStatusSaysInTagsWhichMachineIsTheOrchestratorAndTheRolesOfEach(t *testing.T) {
+func TestMachinesAndStatusSayInTagsWhichMachineLeadsAndWhatEachTakes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
@@ -129,25 +130,27 @@ func TestStatusSaysInTagsWhichMachineIsTheOrchestratorAndTheRolesOfEach(t *testi
 		set.MachinesRun = map[string][]string{"filed": {"tester"}, "both": {"worker", "tester"}}
 	})
 	both, tests := running(`"orchestrator","worker"`), running(`"tester"`)
+	const all, writes, judges, everything = "role :worker workflow :all", "role :worker workflow :essay workflow :press", "role :worker workflow :none gate :critic", "role :worker workflow :essay workflow :press gate :critic"
+	none := offertest.Received{}
 	type shown struct{ roles, active, does string }
-	for _, orchestrator := range []struct {
+	for _, first := range []struct {
 		does  string
-		offer json.RawMessage
+		offer offertest.Received
 		roles string
-	}{{staff.Lead, nil, "role :all"}, {staff.Own, both, "role :orchestrator role :worker"}} {
+	}{{staff.Lead, none, "role :lead workflow :all"}, {staff.Own, both, "role :lead workflow :essay workflow :press"}} {
 		want := map[string]shown{}
 		w.source.hosts = nil
 		for i, c := range []struct {
 			name, does string
-			offer      json.RawMessage
+			offer      offertest.Received
 			shown      shown
 		}{
-			{"home", orchestrator.does, orchestrator.offer, shown{roles: orchestrator.roles, active: "orchestrator :active"}},
-			{"spare", staff.Lead, both, shown{roles: "role :orchestrator role :worker"}},
-			{"leads", staff.Lead, nil, shown{roles: "role :all"}}, {"works", staff.Work, nil, shown{roles: "role :all"}}, {"silent", "", nil, shown{roles: "role :all"}},
-			{"filed", staff.Work, nil, shown{roles: "role :tester"}}, {"started", staff.Work, tests, shown{roles: "role :tester"}}, {"both", staff.Work, tests, shown{roles: "role :worker role :tester"}},
-			{"owns", staff.Own, nil, shown{roles: "role :all", does: "does :own"}}, {"watches", staff.Watch, nil, shown{roles: "role :all", does: "does :watch"}},
-			{"rests", staff.Nothing, nil, shown{roles: "role :all", does: "does :nothing"}}, {"judges", staff.Own, tests, shown{roles: "role :tester", does: "does :own"}},
+			{"home", first.does, first.offer, shown{roles: first.roles, active: "lead :active"}},
+			{"spare", staff.Lead, both, shown{roles: writes}}, {"waits", staff.Lead, running(`"orchestrator"`), shown{roles: "role :lead workflow :none"}},
+			{"leads", staff.Lead, none, shown{roles: all}}, {"works", staff.Work, none, shown{roles: all}}, {"silent", "", none, shown{roles: all}},
+			{"filed", staff.Work, none, shown{roles: judges}}, {"started", staff.Work, tests, shown{roles: judges}}, {"both", staff.Work, tests, shown{roles: everything}},
+			{"owns", staff.Own, none, shown{roles: all, does: "does :own"}}, {"watches", staff.Watch, none, shown{roles: all, does: "does :watch"}},
+			{"rests", staff.Nothing, none, shown{roles: all, does: "does :nothing"}}, {"judges", staff.Own, tests, shown{roles: judges, does: "does :own"}},
 		} {
 			id := int64(i + 1)
 			w.source.hosts = append(w.source.hosts, cloud.Host{ID: id, Machine: c.name, Does: c.does, Prime: i == 0, Serves: true, Seen: beaten, Offer: c.offer})
@@ -173,36 +176,40 @@ func TestTheViewOfAMachineSaysWhatItCanRunAndWhereThatComesFrom(t *testing.T) {
 		set.MachinesRun = map[string][]string{"filed": {"worker", "tester"}}
 	})
 	const open = "all: neither machines.toml nor its start names a role"
+	none := offertest.Received{}
 	for _, c := range []struct {
 		name, does string
-		offer      json.RawMessage
+		offer      offertest.Received
 		want       string
+		role       string
+		takes      string
 	}{
-		{"filed", staff.Lead, nil, "worker, tester, from machines.toml"},
-		{"filed", staff.Lead, running(`"orchestrator"`), "worker, tester, from machines.toml"},
-		{"attic", staff.Lead, running(`"tester"`), "tester, from its start"},
-		{"attic", staff.Lead, nil, open},
-		{"attic", staff.Watch, nil, open},
-		{"attic", staff.Lead, running(`"tester","testr"`), "tester, testr, from its start. It gets no work: the workflows do not list testr"},
+		{"filed", staff.Lead, none, "worker, tester, from machines.toml", "worker", "workflows essay, press; gate critic"},
+		{"filed", staff.Lead, running(`"orchestrator"`), "worker, tester, from machines.toml", "worker", "workflows essay, press; gate critic"},
+		{"attic", staff.Lead, running(`"orchestrator"`), "lead, from its start", "lead", "no workflow"},
+		{"attic", staff.Lead, running(`"orchestrator","worker"`), "lead, worker, from its start", "worker", "workflows essay, press"},
+		{"attic", staff.Lead, running(`"tester"`), "tester, from its start", "worker", "gate critic"},
+		{"attic", staff.Lead, none, open, "worker", "every workflow"},
+		{"attic", staff.Watch, none, open, "worker", "every workflow"},
+		{"attic", staff.Lead, running(`"tester","testr"`), "tester, testr, from its start. It gets no work: the workflows do not list testr", "worker", "no workflow"},
 	} {
 		w.source.hosts = []cloud.Host{{ID: 7, Machine: c.name, Does: c.does, Serves: true, Offer: c.offer}}
-		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %s with %s", c.name, c.offer)
-		w.showsField(what, view, "Role", c.want)
-		if n := strings.Count(view, "<dt>Role</dt>"); n != 1 || strings.Contains(view, "Can run") {
-			t.Errorf("%s has %d lines Role, or still a line Can run: %s", what, n, words(view))
-		}
+		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %s with %s", c.name, offertest.Text(c.offer))
+		w.showsField(what, view, "Role", c.role)
+		w.showsField(what, view, "Can run", c.want)
+		w.showsField(what, view, "Takes", c.takes)
 	}
 }
 
-func TestTheViewOfAMachineSaysWhetherItIsTheOrchestratorOrCanBecomeIt(t *testing.T) {
+func TestTheViewOfAMachineSaysWhetherItLeadsOrCanLead(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	const can, cannot = "it can become the orchestrator", "it cannot become the orchestrator: only a machine that does lead can"
+	const can, cannot = "it can lead", "it cannot lead: only a machine that does lead can"
 	for _, c := range []struct {
 		host        cloud.Host
 		does, prime string
 	}{
-		{cloud.Host{Does: staff.Lead, Prime: true}, "lead", "it is the orchestrator now"},
+		{cloud.Host{Does: staff.Lead, Prime: true}, "lead", "it leads now"},
 		{cloud.Host{Does: staff.Lead}, "lead", can},
 		{cloud.Host{}, "lead", can},
 		{cloud.Host{Does: staff.Lead, HandedBack: true}, "lead", can + "; it handed the role back"},
@@ -212,13 +219,13 @@ func TestTheViewOfAMachineSaysWhetherItIsTheOrchestratorOrCanBecomeIt(t *testing
 		{cloud.Host{Does: staff.Watch}, "watch", cannot},
 		{cloud.Host{Does: staff.Nothing}, "nothing", cannot},
 		{cloud.Host{Does: staff.Work, Chose: staff.Lead, Principal: "bo"}, "work (lead was chosen, and bo has no right manage)", cannot},
-		{cloud.Host{Does: staff.Work, Prime: true}, "work", "it is the orchestrator now, and cannot become it again: only a machine that does lead can"},
+		{cloud.Host{Does: staff.Work, Prime: true}, "work", "it leads now, and cannot lead again: only a machine that does lead can"},
 	} {
 		c.host.ID, c.host.Machine, c.host.Serves = 7, "attic", true
 		w.source.hosts = []cloud.Host{c.host}
 		view, what := w.viewed(plants, "machine-7"), fmt.Sprintf("the view of %+v", c.host)
 		w.showsField(what, view, "Does", c.does)
-		w.showsField(what, view, "Orchestrator", c.prime)
+		w.showsField(what, view, "Lead", c.prime)
 		if got, want := strings.Count(words(view), "handed the role back"), strings.Count(c.prime, "handed the role back"); got != want {
 			t.Errorf("%s says %d times that it handed the role back, and not %d: %s", what, got, want, words(view))
 		}
@@ -227,12 +234,13 @@ func TestTheViewOfAMachineSaysWhetherItIsTheOrchestratorOrCanBecomeIt(t *testing
 
 func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	t.Parallel()
-	const long, role = "omarchy-ann-of-the-agents", "whoever-reads-what-the-others-made-and-says-what-is-missing-in-it"
+	const long, gate = "omarchy-ann-of-the-agents", "whoever-reads-what-the-others-made-and-says-what-is-missing-in-it"
 	w := walled(t, func(set *engine.Set) {
 		set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1}
 		listsRoles(set)
-		set.CanRun.Roles = append(set.CanRun.Roles, role)
-		set.MachinesRun = map[string][]string{long: {"orchestrator", "worker", "tester", role}}
+		set.Gates[gate] = engine.Gate{Command: "match"}
+		set.CanRun.Gates["tester"] = append(set.CanRun.Gates["tester"], gate)
+		set.MachinesRun = map[string][]string{long: {"orchestrator", "worker", "tester"}}
 	})
 	w.crammed()
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents","check":{"state":"failed"}`)},
@@ -241,7 +249,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	const aliases = "agents home"
-	tags := []string{"alias:agents version:2.13.132 orchestrator:active check:failed type:balanced max:3 role:orchestrator role:worker role:tester role:" + role, "alias:home version:2.3.32 check:unchecked type:balanced max:dynamic does:watch role:all"}
+	tags := []string{"alias:agents version:2.13.132 lead:active check:failed type:balanced max:3 role:lead workflow:essay workflow:press gate:critic gate:" + gate, "alias:home version:2.3.32 check:unchecked type:balanced max:dynamic does:watch role:worker workflow:all"}
 	for _, width := range []int{360, 819, 820, 1440} {
 		for _, scheme := range []string{"light", "dark"} {
 			for _, path := range []string{plants, standing} {
@@ -292,7 +300,7 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 		return h
 	}
 	older, silent := reports(cloud.CheckPassed), reports(cloud.CheckPassed)
-	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), nil
+	older.Offer, silent.Offer = offers("2.3.32", "0123abcd", 2, 6, ""), offertest.Received{}
 	want := map[string]string{}
 	for i, c := range []struct {
 		host cloud.Host
@@ -311,7 +319,7 @@ func TestMachinesSaysOfEachMachineHowItsCheckEnded(t *testing.T) {
 		if key == "machine-6" {
 			version = ""
 		}
-		if got := labelsIn(rows[key]); got != version+"check :"+word+" role :all" {
+		if got := labelsIn(rows[key]); got != version+"check :"+word+" role :worker workflow :all" {
 			t.Errorf("the check of %s is %q, and not %q", key, got, word)
 		}
 		field := words(fieldsOf(w.viewed(plants, key))["Check"])
@@ -330,7 +338,7 @@ func TestMachinesNamesAnAgentThatFailsAndStillSaysThatTheCheckPassed(t *testing.
 	}
 	h := checkedAs(string(check) + `,"lacks":{"agent scribe":"no ink","tool quill 1.2":"quill is not on the PATH"}`)
 	w.source.hosts = []cloud.Host{h}
-	if got := labelsIn(rowsOf(w.page(plants))["machine-4"]); got != "version :2.3.32 check :passed role :all" {
+	if got := labelsIn(rowsOf(w.page(plants))["machine-4"]); got != "version :2.3.32 check :passed role :worker workflow :all" {
 		t.Errorf("its tags are %q", got)
 	}
 	fields := fieldsOf(w.viewed(plants, "machine-4"))
@@ -359,8 +367,8 @@ func TestATagOfAMachineHasTheColourOfItsKeyAndAFailedCheckStandsOut(t *testing.T
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	type colours struct{ Text, Ground string }
-	all := []string{"alias:den", "check:failed", "check:gone", "check:passed", "check:unchecked", "does:nothing", "does:own", "does:watch", "max:3", "max:dynamic", "orchestrator:active",
-		"role:all", "role:orchestrator", "role:tester", "role:worker", "type:balanced", "type:server", "version:2.3.32"}
+	all := []string{"alias:den", "check:failed", "check:gone", "check:passed", "check:unchecked", "does:nothing", "does:own", "does:watch", "gate:critic", "lead:active", "max:3", "max:dynamic",
+		"role:lead", "role:worker", "type:balanced", "type:server", "version:2.3.32", "workflow:all", "workflow:essay", "workflow:none", "workflow:press"}
 	for scheme, p := range map[string]struct{ ink, fault string }{"light": {"#16181d", "#b42318"}, "dark": {"#e6e8eb", "#f47067"}} {
 		of := map[string]colours{}
 		for _, path := range []string{plants, standing} {

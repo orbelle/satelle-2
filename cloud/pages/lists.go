@@ -77,7 +77,9 @@ func (p page) itemRow(e placed) row {
 		r.ID, r.Stands = cell{ID: it.ID}, stands(plain(p.stopped(it, p.label(it, ofStep, it.Step))), p.awaited(e))
 	}
 	if r.cues(p.cue(e)); it == nil || call != nil {
-		r.finding(p.foundIn(e))
+		if r.finding(p.foundIn(e)); it != nil {
+			r.under(engine.OnHold(p.applied, p.state, it.ID))
+		}
 		r.Updated = p.age(p.kept.stood(e))
 		return r
 	}
@@ -100,11 +102,12 @@ func (p page) numbered(e placed) *engine.OpenCall {
 
 func (k *kept) lastOf(e placed) time.Time {
 	at := e.last
-	if at.IsZero() && k.live != nil {
+	if at.IsZero() {
 		at = k.live.Lasts[e.it.ID]
-	} else if at.IsZero() {
-		if log := k.side(e.it.ID).log; len(log) != 0 {
-			at = log[len(log)-1].at
+	}
+	if at.IsZero() {
+		if log := k.log(e.it.ID); len(log) != 0 {
+			at = moment(k.event(e.it.ID, log[len(log)-1]))
 		}
 	}
 	if at.Before(e.it.Entered) {

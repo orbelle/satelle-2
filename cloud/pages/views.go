@@ -25,6 +25,8 @@ const (
 	atPerformance = "performance"
 	atActions     = engine.InActions
 
+	unmoved = "unmoved"
+
 	shown = 10
 )
 
@@ -76,7 +78,7 @@ func (k *kept) turn(e placed) string {
 	}
 	left := k.left(e.it)
 	switch {
-	case e.it != nil && e.it.Paused != nil && e.it.Call != nil:
+	case e.it != nil && e.it.Paused != nil && e.it.Call != nil && !asksPerson(e.it):
 		return e.stands
 	case e.it != nil && len(k.calls(e.it)) == 0:
 		return engine.Mover(k.applied, k.state, e.it.ID)
@@ -230,15 +232,13 @@ func (k *kept) sort(views []engine.View) {
 	}
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
-	if k.live != nil {
-		var ids []string
-		for _, v := range views {
-			for _, e := range v.Entries {
-				ids = append(ids, e.ID)
-			}
+	var ids []string
+	for _, v := range views {
+		for _, e := range v.Entries {
+			ids = append(ids, e.ID)
 		}
-		k.items(ids...)
 	}
+	k.items(ids...)
 	for _, v := range views {
 		if v.Kind == engine.InStopped {
 			v.Label = k.view(engine.InActions).Label
@@ -291,9 +291,14 @@ func (k *kept) sort(views []engine.View) {
 		}
 	}
 	k.next = k.coming(k.due)
-	k.open, k.opened = 0, map[string]int{}
-	for _, it := range k.state.Items {
-		if !it.Ended && !it.IsTask() {
+	k.open, k.opened, k.awaits, k.awaited = 0, map[string]int{}, 0, map[string]int{}
+	for id, it := range k.state.Items {
+		switch {
+		case it.Ended, it.IsTask():
+		case engine.AwaitsStories(k.applied, k.state, id):
+			k.awaits++
+			k.awaited[k.home(it.Repository)]++
+		default:
 			k.open++
 			k.opened[k.home(it.Repository)]++
 		}
@@ -370,6 +375,21 @@ func (k *kept) backlog() folder {
 	return f
 }
 
+func (k *kept) unmoved() folder {
+	f := folder{Label: "Nothing moves", kind: unmoved, show: unmoved, at: filterAt(unmoved)}
+	for _, s := range engine.ProgressOf(k.applied, k.state, time.Now()).Items {
+		if !s.Nothing {
+			continue
+		}
+		e, there := k.placed[s.ID]
+		if !there {
+			e = placed{it: k.item(s.ID)}
+		}
+		f.entries = append(f.entries, e)
+	}
+	return f
+}
+
 func (k *kept) pull() {
 	actions := k.view(engine.InActions)
 	for _, w := range k.status.Wishes {
@@ -394,7 +414,7 @@ func (k *kept) shift() {
 	if len(k.answered)+len(k.again) == 0 {
 		return
 	}
-	var opened, answered []placed
+	var opened, answered, held []placed
 	for i := range k.views {
 		f := &k.views[i]
 		f.entries = slices.DeleteFunc(f.entries, func(e placed) bool {
@@ -408,7 +428,10 @@ func (k *kept) shift() {
 				return true
 			}
 			_, all := k.replying(e.it)
-			if all = all && f.kind == engine.InActions; all {
+			switch all = all && f.kind == engine.InActions; {
+			case all && e.it.Paused != nil:
+				held = append(held, e)
+			case all:
 				answered = append(answered, e)
 			}
 			return all
@@ -438,6 +461,7 @@ func (k *kept) shift() {
 		}
 		return len(order) + order[e.it.ID]
 	})
+	move(k.view(engine.InHold), held, engine.StandsOnHold, func(e placed) int { return order[e.it.ID] })
 	move(&k.views[len(k.views)-1], answered, engine.StandsNext, func(e placed) int { return -e.holds })
 }
 
@@ -681,11 +705,11 @@ func (p page) entries(t table, all []placed) table {
 		if e.answer == nil {
 			continue
 		}
-		if q := p.kept.side(e.answer.About).facts.questions[e.answer.For]; q != nil && q.at != 0 {
-			named = append(named, q.asked, q.at)
+		if q := p.kept.exchanged(e.answer.About, e.answer.For); q != nil && q.At != 0 {
+			named = append(named, q.Asked, q.At)
 		}
 	}
-	p.kept.fetch(named)
+	p.kept.fails(p.kept.asksFor(named))
 	for _, e := range all {
 		switch {
 		case e.trouble != nil || e.silent != nil:
@@ -890,6 +914,9 @@ func (p page) parts(e placed) (fields []field) {
 	if e.kind == engine.InNext && e.it.Task != "" {
 		waits = append(waits, p.reason(e))
 	}
+	if asked && e.it != nil && e.it.Paused != nil {
+		waits = append(waits, engine.OnHold(p.applied, p.state, e.it.ID))
+	}
 	add("Runs now", runs...)
 	if why := strings.Join(waits, "; "); !e.listed() || asked || why != p.asks(e) {
 		add("Why it waits", why)
@@ -937,6 +964,7 @@ func (p page) Standing(it *engine.Item) (fields []field) {
 	for _, l := range e.runs() {
 		add(field{Label: "Machine", Text: p.On(l.Where) + ", since ", At: l.Since})
 	}
+	fields = append(fields, p.moved(it)...)
 	if h := e.held; h != nil {
 		add(field{Label: "Raised", Text: "by " + h.Raised.By + " through " + p.Means(h.Raised) + ", ", At: h.Raised.At})
 		add(field{Label: "Judged", Class: "words text", Text: h.Said})
@@ -951,15 +979,28 @@ func (p page) next(it *engine.Item) field {
 	f := field{Label: "Next"}
 	var on []string
 	f.Text, on = engine.Ahead(p.applied, p.state, p.now, it.ID)
-	for _, id := range on {
+	f.List = p.others(on)
+	return f
+}
+
+func (p page) others(ids []string) (all []point) {
+	for _, id := range ids {
 		other := p.kept.item(id)
 		if other == nil {
-			f.List = append(f.List, point{Text: id, Note: "is not in the ledger"})
+			all = append(all, point{Text: id, Note: "is not in the ledger"})
 			continue
 		}
-		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.stopped(other, p.linked(other, ofStep, other.Step))}})
+		all = append(all, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.stopped(other, p.linked(other, ofStep, other.Step))}})
 	}
-	return f
+	return all
+}
+
+func (p page) moved(it *engine.Item) []field {
+	s := engine.ProgressOf(p.applied, p.state, p.now).Of(it.ID)
+	if s == nil {
+		return nil
+	}
+	return []field{{Label: "Moves it next", Text: s.Says, List: p.others(s.Items)}, {Label: "No nearer to its end since", At: s.Since}}
 }
 
 func (p page) carried(all []engine.Carried) field {

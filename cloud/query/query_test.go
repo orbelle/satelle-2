@@ -1,6 +1,7 @@
 package query_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -62,14 +64,22 @@ func reads(t *testing.T, parts string) *query.Question {
 	return q
 }
 
+func wholly(tells *query.Telling, f *query.Facts) (line query.Line, err error) {
+	var out bytes.Buffer
+	if err := tells.Whole(f, false, &out); err != nil {
+		return line, err
+	}
+	return line, json.Unmarshal(out.Bytes(), &line)
+}
+
 func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 	t.Parallel()
 	held, ended := story("sto_d", "open", 4*time.Hour, "x"), story("sto_e", "shut", 5*time.Hour)
 	held.Paused = &engine.Pause{Reason: "no money"}
 	ended.Ended = true
 	f := facts(story("sto_a", "open", time.Hour, "x", "y"), story("sto_b", "shut", 2*time.Hour, "y"), story("sto_c", "shut", 3*time.Hour), held, ended)
-	said := json.RawMessage(`{"tags":["machine:container","a"]}`)
-	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true, Offer: said}, {ID: 2, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":2}`)}, {ID: 5, Machine: "nut", Gone: true, Offer: said}}
+	said := offertest.Of(`{"tags":["machine:container","a"]}`)
+	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true, Offer: said}, {ID: 2, Machine: "attic", Serves: true, Offer: offertest.Of(`{"items":2}`)}, {ID: 5, Machine: "nut", Gone: true, Offer: said}}
 	f.Applied.Running = f.Applied.Running.With([]engine.RunningChange{{Key: engine.RunningTags, Machine: "nut", To: "b,c"}}, "ann", noon, "")
 	for _, c := range []struct{ part, asks, want string }{
 		{"stories", `{"give":[]}`, `[{"id":"sto_a"},{"id":"sto_b"},{"id":"sto_c"},{"id":"sto_d"},{"id":"sto_e"}]`},
@@ -91,7 +101,7 @@ func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
 		{"events", `{"where":{"item":"sto_b"},"give":["did"],"most":2}`, `[{"id":2,"did":"moved"},{"id":4,"did":"moved"}]`},
 		{"events", `{"where":{"at":{"newer":"2h"}},"give":[]}`, `[{"id":6}]`},
 	} {
-		line, err := reads(t, fmt.Sprintf("%q:%s", c.part, c.asks)).Tell().Whole(f)
+		line, err := wholly(reads(t, fmt.Sprintf("%q:%s", c.part, c.asks)).Tell(), f)
 		if err != nil {
 			t.Fatalf("%s %s: %v", c.part, c.asks, err)
 		}
@@ -108,7 +118,7 @@ func TestWhatAParkedStepAsksOfThePersonIsAmongTheActionsWithItsAnswers(t *testin
 	asked.EnteredBy, asked.Last = 12, engine.Action{Reason: "Shall it be printed?", By: "ann"}
 	f := facts(story("sto_a", "shut", time.Hour), asked)
 	f.Applied.Sets["v"].Workflows["way"].Steps["asked"] = engine.Step{Park: true, For: engine.ForPerson, Answers: []engine.StepAnswer{{Title: "Yes", Follows: "It is printed.", To: "open"}}}
-	line, err := reads(t, `"actions":{"give":["item","title","step","kind","for","options"]}`).Tell().Whole(f)
+	line, err := wholly(reads(t, `"actions":{"give":["item","title","step","kind","for","options"]}`).Tell(), f)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +132,7 @@ func TestARowIsToldAtTheMomentItBecomesOldEnoughAndNotTwice(t *testing.T) {
 	t.Parallel()
 	f := facts(story("sto_a", "shut", time.Hour), story("sto_b", "shut", 0), story("sto_c", "open", 90*time.Minute))
 	tells := reads(t, `"stories":{"where":{"step":"shut","since":{"older":"2h","newer":"4h"}},"give":[]}`).Tell()
-	line, err := tells.Whole(f)
+	line, err := wholly(tells, f)
 	if err != nil || len(line.Parts["stories"].Rows) != 0 {
 		t.Fatalf("a story of an hour is told as one of two: %+v, %v", line, err)
 	}
@@ -203,6 +213,143 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 		if _, err := query.Read([]byte(`{"version":1,"parts":{` + c.asks + `}}`)); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s is refused with %v, and not with %q", c.asks, err, c.want)
 		}
+	}
+}
+
+func TestGiveTakesSingleFieldsOfTheEvidence(t *testing.T) {
+	t.Parallel()
+	f := facts()
+	f.Events = func(_ ledger.Span, each func(ledger.Event) bool) error {
+		for i, evidence := range []string{`{"Gate":"dry","Count":12345678901234567890,"None":null,"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}`, `{"Revision":"e"}`, ``} {
+			each(ledger.Event{Sequence: uint64(i + 1), Evidence: evidence})
+		}
+		return nil
+	}
+	const whole = `[{"id":1,"evidence":{"Gate":"dry","Count":12345678901234567890,"None":null,"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}},{"id":2,"evidence":{"Revision":"e"}},{"id":3,"evidence":null}]`
+	for give, want := range map[string]string{
+		`"evidence.Gate"`:     `[{"id":1,"evidence":{"Gate":"dry"}},{"id":2,"evidence":{}},{"id":3,"evidence":{}}]`,
+		`"evidence.Revision"`: `[{"id":1,"evidence":{"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}},{"id":2,"evidence":{"Revision":"e"}},{"id":3,"evidence":{}}]`,
+		`"evidence.Revision.ID","evidence.Count","evidence.None","evidence.Revision.Base"`: `[{"id":1,"evidence":{"Count":12345678901234567890,"None":null,"Revision":{"Base":"c","ID":"a<b"}}},{"id":2,"evidence":{}},{"id":3,"evidence":{}}]`,
+		`"evidence.Revision.ID","evidence.Revision"`:                                       `[{"id":1,"evidence":{"Revision":{"ID":"a<b","Base":"c","Files":[{"To":"d"}]}}},{"id":2,"evidence":{"Revision":"e"}},{"id":3,"evidence":{}}]`,
+		`"evidence"`:                 whole,
+		`"evidence.Gate","evidence"`: whole,
+		`"evidence","evidence.Gate"`: whole,
+	} {
+		line, err := wholly(reads(t, `"events":{"give":[`+give+`]}`).Tell(), f)
+		if err != nil {
+			t.Fatalf("%s: %v", give, err)
+		}
+		var rows []string
+		for _, row := range line.Parts["events"].Rows {
+			rows = append(rows, string(row))
+		}
+		if got := "[" + strings.Join(rows, ",") + "]"; got != want {
+			t.Errorf("%s gets\n%s\nand not\n%s", give, got, want)
+		}
+	}
+}
+
+func TestASingleFieldOfTheEvidenceIsOfferedAndTakenOnlyForTheLedgerOfThisMachine(t *testing.T) {
+	t.Parallel()
+	onServer := func(asks string) error {
+		_, err := query.ReadAsked([]byte(`{"version":1,"parts":{"events":` + asks + `}}`))
+		return err
+	}
+	ofClient := func(asks string) error {
+		_, err := query.ReadShort(map[string]json.RawMessage{"events": json.RawMessage(asks)}, true)
+		return err
+	}
+	here := func(asks string) error {
+		_, err := query.Read([]byte(`{"version":1,"parts":{"events":` + asks + `}}`))
+		return err
+	}
+	const asks = `{"give":["evidence","NAME"]}`
+	for _, c := range []struct {
+		who   string
+		reads func(string) error
+		names []string
+	}{
+		{"the server", onServer, []string{"evidence.Gate", "evidence.Revision.ID"}},
+		{"an AI client", ofClient, []string{"evidence.Gate", "evidence.Revision.ID"}},
+		{"this machine", here, []string{"evidence.", "evidence..ID", "reason.Gate", ".Gate"}},
+	} {
+		unknown := c.reads(strings.Replace(asks, "NAME", "wrong", 1))
+		if unknown == nil {
+			t.Fatalf("%s takes a field that is not there", c.who)
+		}
+		for _, name := range c.names {
+			if err := c.reads(strings.Replace(asks, "NAME", name, 1)); err == nil || err.Error() != strings.Replace(unknown.Error(), "wrong", name, 1) {
+				t.Errorf("%s refuses %s with %v, and a field that is not there with %v", c.who, name, err, unknown)
+			}
+		}
+	}
+	saysOf := func(list query.PartList) string {
+		for _, p := range list.Parts {
+			for _, f := range p.Fields {
+				if p.Name == "events" && f.Name == "evidence" {
+					return f.Says
+				}
+			}
+		}
+		return ""
+	}
+	text, err := query.Parts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list query.PartList
+	if err := json.Unmarshal(text, &list); err != nil {
+		t.Fatal(err)
+	}
+	if says := saysOf(list); !strings.Contains(says, "single fields") || !strings.Contains(says, "evidence.Gate") {
+		t.Errorf("the parts say of the evidence %q", says)
+	}
+	if says := saysOf(query.PartsOf("events")); says == "" || strings.Contains(says, "evidence.Gate") {
+		t.Errorf("an AI client is told of the evidence %q", says)
+	}
+}
+
+func TestAPartForMachinesIsReadForAMachineAloneAndOfferedToNobodyElse(t *testing.T) {
+	t.Parallel()
+	names := query.Names()
+	if len(names) != 8 {
+		t.Errorf("everybody is offered %v", names)
+	}
+	for part, asks := range map[string]string{"item": `{"where":{"id":"sto_1"}}`, "applied": `{}`, "workflows": `{"where":{"id":"v"}}`, "items": `{}`, "status": `{}`, "record": `{"where":{"id":3}}`} {
+		question := []byte(fmt.Sprintf(`{"version":1,"parts":{%q:%s}}`, part, asks))
+		if _, err := query.ReadAsked(question); err != nil {
+			t.Errorf("a machine is refused %s: %v", part, err)
+		}
+		if _, err := query.Read(question); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("%q: there is %s", part, strings.Join(names, ", "))) {
+			t.Errorf("%s for another than a machine is refused with %v", part, err)
+		}
+		if slices.Contains(names, part) || len(query.PartsOf(part).Parts) != 0 {
+			t.Errorf("%s is offered to everybody", part)
+		}
+	}
+	for _, part := range []string{"item", "workflows", "record"} {
+		if _, err := query.ReadAsked([]byte(fmt.Sprintf(`{"version":1,"parts":{%q:{}}}`, part))); err == nil || !strings.Contains(err.Error(), part+" needs where on id") {
+			t.Errorf("%s without an ID is refused with %v", part, err)
+		}
+	}
+}
+
+func TestAFieldThatHoldsMoreThanOneValueOrIsMadeForTheAnswerChoosesAndOrdersNoRow(t *testing.T) {
+	t.Parallel()
+	asks := func(choice string) error {
+		_, err := query.ReadAsked([]byte(`{"version":1,"parts":{"items":` + choice + `}}`))
+		return err
+	}
+	for field, holds := range map[string]string{"branch": "a list or an object", "trial": "a list or an object", "stories": "a list or an object", "became": "a text made for the answer"} {
+		if err := asks(fmt.Sprintf(`{"where":{%q:"a"}}`, field)); err == nil || !strings.Contains(err.Error(), field+" holds "+holds+", and no row is chosen by that") {
+			t.Errorf("where on %s is refused with %v", field, err)
+		}
+		if err := asks(fmt.Sprintf(`{"order":["-%s"]}`, field)); err == nil || !strings.Contains(err.Error(), field+" holds "+holds+", and nothing is put in order by that") {
+			t.Errorf("order of %s is refused with %v", field, err)
+		}
+	}
+	if err := asks(`{"where":{"new_messages":{"min":1},"commit":"c0ffee"},"order":["-new_messages","commit"]}`); err != nil {
+		t.Errorf("the number of new messages and the commit are refused: %v", err)
 	}
 }
 
@@ -372,7 +519,42 @@ func TestAShortAnswerIsCutAndSaysHowToGetTheRest(t *testing.T) {
 	if _, err := query.ReadAsked([]byte(`{"version":1,"parts":{"stories":{"most":501}}}`)); err == nil || !strings.Contains(err.Error(), "at most 500") {
 		t.Errorf("501 rows for a machine are refused with %v", err)
 	}
-	line, err := reads(t, `"stories":{"where":{"id":"sto_07"}}`).Tell().Whole(f)
+	state, err := engine.WriteItem(*deep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	of.Of = func(string, []any) ([]query.Values, error) {
+		return []query.Values{{"id": deep.ID, "state": json.RawMessage(state)}}, nil
+	}
+	of.Find = func(asked query.Asked) (query.Found, error) {
+		return query.Found{Total: 746, Rows: slices.Repeat([]any{query.Values{"id": "sto_07", "became": long}}, min(asked.Most, 746-asked.Skip))}, nil
+	}
+	joined := ""
+	for from, turns := 0, 0; turns < 40; turns++ {
+		s := answers(fmt.Sprintf(`"item":{"where":{"id":"sto_deep"},"from":%d}`, from))["item"]
+		var r struct {
+			State json.RawMessage
+			Cut   map[string]int
+		}
+		if err := json.Unmarshal(s.Rows[0], &r); err != nil {
+			t.Fatal(err)
+		}
+		var piece string
+		if err := json.Unmarshal(r.State, &piece); err != nil {
+			t.Fatalf("a piece of a long state is no text: %.80s", r.State)
+		}
+		joined += piece
+		if from = r.Cut["state"]; from == 0 {
+			break
+		}
+	}
+	if got, err := engine.ReadItem([]byte(joined)); err != nil || got.Text != deep.Text || !slices.Equal(got.Revision.Files, deep.Revision.Files) {
+		t.Errorf("piece after piece gives a machine %d bytes of a state of %d: %v", len(joined), len(state), err)
+	}
+	if s := answers(`"items":{"give":["id","became"]}`)["items"]; len(s.Rows) == 0 || len(s.Rows) >= 746 || s.Next != len(s.Rows) || *s.Total != 746 {
+		t.Errorf("a machine gets %d of %d items, and the next is %d", len(s.Rows), *s.Total, s.Next)
+	}
+	line, err := wholly(reads(t, `"stories":{"where":{"id":"sto_07"}}`).Tell(), f)
 	if err != nil || !strings.Contains(string(line.Parts["stories"].Rows[0]), long) {
 		t.Errorf("the whole answer of the command line is cut: %v", err)
 	}

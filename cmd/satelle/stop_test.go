@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -150,5 +151,120 @@ func TestWorkThatAStoppedServeCommittedAndWhatFollowsItReachTheLedger(t *testing
 	}
 	if got := w.git(w.child, "for-each-ref", "refs/satelle/left/"); got != "" {
 		t.Errorf("commits were left by a reset: %s", got)
+	}
+}
+
+func (w *world) sessionNamed(id string) *world {
+	session := *w
+	session.env = append(w.onPath(), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID="+id)
+	return &session
+}
+
+func (w *world) stops(id string, more ...string) (reason string) {
+	w.t.Helper()
+	groups := w.harness(w.factory).Hooks["Stop"]
+	if len(groups) != 1 || len(groups[0].Hooks) != 1 {
+		w.t.Fatalf("at a stop run %+v", groups)
+	}
+	out, fault, err := w.in(w.factory, append(slices.Clone(w.env), more...), "sh", "-c", `printf '{"session_id":"%s"}' "$1" | { `+groups[0].Hooks[0].Command+`; }`, "sh", id)
+	if err != nil || fault != "" {
+		w.t.Fatalf("the hook ends with %v\n%s", err, fault)
+	}
+	if out == "" {
+		return ""
+	}
+	var said struct{ Decision, Reason string }
+	w.must(json.Unmarshal([]byte(out), &said))
+	if said.Decision != "block" || said.Reason == "" {
+		w.t.Fatalf("the hook says %s", out)
+	}
+	return said.Reason
+}
+
+func (w *world) goes(id string) {
+	w.t.Helper()
+	if why := w.stops(id); why != "" {
+		w.t.Fatalf("session %s is held back:\n%s", id, why)
+	}
+}
+
+const freely = `gates = ["cancel-review"]`
+
+func TestASessionReadsWhatItTookUntilItHasEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/delivery.toml", freely, "")
+	session := w.sessionNamed("s-1")
+	id, left := w.story("Part one", "a text"), w.story("Part two", "a text")
+	const none, heading = "nothing moves 0: 2\n", "This session took, and it has not ended: 1\n- "
+	if said := session.brief(w.factory); strings.Contains(said, "This session took") || !strings.Contains(said, none) {
+		t.Errorf("before it took anything the brief is\n%s", said)
+	}
+	session.ok("move", id, "blocked", "it is stuck")
+	w.contains(session.brief(w.factory), heading+id+" blocked: it waits for the orchestrator\n")
+	if said := w.sessionNamed("s-2").brief(w.factory); strings.Contains(said, "This session took") {
+		t.Errorf("another session reads\n%s", said)
+	}
+	w.ok("move", id, "@prior", "it goes on")
+	w.contains(session.brief(w.factory), heading+id+" backlog: ")
+	session.ok("story", "tag", left, "--add", "big")
+	w.contains(session.brief(w.factory), "- "+left+" backlog: ")
+	session.ok("leave", left)
+	w.ok("move", id, "cancelled", "nobody needs it")
+	if said := session.brief(w.factory); strings.Contains(said, "This session took") {
+		t.Errorf("after one was left and one ended the brief is\n%s", said)
+	}
+}
+
+func TestASessionIsHeldBackOnceForWhatIsNotDone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("install", "hooks")
+	blocked := func(title string, by *world) string {
+		t.Helper()
+		id := w.story(title, "a text")
+		by.ok("move", id, "blocked", "it is stuck")
+		return id
+	}
+	took, leads := w.sessionNamed("s-1"), w.sessionNamed("s-2")
+	first := blocked("Part one", took)
+	w.contains(took.stops("s-1"), "- "+first+" blocked: it waits for the orchestrator\n", "only the status of Satelle says that it did")
+	took.goes("s-1")
+	took.goes("s-1")
+	second := blocked("Part two", took)
+	w.contains(took.stops("s-1"), "- "+first+" blocked: ", "- "+second+" blocked: ")
+	took.goes("s-1")
+
+	leads.goes("s-2")
+	other, third := blocked("Part three", w), blocked("Part four", w)
+	leads.ok("move", other, "@prior", "it goes on")
+	why := leads.stops("s-2")
+	w.contains(why, "- "+third+" blocked: it waits for the orchestrator\n")
+	if strings.Contains(why, first) || strings.Contains(why, second) {
+		t.Errorf("it is held back for what another session took:\n%s", why)
+	}
+	leads.goes("s-2")
+	took.goes("s-1")
+	fourth := blocked("Part five", w)
+	w.contains(leads.stops("s-2"), "- "+fourth+" blocked: ")
+	leads.goes("s-2")
+}
+
+func TestWhatSatelleStartedIsNotHeldBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("install", "hooks")
+	session, id := w.sessionNamed("s-1"), w.story("Part one", "a text")
+	session.ok("move", id, "blocked", "it is stuck")
+	for _, mark := range []string{"SATELLE_ITEM=" + id, "SATELLE_GATE=unit", "SATELLE_SESSION=s-1", "GROK_SESSION_ID=s-1"} {
+		one := *session
+		if strings.HasPrefix(mark, "GROK") {
+			one.env = w.onPath()
+		}
+		if why := one.stops("s-1", mark); why != "" {
+			t.Errorf("with %s it is held back:\n%s", mark, why)
+		}
+	}
+	if session.stops("s-1") == "" {
+		t.Error("the session itself is not held back, and the test shows nothing")
 	}
 }

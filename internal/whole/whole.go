@@ -29,16 +29,16 @@ func Write(v any) ([]byte, error) {
 	return data, nil
 }
 
-func Read(data []byte, into any) error {
-	return sound(data, func(r *reader) error { return r.read(reflect.ValueOf(into).Elem()) })
+func Sound(data []byte) bool {
+	return len(data) >= crc32.Size && binary.LittleEndian.Uint32(data) == crc32.ChecksumIEEE(data[crc32.Size:])
 }
 
-func sound(data []byte, read func(*reader) error) error {
-	if len(data) < crc32.Size || binary.LittleEndian.Uint32(data) != crc32.ChecksumIEEE(data[crc32.Size:]) {
+func Read(data []byte, into any) error {
+	if !Sound(data) {
 		return ErrDamaged
 	}
 	r := &reader{data[crc32.Size:]}
-	if err := read(r); err != nil {
+	if err := r.read(reflect.ValueOf(into).Elem()); err != nil {
 		return err
 	}
 	if len(r.data) != 0 {

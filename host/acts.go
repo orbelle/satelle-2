@@ -268,8 +268,17 @@ func (f *Factory) WithdrawAction(action uint64, reason string, by engine.Actor) 
 	return f.Book.Withdraw(action, veil(reason), by)
 }
 
-func (f *Factory) ResolveAction(action uint64, reason string, by engine.Actor) error {
-	return f.Book.Resolve(action, veil(reason), by)
+func (f *Factory) ResolveAction(action uint64, reason string, until time.Time, by engine.Actor) error {
+	return f.Book.Resolve(action, veil(reason), until, by)
+}
+
+func (f *Factory) Trouble(action uint64) (found engine.Trouble) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		if i := slices.IndexFunc(state.Troubles, func(t engine.Trouble) bool { return t.ID == action }); i >= 0 {
+			found = state.Troubles[i]
+		}
+	})
+	return found
 }
 
 func (f *Factory) SettleFinding(number uint64, text string, by engine.Actor) error {
@@ -411,8 +420,6 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
 	case c.Kind == ledger.KindAgent && act == ExceptionBegin:
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person opens an exception", act, c.Name)
-	case c.Kind == ledger.KindAgent && act == "seen":
-		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says that they saw it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "explain":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says what such a commit was", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "install automode":

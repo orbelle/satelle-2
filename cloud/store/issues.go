@@ -3,6 +3,8 @@ package store
 import (
 	"context"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -45,8 +47,12 @@ func (s *Server) Clear(ctx context.Context, account int64, factory string, event
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, "INSERT INTO cloud.cleared (factory, account, key, level) VALUES ($1, $2, $3::bigint::text, 1) ON CONFLICT DO NOTHING", a.id, account, int64(event))
-	return err
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "INSERT INTO cloud.cleared (factory, account, key, level) VALUES ($1, $2, $3::bigint::text, 1) ON CONFLICT DO NOTHING", a.id, account, int64(event)); err != nil {
+			return err
+		}
+		return raises(ctx, tx, a.id, 0, "active", "menu", "needs")
+	})
 }
 
 func (s *Server) Issue(ctx context.Context, account int64, factory, id string) (i cloud.Issue, err error) {

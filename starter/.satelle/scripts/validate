@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+for script in .satelle/scripts/*; do
+	sh -n "$script"
+done
+"$SATELLE" check .

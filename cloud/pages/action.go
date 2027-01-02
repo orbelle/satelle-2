@@ -60,14 +60,18 @@ func (e placed) listed() bool {
 }
 
 func (e placed) action() bool {
-	return e.kind == engine.InActions && e.it != nil && e.it.Paused == nil && e.it.Call != nil && e.it.Call.For == engine.ForPerson
+	return e.kind == engine.InActions && e.it != nil && asksPerson(e.it)
+}
+
+func asksPerson(it *engine.Item) bool {
+	return it.Call != nil && it.Call.For == engine.ForPerson && (it.Paused == nil || it.AsksOnHold())
 }
 
 func (k *kept) calls(it *engine.Item) (all []*engine.OpenCall) {
 	if it == nil || it.Ended {
 		return nil
 	}
-	if it.Call != nil && it.Call.For == engine.ForPerson && it.Paused == nil {
+	if asksPerson(it) {
 		all = append(all, it.Call)
 	}
 	if question := k.station(it); question != nil {
@@ -128,8 +132,7 @@ func (k *kept) first(it *engine.Item) *engine.OpenCall {
 }
 
 func (k *kept) asked(it *engine.Item, id uint64) time.Time {
-	s, _ := k.spot(it.ID, id)
-	return s.at
+	return moment(k.event(it.ID, id))
 }
 
 func (p page) Question(l line) *action {
@@ -184,7 +187,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 		a.Shared = p.applied.MayLead(orchestrator, it) == nil
 		a.Passes = !a.Shared && it.Trial == nil
 	}
-	reviewed, on := p.kept.side(it.ID).facts.released[call.ID]
+	reviewed, on := p.kept.side(it.ID).Released[call.ID]
 	if advice := call.Advice; advice != nil {
 		by := advice.By
 		if reviewed {
@@ -377,7 +380,7 @@ func secure(address string) bool {
 
 func (p page) asker(it *engine.Item, call *engine.OpenCall) [][]chip {
 	who := []chip{{Look: "name", Text: call.By}}
-	if where, worked := p.kept.side(it.ID).facts.askers[call.ID]; worked {
+	if where, worked := p.kept.tale(it.ID).Worker(p.kept.event(it.ID, call.ID)); worked {
 		who = append(who, chip{Look: "name", Text: p.kept.short(where), Whole: p.On(where)})
 	}
 	return [][]chip{who}
@@ -388,17 +391,10 @@ func (k *kept) answer(it *engine.Item) []string {
 		return nil
 	}
 	last := it.Given[len(it.Given)-1].Event
-	if k.live != nil {
-		if e, there := k.hasSaid(last); there && cloud.ActID(e.Session) {
-			return withBack(e.Session)
-		}
-		return nil
+	if e, there := k.hasSaid(last); there && cloud.ActID(e.Session) {
+		return withBack(e.Session)
 	}
-	act, sent := k.side(it.ID).facts.acts[last]
-	if !sent {
-		return nil
-	}
-	return withBack(act)
+	return nil
 }
 
 type answered struct {
@@ -465,7 +461,7 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 	case engine.OpResumed:
 		var due engine.Action
 		if json.Unmarshal([]byte(e.Evidence), &due) == nil && due.From != nil {
-			return "resumed", "no machine was the orchestrator, and that time counts against no limit"
+			return "resumed", "no machine led, and that time counts against no limit"
 		}
 	case engine.OpCreated:
 		if takes := engine.TakenBy(e); takes != nil {

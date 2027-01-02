@@ -1,8 +1,8 @@
 package host
 
 import (
+	"cmp"
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,6 +25,8 @@ const (
 )
 
 const uuidLength = 36
+
+var rank = []string{"", ofScript, ofGate, ofAgent}
 
 func (f *Factory) registered(kind, item string) (file string, through []string, err error) {
 	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
@@ -85,7 +87,7 @@ func (g group) signal() error {
 func (g group) kill() {
 	g.signal()
 	for i := 0; i < 100 && g.alive(); i++ {
-		time.Sleep(10 * time.Millisecond)
+		pauses(nil)
 	}
 }
 
@@ -185,8 +187,8 @@ func (f *Factory) whoReads() (Caller, error) {
 }
 
 func (f *Factory) outside() (Caller, error) {
-	if program := agentAround(); program != "" {
-		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
+	if program, id := sessionAround(); program != "" {
+		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Session: id, Roles: []string{engine.Orchestrator}}}, nil
 	}
 	work, err := f.ForWork()
 	if err != nil {
@@ -209,7 +211,6 @@ func (f *Factory) ForWork() (bool, error) {
 }
 
 func (f *Factory) inside() (inside, item, run string, err error) {
-	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
 	item = os.Getenv("SATELLE_ITEM")
 	if item != "" {
@@ -221,10 +222,15 @@ func (f *Factory) inside() (inside, item, run string, err error) {
 	if os.Getenv("SATELLE_SESSION") != "" {
 		kind = 3
 	}
-	above, err := ancestors()
+	above, err := ancestors(os.Getpid())
 	if err != nil && kind != 3 {
 		return "", "", "", err
 	}
+	most, of, run := f.runAmong(above)
+	return rank[max(kind, most)], cmp.Or(of, item), run, nil
+}
+
+func (f *Factory) runAmong(above []int) (kind int, item, run string) {
 	for _, file := range f.runningFiles() {
 		of, rest, _ := strings.Cut(filepath.Base(file), "-")
 		g := groupIn(file)
@@ -241,30 +247,5 @@ func (f *Factory) inside() (inside, item, run string, err error) {
 			}
 		}
 	}
-	return rank[kind], item, run, nil
-}
-
-func ancestors() ([]int, error) {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,pgid=").Output()
-	if err != nil {
-		return nil, fmt.Errorf("the processes of this machine cannot be read: %w", err)
-	}
-	type entry struct{ parent, group int }
-	table := map[int]entry{}
-	for line := range strings.Lines(string(out)) {
-		if v := strings.Fields(line); len(v) == 3 {
-			pid, _ := strconv.Atoi(v[0])
-			parent, _ := strconv.Atoi(v[1])
-			group, _ := strconv.Atoi(v[2])
-			table[pid] = entry{parent, group}
-		}
-	}
-	if _, ok := table[os.Getpid()]; !ok {
-		return nil, errors.New("ps does not list this process")
-	}
-	ids := []int{syscall.Getpgrp()}
-	for at := os.Getpid(); at > 1 && len(ids) < 1000; at = table[at].parent {
-		ids = append(ids, at, table[at].group)
-	}
-	return ids, nil
+	return kind, item, run
 }

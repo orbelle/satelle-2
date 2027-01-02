@@ -32,8 +32,12 @@ func (f *Factory) filesRemote(ctx context.Context) (string, error) {
 func (f *Factory) carrying(ctx context.Context, p place) (ref string, free func()) {
 	ref = "refs/satelle/files/" + p.id + "/" + newUUID()
 	return ref, func() {
+		ends, cancel := context.WithTimeout(context.WithoutCancel(ctx), bringing)
+		defer cancel()
 		for _, t := range []tree{f.tree(), p.tree} {
-			t.git(context.WithoutCancel(ctx), "update-ref", "-d", ref)
+			if _, err := t.git(ends, "-c", "core.packedRefsTimeout=-1", "update-ref", "-d", ref); err != nil {
+				f.tell(fmt.Sprintf("what carried the files of %s stays as %s: %v", p.id, ref, err))
+			}
 		}
 	}
 }
@@ -255,7 +259,7 @@ func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
 	if remote == "" {
 		return ""
 	}
-	if sent, _ := f.pushed.Load(a.Item); sent != a.Revision.ID {
+	if !f.hasPushed(a.Item, a.Revision.ID) {
 		return fmt.Sprintf("the files of %s at %.12s are not known to be at the git remote of the factory yet", a.Item, a.Revision.ID)
 	}
 	if at, ok := f.at.Load(a.Item); !ok || at.(aligned).revision != a.Revision.ID {

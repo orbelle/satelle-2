@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"os/user"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -53,7 +55,7 @@ func (w *world) carrier(does, account string) func(c cloud.Command) cloud.Answer
 		}
 		defer f.Close()
 		c.ID, c.Host, c.Account = fmt.Sprintf("cmd_%d", time.Now().UnixNano()), 2, account
-		a, err := call{commands: commands}.carries(f)(w.t.Context(), host.Carried{Command: c, Hosts: []cloud.Host{{ID: 2, Principal: account, Does: does}}})
+		a, err := call{commands: commands}.carries(w.t.Context(), f, host.Carried{Command: c, Hosts: []cloud.Host{{ID: 2, Principal: account, Does: does}}})
 		if err != nil {
 			w.t.Errorf("%s %q has no answer: %v", c.Act, c.Args, err)
 		}
@@ -325,6 +327,27 @@ func TestAMachineSignedInForWorkRefusesACommandAndSendsNothing(t *testing.T) {
 	}
 }
 
+func argsOfPrime(theirs string) (about, none map[string][]string) {
+	about = map[string][]string{
+		"story revise": {"ID", "one.toml"}, "story tag": {"ID", "--add", "big"}, "story contributor": {"ID", "add", "nobody"},
+		"hand-in":      {"ID", "--repository", "child", "--branch", "b", "--commit", "c"},
+		"process take": {"ID"}, "process decline": {"ID", "why"}, "move": {"ID", "nowhere", "why"}, "hold": {"ID", "why"}, "unhold": {"ID"},
+		"answer": {"ID", "owner", "yes", "why"}, "ask": {"ID", "one.toml"}, "raise": {"blocker", "--story", "ID", "No ink"},
+		"explain": {"1", "--story", "ID", "why"}, "message tell": {"ID", "Look"}, "message write": {"ID", "Look"},
+		"message receive": {"ID", "--way", "mail", "--id", "1", "--from", "cy", "Look"},
+		"machine changed": {"nut", "ID", "why"},
+	}
+	none = map[string][]string{
+		"apply": {},
+		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
+		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
+		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
+		"lead": {"machine 2"}, "start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
+		"exception begin": {"child", "--for", "1h", "why"}, "exception end": {"all of it"},
+	}
+	return about, none
+}
+
 func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[depends]")
@@ -350,23 +373,7 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 	}
 	const machine = "the machine that asks"
 	only := machine + " changes only stories that bo contributes to, and " + other + " is none"
-	about := map[string][]string{
-		"story revise": {"ID", "one.toml"}, "story tag": {"ID", "--add", "big"}, "story contributor": {"ID", "add", "nobody"},
-		"hand-in":      {"ID", "--repository", "child", "--branch", "b", "--commit", "c"},
-		"process take": {"ID"}, "process decline": {"ID", "why"}, "move": {"ID", "nowhere", "why"}, "hold": {"ID", "why"}, "unhold": {"ID"},
-		"answer": {"ID", "owner", "yes", "why"}, "ask": {"ID", "one.toml"}, "raise": {"blocker", "--story", "ID", "No ink"},
-		"explain": {"1", "--story", "ID", "why"}, "message tell": {"ID", "Look"}, "message write": {"ID", "Look"},
-		"message receive": {"ID", "--way", "mail", "--id", "1", "--from", "cy", "Look"},
-		"machine changed": {"nut", "ID", "why"},
-	}
-	none := map[string][]string{
-		"apply": {},
-		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
-		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
-		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
-		"lead": {"machine 2"}, "start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
-		"exception begin": {"child", "--for", "1h", "why"}, "exception end": {"all of it"},
-	}
+	about, none := argsOfPrime(theirs)
 	for _, act := range ofPrime {
 		if act == "story new" || act == "request" {
 			continue
@@ -412,6 +419,114 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 	for _, act := range []string{"story new", "request"} {
 		if said := gives(staff.Watch, "bo", act, file, "one.toml"); !strings.Contains(said, machine+" changes nothing: it does watch") {
 			t.Errorf("%s from a machine that does watch ends with %q", act, said)
+		}
+	}
+}
+
+func (s *cloudStandIn) asks(does string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	h := s.hosts[s.signs("the one that does "+does, cloud.ByPerson)]
+	h.Does, h.Seen = does, time.Now().UTC()
+	return h.ID
+}
+
+func (s *cloudStandIn) carriesOut(factory string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.led(factory).commands
+}
+
+func (s *cloudStandIn) hands(w *world, factory string, commands []cloud.Command) (answers map[string]cloud.Answer) {
+	w.t.Helper()
+	s.mu.Lock()
+	s.led(factory).handed = commands
+	s.mu.Unlock()
+	w.until("the lead of "+factory+" answers each command", func() bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		answers = maps.Clone(s.led(factory).answers)
+		return len(answers) == len(commands)
+	})
+	return answers
+}
+
+func TestTheServiceRefusesTheCommandsOfOtherMachinesThatServeRefuses(t *testing.T) {
+	t.Parallel()
+	joined := func(names ...string) (all []*world, server *cloudStandIn) {
+		t.Helper()
+		w, server := newWorld(t), newCloud(t)
+		w.ok("login", server.URL)
+		for _, name := range names {
+			f := w.small(name, oneCommand, "machines.toml", "max_stories = 2\n")
+			f.ok("apply")
+			f.ok("join", "--as", "lead", "--no-service")
+			all = append(all, f)
+		}
+		return all, server
+	}
+	byHand, ofServe := joined("one")
+	byHand[0].serve()
+	t.Cleanup(byHand[0].stop)
+	given, ofService := joined("one", "two")
+	given[0].install()
+	given[1].ok("service", "add")
+	given[0].boot()
+	for _, lead := range []struct {
+		server  *cloudStandIn
+		factory *world
+	}{{ofServe, byHand[0]}, {ofService, given[0]}, {ofService, given[1]}} {
+		name := filepath.Base(lead.factory.factory)
+		lead.factory.until("the lead of "+name+" tells the server that it carries out commands", func() bool { return lead.server.carriesOut(name) })
+	}
+
+	cases := []struct {
+		does, kind, act string
+		args            []string
+		code            int
+		says            string
+	}{
+		{staff.Own, ledger.KindPerson, "setting", []string{"max_stories=2", "why"}, 1, "does own, and setting is not given from there"},
+		{staff.Watch, ledger.KindPerson, "hold", []string{"sto_none", "why"}, 1, "changes nothing: it does watch"},
+		{staff.Lead, ledger.KindPerson, "apply", nil, 1, "names no commit by its whole ID"},
+		{staff.Lead, ledger.KindPerson, "serve", nil, -1, "does not carry out this command for another machine"},
+		{staff.Lead, ledger.KindSatelle, "setting", []string{"max_stories=2", "why"}, 1, "only a person or their agent session gives a command from another machine"},
+		{staff.Lead, ledger.KindPerson, "order", []string{"sto_none"}, 1, "sto_none"},
+		{staff.Lead, ledger.KindPerson, "setting", []string{"max_stories=2", "why"}, 0, ""},
+	}
+	answered := func(w *world, server *cloudStandIn) map[string]cloud.Answer {
+		t.Helper()
+		asks := map[string]int64{}
+		for _, does := range []string{staff.Own, staff.Watch, staff.Lead} {
+			asks[does] = server.asks(does)
+		}
+		var commands []cloud.Command
+		for i, c := range cases {
+			commands = append(commands, cloud.Command{ID: fmt.Sprintf("cmd_%d", i), Act: c.act, Args: c.args, By: "laptop", Kind: c.kind, Host: asks[c.does], Account: "ann"})
+		}
+		return server.hands(w, "one", commands)
+	}
+	want, got := answered(byHand[0], ofServe), answered(given[0], ofService)
+	for i, c := range cases {
+		id := fmt.Sprintf("cmd_%d", i)
+		a, b := want[id], got[id]
+		if !reflect.DeepEqual(a, b) {
+			t.Errorf("serve answers %s %q with %q %q %q, and the service with %q %q %q", c.act, c.args, a.Out, a.Err, a.Refused, b.Out, b.Err, b.Refused)
+		}
+		code := -1
+		if b.Exit != nil {
+			code = *b.Exit
+		}
+		if code != c.code || !strings.Contains(string(b.Err)+b.Refused, c.says) {
+			t.Errorf("the service answers %s %q of a machine that does %s with %d %q %q", c.act, c.args, c.does, code, b.Err, b.Refused)
+		}
+	}
+	for _, f := range []struct {
+		w    *world
+		sets int
+	}{{byHand[0], 1}, {given[0], 1}, {given[1], 0}} {
+		if n := len(f.w.entries("", "running.set")); n != f.sets {
+			t.Errorf("%s has %d entries of a setting, and not %d", f.w.factory, n, f.sets)
 		}
 	}
 }

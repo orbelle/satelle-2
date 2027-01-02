@@ -26,6 +26,19 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
+func TestAWorkerStartedWithOrchestratorSaysThatTheRoleIsCalledLead(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	plain := w.env
+	const now = "SATELLE_CAN_RUN: orchestrator is now called lead: write lead once every machine and the server run a release that knows it"
+	for roles, want := range map[string]int{"orchestrator": 1, "tester, orchestrator": 1, "lead": 0, "tester": 0} {
+		w.env = append(slices.Clone(plain), "SATELLE_CAN_RUN="+roles)
+		if said, err := w.run("worker", "--start"); err == nil || !strings.Contains(said, "a worker cannot start: it needs a key in ") || strings.Count(said, now) != want {
+			t.Errorf("a worker with the roles %s does not say %d times that the role is called lead: %v\n%s", roles, want, err, said)
+		}
+	}
+}
+
 func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -97,10 +110,22 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	for _, does := range []string{"lead", "work", ""} {
 		for _, more := range []string{"SATELLE_CAN_RUN=orchestrator", "SATELLE_HEALTH_PORT=1"} {
 			w.env = append(slices.Clone(plain), "SATELLE_DOES="+does, more)
-			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name orchestrator among its roles", "worker", "--start")
+			w.refused("a worker cannot start: SATELLE_DOES is not read any more, and SATELLE_CAN_RUN takes its place: name lead among its roles", "worker", "--start")
 		}
 	}
+	numbered := append(slices.Clone(plain), "FACTORY_1_SATELLE_FACTORY_URL=https://git.example/one.git", "FACTORY_2_CODER_KEY=a-key-of-the-coder")
+	for _, name := range []string{"SATELLE_FACTORY_URL", "SATELLE_AGENT_SIGNIN_KEY", "SATELLE_GIT_TOKEN"} {
+		w.env = append(slices.Clone(numbered), name+"=for-everyone")
+		w.refused("a worker cannot start: "+name+" is given beside variables with FACTORY_N_, and every factory would get it: give it to one, as in FACTORY_1_"+name, "worker", "--start")
+	}
+	w.env = append(slices.Clone(numbered), "SATELLE_HEALTH_PORT=x")
+	w.refused(`a worker cannot start: SATELLE_HEALTH_PORT is "x", which is not a port`, "worker", "--start")
+	w.env = numbered
+	w.refused("no factory 3 is given here", "worker", "--in", "3", "status")
+	w.refused("the worker for these factories has not started here", "status")
 	w.env = plain
+	w.refused("no factory 1 is given here", "worker", "--in", "1", "status")
+	w.refused("satelle COMMAND", "worker", "--in", "1")
 	out, err := w.run("worker", "nut")
 	if err == nil {
 		t.Error("a build that is no release makes a worker")
@@ -122,6 +147,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.refused("worker is refused: this is an agent's session", "worker", "nut")
 	w.refused("worker is refused: this is an agent's session", "worker", "--here")
 	w.refused("worker is refused: this is an agent's session", "worker", "--start")
+	w.refused("worker is refused: this is an agent's session", "worker", "--in", "1", "status")
 	if _, err := os.Stat(filepath.Join(w.stage, "ssh-ran")); err == nil {
 		t.Error("ssh was run before all of this was right")
 	}

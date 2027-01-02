@@ -1,6 +1,7 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,9 +14,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
+
+func (f *Factory) Items() (items []engine.Item) {
+	f.EachItem(func(it engine.Item) error {
+		items = append(items, it)
+		return nil
+	})
+	return items
+}
 
 func (w *trial) saysAll(f *Factory) map[string]any {
 	w.t.Helper()
@@ -37,15 +48,71 @@ func (w *trial) saysAll(f *Factory) map[string]any {
 	must(w.t, err)
 	q := &inquiry{f: f, store: &bounded{Store: f.store, to: last}, book: f.Book, rights: rights{f: f}, at: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
 	must(w.t, errors.Join(q.meets(), q.sees()))
-	line, err := question.Tell().Whole(&q.facts)
-	must(w.t, err)
+	var answer bytes.Buffer
+	must(w.t, question.Tell().Whole(&q.facts, false, &answer))
+	var line toldLine
+	must(w.t, json.Unmarshal(answer.Bytes(), &line))
 	if len(line.Parts["stories"].Rows) == 0 || len(line.Parts["actions"].Rows) == 0 || len(line.Parts["runs"].Rows) == 0 {
 		w.t.Fatalf("the question gets too little to compare: %+v", line.Parts)
 	}
-	answer, err := line.JSON()
-	must(w.t, err)
-	told["the question"] = string(answer)
+	told["the question"] = answer.String()
 	return told
+}
+
+func (w *trial) goesLikeTheLedger(f *Factory) {
+	w.t.Helper()
+	all, err := Open(w.Root)
+	must(w.t, err)
+	defer all.Close()
+	says := func(f *Factory) map[string]any {
+		said := w.saysAll(f)
+		f.Book.View(func(_ engine.Applied, state engine.State) { said["what landed"] = state.Landings("child") })
+		sides, err := f.setAsides()
+		must(w.t, err)
+		noted, err := f.toldNow()
+		must(w.t, err)
+		said["what was set aside"], said["what was noted of agents"] = sides, noted
+		return said
+	}
+	got, want := says(f), says(all)
+	if len(want["what landed"].(engine.Landings).Landed) == 0 || len(want["what was set aside"].(query.Asides).Missed) == 0 || len(want["what was noted of agents"].(told).of) == 0 {
+		w.t.Fatalf("the ledger holds too little to compare: %v", want)
+	}
+	for what := range want {
+		if !reflect.DeepEqual(got[what], want[what]) {
+			w.t.Errorf("%s is\n%+v\nand by the whole ledger\n%+v", what, got[what], want[what])
+		}
+	}
+}
+
+func TestAServeThatGoesOnFromTheKeptStateSaysWhatTheWholeLedgerSays(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	goesOn := func(when string) {
+		t.Helper()
+		before, err := w.keptAt()
+		must(t, err)
+		f, err := ToServe(w.Root, &Opener{Form: "mine"})
+		must(t, err)
+		defer f.Close()
+		if now, err := w.keptAt(); err != nil || now != before || f.makesState() || f.saidAt.Load() == nil {
+			t.Errorf("%s the kept state is not used, so this shows nothing: %+v, %v", when, now, err)
+		}
+		w.goesLikeTheLedger(f)
+	}
+	w.readsLikeTheLedger("mine")
+	goesOn("with nothing later")
+	w.gated("sto_later", "host 2", 1)
+	must(t, w.Book.Note(OpChecked, "", health{ID: 2, Host: "host 2", Agent: "coder", Program: "p", Model: "m", State: cloud.Failing}, satelle))
+	goesOn("with a few later events")
+	first, err := w.keptAt()
+	must(t, err)
+	last := w.manyEventsCome()
+	w.readsLikeTheLedger("mine")
+	if now, err := w.keptAt(); err != nil || now == first || now.sequence != last {
+		t.Fatalf("no command wrote the state again: %+v, %v", now, err)
+	}
+	goesOn("after a command wrote it again")
 }
 
 func (w *trial) readsLikeTheLedger(form string) *Factory {
@@ -99,6 +166,7 @@ func newKept(t *testing.T) *trial {
 	must(t, w.Book.Troubled([]engine.Trouble{{Key: "lacks-tool quill", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Items: []string{"sto_open"}}},
 		func(engine.Trouble) bool { return true }, satelle))
 	must(t, w.Book.Note(OpNotTaken, "sto_open", notTaken{Item: "sto_open", Host: "host 2", Event: "x", Reason: "too late"}, satelle))
+	must(t, w.Book.Note(OpChecked, "", health{ID: 1, Host: "host 1", Agent: "coder", Program: "p", Model: "m", State: cloud.Working}, satelle))
 	return w
 }
 
@@ -440,5 +508,45 @@ func TestAFactoryOpenedToReadRecordsNothing(t *testing.T) {
 	must(t, err)
 	if !reflect.DeepEqual(before, after) {
 		t.Errorf("the ledger had %d events and has %d", len(before), len(after))
+	}
+}
+
+func TestServeKeepsTheStateThatItMadeAtItsStart(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
+	ledgerSays := func(text string, args ...any) {
+		t.Helper()
+		s, err := openStore(w.runtime("ledger.db"), "rw")
+		must(t, err)
+		defer s.Close()
+		_, err = s.db.Exec(text, args...)
+		must(t, err)
+	}
+	for _, c := range w.damages() {
+		c.does()
+		f, err := ToServe(w.Root, &Opener{Form: "mine"})
+		must(t, err)
+		w.goesLikeTheLedger(f)
+		if !f.makesState() {
+			t.Fatalf("when %s, its state counts as in place", c.when)
+		}
+		must(t, f.Book.Note(OpAside, "", setAside{File: "file " + c.when, Host: "host 2"}, satelle))
+		var first string
+		must(t, w.store.db.QueryRow("SELECT event FROM events WHERE sequence = 1").Scan(&first))
+		ledgerSays("DROP TRIGGER IF EXISTS events_fixed; UPDATE events SET event = '{}' WHERE sequence = 1")
+		must(t, f.keepsStart(t.Context()))
+		ledgerSays("DROP TRIGGER IF EXISTS events_fixed; UPDATE events SET event = ? WHERE sequence = 1", first)
+		last, err := w.store.last()
+		must(t, err)
+		if head, err := w.keptAt(); err != nil || head.form != "mine" || head.sequence != last || f.makesState() {
+			t.Errorf("when %s, serve keeps %+v, %v, and the ledger has %d events", c.when, head, err, last)
+		}
+		must(t, f.Close())
+		if f := w.readsLikeTheLedger("mine"); f.Book.Anew() {
+			t.Errorf("when %s, a command does not go on from what serve kept", c.when)
+		}
+		if lines := w.remade(); len(lines) != 0 {
+			t.Errorf("when %s, a command made the state again: %q", c.when, lines)
+		}
 	}
 }

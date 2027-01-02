@@ -166,6 +166,9 @@ func (d *doctor) git(ctx context.Context) bool {
 func (d *doctor) ledger(ctx context.Context) string {
 	path := d.f.runtime("ledger.db")
 	if !exists(path) {
+		if err := d.f.lacksLedger(); err != nil {
+			d.found("ledger", err, "satelle join")
+		}
 		return ""
 	}
 	done, err := d.f.takesTurn(ctx)
@@ -175,6 +178,9 @@ func (d *doctor) ledger(ctx context.Context) string {
 	fix := "cp BACKUP " + path
 	events, applied, state, err := recorded(path)
 	done()
+	if lacks := d.f.lacksLedger(); err == nil && len(events) == 0 && lacks != nil {
+		err, fix = lacks, "satelle join"
+	}
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
@@ -247,15 +253,15 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	if !d.found(configFile, err, edit) {
 		return
 	}
-	d.memory(ctx, f, c)
+	set, _, unloaded := f.load(ctx, commit)
+	d.memory(ctx, f, c, set)
 	if d.inForce {
 		d.automodes(c.Permits)
 	}
 	agents, err := f.agentsAt(ctx, commit)
 	d.found(agentsFile, err, edit)
 	d.tools(ctx, f, c, commit, edit)
-	_, _, err = f.load(ctx, commit)
-	d.found("workflows", err, edit)
+	d.found("workflows", unloaded, edit)
 	kept, err := d.f.results()
 	d.kept = stand(kept, d.probes, func(h cloud.Head) bool {
 		return h.Sequence != 0 && h.Sequence <= uint64(len(d.events)) && d.events[h.Sequence-1].Hash == h.Hash
@@ -279,8 +285,8 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 }
 
-func (d *doctor) memory(ctx context.Context, f *Factory, c Config) {
-	limit := f.runMemory(c).Most
+func (d *doctor) memory(ctx context.Context, f *Factory, c Config, set *engine.Set) {
+	limit := f.memoryToHold(c, set)
 	if limit == 0 {
 		return
 	}

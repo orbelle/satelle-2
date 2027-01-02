@@ -95,39 +95,12 @@ func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, 
 	if err := f.keepCommit(ctx, commit); err != nil {
 		return a, err
 	}
-	_, err = f.Book.Bring(set, how, over, func(source string) (string, error) { return f.endsSettings(ctx, source, commit) }, by.Actor)
+	stuck, err := f.Book.Bring(set, how, over, by.Actor)
 	if errors.Is(err, engine.ErrOvertaken) {
 		err = NotNow{err}
 	}
+	a.Notes = append(a.Notes, stuck...)
 	return a, err
-}
-
-func (f *Factory) endsSettings(ctx context.Context, source, commit string) (why string, err error) {
-	machines := func(of string) (text string, there bool, err error) {
-		dir, err := f.substrate(ctx, of)
-		if err != nil {
-			return "", false, err
-		}
-		data, err := os.ReadFile(filepath.Join(dir, machinesFile))
-		if errors.Is(err, os.ErrNotExist) {
-			return "", false, nil
-		}
-		return string(data), err == nil, err
-	}
-	now, is, err := machines(commit)
-	if err != nil {
-		return "", err
-	}
-	before, was, unread := machines(source)
-	switch {
-	case ctx.Err() != nil:
-		return "", ctx.Err()
-	case unread != nil:
-		return fmt.Sprintf("whether commit %.12s changes %s is not known: the commit applied before it cannot be read", commit, machinesFile), nil
-	case is != was || now != before:
-		return fmt.Sprintf("commit %.12s changes %s", commit, machinesFile), nil
-	}
-	return "", nil
 }
 
 func (f *Factory) stranded(ctx context.Context, set *engine.Set, c Config, agents map[string]Agent, bringing string) (others, own []string) {
@@ -333,7 +306,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	set.People = c.People
 	set.Trial = c.Trial
 	set.Actions = c.Actions
-	set.MachinesRun, set.MachinesLeave, set.MaxStories, set.MachineTypes = c.runs, c.leaves, c.stories, c.types
+	set.MachinesRun, set.MachinesLeave, set.MaxStories, set.HeavyGates, set.MachineTypes = c.runs, c.leaves, c.stories, c.heavy, c.types
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
 		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
@@ -470,6 +443,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 			}
 		}
 	}
+	worker := func(at, name string) {
+		agent(at, name)
+		for _, who := range withFallback(agents, name) {
+			if agents[who].NoTools {
+				faults = append(faults, fmt.Sprintf("%s: agent %s has no_tools, and only a cold reader can go without tools", at, who))
+			}
+		}
+	}
 	secret := func(at string, list ...string) {
 		for _, name := range list {
 			if _, ok := c.Secrets[name]; !ok {
@@ -488,7 +469,32 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		}
 		return known
 	}
+	steps := func(at string, of map[string][]string) {
+		for _, flow := range slices.Sorted(maps.Keys(of)) {
+			if !workflow(at, flow) {
+				continue
+			}
+			for _, name := range of[flow] {
+				if _, ok := set.Workflows[flow].Steps[name]; !ok {
+					faults = append(faults, fmt.Sprintf("%s names step %q, and workflow %s does not hold it", at, name, flow))
+				}
+			}
+		}
+	}
 	scripts(configFile+": machine.check", c.Machine.Check)
+	for _, name := range slices.Sorted(maps.Keys(c.Checks)) {
+		at, n := fmt.Sprintf("%s: checks.%q", configFile, name), c.Checks[name]
+		scripts(at, n.Script)
+		steps(at, n.Steps)
+		for _, gate := range n.Gates {
+			if _, ok := set.Gates[gate]; !ok {
+				faults = append(faults, fmt.Sprintf("%s names gate %q, and the factory does not hold it", at, gate))
+			}
+		}
+		for _, where := range n.Repositories {
+			repository(at, where)
+		}
+	}
 	if c.Pool != nil {
 		scripts(configFile+": pool.command", c.Pool.Command)
 		secret(configFile+": pool.secret", c.Pool.Secret)
@@ -501,16 +507,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		for _, name := range o.Repositories {
 			repository(at, name)
 		}
-		for _, flow := range slices.Sorted(maps.Keys(o.Steps)) {
-			if !workflow(at, flow) {
-				continue
-			}
-			for _, name := range o.Steps[flow] {
-				if _, ok := set.Workflows[flow].Steps[name]; !ok {
-					faults = append(faults, fmt.Sprintf("%s names step %q, and workflow %s does not hold it", at, name, flow))
-				}
-			}
-		}
+		steps(at, o.Steps)
 	}
 	if set.Offers != nil {
 		for _, word := range slices.Sorted(maps.Keys(set.Offers.Scripts)) {
@@ -544,7 +541,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 	if r := set.Requests; r != nil && r.Talk != nil {
 		at := set.From["table requests"] + ": requests.talk"
 		skill(at, r.Talk.Skill)
-		agent(at, r.Talk.Agent)
+		worker(at, r.Talk.Agent)
 	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)
@@ -583,6 +580,15 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		if a := agents[name]; a.NoTools {
+			at := fmt.Sprintf("%s: agents.%s has no_tools, and ", agentsFile, name)
+			if adapters[a.Program].toolless == nil {
+				faults = append(faults, at+keepsTools(a.Program))
+			}
+			if a.Fallback != "" && !agents[a.Fallback].NoTools {
+				faults = append(faults, at+"its fallback "+a.Fallback+" has not")
+			}
+		}
 		for _, variable := range agents[name].SignIn {
 			if _, ok := c.Secrets[variable]; ok {
 				faults = append(faults, fmt.Sprintf("%s: agents.%s.sign_in names %s, which is a secret of %s, and no agent gets one", agentsFile, name, variable, configFile))
@@ -609,7 +615,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 			secret(set.From["workflow "+flow]+": "+at, s.Secrets...)
 			repository(set.From["workflow "+flow]+": "+at+", when", s.When.Repository)
 			skill(at, s.Skill)
-			agent(at, s.Agent)
+			worker(at, s.Agent)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(set.Gates)) {
@@ -620,11 +626,31 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent, too
 		repository(set.From[at]+": "+at+", when", g.When.Repository)
 		skill(at, g.Review)
 		agent(at, g.Agents...)
+		for _, name := range g.Agents {
+			for _, who := range withFallback(agents, name) {
+				if program := agents[who].Program; g.NoTools && adapters[program].toolless == nil {
+					faults = append(faults, fmt.Sprintf("%s: it has no_tools, and %s, which agent %s runs on", at, keepsTools(program), who))
+				}
+			}
+		}
 	}
 	if len(faults) != 0 {
 		return errors.New(strings.Join(faults, "\n"))
 	}
 	return nil
+}
+
+func withFallback(agents map[string]Agent, name string) (list []string) {
+	for _, who := range []string{name, agents[name].Fallback} {
+		if _, ok := agents[who]; ok {
+			list = append(list, who)
+		}
+	}
+	return list
+}
+
+func keepsTools(program string) string {
+	return "Satelle cannot take all tools away from " + program
 }
 
 func scriptIn(dir, name string) string { return filepath.Join(dir, "scripts", name) }

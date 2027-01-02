@@ -16,49 +16,27 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
-	OpNotTaken = "host.not-taken"
-	OpSeen     = "host.seen"
+	OpNotTaken = query.OpNotTaken
+	OpSeen     = query.OpSeen
 	offerSize  = 256 << 10
 )
 
-type outcome struct {
-	Item   string
-	Step   string
-	Gate   string `json:",omitempty"`
-	Event  string
-	Act    string         `json:",omitempty"`
-	Asks   bool           `json:",omitempty"`
-	For    uint64         `json:",omitempty"`
-	Start  *engine.Action `json:",omitempty"`
-	Result *engine.Result `json:",omitempty"`
-	Why    string         `json:",omitempty"`
-}
-
-func (o outcome) what() string {
-	switch {
-	case o.Act != "":
-		return o.Act
-	case o.Gate != "":
-		return "the result of " + engine.WorkOf(o.Gate)
-	}
-	return "the result of the step"
-}
-
-type ofAside struct {
-	File    string
-	Results []outcome
-}
+type (
+	outcome  = query.Outcome
+	setAside = query.SetAside
+	notTaken = query.NotTaken
+)
 
 func resultsOf(h cloud.Host, file string) []outcome {
-	var o struct {
-		Aside ofAside `json:"aside"`
-	}
-	if json.Unmarshal(h.Offer, &o) != nil || o.Aside.File != file {
+	o := h.Offer.Said()
+	if o.Aside == nil || o.Aside.File != file {
 		return nil
 	}
 	return o.Aside.Results
@@ -106,10 +84,10 @@ func (a *asides) ready(file string) (aside, bool) {
 
 func (f *Factory) asideFiles() ([]string, error) { return filepath.Glob(f.runtime(asideFile + "*")) }
 
-func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer json.RawMessage, err error) {
+func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer offers.Received, err error) {
 	files, err := f.asideFiles()
 	if err != nil {
-		return nil, nil, err
+		return nil, offer, err
 	}
 	for _, file := range files {
 		a, ready := f.asides.ready(file)
@@ -118,13 +96,13 @@ func (f *Factory) offering(ctx context.Context) (named []cloud.Aside, offer json
 		}
 		known, err := f.recorded(file)
 		if err != nil {
-			return nil, nil, err
+			return nil, offer, err
 		}
 		if known {
 			continue
 		}
 		if _, err := f.store.after(a.last); err != nil {
-			return []cloud.Aside{{File: file, Events: a.events}}, f.offerWith(ctx, &ofAside{file, a.results}), nil
+			return []cloud.Aside{{File: file, Events: a.events}}, f.offerWith(ctx, &ofAside{File: file, Results: a.results}), nil
 		}
 	}
 	return nil, f.offer(ctx), nil
@@ -236,6 +214,9 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 	open := map[string]*under{}
 	size := 0
 	_, _, err = engine.Replay(slices.Concat(common, lost), func(e ledger.Event, state engine.State) error {
+		if e.Operation == engine.OpLeft && e.Sequence >= lost[0].Sequence {
+			return marksLeft(found, e)
+		}
 		op, ours := strings.CutPrefix(e.Operation, "engine.")
 		if !ours || e.Operation == engine.OpApplied && e.Sequence < lost[0].Sequence {
 			return nil
@@ -319,6 +300,20 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 	return found, unsent, err
 }
 
+func marksLeft(found []outcome, e ledger.Event) error {
+	var a engine.Action
+	if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {
+		return err
+	}
+	for i, o := range slices.Backward(found) {
+		if o.Item == e.Subject {
+			found[i].Left = a.Cause == engine.CauseTurn && o.Result != nil
+			break
+		}
+	}
+	return nil
+}
+
 func placeOf(item, gate string, part int) string { return fmt.Sprintf("%s %s %d", item, gate, part) }
 
 type pended struct {
@@ -331,86 +326,39 @@ type pended struct {
 	fault    string
 }
 
-type notTaken struct {
-	Item   string `json:",omitempty"`
-	Step   string `json:",omitempty"`
-	Gate   string `json:",omitempty"`
-	Host   string
-	Event  string
-	Reason string
-}
-
-type sawIt struct{ Event uint64 }
-
 type missed struct {
-	notTaken
+	query.NotTaken
 	at uint64
 }
 
 type pendings struct {
-	mu     sync.Mutex
-	read   bool
-	last   uint64
-	list   []*pended
-	missed []missed
-	gone   map[string]bool
-	files  map[string]bool
+	mu    sync.Mutex
+	read  bool
+	last  uint64
+	list  []*pended
+	sides query.Asides
 }
 
 func (p *pendings) forget() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.read, p.last, p.list, p.missed, p.gone, p.files = false, 0, nil, nil, nil, nil
-}
-
-func (p *pendings) leaves(event string) {
-	p.gone[event] = true
-	p.list = slices.DeleteFunc(p.list, func(o *pended) bool { return o.Event == event })
+	p.read, p.last, p.list, p.sides = false, 0, nil, query.Asides{}
 }
 
 func (p *pendings) follow(events []ledger.Event) error {
-	if p.gone == nil {
-		p.gone, p.files = map[string]bool{}, map[string]bool{}
-	}
 	for _, e := range events {
 		p.last = e.Sequence
-		does := e.Operation
-		if engine.EndsWork(e) {
-			does = engine.OpFinished
+		if err := p.sides.Follow(e); err != nil {
+			return err
 		}
-		switch does {
-		case OpAside:
-			var said setAside
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			p.files[said.File] = true
-			for _, o := range said.Results {
-				if !p.gone[o.Event] && !slices.ContainsFunc(p.list, func(had *pended) bool { return had.Event == o.Event }) {
-					p.list = append(p.list, &pended{outcome: o, host: said.Host})
-				}
-			}
-		case engine.OpFinished:
-			var r engine.Report
-			if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
-				return err
-			}
-			if r.From != "" {
-				p.leaves(r.From)
-			}
-		case OpNotTaken:
-			var said notTaken
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			p.leaves(said.Event)
-			p.missed = append(p.missed, missed{said, e.Sequence})
-		case OpSeen:
-			var said sawIt
-			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-				return err
-			}
-			p.missed = slices.DeleteFunc(p.missed, func(m missed) bool { return m.at == said.Event })
+	}
+	was := p.list
+	p.list = nil
+	for _, o := range p.sides.List {
+		if i := slices.IndexFunc(was, func(had *pended) bool { return had.Event == o.Event }); i >= 0 {
+			p.list = append(p.list, was[i])
+		} else {
+			p.list = append(p.list, &pended{outcome: o.Outcome, host: o.Host})
 		}
 	}
 	return nil
@@ -441,11 +389,19 @@ func (f *Factory) pended() ([]*pended, error) {
 	return slices.Clone(p.list), err
 }
 
-func (f *Factory) missed() ([]missed, error) {
+func (f *Factory) setAsides() (query.Asides, error) {
 	_, err := f.pended()
 	f.pending.mu.Lock()
 	defer f.pending.mu.Unlock()
-	return slices.Clone(f.pending.missed), err
+	return query.Asides{List: slices.Clone(f.pending.sides.List), Missed: slices.Clone(f.pending.sides.Missed)}, err
+}
+
+func (f *Factory) missed() (list []missed, err error) {
+	sides, err := f.setAsides()
+	for _, m := range sides.Missed {
+		list = append(list, missed{m.NotTaken, m.At})
+	}
+	return list, err
 }
 
 func (f *Factory) turn(a engine.Action) (turn uint64) {
@@ -500,7 +456,7 @@ func (f *Factory) had(ctx context.Context, a engine.Action) (*engine.Report, eng
 				continue
 			}
 		}
-		r.Now = &now
+		r.Now, r.Left = &now, p.Left
 		f.waits.Store(a.Item, obstacle{})
 		return &r, *p.Start, false
 	}
@@ -565,7 +521,7 @@ func (f *Factory) fetches(ctx context.Context, id, commit string) error {
 	if err != nil {
 		return err
 	}
-	f.pushed.Store(id, commit)
+	f.pushes(id, commit)
 	return nil
 }
 
@@ -636,8 +592,8 @@ func (f *Factory) settleAsides() error {
 		if !there[about] {
 			about = ""
 		}
-		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.what(), cloud.Short(p.host, f.role.known()), why[p.Event])
-		if err := f.Book.Note(OpNotTaken, about, notTaken{p.Item, p.Step, p.Gate, p.host, p.Event, reason}, satelle); err != nil {
+		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.What(), cloud.Short(p.host, f.role.known()), why[p.Event])
+		if err := f.Book.Note(OpNotTaken, about, notTaken{Item: p.Item, Step: p.Step, Gate: p.Gate, Host: p.host, Event: p.Event, Reason: reason}, satelle); err != nil {
 			return err
 		}
 	}
@@ -652,5 +608,8 @@ func (f *Factory) Saw(event uint64, by engine.Actor) error {
 	if !slices.ContainsFunc(list, func(m missed) bool { return m.at == event }) {
 		return f.Book.SawPast(event, by)
 	}
-	return f.Book.Act(engine.RightChange, OpSeen, "", sawIt{event}, by)
+	if by.Kind != ledger.KindPerson {
+		return fmt.Errorf("only a person says that they saw it, and %s is none", by.Name)
+	}
+	return f.Book.Act(engine.RightChange, OpSeen, "", query.SawIt{Event: event}, by)
 }

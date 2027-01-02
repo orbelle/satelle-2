@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+[ -z "$(git status --porcelain)" ] || { echo "the worktree holds work that is not committed, so $SATELLE_BASE is not merged into it"; exit 1; }
+git merge --quiet --no-edit "$SATELLE_BASE_COMMIT" && exit 0
+files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+[ -n "${SATELLE_SESSION:-}" ] || git merge --abort
+echo "$SATELLE_BASE does not merge into the story, these files conflict: $files"
+exit 1

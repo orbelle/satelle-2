@@ -67,7 +67,7 @@ func (k *kept) class(it *engine.Item) string {
 	if in == nil || in.Class == "" {
 		return ""
 	}
-	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.side(it.ID).facts.classes[in.Class])).Reason), "\n")
+	first, _, _ := strings.Cut(strings.TrimSpace(read(k.event(it.ID, k.tale(it.ID).Results[in.Class])).Reason), "\n")
 	return strings.TrimSpace(first)
 }
 
@@ -89,7 +89,7 @@ func (k *kept) asksIn(in *engine.Inbox, ended bool) asksIn {
 	}
 	known := len(a.names)
 	a.counts = make([]int, known)
-	all, err := k.stock.Standing(in.Workflow)
+	all, err := k.live.Standing(in.Workflow)
 	k.fails(err)
 	slices.SortFunc(all, func(a, b store.StateStep) int { return cmp.Compare(b.Last, a.Last) })
 	for _, s := range all {
@@ -113,13 +113,13 @@ func (k *kept) asksIn(in *engine.Inbox, ended bool) asksIn {
 }
 
 func (a asksIn) ids(from, most int) []string {
-	ids, err := a.k.stock.Requests(a.flow, a.steps, a.ranks, a.ended, from, most)
+	ids, err := a.k.live.Requests(a.flow, a.steps, a.ranks, a.ended, from, most)
 	a.k.fails(err)
 	return ids
 }
 
 func (a asksIn) at(id string) int {
-	i, err := a.k.stock.RequestAt(a.flow, a.steps, a.ranks, a.ended, id)
+	i, err := a.k.live.RequestAt(a.flow, a.steps, a.ranks, a.ended, id)
 	a.k.fails(err)
 	return i
 }
@@ -167,6 +167,8 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 	}
 	return w.Label, w, true
 }
+
+func (p page) MayAsk() bool { return p.access.May(engine.RightAsk) && p.applied.TakesRequests() }
 
 func (p page) Requests(g requests) table {
 	t := p.table("inbox", "")

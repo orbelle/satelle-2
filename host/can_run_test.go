@@ -47,7 +47,7 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	goes("roles from the file", "small", "host 2", "")
 	goes("roles from the file", "tidy", "host 3", "")
 	w.joinedBy(map[string]offer{"attic": says("smith")})
-	goes("the file before what the machine said", "tidy", "", "m1: it can run orchestrator, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
+	goes("the file before what the machine said", "tidy", "", "m1: it can run lead, and workflow tidy is for smith; m2: it can run scribe, and workflow tidy is for smith")
 	w.joinedBy(map[string]offer{"box": says("smith")})
 	goes("a role from the start", "tidy", "host 2", "")
 	goes("a role from the start", "small", "", "m2: it can run smith, and workflow small is for scribe")
@@ -91,13 +91,9 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 		t.Errorf("status lists the schedule for %q", on)
 	}
 
-	empties := func() {
-		t.Helper()
-		w.sets("attic", "max_stories=0")
-		w.sets("barn", "max_stories=0")
-	}
 	w.allSent()
-	empties()
+	w.sets("attic", "max_stories=0")
+	w.sets("barn", "max_stories=0")
 	_, err = w.StartSchedule("tidy", "attic", by)
 	holds(t, err, "no run of schedule tidy starts: attic: it can run scribe, and workflow tidy is for smith")
 	if w.runsSchedule("tidy", "host 2") {
@@ -108,16 +104,32 @@ func TestAMachineGetsTheWorkOfTheWorkflowsOfItsRoles(t *testing.T) {
 	}
 	w.edit(machinesFile, "can_run = [\"smith\"]", "can_run = [\"scribe\"]")
 	w.put(nil)
-	empties()
 	for what, a := range workOf(ids[0], "tidy") {
 		w.goes("with nothing new and without the role: "+what+" of its own task", a, "", "it can run scribe, and workflow tidy is for smith")
 	}
+	w.sets("attic", "max_stories=")
+	w.sets("barn", "max_stories=")
 
 	w.put(map[string]string{"workflows/rules.toml": onlyRule, machinesFile: "max_stories = 9\n"})
 	w.joinedBy(map[string]offer{"box": {Items: 90}})
 	w.goes("a step in a factory without a table", workOf("sto_1", "small")["a step"], "host 2", "")
 	w.joinedBy(map[string]offer{"box": {Items: 90, CanRun: []string{"smth"}}})
 	w.goes("a step beside a machine that names a role in a factory without a table", workOf("sto_1", "small")["a step"], "host 1", "")
+
+	for table, others := range map[string][]string{"lead": {"lead", "orchestrator"}, "orchestrator": {"lead"}} {
+		w.put(map[string]string{"workflows/rules.toml": "[can_run.roles]\n" + table + " = [\"small\"]\nscribe = []\nsmith = [\"tidy\"]\n" + onlyRule,
+			machinesFile: "max_stories = 9\n[machines.nut]\ncan_run = [\"scribe\"]\n[machines.attic]\ncan_run = [\"lead\"]\n"})
+		leads := map[string]offer{"attic from the file": says()}
+		for _, word := range others {
+			leads["box that said "+word] = says(word)
+		}
+		for name, said := range leads {
+			machine, _, _ := strings.Cut(name, " ")
+			w.joinedBy(map[string]offer{machine: said})
+			goes(table+" in the table, "+name, "small", "host 2", "")
+			goes(table+" in the table, "+name, "tidy", "", "m2: it can run lead, and workflow tidy is for smith")
+		}
+	}
 }
 
 const gatesOfSmall = "[gates.seen]\ncommand = \"small\"\n[gates.asked]\nask = \"small\"\nanswer = \"small\"\n" + onlyRule
@@ -162,14 +174,14 @@ func TestAGateThatARoleListsGoesOnlyToAMachineWithThatRole(t *testing.T) {
 
 func TestThePrimeDoesWhatOnlyItMayDoWhateverItsRolesAre(t *testing.T) {
 	t.Parallel()
-	const unlisted = "SATELLE_CAN_RUN names role smth"
+	const unlisted, asked = "SATELLE_CAN_RUN names role smth", "waits for a machine that can run scribe: "
 	for name, c := range map[string]struct {
 		table  string
 		leaves string
 		roles  map[string]string
 		beside []string
 	}{
-		"a table":                             {roleTable, "", map[string]string{"smith": "it can run smith, and workflow small is for scribe", "smth": unlisted}, []string{"scribe"}},
+		"a table":                             {roleTable, "", map[string]string{"smith": asked, "smth": asked}, []string{"scribe"}},
 		"no table":                            {"", "", map[string]string{"smth": unlisted}, nil},
 		"a workflow that it leaves to others": {"", "small = \"1h\"\n", map[string]string{"": "it leaves workflow small to other machines"}, nil},
 	} {
@@ -262,6 +274,12 @@ func TestAMachineWithoutWorkOfAnAgentIsGivenNone(t *testing.T) {
 	w.holdsAll(repositoryOf("child"), agentOf("coder"))
 	for what, a := range ofAgents {
 		w.goes("alone "+what+" of an agent", a, "", nobody+none)
+	}
+	must(t, w.Book.Create("sto_bare", engine.Created{Title: "no repository", Workflow: "written"}, ann))
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_bare" && l.What == nobody+none }) {
+		t.Errorf("while no serve runs, status says %+v", s.Waits)
 	}
 	for what, a := range work {
 		w.goes("alone "+what+" of a command", a, w.me(), "")
@@ -397,7 +415,7 @@ func TestAStoryBegunUnderTheEarlierFormGoesToAnyMachineThatCanRunItsWorkflow(t *
 	if len(due) != 1 || due[0].Item != "sto_1" || due[0].Gate != "seen" {
 		t.Fatalf("of the story this is due: %+v", due)
 	}
-	w.pushed.Store("sto_1", due[0].Revision.ID)
+	w.pushes("sto_1", due[0].Revision.ID)
 	w.joinedBy(map[string]offer{"attic": {Items: 9}})
 	w.goes("beside a machine with the role that it names the gate", due[0], "", "m2: it can run tester, and workflow small is for worker")
 	w.joinedBy(map[string]offer{"attic": {Items: 9}, "barn": {Items: 9}})

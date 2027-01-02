@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -69,6 +70,11 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 		}
 		for _, value := range []string{"off", "fast", "Dedicated"} {
 			refused(`machine_type cannot be "`+value+`": it is server or balanced`, machine, "machine_type="+value)
+		}
+	}
+	for _, machine := range []string{"", "nut"} {
+		for _, value := range []string{"0", "-1", "1.5"} {
+			refused(`heavy_gates cannot be "`+value+`": it is a whole number of at least 1`, machine, "heavy_gates="+value)
 		}
 	}
 	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
@@ -213,7 +219,7 @@ func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
 		if got := w.settings().Machine.Most; got != most {
 			t.Errorf("%s the machine takes %d, and not %d", when, got, most)
 		}
-		all, err := w.Settings(t.Context(), "")
+		all, err := w.Settings(t.Context(), hostname())
 		must(t, err)
 		if s := all[0]; s.Key != engine.RunningMax || s.Value != strconv.Itoa(most) || s.Reason != says {
 			t.Errorf("%s the setting is %+v, and not %d: %s", when, s, most, says)
@@ -231,13 +237,10 @@ func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
 	w.apply()
 	takes("with the first number again", 6, "written in machines.toml")
 
-	w.sets("", "max_stories=5")
+	w.sets(hostname(), "max_stories=5")
 	writes(3)
-	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
-	must(t, err)
-	_, err = w.Book.Apply(set, ann)
-	must(t, err)
-	takes("after an apply of an earlier program", 3, "written in machines.toml, and the running setting 5 is above it")
+	w.apply()
+	takes("with a setting of the machine that stays", 3, "written in machines.toml, and the running setting 5 is above it")
 }
 
 func (w *trial) set() (all []string) {
@@ -250,72 +253,68 @@ func (w *trial) set() (all []string) {
 	return all
 }
 
-func TestAnApplyThatChangesMachinesTomlEndsWhatWasSetForTheMachines(t *testing.T) {
-	w := newTrial(t)
-	file := func(alias string, most int) map[string]string {
-		return map[string]string{machinesFile: "max_stories = " + strconv.Itoa(most) + "\nmachine_type = \"balanced\"\n[machines.nut-one]\nalias = \"" + alias + "\"\n"}
-	}
-	remain := func(when string, want ...string) {
-		t.Helper()
-		if got := w.set(); !slices.Equal(got, want) {
-			t.Errorf("%s these are set: %q, and not %q", when, got, want)
-		}
-	}
-	inForce := func(when string, most int, of string) {
-		t.Helper()
-		for _, machine := range []string{"nut-one", "another"} {
-			if m := w.on(machine).Machine; m.Most != most || m.Type != of {
-				t.Errorf("%s %s takes %d as %s, and not %d as %s", when, machine, m.Most, m.Type, most, of)
+func TestAMachineThatIsHeldBackStaysSoWhenTheCommitChangesSomethingElse(t *testing.T) {
+	const (
+		all    = "max_stories = 6\n"
+		nut    = "[machines.nut-one]\nalias = \"nut\"\n"
+		ofAll  = "max_stories=4"
+		ofNut  = "nut-one max_stories=0"
+		unread = true
+	)
+	for name, c := range map[string]struct {
+		file   string
+		unread bool
+		ends   string
+	}{
+		"can_run is added": {all + nut + "can_run = [\"scribe\"]\n", false, ""},
+		"can_run is added after a commit that cannot be read": {all + nut + "can_run = [\"scribe\"]\n", unread, ""},
+		"another alias":          {all + "[machines.nut-one]\nalias = \"box\"\n", false, ""},
+		"leaves is added":        {all + nut + "leaves = { small = \"20m\" }\n", false, ""},
+		"another number for all": {"max_stories = 5\n" + nut, false, ofAll},
+		"another number for all after a commit that cannot be read": {"max_stories = 5\n" + nut, unread, ofAll},
+		"a number for the machine":                                  {all + nut + "max_stories = 6\n", false, ofNut},
+		"the file is taken out":                                     {"", false, ofAll},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.put(map[string]string{"workflows/rules.toml": "[can_run.roles]\nscribe = [\"small\"]\n" + onlyRule, machinesFile: all + nut})
+			must(t, w.takeSettings(t.Context()))
+			w.sets("", ofAll, "machine_type=server", "heavy_gates=2", "parallel.limit=9")
+			w.sets("nut", "max_stories=0", "machine_type=server", "heavy_gates=3", "machine_tags=b")
+			if c.unread {
+				set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+				must(t, err)
+				set.Source = strings.Repeat("0", 40)
+				_, err = w.Book.Apply(set, ann)
+				must(t, err)
 			}
-		}
-	}
-	w.put(file("nut", 6))
-	must(t, w.takeSettings(t.Context()))
-	w.sets("", "max_stories=4", "machine_type=dedicated", "parallel.limit=9")
-	const tags = "nut-one machine_tags=machine:container,b"
-	w.sets("nut", "max_stories=4", "machine_type=dedicated", "machine_tags=machine:container,b")
-	all := []string{"machine_type=dedicated", "max_stories=4", "parallel.limit=9", tags, "nut-one machine_type=dedicated", "nut-one max_stories=4"}
-	w.put(map[string]string{"skills/other.md": "Do it.\n"})
-	remain("after an apply of another file", all...)
-	inForce("after an apply of another file", 4, engine.Server)
-
-	w.put(file("box", 6))
-	remain("after an apply of another alias", "parallel.limit=9", tags)
-	inForce("after an apply of another alias", 6, engine.Balanced)
-
-	w.sets("", "max_stories=4", "machine_type=dedicated")
-	w.sets("box", "max_stories=4", "machine_type=dedicated")
-	w.put(map[string]string{"skills/other.md": "Do it well.\n"})
-	remain("set again, and after an apply of another file", all...)
-	w.put(file("box", 5))
-	remain("after an apply of another number", "parallel.limit=9", tags)
-	inForce("after an apply of another number", 5, engine.Balanced)
-
-	w.sets("", "max_stories=4")
-	must(t, os.Remove(filepath.Join(w.Root, folder, machinesFile)))
-	w.put(nil)
-	remain("after an apply without the file", "parallel.limit=9", tags)
-}
-
-func TestAnApplyEndsWhatWasSetWhenTheCommitBeforeItCannotBeRead(t *testing.T) {
-	w := newTrial(t)
-	w.apply()
-	must(t, w.takeSettings(t.Context()))
-	w.sets("", "max_stories=1")
-	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
-	must(t, err)
-	set.Source = strings.Repeat("0", 40)
-	_, err = w.Book.Apply(set, ann)
-	must(t, err)
-	w.put(map[string]string{"skills/other.md": "Do it.\n"})
-	if got := w.set(); len(got) != 0 {
-		t.Errorf("these are still set: %q", got)
-	}
-	events, err := w.Log("")
-	must(t, err)
-	last := events[len(events)-1]
-	if last.Operation != engine.OpRunningSet || !strings.Contains(last.Evidence, "is not known: the commit applied before it cannot be read") {
-		t.Errorf("the ledger ends with %+v", last)
+			want := slices.DeleteFunc(w.set(), func(v string) bool { return v == c.ends })
+			before, err := w.Log("")
+			must(t, err)
+			if c.file == "" {
+				must(t, os.Remove(filepath.Join(w.Root, folder, machinesFile)))
+				w.put(nil)
+			} else {
+				w.put(map[string]string{machinesFile: c.file})
+			}
+			if got := w.set(); !slices.Equal(got, want) {
+				t.Errorf("these are set: %q, and not %q", got, want)
+			}
+			after, err := w.Log("")
+			must(t, err)
+			var did []string
+			for _, e := range after[len(before):] {
+				did = append(did, e.Operation)
+			}
+			events := []string{engine.OpApplied}
+			if c.ends != "" {
+				events = append(events, engine.OpRunningSet)
+			}
+			if !slices.Equal(did, events) {
+				t.Errorf("the ledger has %q, and not %q", did, events)
+			}
+		})
 	}
 }
 
@@ -323,7 +322,7 @@ func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
 	w := newSmall(t)
 	w.put(map[string]string{machinesFile: "machine_type = \"dedicated\"\n[machines.desk]\nmachine_type = \"off\"\n"})
 	w.role.know(nil)
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"type":"dedicated"}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"type":"dedicated"}`)}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -355,7 +354,7 @@ func TestSettingSaysWhichTagsAMachineHasAndWhereTheyComeFrom(t *testing.T) {
 	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
 	w.role.know(nil)
 	w.begun.Tags = []string{"here"}
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"tags":["machine:container","b"]}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"tags":["machine:container","b"]}`)}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: "a-" + hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -401,7 +400,7 @@ func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
 	}
 	file("[machines.desk]\nalias = \"nut\"\n")
 	w.role.know(nil)
-	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"max_stories":1}`)}
+	box := cloud.Host{ID: 2, Machine: "box", Offer: offertest.Of(`{"max_stories":1}`)}
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
 	}))
@@ -428,8 +427,8 @@ func TestSettingSaysWhereTheMaxStoriesOfAMachineComeFrom(t *testing.T) {
 	says("", "3 it is so")
 	says("box", "3 it is so")
 	file("[machines.desk]\nalias = \"oak\"\n")
-	says("", "-1", said)
-	says("box", said)
+	says("", "3 it is so")
+	says("box", "3 it is so")
 	file("max_stories = 2\n")
 	says("", "2 written in machines.toml")
 	says("box", "2 written in machines.toml")

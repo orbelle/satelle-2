@@ -79,7 +79,7 @@ func (w *trial) tagged(id string, tags ...string) {
 	w.t.Helper()
 	r := engine.Revision{ID: git(w.t, w.child, "rev-parse", "HEAD")}
 	must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Tags: tags, Revision: r}, ann))
-	w.pushed.Store(id, r.ID)
+	w.pushes(id, r.ID)
 }
 
 func (w *trial) comesTo(id string, kind engine.Kind, gate string) engine.Action {
@@ -123,7 +123,7 @@ func (w *trial) carriedBy(task string, stories ...string) {
 	must(w.t, w.Book.Do(due[i], satelle, ""))
 	r := engine.Revision{ID: git(w.t, w.child, "rev-parse", "HEAD")}
 	must(w.t, w.Book.Revise(task, r, satelle))
-	w.pushed.Store(task, r.ID)
+	w.pushes(task, r.ID)
 }
 
 func TestAMachineOffersAWordWhileItsScriptPasses(t *testing.T) {
@@ -143,7 +143,7 @@ func TestAMachineOffersAWordWhileItsScriptPasses(t *testing.T) {
 				t.Helper()
 				must(t, m.learn(t.Context()))
 				o := m.able.offer(nil)
-				if got := o.words(); !slices.Equal(got, want) || !slices.Equal(m.ownWords().words(), want) || !strings.Contains(o.Lacks[scanner], "no scanner here") {
+				if got := wordsOf(o); !slices.Equal(got, want) || !slices.Equal(wordsOf(m.ownWords()), want) || !strings.Contains(o.Lacks[scanner], "no scanner here") {
 					t.Errorf("it offers %q and not %q, and lacks %v", got, want, o.Lacks)
 				}
 				if c := m.checkNow(); c.State != cloud.CheckPassed || slices.ContainsFunc(c.Parts, func(p cloud.Part) bool { return isWord(p.Name) }) || len(m.Factory.lacking()) != 0 {
@@ -456,7 +456,7 @@ func TestAStepOfThePrimeWaitsUntilThePrimeOffersItsWords(t *testing.T) {
 	for _, workflow := range []string{"plain", "any"} {
 		id := "sto_" + workflow
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow, Revision: begun}, ann))
-		w.pushed.Store(id, begun.ID)
+		w.pushes(id, begun.ID)
 	}
 	beside := func(words ...string) {
 		t.Helper()

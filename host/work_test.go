@@ -757,6 +757,53 @@ func record(t *testing.T, events []ledger.Event, id string, c engine.Created) []
 		Station: applied.Sets[c.Version].Workflows[c.Workflow].Start, Operation: engine.OpCreated, Evidence: string(text)})
 }
 
+func TestACommitOfAScriptThatIsSaidToOnlyReadDoesNotCount(t *testing.T) {
+	t.Parallel()
+	const makes = "#!/bin/sh\nset -e\necho made > made\ngit add made\ngit commit --quiet -m made\n"
+	for what, c := range map[string]struct{ first, key string }{
+		"a step": {"command = \"make\"\nonly_reads = true\n", "steps.first.only_reads"},
+		"a gate": {"gates = [\"looks\"]\n", "gates.looks.only_reads"},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, "name = \"small\"\nstart = \"first\"\n[steps.first]\n"+c.first+"pass = \"last\"\nstuck = \"stopped\"\n[steps.stopped]\npark = true\n[steps.last]\nend = true\n",
+				"workflows/rules.toml", "[gates.looks]\ncommand = \"make\"\nonly_reads = true\n"+onlyRule, "scripts/make", makes)
+			var told []string
+			w.tell = func(s string) { told = append(told, s) }
+			bare := w.upstream("origin", "main")
+			p := w.story("sto_1", "child")
+			want := w.recorded("sto_1").ID
+			if what == "a step" {
+				want = lands(t, bare, "main", "landed")
+			}
+			var made string
+			w.triesOnce("sto_1", w.me(), spread{w.Factory, w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+				r, err := w.command(ctx, a)
+				made = git(t, p.dir, "rev-parse", "HEAD")
+				return r, err
+			})}.Run)
+			if made == want {
+				t.Fatal("the script made no commit")
+			}
+			if it := w.itemNow("sto_1"); it.Step != "stopped" || it.Revision.ID != want {
+				t.Errorf("the story is at %s with %s, and not with %s", it.Step, it.Revision.ID, want)
+			}
+			if at := git(t, p.dir, "rev-parse", "HEAD"); at != want || exists(filepath.Join(p.dir, "made")) || has(t, bare, made) {
+				t.Errorf("the worktree is at %s and not at %s, and the git remote has the commit: %t", at, want, has(t, bare, made))
+			}
+			events, err := w.Log("sto_1")
+			must(t, err)
+			results := resultsIn(t, events, "sto_1")
+			if len(results) != 1 || results[0].Verdict != engine.Cannot || !strings.Contains(results[0].Reason, made) || !strings.Contains(results[0].Reason, c.key) {
+				t.Errorf("the results are %+v", results)
+			}
+			if !slices.ContainsFunc(told, func(s string) bool { return strings.Contains(s, p.left(made)) }) {
+				t.Errorf("where the commit is kept is not said: %q", told)
+			}
+		})
+	}
+}
+
 func TestCommitsThatAResetLeavesAreKeptUntilTheItemEnds(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)

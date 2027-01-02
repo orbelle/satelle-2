@@ -172,7 +172,7 @@ func TestAPageThatDoesNotShowTheFactoryFailsWithWhatItSaid(t *testing.T) {
 				}
 			}
 			cloudtest.Hold(t, f.Server, 1, f.events[from:])
-			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.states")
+			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.live_events", "DELETE FROM cloud.live_revisions", "DELETE FROM cloud.live_schedules", "DELETE FROM cloud.live_sets", "DELETE FROM cloud.live_items", "DELETE FROM cloud.live", "DELETE FROM cloud.replays")
 			f.starts()
 		}, all, "being read."},
 		{"is behind", func() {
@@ -353,12 +353,6 @@ func TestAServiceThatDoesNotDoWellIsNamed(t *testing.T) {
 		}, ""},
 		{"the hub does not answer", "0", func() { hub.Close() },
 			"smoke: satelle-hub for satelle-server: it does not answer at the address that the server has for it\n"},
-		{"the server does the work of the hub", "0", func() {
-			cloudtest.Exec(t, f.Owner, "DELETE FROM cloud.copies WHERE name = 'satelle-hub'")
-			f.server = f.StartServer(cloudtest.Ann, "")
-			f.watch(f.server, cloud.ServerName)
-			f.hub = f.server
-		}, ""},
 	} {
 		f.answer = nil
 		cloudtest.Exec(t, f.Owner, well, rows(0))

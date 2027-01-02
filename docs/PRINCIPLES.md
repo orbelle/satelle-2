@@ -2,7 +2,7 @@
 
 Satelle is an AI software factory. Stories go in; reviewed, released changes come out. These principles define it. What it does in detail is what its tests show.
 
-1. Behaviour first (BDD). A story states behaviour, with criteria that can each be shown. The test that shows a criterion is the statement of that behaviour. A story is done when every criterion is shown on the released revision.
+1. Behaviour first (BDD). A story states behaviour, with criteria that can each be shown. The test that shows a criterion is the statement of that behaviour. A story is done when every criterion is shown on the released revision. The goal of each session is that its story comes to its end, and only the status of Satelle says that it did.
 2. Stop at the source (Jidoka). Work is checked before it is handed on. A fault stops the one item it is in, with its evidence, and every other item goes on.
 3. Make it visible (Andon). A stop is seen at once with its cause. A person is asked once, and only for what only a person can decide.
 4. Improve always (Kaizen). Every verdict, refusal and failure is in the ledger, and the process learns from it. A finding becomes a story or is declined on the record.

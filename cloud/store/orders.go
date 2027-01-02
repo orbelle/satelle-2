@@ -119,7 +119,7 @@ func (h *Hub) Command(ctx context.Context, who Machine, name string, c cloud.Com
 
 func (f *factory) command(ctx context.Context, c cloud.Command) error {
 	if !f.valid() {
-		return cloud.Refuse(http.StatusConflict, "no machine is the orchestrator now, and the command was not carried out")
+		return cloud.Refuse(http.StatusConflict, "no machine leads now, and the command was not carried out")
 	}
 	var able bool
 	c.Host = f.who.Host
@@ -128,7 +128,7 @@ func (f *factory) command(ctx context.Context, c cloud.Command) error {
 		return err
 	}
 	if !able {
-		return cloud.Refuse(http.StatusConflict, "the orchestrator does not carry out commands of other machines: it needs a newer satelle")
+		return cloud.Refuse(http.StatusConflict, "the lead does not carry out commands of other machines: it needs a newer satelle")
 	}
 	text, err := json.Marshal(c)
 	if err != nil {

@@ -74,7 +74,7 @@
 
 {{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Bar}}, {{template "parts" .}}{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
 
-{{define "rows"}}{{$measure := .Measure}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $measure}} measured{{end}}{{if $bare}} bare{{end}}">
+{{define "rows"}}{{$measure := .Measure}}{{$bare := .Bare}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows listed{{if $measure}} measured{{end}}{{if $bare}} bare{{end}}{{if .Wide}} wide{{end}}">
 <colgroup>{{if not $bare}}<col class="ids">{{end}}<col>{{if $measure}}<col class="measures">{{end}}<col class="ages"></colgroup><thead><tr>{{if not $bare}}<th scope="col">ID</th>{{end}}<th scope="col">Title</th>{{with $measure}}<th scope="col">{{.}}</th>{{end}}<th scope="col">Updated</th></tr></thead>
 {{range .Rows}}<tbody id="of-{{.Key}}"{{if .Quiet}} class="quiet"{{end}}><tr class="row" id="{{.Key}}">{{if not $bare}}<td class="id">{{template "cell" .ID}}</td>{{end}}<td class="says">{{template "titled" .Title}}{{if or .Stands .Under}}<div class="under"><div>{{with .Stands}}<span class="standing">{{range .}}{{template "under" .}} {{end}}</span> {{end}}{{range .Under}}{{template "under" .}} {{end}}{{range .Tags}}{{template "chip" .}} {{end}}</div></div>{{end}}</td>
 {{if $measure}}<td class="measure"><div>{{range .Measure}}{{template "under" .}} {{else}}—{{end}}</div></td>
@@ -169,20 +169,18 @@
 
 {{define "inbox"}}{{template "open" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}
-{{template "raise" .Raises}}{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
+{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
 <p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
 <p>The part <a href="{{repository}}/blob/main/{{.Described}}#the-inbox-of-a-factory">The inbox of a factory</a> of {{.Described}} describes how a factory gets one.</p>
-{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
+{{template "asks" $page}}{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
 {{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>
 {{template "rows" ($page.Requests .)}}</section>
-{{else}}<p class="empty">No request is open.</p>{{end}}</div>
+{{else}}<p class="empty">No request is open.</p>
+{{template "asks" $page}}{{end}}</div>
 {{template "cut" .}}{{end}}{{end}}
 {{template "close" .}}{{end}}
 
-{{define "raise"}}{{with .}}<section class="panel"><h2>Raise a request</h2>
-<form class="write" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="seed" value="{{.Seed}}">
-<label>What you want, in your own words <textarea name="text" rows="4" required></textarea></label>
-{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button></p></form></section>
+{{define "asks"}}{{if .MayAsk}}<p class="meta">A request is raised in plain words with an AI client, in a chat channel, by mail or with <code>satelle request</code>: <a href="{{repository}}/blob/main/docs/RUN.md#ask-for-something-in-plain-words">Ask for something in plain words</a>.</p>
 {{end}}{{end}}
 
 {{define "process"}}{{template "open" .}}
@@ -210,9 +208,9 @@
 <h1>Machines <span class="count">{{.Seen}}</span></h1>{{$page := .}}
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
 <section class="panel"><h2>Load</h2>
-{{with .Status.Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
+{{with .Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
 {{range .}}<div class="load"><span>{{.Group}}</span> <svg class="gauge" aria-hidden="true"><rect class="whole" y="4" width="100%" height="4"/><rect class="now" y="4" width="{{.Filled}}" height="4"/>{{if .Most}}<line class="average" x1="{{.Mark}}" x2="{{.Mark}}" y1="0" y2="12"/>{{end}}</svg> <small><span>{{.Items}}</span> <span>{{.Average}}</span> <span>{{.Most}}</span></small></div>
-{{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
+{{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}{{with .Partly}}<p class="quiet">{{.}}</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
 {{template "close" .}}{{end}}
 
@@ -230,7 +228,7 @@
 <h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
 {{with .Content}}{{if .Mail}}<p><a href="{{.MailPage}}">Mail to {{$page.Name}}</a></p>
 {{end}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
-<p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
+<p>{{if .Mail}}It is mailed to {{.Made.Address}}. You can also pass on this link yourself.{{else}}Give this link to {{.Made.Name}} yourself, as no mail is sent.{{end}} It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
 <p>Give this key to whoever uses it now. It is not shown again. A key that {{.Of}} had before is not good any more.</p>
@@ -310,7 +308,7 @@
 <section class="panel"><h2>Repositories</h2>
 {{if .Stands}}{{if not .Confirmed}}<p>None belongs to the factory yet. Those that it names are ticked. Check them, and save.</p>
 {{end}}{{$rows := $page.Repositories}}{{if $rows}}<form class="write" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
-<fieldset class="ticks"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span>{{.Name}}{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
+<fieldset class="ticks lined"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span><span>{{.Name}}</span>{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="save">Save</button></p></form>
 {{else}}<p>The installation reaches no repository. Give it some at GitHub, and open the page again.</p>
@@ -344,7 +342,7 @@
 {{end}}{{end}}
 
 {{define "member"}}{{template "follows" .}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
-<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
+{{if .Mail}}<button type="submit" name="do" value="again" aria-label="Send the invitation of {{.Name}} again">Send again</button> {{end}}<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
 {{if .Person.Roles}}{{$has := .Person.Role}}<label>Role <select name="role">{{range .Person.Roles}}<option{{if eq . $has}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{if and .Person.Service (not .Person.Address)}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}{{end}}</form>
 {{with .Person.Stays}}<p class="quiet">{{.}}</p>
@@ -352,7 +350,12 @@
 
 {{define "status"}}{{template "open" .}}
 <h1>Status</h1>
-<section class="group"><h2>Machines <span class="count">{{.Seen}}</span></h2>
+{{$page := .}}{{with $progress := .Progress}}<section class="panel" id="progress"><h2>Items</h2><dl class="fields">
+<dt>Not ended</dt><dd>{{.Open}}</dd>
+{{with .Longest}}<dt>Longest no nearer to its end</dt><dd><a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a> {{template "cell" $progress.Since}}</dd>
+{{end}}<dt>Nothing moves</dt><dd{{if .Nothing}} class="tone-held"{{end}}><a href="{{.List}}">{{.Nothing}}</a>{{if .Nothing}} This is a fault: something has to move every item.{{end}}</dd>
+</dl></section>
+{{end}}<section class="group"><h2>Machines <span class="count">{{.Seen}}</span></h2>
 {{template "list" .MachineStatus}}</section>
 <section class="group"><h2>Agents <span class="count">{{.Crew}}</span></h2>
 {{template "list" .AgentStatus}}</section>
@@ -381,7 +384,8 @@
 {{end}}{{if not .Faults}}<p class="tone-waiting">Change failure, time to restore and open faults need the key <code>workflows.faults</code>, which names the categories that are faults.</p>
 {{end}}{{if not .Help}}<p class="tone-waiting">Unaided needs the key <code>workflows.help</code>, which names the steps at which a story waits for help.</p>
 {{end}}{{if not .Checked}}<p class="tone-waiting">Criteria needs the key <code>criteria.check</code>, which names the gate or step whose verdicts are the independent check.</p>
-{{end}}{{end}}<div class="list">{{template "figures" .Performance}}</div>
+{{end}}{{end}}{{with .Partly}}<p class="quiet">{{.}}</p>
+{{end}}<div class="list">{{template "figures" .Performance}}</div>
 {{template "close" .}}{{end}}
 
 {{define "workflows"}}{{template "open" .}}
@@ -556,9 +560,9 @@
 
 {{define "own"}}{{template "top" .}}{{template "behind" .}}
 <h1>Your requests</h1>
-{{template "raise" .Raises}}{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
+{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
 {{end}}{{template "list" .Own}}
-{{template "bottom" .}}{{end}}
+{{template "asks" .}}{{template "bottom" .}}{{end}}
 
 {{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{template "chip" .StepWord}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
 
@@ -609,7 +613,8 @@
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div></form>
-<div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
+{{with .Awaits}}<p class="meta">Of the open stories, {{.}} only {{if eq . 1}}waits for its{{else}}wait for their{{end}} stories. The menu does not count {{if eq . 1}}it{{else}}them{{end}}.</p>
+{{end}}<div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
 {{end}}{{if .Queues}}<section class="group">{{template "rows" ($page.Held .Queues)}}</section>
 {{end}}{{range .Groups}}<section class="group"><h2>{{if .Href}}<a href="{{.Href}}">{{.Label}} <span class="count">{{.Count}}</span></a>{{else}}{{.Label}} <span class="count">{{.Count}}</span>{{end}}</h2>
 {{template "rows" ($page.Found .)}}</section>

@@ -180,24 +180,11 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
 		met = set.Depends.MetBy
 	}
-	add := func(story, over bool, step string, at time.Time) {
-		if over && story && now.Sub(at) < day && (len(met) == 0 || slices.Contains(met, step)) {
-			ends = append(ends, at)
-		}
-	}
-	if k.live != nil {
-		all, err := k.live.Ends(now.Add(-day))
-		k.fails(err)
-		for _, e := range all {
-			add(true, true, e.Stands, e.Entered)
-		}
-	} else {
-		for id := range k.stock.held {
-			it := k.item(id)
-			add(aStory(it), it.Ended, it.Step, it.Entered)
-		}
-		for _, r := range k.recent(now) {
-			add(r.Work, r.Ended, r.Stands, r.Entered)
+	all, err := k.live.Ends(now.Add(-day))
+	k.fails(err)
+	for _, e := range all {
+		if now.Sub(e.Entered) < day && (len(met) == 0 || slices.Contains(met, e.Stands)) {
+			ends = append(ends, e.Entered)
 		}
 	}
 	slices.SortFunc(ends, time.Time.Compare)
@@ -208,11 +195,11 @@ func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
 }
 
 func (h *Pages) glance(ctx context.Context) (said []any, err error) {
-	all, err := h.look(ctx, "", h.source.LookAll(ctx, h.form()))
+	all, err := h.look(ctx, "", h.source.LookAll(ctx))
 	if err != nil {
 		return nil, err
 	}
-	of, at := h.counted(ctx, all.Numbers), map[string]store.Stamp{}
+	at := map[string]store.Stamp{}
 	for _, s := range all.Stamps {
 		at[s.Factory] = s
 	}
@@ -224,10 +211,8 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 		said = append(said, f.ID, f.Name)
 		switch s := at[f.ID]; {
 		case !access.May(engine.RightSee):
-		case s.Ready:
+		case s.Filled:
 			said = append(said, s, access.Cleared)
-		default:
-			said = append(said, of[f.ID].mark())
 		}
 	}
 	return said, nil

@@ -46,7 +46,7 @@ func (w *web) services(out http.ResponseWriter, r *http.Request) error {
 func (w *web) asker(r *http.Request) (session, error) {
 	secret := service.Bearer(r)
 	if secret == "" || strings.HasPrefix(secret, cloud.CheckMark) || strings.HasPrefix(secret, readerMark) {
-		return w.opened(r.Context(), cmp.Or(secret, w.get(r, "session")))
+		return w.opened(r.Context(), cmp.Or(secret, w.get(r, "session")), "")
 	}
 	who, err := w.store.Holder(r.Context(), secret)
 	if err != nil {
@@ -72,9 +72,6 @@ func (w *web) hubStands(ctx context.Context) (said cloud.HubStands) {
 	if said, ok := ctx.Value(hubKey{}).(cloud.HubStands); ok {
 		return said
 	}
-	if w.Hub == w.Base {
-		return cloud.HubStands{Own: true}
-	}
 	took, answers := w.hubTook(ctx)
 	if said.Answers = &answers; answers {
 		said.MS = &took
@@ -83,9 +80,6 @@ func (w *web) hubStands(ctx context.Context) (said cloud.HubStands) {
 }
 
 func (w *web) withHub(ctx context.Context) (context.Context, error) {
-	if w.Hub == w.Base {
-		return ctx, nil
-	}
 	mine, _ := ctx.Value(turnKey{}).(*place)
 	if mine != nil {
 		mine.leave(false)

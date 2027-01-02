@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -128,6 +129,10 @@ func (s *Store) told(id string, after uint64) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", id, engine.OpWishTold, int64(after))
 }
 
+func (s *Store) did(operation string, after uint64) ([]ledger.Event, error) {
+	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? AND sequence > ? ORDER BY sequence", operation, int64(after))
+}
+
 func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
 
 func (s *Store) applied(to uint64) (engine.Applied, error) {
@@ -161,6 +166,18 @@ func (s *Store) raised(id string) (raised engine.Raised, found bool, err error) 
 	return raised, err == nil, err
 }
 
+func (s *Store) lastStart() (at time.Time, err error) {
+	var unread error
+	err = s.each(func(e ledger.Event) bool {
+		if !engine.StartsWork(e) {
+			return true
+		}
+		at, unread = time.Parse(time.RFC3339Nano, e.At)
+		return false
+	}, "SELECT event FROM events WHERE json_extract(event, '$.Operation') = ? ORDER BY sequence DESC", engine.OpStarted)
+	return at, errors.Join(err, unread)
+}
+
 func (s *Store) Following(event uint64) ([]ledger.Event, error) {
 	e, err := s.one(event - 1)
 	if err != nil || e.Subject == "" {
@@ -187,6 +204,14 @@ func (s *Store) query(text string, args ...any) (events []ledger.Event, err erro
 		return nil, err
 	}
 	return events, nil
+}
+
+func (s *Store) through(see func(ledger.Event) error, text string, args ...any) (err error) {
+	failed := s.each(func(e ledger.Event) bool {
+		err = see(e)
+		return err == nil
+	}, text, args...)
+	return cmp.Or(err, failed)
 }
 
 func (s *Store) each(see func(ledger.Event) bool, text string, args ...any) error {

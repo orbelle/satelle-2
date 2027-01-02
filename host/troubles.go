@@ -40,20 +40,27 @@ func (f *Factory) noteTroubles(ctx context.Context, hosts []cloud.Host) error {
 		return err
 	}
 	find := query.Finder{Hosts: hosts, At: now}
+	if c.Pool != nil {
+		find.Pool = c.Pool.Secret
+	}
 	var found []engine.Trouble
 	words := f.wordsDue(due)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		find.Applied, find.State = applied, state
-		find.Full, find.Stalls = engine.WhatNext(applied, state, now).Full, engine.Stalls(applied, state, due)
+		find.Full, find.Progress = engine.WhatNext(applied, state, now).Full, engine.ProgressOf(applied, state, now)
 		found = find.Troubles(state.Troubles, f.nowhere(state.Troubles, due, words), due)
 	})
+	late, sure := f.hiring.trouble()
+	if late != nil {
+		found = append(found, *late)
+	}
 	for i := range found {
 		for _, text := range []*string{&found[i].Title, &found[i].Follows, &found[i].Reason} {
 			*text = veil(*text)
 		}
 	}
 	return f.Book.Troubled(found, func(of engine.Trouble) bool {
-		return find.Stays(of) || of.Key == query.TroubleRoom && c.Machine.RoomAfter != nil && now.Sub(t.led) < time.Duration(*c.Machine.RoomAfter)
+		return find.Stays(of) || of.Key == query.TroubleStandstill || of.Key == query.TroublePool && !sure || of.Key == query.TroubleRoom && c.Machine.RoomAfter != nil && now.Sub(t.led) < time.Duration(*c.Machine.RoomAfter)
 	}, satelle)
 }
 
@@ -68,7 +75,7 @@ func (f *Factory) withThis(ctx context.Context, hosts []cloud.Host) ([]cloud.Hos
 	return hosts, err
 }
 
-func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []wordsWait) map[string]query.Nowhere {
+func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []query.WordsWait) map[string]query.Nowhere {
 	all := map[string]query.Nowhere{}
 	add := func(item, why string, missing ...string) {
 		n := all[item]
@@ -82,7 +89,7 @@ func (f *Factory) nowhere(open []engine.Trouble, due []engine.Action, words []wo
 		if a.Item == "" || !a.Works() && a.Kind != engine.KindCheck {
 			continue
 		}
-		if words[i].missing(open, a.Item, add) {
+		if wordsMissing(words[i], open, a.Item, add) {
 			continue
 		}
 		if t, ok := f.tried.Load(pieceOf(a)); ok && t.(tried).of == nowOf(a) {

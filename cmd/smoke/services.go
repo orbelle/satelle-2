@@ -116,16 +116,12 @@ func (at target) services(ctx context.Context, session string) (said cloud.Servi
 }
 
 func (at target) stand(ctx context.Context, session string, said cloud.Services, tell func(what, good string, err error) bool) {
-	names := []string{cloud.ServerName}
-	if !said.Hub.Own {
-		names = append(names, cloud.HubName)
-		var err error
-		if said.Hub.Answers == nil || !*said.Hub.Answers {
-			err = errors.New("it does not answer at the address that the server has for it")
-		}
-		tell(cloud.HubName+" for "+cloud.ServerName, "answers", err)
+	var err error
+	if said.Hub.Answers == nil || !*said.Hub.Answers {
+		err = errors.New("it does not answer at the address that the server has for it")
 	}
-	for _, name := range names {
+	tell(cloud.HubName+" for "+cloud.ServerName, "answers", err)
+	for _, name := range []string{cloud.ServerName, cloud.HubName} {
 		heard, blind := 0, 0
 		for _, c := range said.Copies {
 			if c.Name != name || c.Silent {

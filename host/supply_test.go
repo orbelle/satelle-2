@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -297,13 +298,13 @@ func TestAHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 		must(t, err)
 		me := this(t, now.Joined.Hosts)
 		if _, room := offered(me); room || !strings.Contains(me.Cannot(), reason) || now.Items != 0 || now.Name != "trial" || len(now.Person) != 0 {
-			t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, me.Offer)
+			t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, offertest.Text(me.Offer))
 		}
 	}
 	shows()
-	with := cloud.Host{Offer: b.offerWith(t.Context(), &ofAside{"aside", []outcome{{Item: "sto_1"}}})}
+	with := cloud.Host{Offer: b.offerWith(t.Context(), &ofAside{File: "aside", Results: []outcome{{Item: "sto_1"}}})}
 	if !strings.Contains(with.Cannot(), reason) || len(resultsOf(with, "aside")) != 1 {
-		t.Errorf("AC3: a host that cannot work offers what was set aside as %s", with.Offer)
+		t.Errorf("AC3: a host that cannot work offers what was set aside as %s", offertest.Text(with.Offer))
 	}
 	b.stop()
 	cloudtest.Exec(t, s.Owner, `UPDATE cloud.hosts SET offer = '{"items":1}' WHERE host = 2`)

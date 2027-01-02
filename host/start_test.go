@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const oneStep = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"
@@ -130,10 +133,10 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 		start Start
 		hands bool
 	}{
-		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", engine.Orchestrator}}, false},
+		{"one of a person that can orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker", staff.Lead}}, false},
 		{"one that cannot orchestrate", s.member(w.clone(), false), Start{CanRun: []string{"worker"}}, true},
 		{"one with the key of a person that can orchestrate", keyed, Start{CanRun: []string{engine.Orchestrator}}, false},
-		{"one with a key for work that can orchestrate", leads, Start{CanRun: []string{engine.Orchestrator}}, false},
+		{"one with a key for work that can orchestrate", leads, Start{CanRun: []string{staff.Lead}}, false},
 		{"one with a key for work that cannot orchestrate", works, Start{CanRun: []string{"worker"}}, true},
 		{"one with a key for work and no roles", bare, Start{}, true},
 	} {
@@ -214,8 +217,7 @@ func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 			m.serve()
 			m.raise("sto_1")
 			m.waits("sto_1", unended)
-			var o offer
-			must(t, json.Unmarshal(m.offer(t.Context()), &o))
+			o := m.offer(t.Context()).Said()
 			if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
 				t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
 			}
@@ -591,23 +593,36 @@ func TestAMachineThatIsAloneTakesNoWorkOfARepositoryItCannotRead(t *testing.T) {
 	newSite(t, cloudtest.Migrated(t)).refused("git-upload-pack", "branch main of the remote origin cannot be read")
 }
 
-func (w *trial) onlyReads(bare string) {
+func (w *trial) onlyReads(bare string) { w.takesNoPush(w.child, bare) }
+
+func (w *trial) factoryOnlyReads() {
+	w.t.Helper()
+	w.published()
+	w.takesNoPush(w.Root, git(w.t, w.Root, "remote", "get-url", "origin"))
+}
+
+func (w *trial) takesNoPush(dir, bare string) {
 	w.t.Helper()
 	address, refuse := gitHost(w.t, filepath.Dir(bare))
-	git(w.t, w.child, "remote", "set-url", "origin", address+"/"+filepath.Base(bare))
+	git(w.t, dir, "remote", "set-url", "origin", address+"/"+filepath.Base(bare))
 	push := "git-receive-pack"
 	refuse.Store(&push)
 }
 
-func TestAMachineThatOnlyReadsGetsNoWorkAndSaysWhy(t *testing.T) {
+func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItThatPushesAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	m := s.lone(nil, begun{})
-	m.onlyReads(m.remote(""))
+	m := s.lone(map[string]string{
+		"workflows/looks.toml": "name = \"looks\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nonly_reads = true\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[[workflows.rule]]\ncategory = \"look\"\nworkflow = \"looks\"\n" + onlyRule,
+	}, begun{})
+	bare := m.remote("")
+	m.onlyReads(bare)
+	tip := lands(t, bare, "main", "landed")
 	m.serve()
 	m.raise("sto_1")
-	const reads = "the remote origin takes no push"
-	m.waits("sto_1", "its machine check has not passed: ", reads)
+	const reads = "the remote origin takes no push, and it can be read: only work that pushes is kept away: "
+	m.waits("sto_1", "it has not got a git remote of repository child: "+reads)
 	m.lacking("a git remote of repository child: " + reads)
 	m.until("the hub tells the others", func() bool {
 		return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool {
@@ -617,7 +632,20 @@ func TestAMachineThatOnlyReadsGetsNoWorkAndSaysWhy(t *testing.T) {
 		})
 	})
 	if len(m.did("sto_1", engine.OpStarted)) != 0 {
-		t.Error("a machine that only reads was given work")
+		t.Error("a machine that only reads was given work that pushes")
+	}
+	applied, err := m.Book.Applied()
+	must(t, err)
+	c, err := m.Config(t.Context())
+	must(t, err)
+	must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Category: "look", Repository: "child"}, ann))
+	looks := engine.Action{Item: "sto_2", Workflow: "looks", Version: applied.Current, Step: "first", Kind: engine.KindCommand}
+	if d, _ := placing.Decide(m.fromFiles(t.Context(), c, nil, true, looks)); d.Who == "" {
+		t.Errorf("status says that work which only reads waits because %q", d.Why)
+	}
+	m.until("the story that only reads ends", func() bool { return m.ended("sto_2") })
+	if it := m.itemNow("sto_2"); it.Revision.ID != tip || len(m.did("sto_2", engine.OpLapsed)) != 0 {
+		t.Errorf("it ended at %s and not at %s, and lapsed %d times", it.Revision.ID, tip, len(m.did("sto_2", engine.OpLapsed)))
 	}
 }
 
@@ -672,6 +700,14 @@ func TestTheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
 		if !strings.Contains(said, program+" trusted "+m.Root+"\n") || strings.Count(said, program+" trusted ") < 2 {
 			t.Errorf("AC4: %s was not seen in the factory and in the folder of the story:\n%s", program, said)
 		}
+	}
+	for _, program := range []string{"grok", "agy"} {
+		if !regexp.MustCompile(`(?m)^` + program + ` trusted .*/sessions/[^/]+/start$`).MatchString(said) {
+			t.Errorf("the reader on %s did not start in an empty folder of its run:\n%s", program, said)
+		}
+	}
+	if strings.Contains(said, "/checkout\n") {
+		t.Errorf("a reader started in the files of the change, whose hooks it then runs:\n%s", said)
 	}
 }
 
@@ -842,7 +878,7 @@ func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	git(t, w.child, "remote", "set-url", "origin", bare)
 	git(t, p.dir, "reset", "--quiet", "--hard", made)
 	refusesPushes(t, bare, "the token may not write a workflow")
-	if r = w.safe(t.Context(), a, done, time.Now().Add(-stubborn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
+	if r = w.safe(t.Context(), a, done, time.Now().Add(-pushesOn)); r.Lost == "" || !strings.Contains(r.Lacks, "the token may not write a workflow") {
 		t.Errorf("a refusal of the git server is not told apart: %+v", r)
 	}
 	if _, kept := w.gaveBack.Load(refusal{"sto_1", "first", "host 1"}); kept {

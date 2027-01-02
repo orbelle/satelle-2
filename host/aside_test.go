@@ -227,6 +227,10 @@ func TestWhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 		if l.Do != "seen "+strconv.FormatUint(list[0].at, 10) {
 			t.Errorf("AC3: it is seen by %q and not %d", l.Do, list[0].at)
 		}
+		holds(t, again.Saw(list[0].at, lead), "only a person says that they saw it")
+		if left, _ := named(again); len(left) != len(got)-i {
+			t.Errorf("after an agent was refused status names %+v", left)
+		}
 		must(t, again.Saw(list[0].at, ann))
 		if left, _ := named(again); len(left) != len(got)-i-1 {
 			t.Errorf("AC3: after it was seen status names %+v", left)
@@ -269,6 +273,35 @@ func TestAResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) {
 	}
 }
 
+func TestAResultThatWasSetAsideSaysThatItsPlaceWentToAnotherFactory(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	next := w.clone()
+	for _, f := range []*trial{w, next} {
+		f.apply()
+		must(t, f.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
+	}
+	common, err := w.store.last()
+	must(t, err)
+	r := w.begin("sto_1", worker).Answer(engine.Passed, "")
+	r.After = &engine.Revision{ID: "r1"}
+	must(t, w.Book.Finish(r, satelle))
+	must(t, w.Book.Note(engine.OpLeft, "sto_1", engine.Action{Cause: engine.CauseTurn, Reason: "another has it"}, satelle))
+	all, err := w.store.Read(0)
+	must(t, err)
+	found, _, err := outcomes(all[:common], all[common:], "host 1")
+	must(t, err)
+	if len(found) != 1 || found[0].Result == nil {
+		t.Fatalf("the results are offered as %+v", found)
+	}
+	must(t, next.Book.Note(OpAside, "", setAside{Host: "host 1", File: "aside", Results: found}, satelle))
+	due, err := next.Book.Due()
+	must(t, err)
+	if got, _, _ := next.had(t.Context(), due[0]); got == nil || !got.Left {
+		t.Errorf("the next prime takes %+v", got)
+	}
+}
+
 func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.t.Helper()
 	a, b = fl.hosts[0], fl.hosts[1]
@@ -299,7 +332,7 @@ func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *tes
 			fl.ready()
 			fl.hosts[0].sets(fl.hosts[0].fullName(), "machine_tags=machine:container")
 			a, _ := fl.endsAside(keeps)
-			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
 			a.until("it is prime again", func() bool { _, may := a.role.may(); return may })
 			if keeps {
 				time.Sleep(again + 4*every)

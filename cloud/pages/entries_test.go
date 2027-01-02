@@ -1,7 +1,6 @@
 package pages_test
 
 import (
-	"encoding/json"
 	"fmt"
 	"html"
 	"regexp"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
@@ -521,8 +521,8 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	check("with no machine known", "sto_due", waits, "gate worthy has no result that stands for this revision")
 	nut := cloud.Host{ID: 4, Machine: "nut", Serves: true, Seen: beaten}
 	w.source.hosts = []cloud.Host{nut}
-	check("with no prime", "sto_due", waits, "is due, and no machine is the orchestrator now")
-	nut.Prime, nut.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
+	check("with no prime", "sto_due", waits, "is due, and no machine leads now")
+	nut.Prime, nut.Offer = true, offertest.Of(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
 	w.source.hosts = []cloud.Host{nut}
 	check("with what the prime says", "sto_due", waits, "no machine has a scale. One is on its way.")
 	check("with what the prime says of another", "sto_step", runs, "step inking")
@@ -695,7 +695,7 @@ func TestAMachineShowsALightForEachPlace(t *testing.T) {
 	host := func(id int64, places int) cloud.Host {
 		return cloud.Host{ID: id, Machine: fmt.Sprintf("m%d", id), Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", places, places, "")}
 	}
-	silent := cloud.Host{ID: 5, Machine: "m5", Serves: true, Seen: beaten, Offer: json.RawMessage(`{"items":2}`)}
+	silent := cloud.Host{ID: 5, Machine: "m5", Serves: true, Seen: beaten, Offer: offertest.Of(`{"items":2}`)}
 	const on, off = "█", "░"
 	for _, c := range []struct {
 		host cloud.Host
@@ -711,7 +711,7 @@ func TestAMachineShowsALightForEachPlace(t *testing.T) {
 		w.source.hosts = []cloud.Host{c.host}
 		row := w.line(home+"machines", fmt.Sprintf("machine-%d", c.host.ID))
 		if got := placesIn(row); got != c.want {
-			t.Errorf("a machine with %s shows %q, and not %q", c.host.Offer, got, c.want)
+			t.Errorf("a machine with %s shows %q, and not %q", offertest.Text(c.host.Offer), got, c.want)
 		}
 	}
 }

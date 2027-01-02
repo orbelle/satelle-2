@@ -25,10 +25,12 @@ hooked() {
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
 	mv "$STAGE/kill/$1" "$STAGE/kill/took.$$" 2>/dev/null || return 0
-	echo $$ >> "$STAGE/stranded"
+	echo "$$ $(sed 's/.*) //' /proc/$$/stat 2>/dev/null | cut -d ' ' -f 20)" >> "$STAGE/stranded"
 	kill -9 "$(cat "$STAGE/serve.pid")"
 	sleep 300
 }
+again=$(printf '%s\n' "$arguments" | grep -x -e --resume -e --conversation)
+test -z "$again" || prompt=$(cat "$STAGE/sessions/$id.prompt")
 item=$(fact item)
 step=$(fact step)
 gate=$(fact gate)
@@ -42,6 +44,15 @@ if test -e "$HOME/.leaves"; then
 	test -n "$item" || kind=question
 	test -z "$talk" || kind=talk
 	echo "$id ${kind:-step}" >> "$HOME/.leaves"
+fi
+if test -n "$again"; then
+	note "again $program $item $id"
+	while test -e "$STAGE/pause-again-$item"; do sleep 0.1; done
+	set -- $(order again)
+	test $# != 0 || silent
+	verdict=$1
+	shift
+	say "$verdict" "$*"
 fi
 if test -n "$talk"; then
 	step=talk
@@ -127,7 +138,9 @@ if test -n "$writes"; then
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;
-	hang) sleep 300 ;;
+	hang)
+		test "$program" = agy || printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$id"
+		sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
 	leave)
 		leave "$STAGE/left-$item"
@@ -141,6 +154,9 @@ if test -n "$writes"; then
 		{
 			"$SATELLE" brief && echo "ended with $?"
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief && echo "ended with $?"
+			started='{"conversationId":"a","rootConversationId":"a"}'
+			echo "$started" | "$SATELLE" brief --hook agy && echo "ended with $?"
+			echo "$started" | env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief --hook agy && echo "ended with $?"
 		} > "$STAGE/briefed.part" 2>&1
 		mv "$STAGE/briefed.part" "$STAGE/briefed" ;;
 	raise)

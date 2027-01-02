@@ -1,17 +1,14 @@
 package pages_test
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -107,42 +104,11 @@ func TestALongReasonIsWholeOnlyInTheOpenedEventAC4(t *testing.T) {
 	}
 }
 
-func TestARequestThatEndsEarlyLeavesWhatItReadAC3(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.long(3000)
-	ctx, stop := context.WithCancel(t.Context())
-	w.source.stopAt, w.source.stop = 100, stop
-	rec := w.answered(httptest.NewRequestWithContext(ctx, http.MethodGet, "/f/fac_1/", nil))
-	if !strings.Contains(rec.Body.String(), context.Canceled.Error()) {
-		t.Errorf("AC3: the request that ended answers %d:\n%s", rec.Code, rec.Body)
-	}
-	ended := w.source.read
-	if ended < 100 || ended > 600 {
-		t.Fatalf("AC3: the request that ended read %d events", ended)
-	}
-	w.shows("/f/fac_1/stories/sto_1", "Ledger 2999")
-	if again := w.source.read - ended; again != 3000-ended {
-		t.Errorf("AC3: after %d of 3000 events were worked in, %d more were read", ended, again)
-	}
-}
-
-func (w *world) factories(n int) (paths []string) {
-	w.source.factories = nil
-	for i := range n {
-		id := fmt.Sprintf("many_%d", i)
-		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
-		w.source.events[id] = w.source.events["fac_1"]
-		paths = append(paths, "/f/"+id+"/")
-	}
-	return paths
-}
-
 func (w *world) reads(path string) int {
 	w.t.Helper()
-	w.source.read = 0
+	w.source.held.items.asked()
 	w.page(path)
-	return w.source.read
+	return w.source.held.items.reads()
 }
 
 func TestAnAnswerNamesItsQuestionFromAnOlderPage(t *testing.T) {
@@ -164,15 +130,24 @@ func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) 
 	t.Parallel()
 	const unread = "The history of this item cannot be read now."
 	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.People, set.Depends = map[string][]string{"ann": {"patron"}}, engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+	})
 	action := w.asks("sto_1", choosing)
 	w.must(w.book.Reply(action, "2", "", patron))
+	later, err := w.book.Ask("sto_1", choosing, keeper)
+	w.must(err)
+	w.must(w.book.Reply(later, "1", "", patron))
 	w.create("sto_2", engine.Created{Title: "Ode"})
 	w.finish(w.start("sto_2"), engine.Failed, "it does not scan", machine)
-	if body := w.page("/f/fac_1/stories/sto_2"); strings.Contains(body, unread) {
-		t.Errorf("a history that was read is said to be unread:\n%s", body)
-	}
-	w.source.unpicked = errors.New("the database is away")
-	w.shows("/f/fac_1/stories/sto_2", "Ode", "worthy", "it does not scan", unread)
+	w.create("sto_3", engine.Created{Title: "Lost ode"})
+	(&timed{world: w, clock: time.Now()}).jumps("sto_3", "printed", engine.CausePass)
+	w.hides(listed+"/sto_2", unread)
+	w.shows(listed+"/sto_3", "Compliance")
+	w.source.held.items.unread = []string{"sto_2", "sto_3", fmt.Sprint(action)}
+	w.shows(listed+"/sto_2", "Ode", "worthy", "it does not scan", unread)
+	w.shows(listed+"/sto_3", "Lost ode", "printed", unread)
+	w.hides(listed+"/sto_3", "Compliance")
 	for _, path := range []string{home, needs, listed, performance} {
 		w.hides(path, unread)
 	}
@@ -182,8 +157,9 @@ func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) 
 	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil || !strings.Contains(err.Error(), unread) {
 		t.Errorf("an AI client is told %v", err)
 	}
-	w.source.unpicked = nil
-	w.hides("/f/fac_1/stories/sto_2", unread)
+	w.source.held.items.unread = nil
+	w.hides(listed+"/sto_2", unread)
+	w.shows(listed+"/sto_3", "Compliance")
 }
 
 func TestAMachineGetsEveryEventOfALongHistoryInOrder(t *testing.T) {

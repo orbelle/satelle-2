@@ -46,6 +46,7 @@ type Book struct {
 	host  string
 	f     *folder
 	shelf Shelf
+	past  func() ([]byte, error)
 	later []ledger.Event
 	short *folder
 	lost  func(why error) (done func(), err error)
@@ -246,6 +247,7 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 	if err != nil {
 		return nil, err
 	}
+	takes := b.deciding().taking(by, all)
 	events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
 	ended := map[uint64]bool{}
 	for i, n := range all {
@@ -261,6 +263,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		}
 		if err == nil && len(orchestrates) != 0 {
 			evidence, err = withField(evidence, orchestratesField, orchestrates[i])
+		}
+		if err == nil && len(takes) != 0 && takes[i] != nil {
+			evidence, err = withField(evidence, bySessionField, takes[i])
 		}
 		if tags := b.f.tagsOfEnded(n, ended); err == nil && len(tags) != 0 {
 			evidence, err = withField(evidence, "MachineTags", tags)
@@ -308,6 +313,30 @@ func (b *Book) Left(a Action) (time.Duration, bool) {
 	v := deciding(b.f.applied, b.f.state, b.now()).view(it)
 	left, _, set := v.patience(a.Gate, a.Part, v.flow.asks(it))
 	return max(0, left), set
+}
+
+func (b *Book) RunsUntil(a Action) (until time.Time) {
+	b.View(func(applied Applied, state State) {
+		it := state.Items[a.Item]
+		if it == nil || it.Rests {
+			return
+		}
+		open, is := it.Open[key(a.Gate, a.Part)]
+		if !is || open.seq != a.seq {
+			return
+		}
+		v := deciding(applied, state, b.now()).view(it)
+		ends := func(limit Duration, since time.Time) {
+			if at := since.Add(time.Duration(limit)); limit != 0 && !since.IsZero() && (until.IsZero() || at.Before(until)) {
+				until = at
+			}
+		}
+		ends(v.set.Gates[a.Gate].most(open.Asked), open.Started)
+		if it.Request == nil && it.Call == nil && it.Paused == nil && len(it.Waiting) == 0 && v.step.Queue == "" {
+			ends(v.step.stay(), it.Began)
+		}
+	})
+	return until
 }
 
 type Standing struct {
@@ -364,16 +393,16 @@ func (d decider) open(id string) (view, error) {
 	return v, nil
 }
 
-func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
-	return b.Bring(set, Brought{}, "", nil, by)
+func (b *Book) Apply(set *Set, by Actor) (stuck []string, err error) {
+	return b.Bring(set, Brought{}, "", by)
 }
 
-func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string) (why string, err error), by Actor) (notes []string, err error) {
-	if notes, err = Check(set); err != nil {
-		return notes, err
+func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (stuck []string, err error) {
+	if _, err := Check(set); err != nil {
+		return nil, err
 	}
 	version := set.Version()
-	return notes, b.recordAll(by, RightManage, func() ([]entry, error) {
+	err = b.recordAll(by, RightManage, func() ([]entry, error) {
 		applied := b.f.applied
 		if over != "" && over != applied.Current {
 			return nil, ErrOvertaken
@@ -392,20 +421,17 @@ func (b *Book) Bring(set *Set, how Brought, over string, ends func(source string
 			return nil, err
 		}
 		how.Cannot = cannot
+		stuck = b.deciding().sticks(version, set, by)
 		all := []entry{{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}}
-		back := applied.Running.takenBack()
-		if ends == nil || len(back) == 0 {
-			return all, nil
-		}
-		why, err := ends(applied.set(applied.Current).Source)
-		if err != nil {
-			return nil, err
-		}
-		if why != "" {
-			all = append(all, entry{op: OpRunningSet, payload: runningEvent{back, why}})
+		if ended := applied.Running.endedBy(applied.set(applied.Current), set); len(ended) != 0 {
+			all = append(all, entry{op: OpRunningSet, payload: runningEvent{Changes: ended, Reason: fmt.Sprintf("commit %.12s changes %s", set.Source, MachinesFile), Ends: set.Source}})
 		}
 		return all, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return stuck, nil
 }
 
 func (b *Book) MayBring(set *Set, how Brought, by Actor) (err error) {
@@ -566,6 +592,7 @@ func (b *Book) raise(id string, c Created, by Actor, person string, ahead int) (
 	n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 		Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
 		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person, Alert: c.Alert, Code: c.Code, Process: c.Process, Takes: c.Takes, Attachments: c.Attachments}
+	n.Revision = b.f.applied.kept(n.Revision, n.Repository, n.Version, n.Workflow)
 	flow, ok := set.Workflows[n.Workflow]
 	if !ok {
 		return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
@@ -800,6 +827,7 @@ func (b *Book) revise(id string, r Revision, by Actor, unmoved func(*Item) bool)
 		if !unmoved(v.it) {
 			return entry{}, refuse("%s was worked on since revision %s was read", id, r.ID)
 		}
+		r = v.applied.keptOf(v.it, r)
 		if v.it.Revision.equal(r) {
 			return entry{}, refuse("%s is already at revision %s", id, r.ID)
 		}
@@ -839,10 +867,12 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 		n.Revision.Paths = nil
 		switch {
 		case a.Kind == KindExpire:
-			return []entry{{OpFinished, a.Item, a.Step, a.Answer(Cannot, a.Reason)}}, nil
+			r := a.Answer(Cannot, a.Reason)
+			r.Overrun = a.Overrun
+			return []entry{{OpFinished, a.Item, a.Step, r}}, nil
 		case a.begins():
 			if a.Kind != KindPerson && !done && b.f.state.Pool.Stops(worker) {
-				return nil, refuse("the work of %s at %s is not started: %s is being stopped", a.Item, a.Step, b.f.state.Pool.Machine)
+				return nil, refuse("the work of %s at %s is not started: %s is being %s", a.Item, a.Step, b.f.state.Pool.Machine, b.f.state.Pool.undergoes())
 			}
 			op = OpStarted
 			n.Passes = v.passesOver(a)
@@ -912,6 +942,10 @@ func (b *Book) Finish(r Result, by Actor) error {
 
 func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err error) {
 	it, what := v.it, "the step's work"
+	if r.After != nil {
+		after := v.applied.keptOf(it, *r.After)
+		r.After = &after
+	}
 	if r.Gate != "" {
 		what = WorkOf(r.Gate)
 	}
@@ -1014,8 +1048,33 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 		r.Missed = ""
 	}
 	r.Again = open.Kind == KindCold && r.Verdict == Cannot && r.Unread && !slices.Contains(it.Unread, r.spot())
+	it.triesOnceMore(&r, open)
 	added := v.tags(&r, open)
 	return entry{OpFinished, it.ID, it.Step, r}, append(added, raised...), nil
+}
+
+func (it *Item) triesOnceMore(r *Result, open Attempt) {
+	r.Overran = r.Overran && open.Kind == KindCommand && open.NoPlace
+	r.Unstarted = r.Unstarted && (open.Kind == KindAgent || open.Kind == KindCold)
+	first := it.spoiledAt(key(r.Gate, r.Part))
+	fresh := first == nil || first.Overran != r.Overran || first.Unstarted != r.Unstarted
+	if r.Verdict == Passed || fresh && r.Verdict != Cannot {
+		r.Overran, r.Unstarted = false, false
+	}
+	if !r.spoiled() {
+		return
+	}
+	r.Again = fresh
+	switch {
+	case r.Again:
+		if it.Revision.ID != "" {
+			r.After = nil
+		}
+	case r.Overran:
+		r.Reason = fmt.Sprintf("it was tried twice: first %s; then %s", first.Reason, r.Reason)
+	default:
+		r.Reason = fmt.Sprintf("the program did not start, and it was tried twice: on %s %s; on %s %s", first.where(), first.Reason, open.Where(), r.Reason)
+	}
 }
 
 func (v view) staysBehind(r Result, line int, id string) string {
@@ -1051,6 +1110,10 @@ func (b *Book) limited(r Result, by Actor) error {
 		it := b.f.state.Items[r.Item]
 		if it == nil {
 			return entry{}, refuse("there is no item %s", r.Item)
+		}
+		if r.After != nil {
+			after := b.f.applied.keptOf(it, *r.After)
+			r.After = &after
 		}
 		return entry{OpLimited, it.ID, it.Step, r}, nil
 	})
@@ -1291,6 +1354,8 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 			return entry{}, refuse("a hold needs a reason")
 		case after != "" && !until.IsZero():
 			return entry{}, refuse("a hold waits for a story or for a time, not for both")
+		case after == "" && until.IsZero() && b.f.applied.set(b.f.applied.Current).forAll() != 0:
+			return entry{}, refuse("this factory sets how long an item may stand still, so a hold needs an end: give it a time with --until, or the story that it waits for")
 		case after == id:
 			return entry{}, refuse("%s cannot wait for itself", id)
 		case after != "" && other == nil:

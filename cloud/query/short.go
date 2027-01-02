@@ -44,7 +44,7 @@ func ReadShort(asked map[string]json.RawMessage, detailed bool) (*Question, erro
 	if detailed {
 		q.size = large
 	}
-	if err := q.pieces(asked, mostRows); err != nil {
+	if err := q.pieces(asked, parts, mostRows); err != nil {
 		return nil, err
 	}
 	for i := range q.asks {
@@ -55,11 +55,16 @@ func ReadShort(asked map[string]json.RawMessage, detailed bool) (*Question, erro
 	return q, nil
 }
 
-func (q *Question) pieces(asked map[string]json.RawMessage, most int) error {
-	if err := q.take(asked, "where", "give", "order", "most", "skip", "from"); err != nil {
+func (q *Question) pieces(asked map[string]json.RawMessage, parts []part, most int) error {
+	if err := q.take(asked, parts, "where", "give", "order", "most", "skip", "from"); err != nil {
 		return err
 	}
 	for _, a := range q.asks {
+		for _, path := range a.inner {
+			if len(path) != 0 {
+				return unknown("give of "+a.part.name, a.part.opens+"."+strings.Join(path, "."), a.part.names())
+			}
+		}
 		if a.most > most {
 			return fmt.Errorf("most of %s is at most %d here: the answer gives under next the skip that goes on", a.part.name, most)
 		}
@@ -200,7 +205,7 @@ func (q *Question) Look(f *Facts, after uint64) (*Look, error) {
 	return l, nil
 }
 
-var foundParts = []string{"stories", "releases", "events"}
+var foundParts = []string{"stories", "releases", "events", "items"}
 
 func (a ask) asked(most int, at time.Time) Asked {
 	of := Asked{Part: a.part.name, Skip: a.skip, Most: most, At: at}

@@ -1,0 +1,50 @@
+name = "substrate"
+start = "propose"
+stuck = "blocked"
+
+[steps.propose]
+agent = "coder"
+skill = "substrate"
+writes = [".satelle/**"]
+commands = ["update", "validate"]
+gates = ["validate", "review"]
+pass = "land"
+fail = "propose"
+hold = { rounds = 3, to = "blocked" }
+
+[steps.land]
+command = "land"
+no_place = true
+pass = "apply"
+fail = "update"
+
+[steps.update]
+command = "update"
+gates = ["validate", "review"]
+pass = "land"
+fail = "propose"
+
+[steps.apply]
+command = "apply"
+prime = true
+no_place = true
+pass = "done"
+fail = "blocked"
+
+[steps.done]
+end = true
+
+[steps.blocked]
+park = true
+for = "orchestrator"
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"

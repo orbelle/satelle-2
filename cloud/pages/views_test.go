@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -193,10 +194,9 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 		w := newWorld(t)
 		w.source.beat(working(4, "nut"))
 		w.asks("sto_1", choosing)
-		form, left := w.reply("sto_1", "Choose"), 0
+		form := w.reply("sto_1", "Choose")
 		if held {
 			w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
-			left = 1
 		}
 		tag, body := "", ""
 		menu := func(when, says, label string) {
@@ -215,7 +215,7 @@ func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 		const before, label = "Actions 1", "for the operator: 1"
 		menu("before the answer", before, label)
 		w.post(form, "option", "2")
-		menu("once it was answered", fmt.Sprintf("Actions %d", left), fmt.Sprintf("for the operator: %d", left))
+		menu("once it was answered", "Actions 0", "for the operator: 0")
 		w.post(backOf(w.last()))
 		menu("once it was taken back", before, label)
 		w.finds(away(), spent(), lacking("sto_1"))
@@ -569,7 +569,7 @@ func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
 	later("sto_cellar", func() { w.must(w.book.Move("sto_cellar", "cellar", "", "it is not its turn", patron)) })
 	at = at.Add(time.Hour)
 	nut := working(4, "nut")
-	nut.Offer = json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
+	nut.Offer = offertest.Of(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
 	w.source.hosts = []cloud.Host{nut}
 	next := groupOf(w.page(home), "Next")
 	for id, want := range map[string]string{
@@ -732,7 +732,7 @@ func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "Atelier", "m4 nut orchestrator :active check :unchecked role :all"} {
+	for _, part := range []string{"applied ", "Atelier", "m4 nut lead :active check :unchecked role :lead workflow :all"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
@@ -854,10 +854,10 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		asks := func(path string) int {
 			t.Helper()
 			s := w.source
-			s.listed, s.states, s.asked, s.about, s.read = 0, 0, 0, 0, 0
+			s.listed, s.states, s.asked, s.about = 0, 0, 0, 0
 			w.page(path)
-			if s.listed != 1 || s.states != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
-				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the state, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.states, s.asked, s.about, s.read)
+			if s.listed != 1 || s.states != 1 || s.asked != 1 || s.about > 1 {
+				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the state, %d for the hosts and %d for the acts", n, path, s.listed, s.states, s.asked, s.about)
 			}
 			return s.about
 		}
@@ -1291,7 +1291,7 @@ func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {
 
 func hub(t *testing.T, then func(w *world, set *engine.Set)) *world {
 	t.Helper()
-	w := before(newWorld(t))
+	w := newWorld(t)
 	of := func(set *engine.Set) {
 		full(set)
 		set.Repositories, set.Inbox.Name = []string{"desk", "loft", "abbey-by-the-river-end"}, "Letters to the scribes of the abbey"
@@ -1405,7 +1405,7 @@ func TestAMenuThatCannotKnowOfAProcessRequestPutsItBelowWhatItShows(t *testing.T
 	t.Parallel()
 	w := hub(t, func(w *world, set *engine.Set) {
 		set.Requests, set.Applies = nil, nil
-		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", nil, patron)
+		_, err := w.book.Bring(set, engine.Brought{As: engine.AsRepair, Reason: "nobody takes them", Cannot: "it cannot be loaded"}, "", patron)
 		w.must(err)
 	})
 	before := frameOf(w.asItIs(home))

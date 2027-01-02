@@ -14,6 +14,11 @@ is `github.com/orbelle/satelle/v2`.
 
 ## One program, configuration per project
 
+Read [What a factory is made of](docs/FACTORY.md) first. Then
+[From nothing to the first finished story](docs/START.md) leads an agent through
+the whole set-up of a factory with commands, up to a story that is done on a
+remote machine. `satelle help start` prints it.
+
 `make build` builds `bin/satelle`. From the root of a Git repository
 that is to be the factory, run:
 
@@ -28,8 +33,8 @@ satelle status --json
 
 `init` writes `.satelle/satelle.toml` and `.satelle/.gitignore`, and no
 workflow: a factory writes its own under `.satelle/`, commits it and applies
-it. It also has each session of Claude Code told of the factory, in
-`.claude/settings.json`, which is committed too. `story new` raises a story
+it. It also installs the hooks of Satelle for each agent program, in files
+that it names and that are committed too. `story new` raises a story
 from a TOML file and `serve` does the work.
 The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command. `satelle` without a command, in a terminal, shows the
@@ -51,6 +56,10 @@ machines, sign each machine in to one:
 [Sign a machine in](docs/RUN.md#sign-a-machine-in).
 
 ## Start here
+
+Read [What a factory is made of](docs/FACTORY.md) first. It is one short page on the files of a
+factory, how work goes in it, and the smallest one that works. `satelle help factory` prints
+the same page.
 
 [What Satelle is](docs/PRINCIPLES.md) holds the principles that define it. What it
 does in detail is what its tests show: `make behaviours` lists them by area, and runs
@@ -95,6 +104,7 @@ make pictures       # makes the pictures anew that the pages are compared with
 make behaviours     # what Satelle does, as its tests say it
 make measure-pages  # what each page costs on a large ledger, under the calls of 120 machines
 make measure-live   # what the live rows of docs/LIVE.md cost, for an event and for a load
+sh scripts/real-size.sh  # whether the built server bears a factory of real size within its live limits
 go test -count=1 ./...
 ```
 
@@ -126,8 +136,9 @@ For example, against a server that is there only for tests:
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres
 ```
 
-The tests of the story list open it in a real Chromium. They take the program
-that `SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
+The tests of the story list open it in a real Chromium, and a test of
+`./cmd/satelle` runs the extension for pi in one. They take the program that
+`SATELLE_TEST_BROWSER` names, else `chromium`, `chromium-browser`,
 `google-chrome`, `google-chrome-stable` or `chrome` on PATH. With none they fail
 with a message that says so. They never skip.
 

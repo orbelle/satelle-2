@@ -1,0 +1,199 @@
+    1      1137  /
+    0         0  GET /.well-known/oauth-authorization-server
+    0         0  GET /.well-known/oauth-protected-resource
+    0         0  GET /.well-known/oauth-protected-resource/mcp
+    0         0  GET /about
+    2        30  GET /auth/callback
+    1        52  POST /auth/check
+    0         0  GET /auth/key
+    1        16  POST /auth/key
+    0         0  GET /auth/login
+    1      1167  POST /auth/logout
+    1      1137  GET /blog
+    1      1137  GET /blog/a-factory-is-a-repository
+    1      1137  GET /blog/a-harness-not-an-opinion
+    1      1137  GET /blog/coding-with-opus-through-pi-on-cursor
+    0         0  GET /blog/feed.xml
+    1      1137  GET /blog/harness-and-models-on-cursor
+    1      1137  GET /blog/moving-satelle-server-under-satelle-factory
+    1      1137  GET /blog/reviewers-as-the-backbone
+    1      1137  GET /blog/what-a-factory-asks-of-its-machines
+    4      2530  GET /clients
+    1      1167  POST /clients
+    4      2530  GET /clients/change
+    8      4758  POST /clients/change
+    1      1137  GET /device
+    2      1182  POST /device
+    1      1137  GET /docs
+  502   3801692  GET /events
+    1      1137  /f/
+    5      3565  GET /f/changes
+   89   1002198  GET /f/switch
+   93   1004626  GET /f/{$}
+   52    992621  GET /f/{factory}/acts/{act}
+   69    996056  POST /f/{factory}/acts/{act}
+   52    992621  GET /f/{factory}/acts/{act}/attachments/{n}
+   74    997558  POST /f/{factory}/acts/{act}/attachments/{n}/away
+   70    996528  POST /f/{factory}/acts/{act}/back
+   51    992243  GET /f/{factory}/agents
+   51    992243  GET /f/{factory}/agents/{key}
+    1      1137  GET /f/{factory}/before/{name}
+    4      4264  GET /f/{factory}/changes
+   53    992349  GET /f/{factory}/epics
+   53    992349  GET /f/{factory}/epics/{key}
+   55    994490  GET /f/{factory}/github
+   10      4560  POST /f/{factory}/github
+    1      1137  GET /f/{factory}/hold
+   89    993199  GET /f/{factory}/inbox
+    1      1137  GET /f/{factory}/issues
+   54    993908  GET /f/{factory}/issues/{issue}
+  118   1028149  GET /f/{factory}/machines
+   51    992243  GET /f/{factory}/machines/{key}
+    6      3384  POST /f/{factory}/machines/{key}/remove
+    4      2392  GET /f/{factory}/mail
+    7      3480  POST /f/{factory}/mail
+   58    993573  GET /f/{factory}/members
+   88   1001412  POST /f/{factory}/members
+   58    993573  GET /f/{factory}/members/{key}
+   51    992243  GET /f/{factory}/needs
+   52    992874  GET /f/{factory}/needs/{item}
+   68    996946  POST /f/{factory}/needs/{item}/clear
+   53    992978  GET /f/{factory}/needs/{item}/{number}
+   50    991155  GET /f/{factory}/now
+   52   1003964  GET /f/{factory}/performance
+   51    992243  GET /f/{factory}/performance/{key}
+   52    992621  GET /f/{factory}/process
+   52    992621  GET /f/{factory}/queues/{name}
+    1      1137  GET /f/{factory}/running
+    1      1137  GET /f/{factory}/schedules
+   50    991155  GET /f/{factory}/schedules/{key}
+   54    993400  GET /f/{factory}/slack
+    8      4552  POST /f/{factory}/slack
+   54    993400  GET /f/{factory}/slack/{key}
+    1      1137  GET /f/{factory}/start/{name}
+   51    992243  GET /f/{factory}/status
+    1      1137  GET /f/{factory}/stopped
+   90    993890  GET /f/{factory}/stories
+   67   1330539  GET /f/{factory}/stories/{item}
+    6      2282  POST /f/{factory}/stories/{item}
+   51    992243  GET /f/{factory}/tasks
+   51    992243  GET /f/{factory}/tasks/{key}
+    1      1137  GET /f/{factory}/to/{page}
+    1      1137  GET /f/{factory}/waiting
+   51    992243  GET /f/{factory}/workflows
+   51    992243  GET /f/{factory}/workflows/{key}
+   50    991155  GET /f/{factory}/{$}
+    5      3365  GET /github/connected
+    1        23  GET /healthz
+    3        48  POST /hooks/github
+    4        53  POST /hooks/resend
+    1      1137  GET /install
+    2       143  GET /invitation/{secret}
+    9      1304  POST /invitation/{secret}
+    3      1363  GET /keys
+    2      1186  POST /keys
+    1      1137  GET /logz
+    1      1152  /mcp
+    0         0  GET /metrics
+    1      1137  GET /oauth/authorize
+    1      1167  POST /oauth/authorize
+    0         0  POST /oauth/register
+    0         0  POST /oauth/token
+    3      1299  GET /replay
+  809   6053691  POST /replay
+    0         0  GET /robots.txt
+    3      1363  GET /settings
+    0         0  GET /sitemap.xml
+    5      3365  GET /slack/connected
+    0         0  POST /slack/events
+    0         0  GET /static/
+    0         0  /v1/
+    0         0  /v1/attachments/
+    0         0  /v1/commands
+    0         0  /v1/events
+    0         0  /v1/factories
+    0         0  /v1/hand-back
+    0         0  /v1/head
+    0         0  /v1/hosts
+    0         0  /v1/lead
+    0         0  /v1/notices
+    0         0  /v1/orders
+    0         0  /v1/prime
+    0         0  /v1/query
+    0         0  GET /v1/address
+    3      1151  GET /v1/attachments/{sum}
+    0         0  POST /v1/challenge
+    5      2272  DELETE /v1/commands
+    5      2272  GET /v1/commands
+    5      2272  POST /v1/commands
+    0         0  POST /v1/device
+  502   3800606  GET /v1/events
+   12    341555  POST /v1/events
+    6      2344  POST /v1/factories
+    5      1313  POST /v1/git-token
+    6      2508  POST /v1/github
+    7      3479  POST /v1/hand-back
+    3      1233  GET /v1/head
+    5      3137  GET /v1/hosts
+   17      5165  POST /v1/invitations
+   71   1357552  GET /v1/items/{item}
+    2       148  GET /v1/key
+    3       273  GET /v1/keys
+    2        59  POST /v1/keys
+    3        85  POST /v1/keys/revoke
+    2       109  POST /v1/keys/token
+    7      3294  POST /v1/lead
+    8      1509  GET /v1/notices
+    4      2251  POST /v1/orders
+   62     10327  POST /v1/prime
+  616   4949291  POST /v1/query
+   68    994082  POST /v1/requests
+   54    993453  GET /v1/requests/{request}
+    1        19  POST /v1/revoke
+    3      1158  GET /v1/services
+    3        68  POST /v1/token
+    1      1137  GET /{$}
+   54    994622  tool act
+   59    995638  tool answer
+   60    995963  tool change
+   61    996205  tool do answer
+   62    996530  tool do change
+   63    996871  tool do hand_in
+   64    997110  tool do move
+   65    997341  tool do raise
+  122   1970675  tool do request
+   67    997846  tool do schedule
+   68    998071  tool do start
+   70    998339  tool do take_back
+   89   1002213  tool factories
+   80   1072939  tool form
+   68    998182  tool hand_in
+   50    991170  tool machines
+   69    998421  tool move
+   50    991170  tool overview
+   70    998652  tool raise
+  103   1964682  tool read act
+  121   1662778  tool read actions
+   26     57891  tool read events
+  200   3305733  tool read find
+  129   2042987  tool read form
+   99   1961230  tool read load
+    4      4036  tool read machines
+  121   1662778  tool read messages
+   99   1961230  tool read overview
+  104   1960399  tool read queues
+    5      4071  tool read releases
+   39   1277915  tool read runs
+   51    990140  tool read services
+   25      6341  tool read stories
+  115   2299526  tool read story
+  115   2299526  tool read text
+    8    361795  tool read work
+   55    990339  tool releases
+  132   1973297  tool request
+   72    999157  tool schedule
+   73    999382  tool start
+  151   2335691  tool stories
+   66   1329466  tool story
+   75    999650  tool take_back
+   66   1329466  tool text

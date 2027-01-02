@@ -40,7 +40,7 @@ func (a Applied) LooksBy(it *Item, gate string) bool {
 
 func (v view) look() []Action {
 	l := v.flow.Look
-	if l == nil || !v.applied.stays(v.it) {
+	if l == nil || v.awaited || !v.applied.stays(v.it) {
 		return nil
 	}
 	if open, ok := v.it.Open[key(l.Gate, 0)]; ok {
@@ -59,7 +59,7 @@ func (v view) look() []Action {
 		if v.it.Stay != "" {
 			reason += "; waits here until it changes: " + v.it.Stay
 		}
-		return v.wait("%s", reason)
+		return v.wait(v.forRoom(), "%s", reason)
 	}
 	a := v.ask(l.Gate, 0, v.set.Gates[l.Gate])
 	if left, limit, set := v.patience(l.Gate, 0, true); set && left <= 0 {

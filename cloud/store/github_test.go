@@ -86,6 +86,36 @@ func TestARepositoryBelongsToOneFactoryAlsoWhenTwoAskAtOnce(t *testing.T) {
 	}
 }
 
+func TestTwoFactoriesThatAddTheSameRepositoriesAtOnceShareThemOut(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	_, err := d.hub.Join(t.Context(), d.prime, "other", cloudtest.Ledger(1, `{"another":true}`)[0], "")
+	must(t, err)
+	d.installs("trial", 7)
+	d.installs("other", 7)
+	held := d.server.GitHub()
+	wants := map[string][]cloud.GitHubRepository{"trial": repositories("acme/a", "acme/c", "acme/d"), "other": repositories("acme/d", "acme/b", "acme/a")}
+	for range 10 {
+		done := make(chan error, len(wants))
+		for factory := range wants {
+			must(t, held.Choose(t.Context(), d.ann.ID, factory, 7, nil))
+		}
+		for factory, chosen := range wants {
+			go func() {
+				done <- held.Add(t.Context(), store.Holder{Account: d.ann}, factory, cloud.GitHubInstallation{ID: 7, Account: "acme"}, chosen)
+			}()
+		}
+		for range wants {
+			must(t, <-done)
+		}
+		trial, other := d.repositoriesOf("trial"), d.repositoriesOf("other")
+		all := slices.Sorted(slices.Values(slices.Concat(trial, other)))
+		if !slices.Equal(all, []string{"acme/a", "acme/b", "acme/c", "acme/d"}) || !slices.Contains(trial, "acme/c") || !slices.Contains(other, "acme/b") {
+			t.Fatalf("trial holds %q, and other %q", trial, other)
+		}
+	}
+}
+
 func TestAChangeOfGitHubWaitsForAPrimeThatKnowsIt(t *testing.T) {
 	t.Parallel()
 	d := manned(t)

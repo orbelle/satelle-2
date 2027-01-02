@@ -2,6 +2,7 @@ package pages
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -89,23 +90,6 @@ func (r *record) slot(at time.Time) *slot {
 	return nil
 }
 
-func (k *kept) dates(e ledger.Event) {
-	at := moment(e)
-	if k.since.IsZero() {
-		k.since = at
-	}
-	if at.After(k.until) {
-		k.until = at
-	}
-}
-
-func (k *kept) ran(was engine.Item, it *engine.Item) {
-	if it.Queue == "" || it.Trial != nil || !it.Ended || was.Ended {
-		return
-	}
-	k.side(it.ID).runs = k.homesOf(it.Repository, was.Carries)
-}
-
 func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []string) {
 	if repository != "" {
 		return []string{repository}
@@ -123,10 +107,7 @@ func (k *kept) belongs(it *engine.Item, repository string) bool {
 }
 
 func (k *kept) homesFor(it *engine.Item) (all []string) {
-	homes := k.side(it.ID).runs
-	if len(homes) == 0 {
-		homes = k.homesOf(it.Repository, it.Carries)
-	}
+	homes := k.homesOf(it.Repository, it.Carries)
 	if len(homes) == 0 {
 		homes = []string{""}
 	}
@@ -186,28 +167,31 @@ func (k *kept) records(days int) map[string]*record {
 	if made := k.figures[days]; made != nil {
 		return made
 	}
+	metBy, since := k.rules().Depends.MetBy, k.last.Add(-2*time.Duration(days)*day)
+	queued := map[string]bool{}
+	found, err := k.live.Figures(since, metBy, k.rules().Rules.Faults, k.check() != nil)
+	k.fails(err)
+	k.since = found.Since
+	for _, it := range found.Stories {
+		k.until(it.Raised, it.Entered)
+	}
+	for _, run := range found.Landed {
+		k.until(run.Entered)
+	}
 	all := map[string]*record{}
 	for _, name := range k.homes() {
-		all[name] = newRecord(k.until, days)
+		all[name] = newRecord(k.last, days)
 	}
-	metBy, since := k.rules().Depends.MetBy, k.until.Add(-2*time.Duration(days)*day)
-	queued := map[string]bool{}
-	homes, err := k.stock.Queued(metBy)
-	k.fails(err)
-	for _, repository := range homes {
+	for _, repository := range found.Queued {
 		queued[k.home(repository)] = true
 	}
-	stories, err := k.stock.Figures(since, k.rules().Rules.Faults)
-	k.fails(err)
-	for _, it := range stories {
+	for _, it := range found.Stories {
 		home := k.home(it.Repository)
 		if r := all[home]; r != nil {
 			k.count(r, it, queued[home])
 		}
 	}
-	landed, err := k.stock.Landed(since, metBy)
-	k.fails(err)
-	for _, run := range landed {
+	for _, run := range found.Landed {
 		counted := map[string]bool{}
 		for _, repository := range run.Homes {
 			home := k.home(repository)
@@ -217,7 +201,7 @@ func (k *kept) records(days int) map[string]*record {
 			}
 		}
 	}
-	for _, s := range k.strays(since) {
+	for _, s := range found.Strays {
 		r := all[k.home(s.Repository)]
 		if r == nil {
 			continue
@@ -229,9 +213,28 @@ func (k *kept) records(days int) map[string]*record {
 			r.past = append(r.past, s)
 		}
 	}
-	k.checked(all, since)
+	k.checked(all, found.Checks, since)
 	k.figures[days] = all
 	return all
+}
+
+func (k *kept) until(all ...time.Time) {
+	for _, at := range all {
+		if at.After(k.last) {
+			k.last = at
+		}
+	}
+}
+
+type check struct {
+	engine.Checked
+	item, of string
+}
+
+func foundIn(e ledger.Event) []engine.Criterion {
+	var r engine.Result
+	json.Unmarshal([]byte(e.Evidence), &r)
+	return r.Criteria
 }
 
 func (k *kept) check() *engine.Independent {
@@ -241,7 +244,7 @@ func (k *kept) check() *engine.Independent {
 	return nil
 }
 
-func (k *kept) checked(all map[string]*record, since time.Time) {
+func (k *kept) checked(all map[string]*record, rows []store.ItemTale, since time.Time) {
 	by := k.check()
 	if by == nil {
 		return
@@ -251,30 +254,29 @@ func (k *kept) checked(all map[string]*record, since time.Time) {
 		id string
 	}
 	seen := map[once]bool{}
-	rows, err := k.stock.Checked(since)
-	k.fails(err)
 	var proven []check
 	var ids []string
+	var named []uint64
 	for _, r := range rows {
-		s := &side{}
-		k.fails(k.stock.Read(r.Side, s))
-		for _, c := range s.proven {
-			if by.Judges(c.step, c.gate) && c.at.After(since) {
-				id, _ := by.Names(c.text)
-				proven, ids = append(proven, c), append(ids, id, c.item)
+		for _, c := range r.Checks {
+			if by.Judges(c.Step, c.Gate) && c.At.After(since) {
+				proven, named = append(proven, check{Checked: c, item: r.ID}), append(named, c.Event, c.Worded)
 			}
 		}
 	}
-	slices.SortFunc(proven, func(a, b check) int { return cmp.Compare(b.event, a.event) })
+	k.fails(k.asksFor(named))
+	for i, c := range proven {
+		of, _ := by.Names(engine.TextOf(k.said[c.Worded]))
+		proven[i].of = of
+		ids = append(ids, of, c.item)
+	}
+	slices.SortFunc(proven, func(a, b check) int { return cmp.Compare(b.Event, a.Event) })
 	k.meets(ids...)
 	for _, c := range proven {
 		if k.small(c.item).Trial != nil {
 			continue
 		}
-		id, ok := by.Names(c.text)
-		if !ok {
-			id = c.item
-		}
+		id := cmp.Or(c.of, c.item)
 		it := k.small(id)
 		if !aStory(it) || !k.finished(it) {
 			continue
@@ -283,13 +285,13 @@ func (k *kept) checked(all map[string]*record, since time.Time) {
 		if r == nil {
 			continue
 		}
-		t := r.of(c.at)
+		t := r.of(c.At)
 		if seen[once{t, id}] {
 			continue
 		}
 		seen[once{t, id}] = true
 		t.checked++
-		for _, one := range c.found {
+		for _, one := range foundIn(k.said[c.Event]) {
 			switch one.Verdict {
 			case engine.Met:
 				t.met++
@@ -349,7 +351,7 @@ func (k *kept) count(r *record, it store.StateFigure, queued bool) {
 }
 
 func (k *kept) helped(it *engine.Item) (all []string) {
-	way := k.side(it.ID).ways
+	way := k.tale(it.ID).Ways
 	for i, v := range way {
 		if v.Skipped || !slices.Contains(k.rules().Rules.Help, v.Step) || i > 0 && way[i-1].Step == v.Step {
 			continue
@@ -511,7 +513,7 @@ type board struct {
 func (b board) here() string { return b.at }
 
 func performance(k *kept, r *http.Request) (string, any, bool) {
-	b := board{at: k.to(atPerformance), days: usual, Until: k.until, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0, Help: len(k.rules().Rules.Help) != 0, Checked: k.check() != nil}
+	b := board{at: k.to(atPerformance), days: usual, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0, Help: len(k.rules().Rules.Help) != 0, Checked: k.check() != nil}
 	for _, days := range periods {
 		if r.URL.Query().Get("days") == fmt.Sprint(days) {
 			b.days = days
@@ -520,7 +522,9 @@ func performance(k *kept, r *http.Request) (string, any, bool) {
 	for _, days := range periods {
 		b.Periods = append(b.Periods, place{Label: many(days, "day"), Href: fmt.Sprintf("%s?days=%d", b.at, days), Active: days == b.days})
 	}
-	b.Short = k.since.After(k.until.Add(-2 * time.Duration(b.days) * day))
+	k.records(b.days)
+	b.Until = k.last
+	b.Short = k.since.After(k.last.Add(-2 * time.Duration(b.days) * day))
 	return "Performance", b, true
 }
 
@@ -558,7 +562,7 @@ func (p page) Performance() table {
 				if made.Text = text; c.all && ok && v < 100 {
 					made.Alert = toneBad
 				}
-				if !b.Short {
+				if !b.Short && p.Partly() == "" {
 					made.Was = c.compared(of)
 				}
 			}
@@ -584,6 +588,7 @@ func (p page) showRepository(r *item, name string) {
 		r.Fields = append(r.Fields, past(of, q))
 		return
 	}
+	r.Says = p.Partly()
 	top := 0
 	for _, s := range of.slots {
 		top = max(top, s.finished)
@@ -636,7 +641,7 @@ func (p page) unmet(of *record, q url.Values) field {
 		for _, u := range shown {
 			tags = append(tags, tag+":"+u.story.ID+"/"+u.Name)
 		}
-		ids, err := p.kept.stock.Tagged(tags)
+		ids, err := p.kept.live.Tagged(tags)
 		p.kept.fails(err)
 		p.kept.meets(ids...)
 		for _, id := range ids {
@@ -669,6 +674,7 @@ func (k *kept) figured(all []store.StateFigure) []*engine.Item {
 	for _, one := range all {
 		ids = append(ids, one.ID)
 	}
+	k.talesOf(ids...)
 	return k.items(ids...)
 }
 

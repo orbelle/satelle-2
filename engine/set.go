@@ -25,6 +25,7 @@ type Set struct {
 	Offers        *Offers `json:",omitempty"`
 	Groups        []Group
 	Waiting       *Waiting                       `json:",omitempty"`
+	Items         *Items                         `json:",omitempty"`
 	Inbox         *Inbox                         `json:",omitempty"`
 	People        map[string][]string            `json:",omitempty"`
 	Roles         map[string][]string            `json:",omitempty"`
@@ -37,6 +38,7 @@ type Set struct {
 	CanRun        *CanRun                        `json:",omitempty"`
 	MachinesRun   map[string][]string            `json:",omitempty"`
 	MaxStories    map[string]int                 `json:",omitempty"`
+	HeavyGates    map[string]int                 `json:",omitempty"`
 	MachinesLeave map[string]map[string]Duration `json:",omitempty"`
 	MachineTypes  map[string]string              `json:",omitempty"`
 	Schedules     map[string]Schedule            `json:",omitempty"`
@@ -155,6 +157,7 @@ type Step struct {
 	Command    string
 	Prime      bool     `json:",omitempty"`
 	NoPlace    bool     `toml:"no_place" json:",omitempty"`
+	OnlyReads  bool     `toml:"only_reads" json:",omitempty"`
 	Trials     int      `json:",omitempty"`
 	Labels     []string `toml:"-" json:",omitempty"`
 	LabelWait  Duration `toml:"-" json:",omitempty"`
@@ -176,6 +179,7 @@ type Step struct {
 	Stuck      string
 	Hold       *Hold
 	Limit      Duration
+	Memory     *Memory  `json:",omitempty"`
 	AgentWait  Duration `toml:"agent_wait" json:",omitempty"`
 	When       When
 	End        bool
@@ -242,7 +246,9 @@ type Gate struct {
 	LabelWait   Duration `toml:"-" json:",omitempty"`
 	Role        string   `toml:"-" json:",omitempty"`
 	Apart       bool     `json:",omitempty"`
+	Heavy       bool     `json:",omitempty"`
 	NoPlace     bool     `toml:"no_place" json:",omitempty"`
+	OnlyReads   bool     `toml:"only_reads" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string
@@ -250,10 +256,12 @@ type Gate struct {
 	Carry       bool
 	CarryPaths  bool `toml:"carry_paths" json:",omitempty"`
 	Limit       Duration
+	Memory      *Memory  `json:",omitempty"`
 	Every       Duration `json:",omitempty"`
 	Room        Duration `json:",omitempty"`
 	Criteria    bool     `json:",omitempty"`
 	Satelle     bool     `json:",omitempty"`
+	NoTools     bool     `toml:"no_tools" json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 
@@ -338,6 +346,10 @@ type Waiting struct {
 	Window     Duration
 	Categories []string `json:",omitempty"`
 	Tags       []string `json:",omitempty"`
+}
+
+type Items struct {
+	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 }
 
 type Inbox struct {

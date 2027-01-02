@@ -9,17 +9,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
 	OpRunningTaken = "running.taken"
 	OpRunningSet   = "running.set"
+	OpRunningSeen  = "running.seen"
 
 	RunningMax   = "max_stories"
 	RunningType  = "machine_type"
 	RunningLimit = "parallel.limit"
 	RunningTags  = "machine_tags"
+	RunningHeavy = "heavy_gates"
 
 	Balanced  = "balanced"
 	Server    = "server"
@@ -87,6 +90,7 @@ type RunningKey struct {
 var RunningKeys = []RunningKey{
 	{RunningMax, RunningStories},
 	{RunningType, RunningTypes},
+	{RunningHeavy, RunningCount},
 	{RunningLimit, RunningCount},
 	{RunningTags, RunningTagged},
 }
@@ -94,7 +98,7 @@ var RunningKeys = []RunningKey{
 func (k RunningKey) OfMachine() bool { return k.InMachinesFile() || k.Name == RunningTags }
 
 func (k RunningKey) InMachinesFile() bool {
-	return k.Name == RunningMax || k.Name == RunningType
+	return k.Name == RunningMax || k.Name == RunningType || k.Name == RunningHeavy
 }
 
 func MachineTags(text string) (tags []string, ok bool) {
@@ -170,6 +174,26 @@ func (c RunningChange) String() string {
 type runningEvent struct {
 	Changes []RunningChange `json:",omitempty"`
 	Reason  string          `json:",omitempty"`
+	Ends    string          `json:",omitempty"`
+}
+
+type EndedSetting struct {
+	Key     string
+	Machine string `json:",omitempty"`
+	Value   string
+}
+
+type EndedSettings struct {
+	Event    uint64
+	At       time.Time
+	Commit   string
+	Settings []EndedSetting
+}
+
+func (s State) Ended() []EndedSettings { return slices.Clone(s.unseen) }
+
+func (s State) endedAt(event uint64) int {
+	return slices.IndexFunc(s.unseen, func(e EndedSettings) bool { return e.Event == event })
 }
 
 type Switched struct {
@@ -198,7 +222,15 @@ type Running struct {
 	Taken   bool
 	Written map[string]int
 	Types   map[string]string
+	Heavy   map[string]int
 	values  map[runningPlace]RunningValue
+}
+
+func ReadRunning(text []byte) (r Running, err error) {
+	if len(text) != 0 {
+		err = whole.ReadText(text, &r, nil)
+	}
+	return r, err
 }
 
 func (r Running) With(changes []RunningChange, by string, at time.Time, reason string) Running {
@@ -240,13 +272,30 @@ func (r Running) All() []RunningValue {
 	})
 }
 
-func (r Running) takenBack() (changes []RunningChange) {
+func (r Running) endedBy(was, now *Set) (changes []RunningChange) {
 	for _, v := range r.All() {
-		if (RunningKey{Name: v.Key}).InMachinesFile() {
+		if was.inMachinesFile(v.Key, v.Machine) != now.inMachinesFile(v.Key, v.Machine) {
 			changes = append(changes, RunningChange{Key: v.Key, Machine: v.Machine, From: v.Value})
 		}
 	}
 	return changes
+}
+
+func (s *Set) inMachinesFile(key, machine string) string {
+	numbers := s.MaxStories
+	switch key {
+	case RunningType:
+		return s.MachineTypes[machine]
+	case RunningHeavy:
+		numbers = s.HeavyGates
+	case RunningMax:
+	default:
+		return ""
+	}
+	if n, written := numbers[machine]; written {
+		return strconv.Itoa(n)
+	}
+	return ""
 }
 
 func (r Running) Machines() (names []string) {
@@ -308,6 +357,24 @@ func (r Running) InFile(machine string) (number int, of string) {
 		return n, ""
 	}
 	return Dynamic, ""
+}
+
+func (r Running) heavyInFile(machine string) (number int, of string) {
+	if n, own := r.Heavy[machine]; own {
+		return n, machine
+	}
+	return r.Heavy[""], ""
+}
+
+func (r Running) HeavyGates(machine string) (most int, from, of string) {
+	if v, set := r.Of(RunningHeavy, machine); set {
+		most, _ = strconv.Atoi(v.Value)
+		return most, FromARunning, v.Machine
+	}
+	if most, of = r.heavyInFile(machine); most != 0 {
+		from = MachinesFile
+	}
+	return most, from, of
 }
 
 func (r Running) UsualStories(machine string, said int) (most int, from string) {
@@ -372,6 +439,10 @@ func (r Running) Usual(key, machine string) string {
 	case key == RunningType:
 		value, _ := r.typeInFile(machine)
 		return value
+	case key == RunningHeavy:
+		if file, _ := r.heavyInFile(machine); file != 0 {
+			return strconv.Itoa(file)
+		}
 	}
 	return ""
 }
@@ -400,7 +471,8 @@ func (r Running) Most(machine string, said int) int {
 
 func (a Applied) Runs() Running {
 	r := a.Running
-	r.Written, r.Types = a.set(a.Current).MaxStories, a.set(a.Current).MachineTypes
+	set := a.set(a.Current)
+	r.Written, r.Types, r.Heavy = set.MaxStories, set.MachineTypes, set.HeavyGates
 	return r
 }
 
@@ -423,7 +495,7 @@ func (b *Book) TakeRunning(changes []RunningChange, reason string, by Actor) err
 		if b.f.applied.Running.Taken {
 			return nil, nil
 		}
-		return []entry{{op: OpRunningTaken, payload: runningEvent{changes, reason}}}, nil
+		return []entry{{op: OpRunningTaken, payload: runningEvent{Changes: changes, Reason: reason}}}, nil
 	})
 }
 
@@ -459,11 +531,18 @@ func (b *Book) SetRunning(changes []RunningChange, reason string, judge func(Run
 		if err := judge(now.With(full, by.Name, b.now(), reason)); err != nil {
 			return entry{}, err
 		}
-		return entry{op: OpRunningSet, payload: runningEvent{full, reason}}, nil
+		return entry{op: OpRunningSet, payload: runningEvent{Changes: full, Reason: reason}}, nil
 	}))
 }
 
 func (f *folder) running(e ledger.Event) error {
+	if e.Operation == OpRunningSeen {
+		return with(e, func(v pastRuling) {
+			if i := f.state.endedAt(v.Event); i >= 0 {
+				f.state.unseen = slices.Delete(slices.Clone(f.state.unseen), i, i+1)
+			}
+		})
+	}
 	at, err := time.Parse(time.RFC3339Nano, e.At)
 	if err != nil {
 		return err
@@ -471,5 +550,13 @@ func (f *folder) running(e ledger.Event) error {
 	return with(e, func(v runningEvent) {
 		f.applied.Running = f.applied.Running.With(v.Changes, e.Actor, at, v.Reason)
 		f.applied.Running.Taken = true
+		if v.Ends == "" {
+			return
+		}
+		ended := EndedSettings{Event: e.Sequence, At: at, Commit: v.Ends}
+		for _, c := range v.Changes {
+			ended.Settings = append(ended.Settings, EndedSetting{c.Key, c.Machine, c.From})
+		}
+		f.state.unseen = append(f.state.unseen, ended)
 	})
 }

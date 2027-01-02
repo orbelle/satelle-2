@@ -27,10 +27,7 @@ func (d *desk) unmakes() {
 	d.change(func() {
 		w := d.w
 		w.lengthens()
-		w.source.held.mu.Lock()
-		defer w.source.held.mu.Unlock()
-		_, err := w.source.held.conn.Exec(w.t.Context(), "DELETE FROM cloud.states WHERE factory = $1", w.source.held.of["fac_1"])
-		w.must(err)
+		w.empties()
 	})
 }
 
@@ -58,7 +55,6 @@ func TestAnOpenPageKeepsItsDataWhileTheFactoryIsReadAgain(t *testing.T) {
 	t.Parallel()
 	for path, row := range map[string]string{listed: "#s-sto_5", membersAt: "#member-bo"} {
 		w := filled(t)
-		w.source.old = path == listed
 		w.source.crew, w.source.rights = staffed(), []string{engine.RightSee, engine.RightManage}
 		d := w.desk(path)
 		d.Run("window.rows = [...document.querySelectorAll('tr.row')], true", nil)
@@ -73,7 +69,7 @@ func TestAnOpenPageKeepsItsDataWhileTheFactoryIsReadAgain(t *testing.T) {
 
 func TestAPageThatIsOpenedAnewShowsWhatThisBrowserSawLast(t *testing.T) {
 	t.Parallel()
-	w := before(filled(t))
+	w := filled(t)
 	d := w.desk(listed)
 	d.change(d.renames)
 	d.tick(10 * time.Second)
@@ -90,7 +86,7 @@ func TestAPageThatIsOpenedAnewShowsWhatThisBrowserSawLast(t *testing.T) {
 
 func TestTheOverlaySaysHowFarTheFactoryIsReadAndFromWhenTheDataIs(t *testing.T) {
 	t.Parallel()
-	w := before(filled(t))
+	w := filled(t)
 	d := w.desk(listed)
 	d.tick(10 * time.Second)
 	confirmed := ""
@@ -120,7 +116,7 @@ func TestTheOverlaySaysHowFarTheFactoryIsReadAndFromWhenTheDataIs(t *testing.T) 
 
 func TestTheDataUnderTheOverlayIsReadAndItsLinksWork(t *testing.T) {
 	t.Parallel()
-	w := before(lengthy(t))
+	w := lengthy(t)
 	desks := map[int]*desk{360: w.desk(home), 1440: w.desk(home)}
 	const tops = "[...document.querySelectorAll('#main h1, .find input, .views a, tr.row')].map(e => e.getBoundingClientRect().top).join()"
 	for width, d := range desks {
@@ -161,6 +157,7 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 	t.Run("on a story", func(t *testing.T) {
 		t.Parallel()
 		w := filled(t)
+		w.makes()
 		d := w.desk(listed + "/sto_5")
 		d.Look(1200, 400, "light", "reduce")
 		d.change(d.renames)
@@ -189,18 +186,21 @@ func TestTheNewDataComesByItselfAndLeavesWhatThePersonDid(t *testing.T) {
 		w := filled(t)
 		w.apply(full)
 		w.source.rights = []string{engine.RightFollow, engine.RightAsk}
+		w.makes()
 		d := w.desk(home)
 		d.unmakes()
 		d.open(home)
 		d.is("after a reload", over+" && document.querySelector('h1').textContent === 'Your requests'")
-		d.Run("window.wish = document.querySelector('textarea[name=text]'); wish.focus(); wish.value = 'A shorter o', true", nil)
+		d.Run("window.way = document.querySelector('main p a'); way.focus()", nil)
 		d.comes()
 		if got := d.tick(10 * time.Second); got != "changes page" {
 			t.Errorf("the requests come with %q", got)
 		}
-		d.is("once the data has come", "!"+over+" && wish.isConnected && wish.value === 'A shorter o' && document.activeElement === wish")
-		if got := d.tick(10 * time.Minute); got != "" {
-			t.Errorf("once the requests have come the page asks for %q", got)
+		d.is("once the data has come", "!"+over+" && way.isConnected && document.activeElement === way")
+		for minute := range 10 {
+			if got := d.tick(time.Minute); got != "" {
+				t.Errorf("in minute %d after the requests have come the page asks for %q", minute+1, got)
+			}
 		}
 	})
 }
@@ -210,7 +210,7 @@ func TestOnlyTheSameSignInSeesWhatWasKept(t *testing.T) {
 	const empty = bare + " && !" + over + " && !document.querySelector('tr.row')"
 	t.Run("the next sign-in", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(listed)
 		d.unmakes()
 		w.nextSession()
@@ -220,7 +220,7 @@ func TestOnlyTheSameSignInSeesWhatWasKept(t *testing.T) {
 	})
 	t.Run("the next sign-in opens the page", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(listed)
 		d.is("in the browser", keptHere+" === 'satelle-page "+listed+"'")
 		d.unmakes()
@@ -245,7 +245,7 @@ func TestOnlyTheSameSignInSeesWhatWasKept(t *testing.T) {
 	})
 	t.Run("whoever only follows now", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(home)
 		d.unmakes()
 		w.source.rights = []string{engine.RightFollow}
@@ -261,8 +261,9 @@ func TestARefusedPageLeavesTheScreenAndTheBrowser(t *testing.T) {
 		for _, status := range []int{http.StatusForbidden, http.StatusNotFound} {
 			t.Run(fmt.Sprintf("%d of %s", status, cmp.Or(strings.TrimPrefix(path, home), "own")), func(t *testing.T) {
 				t.Parallel()
-				w := before(filled(t))
+				w := filled(t)
 				w.source.rights = rights
+				w.makes()
 				d := w.desk(path)
 				d.unmakes()
 				d.open(path)
@@ -329,7 +330,7 @@ func TestWhatIsKeptHasALimitAndThePageWorksWithoutTheStorage(t *testing.T) {
 	})
 	t.Run("no storage", func(t *testing.T) {
 		t.Parallel()
-		w := before(filled(t))
+		w := filled(t)
 		d := w.desk(listed)
 		d.Before("Object.defineProperty(window, 'localStorage', {get() { throw new DOMException('no', 'SecurityError'); }})")
 		d.open(listed)
@@ -350,7 +351,7 @@ func TestWhatIsKeptHasALimitAndThePageWorksWithoutTheStorage(t *testing.T) {
 func TestTheOverlayAsksForNoMoreThanTheSkeleton(t *testing.T) {
 	t.Parallel()
 	for path, rights := range map[string][]string{listed: nil, home: {engine.RightFollow}} {
-		w := before(filled(t))
+		w := filled(t)
 		w.source.rights = rights
 		before := w.desk(path)
 		before.unmakes()
@@ -374,14 +375,16 @@ func TestTheOverlayAsksForNoMoreThanTheSkeleton(t *testing.T) {
 			}
 		}
 		each(10*time.Second, "")
-		each(2*time.Minute, "")
+		for range 12 {
+			each(10*time.Second, "")
+		}
 		w.round()
 		w.restart()
 		each(10*time.Second, readSoFar(500))
 		w.makes()
 		w.restart()
 		each(10*time.Second, "!document.querySelector('[data-reading]')")
-		if !slices.Equal(asked[0], asked[1]) || asked[0][4] != "changes page" {
+		if !slices.Equal(asked[0], asked[1]) || asked[0][len(asked[0])-1] != "changes page" {
 			t.Errorf("%s asks for %q under the overlay, and for %q without it", path, asked[0], asked[1])
 		}
 	}
@@ -396,7 +399,7 @@ func TestAScreenReaderIsToldOnceThatTheDataIsFromBefore(t *testing.T) {
 	}{{"an open page", listed, nil, false}, {"a page that is loaded", listed, nil, true}, {"the requests of whoever follows", home, []string{engine.RightFollow}, true}} {
 		t.Run(c.what, func(t *testing.T) {
 			t.Parallel()
-			w := before(filled(t))
+			w := filled(t)
 			w.source.rights = c.rights
 			d := w.desk(c.path)
 			d.Before(`document.addEventListener('DOMContentLoaded', () => { window.heard = [];

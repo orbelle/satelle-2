@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -19,9 +20,13 @@ import (
 type adapter struct {
 	args     func(session) []string
 	stdin    func(session) string
+	goesOn   func(args []string, id, file, prompt string) (again []string, stdin string)
 	inWords  bool
+	apart    bool
+	told     func(session) string
 	out      func([]byte, *answer)
 	limit    func(said string, now time.Time) (until time.Time, reached bool)
+	session  string
 	markers  []string
 	levels   []string
 	outranks []string
@@ -33,6 +38,12 @@ type adapter struct {
 	automode *automode
 	atWork   *atWork
 	stores   stores
+	toolless *toolless
+}
+
+type toolless struct {
+	sets []string
+	most int
 }
 
 type atWork struct {
@@ -42,34 +53,38 @@ type atWork struct {
 }
 
 type session struct {
-	id       string
-	item     string
-	model    string
-	effort   string
-	dir      string
-	facts    string
-	attached string
-	git      string
-	prompt   string
-	file     string
-	writes   []string
-	commands []string
-	applied  string
-	reads    []string
-	notes    []string
-	asks     string
-	gives    string
-	config   Config
-	trusted  []string
-	answers  []string
-	branches bool
-	actions  bool
-	raises   *engine.Raises
-	proposes bool
-	criteria []string
-	lacks    bool
-	misses   bool
-	tags     []string
+	id           string
+	item         string
+	model        string
+	effort       string
+	dir          string
+	reader       bool
+	checkout     string
+	facts        string
+	attached     string
+	repositories string
+	git          string
+	prompt       string
+	file         string
+	writes       []string
+	commands     []string
+	applied      string
+	reads        []string
+	notes        []string
+	asks         string
+	gives        string
+	config       Config
+	trusted      []string
+	answers      []string
+	branches     bool
+	actions      bool
+	raises       *engine.Raises
+	proposes     bool
+	criteria     []string
+	lacks        bool
+	misses       bool
+	tags         []string
+	noTools      bool
 }
 
 type answer struct {
@@ -80,6 +95,8 @@ type answer struct {
 	fault   string
 	calls   map[string]string
 	limited bool
+	began   bool
+	unbegun bool
 	until   time.Time
 	word    string
 	because []string
@@ -339,20 +356,8 @@ func (s session) verdictWords() string {
 }
 
 func (a *answer) judgedInWords(text string) {
-	for at := range text {
-		if text[at] != '{' {
-			continue
-		}
-		var object json.RawMessage
-		read := json.NewDecoder(strings.NewReader(text[at:]))
-		if read.Decode(&object) != nil {
-			continue
-		}
-		after := strings.TrimSpace(text[at:][read.InputOffset():])
-		if after == "" || after == "```" {
-			a.judged(object)
-			return
-		}
+	if object := lastAnswer(text); object != nil {
+		a.judged(object)
 	}
 }
 
@@ -372,6 +377,15 @@ func (s session) mode(reads, edits, runs string) string {
 		return edits
 	}
 	return reads
+}
+
+func (s session) folders() (all []string) {
+	for _, folder := range []string{filepath.Dir(s.file), s.checkout, s.dir, s.facts, s.repositories, s.attached} {
+		if folder != "" && !slices.ContainsFunc(all, func(in string) bool { return folder == in || strings.HasPrefix(folder, in+"/") }) {
+			all = append(all, folder)
+		}
+	}
+	return all
 }
 
 func (s session) option(flag, value string) []string {
@@ -458,6 +472,22 @@ func agentAround() string {
 		}
 	}
 	return ""
+}
+
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+func sessionNamed(id string) string {
+	if !sessionID.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
+func sessionAround() (program, id string) {
+	if program = agentAround(); program == "" || adapters[program].session == "" {
+		return program, ""
+	}
+	return program, sessionNamed(os.Getenv(adapters[program].session))
 }
 
 func withoutMarkers(env []string) []string {

@@ -24,10 +24,10 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 		may  []string
 	}{
 		{"a person", Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindPerson}}, acts},
-		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "setting", "start", "serve",
+		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "seen", "setting", "start", "serve",
 			"message write", "message ask", "message read", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hand-back", "lead", "hold", "reply", "action pass", "finding settle", "machine changed", "exception end"}},
 		{"the agent of a step that acts as the orchestrator", Caller{Actor: engine.Actor{Name: "steward", Kind: ledger.KindAgent, StandsIn: &engine.StandsIn{Item: "sto_1"}}, Inside: ofAgent},
-			[]string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "setting", "start",
+			[]string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "seen", "setting", "start",
 				"message write", "message read", "message receive", "message take", "message sent", "message delivered", "message failed", "raise", "hold", "reply", "action pass", "finding settle", "machine changed", "exception end"}},
 		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "request", "story revise",
 			"message receive", "message take", "message sent", "message delivered", "message failed"}},

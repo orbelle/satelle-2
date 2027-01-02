@@ -71,7 +71,7 @@ func withRoles(t *testing.T, source, text string) *Set {
 	return set
 }
 
-const roleTable = "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\nscribe = [\"small\"]\n"
+const roleTable = "[can_run.roles]\nlead = []\nsmith = [\"small\"]\nscribe = [\"small\"]\n"
 
 func TestAWorkflowCanStandInSeveralRoles(t *testing.T) {
 	t.Parallel()
@@ -99,6 +99,65 @@ func TestARoleCanListAGateBesideWorkflows(t *testing.T) {
 	for gate, want := range map[string][2]string{"": {"smith", "workflow small"}, "plain": {"smith", "workflow small"}, "small": {"tester", "gate small"}, "own": {"tester", "gate own"}} {
 		if roles, of, _ := applied.RolesWith("small", gate); !slices.Equal(roles, want[:1]) || of != want[1] {
 			t.Errorf("gate %q goes to the roles %q for %s, and not to %q", gate, roles, of, want)
+		}
+	}
+}
+
+func TestLeadAndOrchestratorAreTheSameRoleOfAMachine(t *testing.T) {
+	t.Parallel()
+	names, want := []string{"lead", Orchestrator}, []string{"lead"}
+	for _, table := range names {
+		for _, file := range names {
+			for _, start := range names {
+				set := withRoles(t, "", roleFlow+"[can_run.roles]\n"+table+" = [\"small\", { gate = \"own\" }]\nsmith = []\n[can_run.about]\n"+start+" = \"It leads.\"\n")
+				set.MachinesRun = map[string][]string{"nut": {file}}
+				what := fmt.Sprintf("%s in the table, %s in the file and %s at the start", table, file, start)
+				if _, err := Check(set); err != nil {
+					t.Errorf("%s: check says %v", what, err)
+				}
+				applied := Applied{Current: "now", Sets: map[string]*Set{"now": set}}
+				for machine, said := range map[string][]string{"nut": nil, "box": {start}, "both": names} {
+					if roles, unknown := applied.CanRun(machine, said); !slices.Equal(roles, want) || len(unknown) != 0 {
+						t.Errorf("%s: %s can run %q, and %q are not known", what, machine, roles, unknown)
+					}
+				}
+				if line := applied.About("lead"); line != "It leads." {
+					t.Errorf("%s: the line of lead is %q", what, line)
+				}
+				for _, gate := range []string{"", "own"} {
+					if roles, _, _ := applied.RolesWith("small", gate); !slices.Equal(roles, want) {
+						t.Errorf("%s: gate %q of the workflow goes to %q", what, gate, roles)
+					}
+				}
+				if applied.CallsAgents([]string{start}) {
+					t.Errorf("%s: a role with only commands calls an agent", what)
+				}
+			}
+		}
+	}
+}
+
+func TestAMachineTakesTheWorkflowsAndTheListedGatesOfItsRoles(t *testing.T) {
+	t.Parallel()
+	applied := func(set *Set) Applied { return Applied{Current: "now", Sets: map[string]*Set{"now": set}} }
+	listed := applied(withRoles(t, "", roleFlow+"[can_run.roles]\nlead = []\nsmith = [\"small\"]\nscribe = [\"small\", { gate = \"own\" }]\ntester = [{ gate = \"own\" }, { gate = \"other\" }]\n"))
+	for name, c := range map[string]struct {
+		applied Applied
+		roles   []string
+		want    string
+	}{
+		"no roles":                  {listed, nil, "every workflow"},
+		"a role with nothing":       {listed, []string{"lead"}, "no workflow"},
+		"a workflow":                {listed, []string{"lead", "smith"}, "workflow small"},
+		"gates":                     {listed, []string{"tester"}, "gates other, own"},
+		"several roles":             {listed, []string{"smith", "scribe", "tester"}, "workflow small; gates other, own"},
+		"a role that is not listed": {listed, []string{"smith", "smth"}, "no workflow"},
+		"no table and no roles":     {applied(withRoles(t, "", roleFlow)), nil, "every workflow"},
+		"no table and a role":       {applied(withRoles(t, "", roleFlow)), []string{"smith"}, "no workflow"},
+	} {
+		roles, unknown := c.applied.CanRun("box", c.roles)
+		if got := c.applied.Takes(roles, unknown).String(); got != c.want {
+			t.Errorf("%s: the machine takes %s, and not %s", name, got, c.want)
 		}
 	}
 }
@@ -154,6 +213,79 @@ func TestWhichRolesHaveWorkThatCallsAnAgent(t *testing.T) {
 	}
 }
 
+func TestWhichRolesHaveWorkThatPushes(t *testing.T) {
+	t.Parallel()
+	const (
+		reads = "\nonly_reads = true"
+		table = "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\ntester = [{ gate = \"own\" }]\n"
+		child = "\nwhen = { repository = \"child\" }"
+	)
+	text := strings.NewReplacer("command = \"look\"", "command = \"look\""+reads, "command = \"work\"", "command = \"work\""+reads, "answer = \"reply\"", "answer = \"reply\""+reads).Replace(roleFlow) +
+		"[gates.judged]\nreview = \"judge\"\nagents = [\"coder\"]\n[gates.scan]\ncommand = \"look\"\n" + table
+	second := "[steps.second]\ncommand = \"work\"" + reads
+	gate := func(name string) string { return "[gates." + name + "]\ncommand = \"look\"" }
+	asked := "[gates.asked]\nask = \"send\"\nanswer = \"reply\""
+	smith, tester, both, bare, unknown := []string{"smith"}, []string{"tester"}, []string{"smith", "tester"}, []string{Orchestrator}, []string{"smth"}
+	all := [][]string{nil, smith, tester, both, bare, unknown}
+	for name, c := range map[string]struct {
+		change [2]string
+		of     Action
+		only   string
+		pushes [][]string
+	}{
+		"scripts that only read":            {of: Action{Step: "second"}},
+		"a review":                          {change: [2]string{"needs = [\"plain\"]", "needs = [\"judged\"]"}, of: Action{Step: "first", Gate: "judged"}},
+		"the review of an action":           {of: Action{Step: "first", Gate: ReviewGate}},
+		"an agent that writes nothing":      {change: [2]string{second, "[steps.second]\nagent = \"coder\"\nskill = \"do\""}, of: Action{Step: "second"}},
+		"an agent that writes":              {change: [2]string{second, "[steps.second]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]"}, of: Action{Step: "second"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a script without the key":          {change: [2]string{second, "[steps.second]\ncommand = \"work\""}, of: Action{Step: "second"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a gate without the key":            {change: [2]string{gate("other") + reads, gate("other")}, of: Action{Step: "first", Gate: "other"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a gate of a route without the key": {change: [2]string{gate("routed") + reads, gate("routed")}, of: Action{Step: "first", Gate: "routed"}, pushes: [][]string{nil, smith, both, unknown}},
+		"an ask without the key":            {change: [2]string{asked + reads, asked}, of: Action{Step: "first", Gate: "asked"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a gate that another role lists":    {change: [2]string{gate("own") + reads, gate("own")}, of: Action{Step: "first", Gate: "own"}, pushes: [][]string{nil, tester, both, unknown}},
+		"a gate before the push":            {change: [2]string{second, second + "\nbefore_push = [\"scan\"]"}, of: Action{Step: "second"}, pushes: [][]string{nil, smith, both, unknown}},
+		"a step of one repository":          {change: [2]string{second, "[steps.second]\ncommand = \"work\"" + child}, of: Action{Step: "second"}, only: "child", pushes: [][]string{nil, smith, both, unknown}},
+		"a gate of one repository":          {change: [2]string{gate("plain") + reads, gate("plain") + child}, of: Action{Step: "second", Gate: "plain"}, only: "child", pushes: [][]string{nil, smith, both, unknown}},
+	} {
+		if c.change[0] != "" && !strings.Contains(text, c.change[0]) {
+			t.Fatalf("%s: the workflow does not hold %q", name, c.change[0])
+		}
+		set, before := withRoles(t, "", strings.Replace(text, c.change[0], c.change[1], 1)), withRoles(t, "", text)
+		if _, err := Check(set); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		applied := Applied{Current: "now", Sets: map[string]*Set{"now": set, "before": before}}
+		c.of.Workflow, c.of.Version = "small", "now"
+		if got := applied.WorkPushes(c.of); got != (c.pushes != nil) {
+			t.Errorf("%s pushes: %v", name, got)
+		}
+		for _, roles := range all {
+			want := slices.ContainsFunc(c.pushes, func(is []string) bool { return slices.Equal(is, roles) })
+			for repository, want := range map[string]bool{"child": want, "moon": want && c.only == ""} {
+				if got := applied.Pushes("now", roles, repository); got != want {
+					t.Errorf("%s: the roles %q have work that pushes to %s: %v", name, roles, repository, got)
+				}
+			}
+			if applied.Pushes("before", roles, "child") {
+				t.Errorf("%s: the roles %q have work that pushes in the version before", name, roles)
+			}
+		}
+	}
+	set := withRoles(t, "", strings.Replace(text, table, "", 1))
+	delete(set.Gates, "scan")
+	applied := Applied{Current: "now", Sets: map[string]*Set{"now": set}}
+	if applied.Pushes("now", smith, "child") {
+		t.Error("without a table and without a script that pushes a role has work that pushes")
+	}
+	set.Workflows["small"].Steps["first"] = Step{Command: "work"}
+	if !applied.Pushes("now", tester, "child") {
+		t.Error("without a table a role has not all work")
+	}
+	if !applied.WorkPushes(Action{Workflow: "small", Version: "gone", Step: "second"}) || !applied.Pushes("gone", bare, "child") {
+		t.Error("work of a version that is not known does not count as work that pushes")
+	}
+}
+
 func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 	t.Parallel()
 	const (
@@ -173,8 +305,12 @@ func TestCheckRefusesRolesThatDoNotFitTheWorkflows(t *testing.T) {
 			"can_run: role judge lists gate plain, which is in before_push of step first of workflow small, and that runs where the step runs"},
 		"a machine":                   {roleFlow + roleTable, map[string][]string{"nut": {"smith", "smth"}}, "machines.nut.can_run names \"smth\"" + unlisted},
 		"a machine and no table":      {roleFlow, map[string][]string{"nut": {"smith"}}, "machines.nut.can_run names \"smith\"" + unlisted},
-		"the one that hands work out": {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"orchestrator\"" + unlisted},
+		"the one that hands work out": {roleFlow, map[string][]string{"nut": {Orchestrator}}, "machines.nut.can_run names \"lead\"" + unlisted},
+		"both names of the lead":      {roleFlow + roleTable + "orchestrator = []\n", nil, "can_run: roles lists both lead and orchestrator, and they are the same role: keep lead"},
 		"no roles":                    {roleFlow + "[can_run]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
+		"a line for no role":          {roleFlow + roleTable + "[can_run.about]\nsmth = \"It hammers.\"\n", nil, "can_run: about has a line for role \"smth\", which is not in the list can_run.roles"},
+		"two lines for a role":        {roleFlow + roleTable + "[can_run.about]\nsmith = \"It hammers.\\nIt sings.\"\n", nil, "can_run: about.smith is longer than one line"},
+		"both names in about":         {roleFlow + roleTable + "[can_run.about]\nlead = \"One.\"\norchestrator = \"Two.\"\n", nil, "can_run: about lists both lead and orchestrator, and they are the same role: keep lead"},
 		"a role without a name":       {roleFlow + roleTable + "\"\" = []\n", nil, "can_run: roles names \"\", and a role is one word without a comma"},
 		"a role with a comma":         {roleFlow + roleTable + "\"a,b\" = []\n", nil, "can_run: roles names \"a,b\", and a role is one word without a comma"},
 		"no role":                     {roleFlow + "[can_run.roles]\n", nil, "can_run: roles names no role\nworkflow small is in no role of can_run.roles"},
@@ -275,7 +411,7 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"CanRun", "MachinesRun", "Role"} {
+		for _, name := range []string{"CanRun", "MachinesRun", "Role", "OnlyReads"} {
 			if strings.Contains(string(text), "\""+name+"\":") {
 				names = append(names, name)
 			}
@@ -283,7 +419,7 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		return names
 	}
 	if got := holds(); len(got) != 0 {
-		t.Errorf("without roles the version is made of %v too", got)
+		t.Errorf("without roles and scripts that only read the version is made of %v too", got)
 	}
 	was := set.Version()
 	set.CanRun, set.MachinesRun = &CanRun{Roles: []string{"worker"}, Workflows: map[string][]string{"worker": {"small"}}}, map[string][]string{"nut": {"worker"}}
@@ -291,10 +427,10 @@ func TestAFactoryWithoutRolesKeepsItsVersion(t *testing.T) {
 		t.Errorf("a table of roles makes the version of %s: %v", text, err)
 	}
 	for name, g := range set.Gates {
-		g.Role = "worker"
+		g.Role, g.OnlyReads = "worker", true
 		set.Gates[name] = g
 	}
-	if got := holds(); len(got) != 3 || set.Version() == was {
+	if got := holds(); len(got) != 4 || set.Version() == was {
 		t.Errorf("with roles the version is made of %v, and is another: %v", got, set.Version() != was)
 	}
 }

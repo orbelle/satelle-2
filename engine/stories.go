@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -142,6 +143,15 @@ func (v view) open() []Linked {
 	return slices.DeleteFunc(v.state.Linked(v.it.Stories), func(l Linked) bool { return v.state.Items[l.ID].Ended })
 }
 
+func AwaitsStories(applied Applied, state State, id string) bool {
+	it := state.Items[id]
+	if it == nil || it.Ended {
+		return false
+	}
+	v := deciding(applied, state, time.Time{}).view(it)
+	return v.step.Stories != nil && len(v.open()) != 0
+}
+
 func said(stories []Linked) string {
 	var all []string
 	for _, l := range stories {
@@ -154,7 +164,11 @@ func (v view) awaitsStories() string { return "waits for its stories: " + said(v
 
 func (v view) gathers() []Action {
 	if len(v.open()) != 0 {
-		return v.wait("%s", v.awaitsStories())
+		var on []string
+		for _, l := range v.open() {
+			on = append(on, l.ID)
+		}
+		return v.wait(v.forItems(on...), "%s", v.awaitsStories())
 	}
 	all := v.state.Linked(v.it.Stories)
 	reason := "its stories have ended: " + said(all)

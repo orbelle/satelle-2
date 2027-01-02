@@ -21,7 +21,6 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 	w.ok("apply")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	lack := w.lackIsListed()
 	const asks = `"actions":{"where":{"kind":["blocker","limit"]},"order":["id"]}`
 	var row map[string]any
 	w.until("a blocker names the story", func() bool {
@@ -42,8 +41,10 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 		t.Errorf("a session is not told of it:\n%s", brief)
 	}
 	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
-	w.until("the action leaves the list", func() bool { return len(w.query(question(asks)).Parts["actions"].Rows) == lack })
-	if left := w.status().Troubles; len(left) != lack {
+	w.until("the action leaves the list", func() bool {
+		return w.query(question(asks)).row("actions", "title", "tool quill 1.2: missing") == nil
+	})
+	if left := w.status().Troubles; slices.ContainsFunc(left, func(t engine.Trouble) bool { return fmt.Sprint(t.ID) == action }) {
 		t.Errorf("status still has %+v", left)
 	}
 	w.at("done", id)
@@ -67,7 +68,6 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	w.ok("apply")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
-	lack := w.lackIsListed()
 	const asks = `"actions":{"where":{"kind":["blocker","limit"]},"give":["id","title","kind","for","question","answered","resolved"]}`
 	listed := func() (blocker map[string]any, rows []map[string]any) {
 		a := w.query(question(asks))
@@ -77,7 +77,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	w.until("a blocker is there", func() bool {
 		found, rows := listed()
 		blocker = found
-		return len(rows) == 1+lack && blocker["kind"] == "blocker"
+		return len(rows) == 1 && blocker["kind"] == "blocker"
 	})
 	action := fmt.Sprint(blocker["id"])
 	person := w.env
@@ -89,7 +89,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	}
 	is := func(whose string) {
 		t.Helper()
-		if row, all := listed(); len(all) != 1+lack || fmt.Sprint(row["id"]) != action || row["for"] != whose {
+		if row, all := listed(); len(all) != 1 || fmt.Sprint(row["id"]) != action || row["for"] != whose {
 			t.Fatalf("it is not once in the list as %s for %s: %v", action, whose, all)
 		}
 	}
@@ -120,7 +120,7 @@ func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) 
 	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
 	w.until("the action leaves the list", func() bool {
 		row, all := listed()
-		return row == nil && len(all) == lack
+		return row == nil && len(all) == 0
 	})
 	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done")
 	w.at("done", id)
@@ -146,7 +146,6 @@ func TestAnAgentRaisesALimitAndFinishesItsWork(t *testing.T) {
 	w.write(pause, "")
 	id := w.story("Part slow", part("slow", "2", "2")+"\nbehave raise\nwrong The tests take an hour\nmends a faster disk")
 	w.serve()
-	lack := w.lackIsListed()
 	w.until("the agent was told", func() bool { _, err := os.Stat(filepath.Join(w.stage, "raised")); return err == nil })
 	action := strings.TrimSpace(w.read("raised"))
 	if !regexp.MustCompile(`^\d+$`).MatchString(action) {
@@ -168,7 +167,7 @@ func TestAnAgentRaisesALimitAndFinishesItsWork(t *testing.T) {
 	}
 	w.must(os.Remove(pause))
 	w.at("done", id)
-	w.until("the action ends with its story", func() bool { return len(w.query(question(raisedOnes)).Parts["actions"].Rows) == lack })
+	w.until("the action ends with its story", func() bool { return len(w.query(question(raisedOnes)).Parts["actions"].Rows) == 0 })
 	w.says(w.ok("log", action), `raised limit for orchestrator: The tests take an hour +raised by coder at step `+step+` of `+id+`: The tests take an hour; what would mend it: a faster disk; slows `+id, `ended limit for orchestrator: The tests take an hour +`+id+` ended`)
 	if n := len(w.entries(id, "asked")); n != 0 {
 		t.Errorf("the work ended with an action %d times", n)
@@ -219,4 +218,42 @@ func TestTheScreenShowsABlockerWithItsNumberAndForWhomItIs(t *testing.T) {
 	if strings.Contains(drawn, yellow+"orchestrator") || strings.Contains(drawn, yellow+"nobody") || strings.Contains(drawn, "Actions "+yellow) || strings.Contains(drawn, filepath.Join("stories", "412")) {
 		t.Errorf("one is in the colour of the operator, or leads to a story:\n%q", drawn)
 	}
+}
+
+func TestAStoryPutOffThreeTimesIsListedForTheOperatorWhoAnswersIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Later", "a text")
+	w.ok("hold", id, "no", "money")
+	w.serve()
+	action := ""
+	w.until("the hold is an action", func() bool {
+		for _, t := range w.status().Troubles {
+			if slices.Equal(t.Items, []string{id}) {
+				action = fmt.Sprint(t.ID)
+			}
+		}
+		return action != ""
+	})
+	w.contains(w.brief(w.factory), "- action "+action+", limit: "+id+": nothing moves it: next: satelle unhold "+id+"; ")
+	until := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	at, local := until.Format(time.RFC3339), until.Local().Format(time.DateTime)
+	person := w.env
+	w.env = append(slices.Clone(person), "CLAUDECODE=1")
+	w.refused("closed only by a move, an end, or an answer with a reason and a time: next: satelle unhold "+id, "action", "resolve", action, "no", "paper")
+	w.refused("is not a time such as", "action", "resolve", action, "--until", "soon", "no", "paper")
+	for _, reason := range []string{"no paper", "no ink"} {
+		w.contains(w.ok("action", "resolve", action, "--until", at, reason), "is closed until "+local)
+	}
+	w.says(w.ok("status"), `(?s)\nActions 1\n  `+action+` +nobody .*it is closed until `+local)
+	w.contains(w.ok("action", "resolve", action, "no light", "--until", at), "it is with the operator now")
+	w.refused("is answered by the operator", "action", "resolve", action, "--until", at, "no quill")
+	w.env = person
+	w.says(w.ok("status"), `(?s)\nPut off three times, for the operator 1\n  `+action+` +operator +limit: `+id+`: nothing moves it .*    next: satelle unhold `+id+`; .*    `+id+
+		` has come no nearer to its end for \d+[sm]\n.*until `+local+`: no paper\n.*: no ink\n    put off by [^\n]*, until `+local+`: no light\n    satelle action resolve `+action+` --until TIME REASON\n`)
+	w.contains(w.ok("action", "resolve", action, "--until", at, "it", "is", "ordered"), "is closed until "+local)
+	if out := w.ok("status"); strings.Contains(out, "Put off three times") {
+		t.Errorf("once the operator answered it is still listed:\n%s", out)
+	}
+	w.inOrder(w.ok("log", action), "raised ", "put off limit: "+id+": nothing moves it until "+local, "no paper", "no ink", "until "+local+" and it went to the operator", "no light", "put off limit", "it is ordered")
 }

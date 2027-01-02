@@ -335,15 +335,20 @@ func (f *Factory) judgesOwned(ctx context.Context, source, repository, workflow,
 	return strings.Join([]string{word(program), ChangesCommand, word(repository), word(workflow), word(step)}, " "), nil
 }
 
-func ownsApplied(ctx context.Context) (_ *Factory, all []owned, err error) {
-	dir := ""
+func projectDir() (dir string, err error) {
 	for _, program := range Asking() {
 		dir = cmp.Or(dir, os.Getenv(hooked[program].dir))
 	}
-	if dir == "" {
-		if dir, err = os.Getwd(); err != nil {
-			return nil, nil, err
-		}
+	if dir != "" {
+		return dir, nil
+	}
+	return os.Getwd()
+}
+
+func ownsApplied(ctx context.Context) (_ *Factory, all []owned, err error) {
+	dir, err := projectDir()
+	if err != nil {
+		return nil, nil, err
 	}
 	root, err := Find(dir)
 	if err != nil {

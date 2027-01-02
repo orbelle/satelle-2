@@ -39,7 +39,6 @@ const (
 	Away    = "away"
 	Silent  = "silent"
 	Garbled = "garbled"
-	Narrow  = "narrow"
 )
 
 type Repository struct {
@@ -66,6 +65,7 @@ type installation struct {
 	owner        string
 	people       []string
 	suspended    bool
+	permissions  map[string]string
 	repositories []Repository
 }
 
@@ -135,7 +135,21 @@ func (g *GitHub) App() *github.App {
 func (g *GitHub) Installs(id int64, owner string, people []string, repositories ...Repository) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.installations[id] = &installation{owner: owner, people: people, repositories: repositories}
+	g.installations[id] = &installation{owner: owner, people: people, permissions: accepted("contents", "pull_requests", "statuses"), repositories: repositories}
+}
+
+func accepted(writes ...string) map[string]string {
+	all := map[string]string{"metadata": "read", "issues": "read"}
+	for _, right := range writes {
+		all[right] = "write"
+	}
+	return all
+}
+
+func (g *GitHub) Accepts(id int64, writes ...string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.installations[id].permissions = accepted(writes...)
 }
 
 func (g *GitHub) Uninstalls(id int64) {
@@ -367,7 +381,7 @@ func (g *GitHub) reached(w http.ResponseWriter, r *http.Request) {
 
 func (g *GitHub) shown(id int64) map[string]any {
 	i := g.installations[id]
-	said := map[string]any{"id": id, "account": map[string]string{"login": i.owner}, "suspended_at": nil}
+	said := map[string]any{"id": id, "account": map[string]string{"login": i.owner}, "suspended_at": nil, "permissions": i.permissions}
 	if i.suspended {
 		said["suspended_at"] = "2026-12-22T01:02:03Z"
 	}
@@ -422,9 +436,14 @@ func (g *GitHub) give(w http.ResponseWriter, r *http.Request) {
 	}
 	err := json.NewDecoder(r.Body).Decode(&said)
 	reads := maps.Equal(said.Permissions, map[string]string{"metadata": "read"}) && said.Repositories == nil
-	writes := maps.Equal(said.Permissions, map[string]string{"contents": "write"}) && len(said.Repositories) != 0
+	writes := said.Permissions["contents"] == "write" && len(said.Repositories) != 0
+	refused := false
+	for right, level := range said.Permissions {
+		writes = writes && level == "write" && slices.Contains([]string{"actions", "contents", "pull_requests", "statuses"}, right)
+		refused = refused || level == "write" && i.permissions[right] != "write"
+	}
 	if err != nil || !reads && !writes {
-		g.t.Errorf("the server asks for a token that may do more than read names, or write to named repositories: %v for %v", said.Permissions, said.Repositories)
+		g.t.Errorf("the server asks for a token that may do more than read names, or write actions, contents, pull requests and statuses of named repositories: %v for %v", said.Permissions, said.Repositories)
 	}
 	if i.suspended {
 		refuses(w, http.StatusForbidden)
@@ -433,7 +452,7 @@ func (g *GitHub) give(w http.ResponseWriter, r *http.Request) {
 	outside := func(id int64) bool {
 		return !slices.ContainsFunc(i.repositories, func(r Repository) bool { return r.ID == id })
 	}
-	if slices.ContainsFunc(said.Repositories, outside) || writes && g.fault == Narrow {
+	if slices.ContainsFunc(said.Repositories, outside) || refused {
 		says(w, http.StatusUnprocessableEntity, map[string]string{"message": "Refused for " + r.Header.Get("Authorization")})
 		return
 	}

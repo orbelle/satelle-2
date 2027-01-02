@@ -65,6 +65,7 @@ const (
 	CauseLook    = "look"
 	CauseNone    = "none"
 	CauseMessage = "message"
+	CauseTurn    = "turn"
 )
 
 type Actor struct {
@@ -76,6 +77,8 @@ type Actor struct {
 	For   string   `json:"-"`
 	Maker string   `json:"-"`
 	Wish  uint64   `json:"-"`
+
+	Session string `json:"-"`
 
 	SignedIn string `json:"-"`
 
@@ -223,10 +226,13 @@ type State struct {
 
 	Orchestrating []Begun
 	Orchestrated  time.Time
+	Leading       []Leading
 
 	Pool *OpenPoolCall
+	Roll Roll
 
 	strays   []Stray
+	unseen   []EndedSettings
 	landings map[string]*landings
 }
 
@@ -295,6 +301,10 @@ type Item struct {
 	Last      Action
 	Past      bool
 	Again     bool
+	Nearer    time.Time
+	Quiet     time.Time
+	PutOff    []PutOff
+	Been      []string
 	Fresh     Fresh
 	Look      *Looked
 	Leads     string
@@ -305,12 +315,14 @@ type Item struct {
 	Open     map[string]Attempt
 	Results  map[string]Outcome
 	Unread   []string
+	Spoiled  map[string]Spoiled
 	Yes      map[string]Yes
 	Criteria map[string]Judged
 	Work     *Outcome
 	Queued   *Outcome
 	Request  *Action
 	Sessions []string
+	Took     []string
 	Families []string
 	Authors  []Author
 	Waiting  map[string]bool
@@ -321,6 +333,7 @@ type Item struct {
 	Tallied  time.Time
 	Away     time.Time
 	Rests    bool
+	Yielded  time.Time `json:",omitzero"`
 
 	LeftSince time.Time
 	Overdue   bool
@@ -441,6 +454,20 @@ type Attempt struct {
 	Call    *OpenCall
 	place   string
 }
+
+type Spoiled struct {
+	Revision  string
+	Event     uint64
+	At        time.Time
+	Attempt   int
+	Worker    string `json:",omitempty"`
+	Machine   string `json:",omitempty"`
+	Reason    string `json:",omitempty"`
+	Overran   bool   `json:",omitempty"`
+	Unstarted bool   `json:",omitempty"`
+}
+
+func (s Spoiled) where() string { return cmp.Or(s.Machine, s.Worker) }
 
 type Outcome struct {
 	Verdict  Verdict
@@ -618,6 +645,9 @@ type Report struct {
 	Asked    bool        `json:",omitempty"`
 	Unread   bool        `json:",omitempty"`
 
+	Overran   bool `json:",omitempty"`
+	Unstarted bool `json:",omitempty"`
+
 	Barred bool `json:"-"`
 
 	Lacks  string `json:",omitempty"`
@@ -625,6 +655,7 @@ type Report struct {
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
+	Left bool      `json:"-"`
 	From string    `json:",omitempty"`
 }
 
@@ -652,6 +683,7 @@ type Result struct {
 	Worded   uint64    `json:",omitempty"`
 	ByRole   string    `json:",omitempty"`
 	Again    bool      `json:",omitempty"`
+	Overrun  *Overrun  `json:",omitempty"`
 	Report
 
 	Attachments []ledger.Attachment `json:",omitempty"`
@@ -702,12 +734,10 @@ type folder struct {
 	called  map[string]*Item
 	at      time.Time
 	shelf   Shelf
-	read    func(data []byte, into any) error
 	small   map[string]bool
 	shades  map[string]bool
 	stock   Stock
 	absent  map[string]bool
-	changed map[string]bool
 	had     map[string]bool
 	live    *live
 	places  int
@@ -852,7 +882,9 @@ func (f *folder) worksIn(e ledger.Event) error {
 				if !slices.Contains([]string{OpTagged, OpDescribed, OpRevised, OpWaited, OpResumed, OpLimited}, e.Operation) {
 					it.Settled = f.at
 				}
-				it.led(e)
+				if it.led(e); it.Ended {
+					it.Took = nil
+				}
 			}
 		}
 		if err != nil {
@@ -944,7 +976,7 @@ func (f *folder) worksIn(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
-	if e.Operation == OpRunningTaken || e.Operation == OpRunningSet {
+	if e.Operation == OpRunningTaken || e.Operation == OpRunningSet || e.Operation == OpRunningSeen {
 		if err := f.running(e); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
@@ -974,6 +1006,9 @@ func (f *folder) worksIn(e ledger.Event) error {
 	if err := f.orchestrates(e); err != nil {
 		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 	}
+	if err := f.taken(e); err != nil {
+		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+	}
 	if e.Operation == OpLeft {
 		if err := f.left(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
@@ -981,12 +1016,12 @@ func (f *folder) worksIn(e ledger.Event) error {
 	}
 	if it := f.state.Items[e.Subject]; it != nil && !f.small[it.ID] {
 		f.state.Unheard = f.state.with(f.state.Unheard, it, it.unheard())
+		f.unnames(it)
 	}
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
-	f.changes(e.Subject)
-	if e.Operation == OpApplied && f.stock != nil && (f.live == nil || f.live.all) {
+	if e.Operation == OpApplied && f.live != nil && f.live.all {
 		if err := f.recent(); err != nil {
 			return err
 		}
@@ -1036,6 +1071,7 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
+	it.standsStill(at)
 	if it.Rests {
 		f.passesBy(it, at)
 	}
@@ -1060,7 +1096,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.changed(e.Sequence, at)
 				return
 			}
-			f.leavesPark(it, at)
+			late := f.applied.late(it, at)
 			if v.Repository != it.Repository {
 				it.Revision, it.Branch, it.revisions, it.Draft = Revision{}, nil, nil, nil
 				it.Yes = nil
@@ -1071,6 +1107,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.dropsPermission()
 			it.settlesAnswer(it.ID+" was sent to "+e.Station, at)
 			it.enter(e.Station, e.Sequence, at)
+			f.nears(it, at, late)
 		})
 	case OpTagged:
 		return with(e, func(v tagged) {
@@ -1085,6 +1122,10 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
 		return with(e, func(v Result) {
+			if v.Again && v.spoiled() {
+				f.spoiled(it, e.Sequence, at, v)
+				return
+			}
 			if v.Again {
 				f.unread(it, e.Sequence, v)
 				return
@@ -1093,6 +1134,7 @@ func (f *folder) fold(e ledger.Event) error {
 				k := key(v.Gate, v.Part)
 				f.state.ends(e.Sequence, it.Open[k])
 				delete(it.Open, k)
+				delete(it.Spoiled, k)
 				f.reviewed(it, e, at, v)
 				return
 			}
@@ -1185,10 +1227,13 @@ func (f *folder) fold(e ledger.Event) error {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 				it.taken(v.Overdue)
 			}
+			beside := v.Look != nil || v.Gate == ReviewGate
 			if !v.NoPlace {
 				it.Place = cmp.Or(v.Worker, it.Place)
+				if v.Worker != "" && !beside {
+					it.Yielded = time.Time{}
+				}
 			}
-			beside := v.Look != nil || v.Gate == ReviewGate
 			if beside {
 				it.Place = ""
 			} else {
@@ -1270,7 +1315,6 @@ func (f *folder) fold(e ledger.Event) error {
 			it.settlesAnswer(it.ID+" ended", at)
 		case OpAdopted:
 			f.leave(it, at)
-			f.leavesPark(it, at)
 			if v.To != v.Step {
 				it.settlesAnswer(it.ID+" was adopted at "+v.To, at)
 			}
@@ -1291,6 +1335,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Since, it.PassedOver = since, over
 			}
 			f.passes(it)
+			f.isAt(it)
 		case OpPaused:
 			f.leave(it, at)
 			it.resume(at)
@@ -1331,10 +1376,10 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.keeps(v.Revision)
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
+	f.nears(it, at, false)
 	f.state.Items[it.ID] = it
 	it.place = f.places
 	f.places++
-	f.changes(it.ID)
 	f.state.Order = append(f.state.Order, it.ID)
 	f.state.Live = append(f.state.Live, it.ID)
 	if from := f.item(v.From); from != nil {
@@ -1421,6 +1466,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Since = at
 	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
+	it.Spoiled = nil
 	it.Waiting = nil
 	it.Spent = nil
 	it.Asked = nil
@@ -1435,6 +1481,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Stayed = false
 	it.Counted = false
 	it.Place = ""
+	it.Yielded = time.Time{}
 	it.Rested = 0
 	it.Refusals = 0
 	it.PassedOver = 0
@@ -1471,6 +1518,9 @@ func (it *Item) resume(at time.Time) {
 		}
 		it.Began = it.Began.Add(at.Sub(from))
 	}
+	if len(it.Waiting) != 0 {
+		it.yieldsFrom(at)
+	}
 	it.Waiting = nil
 }
 
@@ -1491,6 +1541,7 @@ func (it *Item) unpause(at time.Time) {
 			*since = at
 		}
 	}
+	it.yieldsFrom(at)
 	it.Rested += away
 	it.Paused = nil
 }
@@ -1531,7 +1582,7 @@ func (it *Item) away(from, at time.Time) {
 	}
 	if it.Paused == nil {
 		it.Entered, it.Since = moved(it.Entered), moved(it.Since)
-		if len(it.Waiting) == 0 {
+		if len(it.Waiting) == 0 && !it.yields() {
 			it.Began = moved(it.Began)
 		}
 	}
@@ -1640,6 +1691,7 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
+	delete(it.Spoiled, k)
 	it.rules(v, at)
 	if flow := f.applied.set(it.Version).Workflows[it.Workflow]; open.Look != nil || flow.looksBy(v.Gate) {
 		if open.Look == nil {
@@ -1725,6 +1777,42 @@ func (f *folder) unread(it *Item, seq uint64, v Result) {
 	it.Unread = include(it.Unread, v.spot())
 }
 
+func (r Report) spoiled() bool { return r.Overran || r.Unstarted }
+
+func (it *Item) spoiledAt(k string) *Spoiled {
+	if s, ok := it.Spoiled[k]; ok && s.Revision == it.Revision.ID {
+		return &s
+	}
+	return nil
+}
+
+func (it *Item) waitsForSecond() bool {
+	for k := range it.Spoiled {
+		if it.Revision.ID != "" && it.spoiledAt(k) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (f *folder) spoiled(it *Item, seq uint64, at time.Time, v Result) {
+	k := key(v.Gate, v.Part)
+	open := it.Open[k]
+	f.state.ends(seq, open)
+	delete(it.Open, k)
+	if open.Session != "" {
+		it.Authors = slices.DeleteFunc(it.Authors, func(a Author) bool { return a.Session == open.Session })
+	}
+	if v.After != nil {
+		it.revise(*v.After, seq, at)
+	}
+	if it.Spoiled == nil {
+		it.Spoiled = map[string]Spoiled{}
+	}
+	it.Spoiled[k] = Spoiled{Revision: it.Revision.ID, Event: open.seq, At: at, Attempt: open.Attempt, Worker: open.Worker, Machine: open.Machine,
+		Reason: v.Reason, Overran: v.Overran, Unstarted: v.Unstarted}
+}
+
 func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 	limit := *v.Limit
 	limit.Reason = v.Reason
@@ -1780,9 +1868,21 @@ func (f *folder) leave(it *Item, at time.Time) {
 	}
 }
 
-func (f *folder) leavesPark(it *Item, at time.Time) {
-	if f.step(it).Park && it.Trial == nil {
-		f.state.Moved[Spot{Workflow: it.Workflow, Step: it.Step}] = at
+func (f *folder) isAt(it *Item) (first bool) {
+	at := it.Workflow + " " + it.Step
+	if f.step(it).Park || slices.Contains(it.Been, at) {
+		return false
+	}
+	it.Been = append(slices.Clone(it.Been), at)
+	return true
+}
+
+func (f *folder) nears(it *Item, at time.Time, late bool) {
+	switch {
+	case f.isAt(it):
+		it.Nearer, it.Quiet, it.PutOff = at, at, nil
+	case late:
+		it.Quiet = at
 	}
 }
 
@@ -1821,8 +1921,7 @@ func (it *Item) above(was Step, cause string, at time.Time) *Above {
 
 func (f *folder) moved(it *Item, at time.Time, v Action) {
 	f.leave(it, at)
-	f.leavesPark(it, at)
-	was := f.step(it)
+	was, late := f.step(it), f.applied.late(it, at)
 	switch v.Cause {
 	case CauseFail, CauseHold:
 		it.Failures[v.Step]++
@@ -1840,12 +1939,14 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
 	if was.End {
+		it.Been = nil
 		it.Past, it.bound, it.First, it.Failures, it.Above = false, false, time.Time{}, map[string]int{}, nil
 		if it.Trial != nil {
 			it.ends("", "")
 		}
 		it.Fresh = f.fresh(it.Repository, v.seq, at)
 	}
+	f.nears(it, at, late)
 	if above != nil {
 		it.Above = above
 	}

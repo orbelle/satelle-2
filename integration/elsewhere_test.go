@@ -44,7 +44,7 @@ func TestAPersonAndTheirSessionChangeTheFactoryFromAMachineThatStandsBy(t *testi
 	}
 
 	session := *other
-	session.env = append(slices.Clone(other.env), "CLAUDECODE=1")
+	session.env = append(slices.Clone(other.env), "CLAUDECODE=1", "CLAUDE_CODE_SESSION_ID=s-1")
 	givers := []struct {
 		at                  *machine
 		name, kind, set, id string
@@ -73,6 +73,9 @@ func TestAPersonAndTheirSessionChangeTheFactoryFromAMachineThatStandsBy(t *testi
 			t.Errorf("story tag prints %q", said)
 		}
 	}
+	w.await("the session reads on its machine what it took through the prime", func() bool {
+		return strings.Contains(session.ok("brief"), "This session took, and it has not ended: 1\n- "+givers[1].id+" ")
+	})
 	both("move", "ID", "shelf", "it is next")
 	both("hold", "ID", "wait for the ink")
 	both("setting", "SETTING", "said by a KIND")

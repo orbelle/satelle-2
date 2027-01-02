@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const week = 7 * 24 * time.Hour
@@ -96,7 +98,12 @@ func (w *trial) agesLeft() {
 
 func (w *trial) dropsLeft(after time.Duration) (said []string) {
 	w.t.Helper()
-	w.dropLeft(w.t.Context(), time.Now().Add(after), func(s string) { said = append(said, s) })
+	return w.dropsLeftAt(time.Now().Add(after))
+}
+
+func (w *trial) dropsLeftAt(now time.Time) (said []string) {
+	w.t.Helper()
+	w.dropLeft(w.t.Context(), now, func(s string) { said = append(said, s) })
 	return said
 }
 
@@ -126,6 +133,12 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 			m.answered("sto_talk", 2)
 			m.until("the story ends", func() bool { return m.ended("sto_left") })
 			m.until("its worktree is gone", func() bool { return !exists(m.runtime("work", "sto_left")) })
+			for _, name := range []string{"coder", "adviser", "judge"} {
+				m.until("the questions to "+name+" have ended", func() bool {
+					defer m.onlyAsker(name)()
+					return m.keptOf(name).State == cloud.Working
+				})
+			}
 			m.stop()
 			c, err := m.Config(t.Context())
 			must(t, err)
@@ -140,7 +153,8 @@ func TestWhatEachProgramLeftGoesWhenItsTimeHasPassed(t *testing.T) {
 				}
 			}
 			before := filesOf(t, home)
-			if said := m.dropsLeft(week - 10*time.Minute); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
+			first := slices.MinFunc(m.recordsLeft(), func(a, b *left) int { return a.Began.Compare(b.Began) })
+			if said := m.dropsLeftAt(first.Began.Add(week - 10*time.Minute)); len(said) != 0 || !maps.Equal(before, filesOf(t, home)) {
 				t.Errorf("before the time something is removed: %q", said)
 			}
 			for _, id := range ids {
@@ -213,6 +227,34 @@ func TestWhatARunLeftInAHomeThatAPersonHasSetGoes(t *testing.T) {
 	}
 }
 
+func TestATraceOfGrokGoesWhenTheTimeOfItsLogIsASecondBehind(t *testing.T) {
+	home := leaving(t)
+	w := newSmall(t)
+	w.apply()
+	w.asksIn("grok", w.Root)
+	logs, err := filepath.Glob(filepath.Join(home, ".grok/agent-host/daemon-logs/*.log"))
+	must(t, err)
+	traces, err := filepath.Glob(filepath.Join(home, ".grok/memtrace/*.jsonl"))
+	must(t, err)
+	if len(logs) != 1 || len(traces) != 1 {
+		t.Fatalf("it left the logs %v and the traces %v", logs, traces)
+	}
+	info, err := os.Stat(logs[0])
+	must(t, err)
+	_, pid, _ := strings.Cut(filepath.Base(traces[0]), "-")
+	trace := func(after int64) string {
+		return fmt.Sprintf(".grok/memtrace/%d-%s", info.ModTime().Unix()+after, pid)
+	}
+	must(t, os.Rename(traces[0], filepath.Join(home, trace(1))))
+	write(t, filepath.Join(home, trace(2)), "later")
+	if said := w.dropsLeft(week); len(said) != 0 {
+		t.Errorf("%q", said)
+	}
+	if after := filesOf(t, home); !maps.Equal(after, map[string]string{trace(2): "later"}) {
+		t.Errorf("after the time there is %v", after)
+	}
+}
+
 func TestWhatACutOffRunLeftGoesAfterTheNextStart(t *testing.T) {
 	for _, program := range []string{"claude", "agy"} {
 		t.Run(program, func(t *testing.T) {
@@ -240,6 +282,33 @@ func TestWhatACutOffRunLeftGoesAfterTheNextStart(t *testing.T) {
 			m.until("what it left goes", func() bool { return len(namedIn(filesOf(t, home), first)) == 0 })
 			m.until("the story ends", func() bool { return m.ended(id) })
 		})
+	}
+}
+
+func TestWhatASessionThatWasAskedOnceMoreLeftGoes(t *testing.T) {
+	home := leaving(t)
+	w := newSmall(t)
+	w.apply()
+	item := "left_" + newUUID()
+	goOn := w.paused("again-" + item)
+	s := session{id: newUUID(), item: item, dir: w.Root, prompt: "behave silent\nagain passed it is done\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
+	ended := make(chan engine.Report, 1)
+	go func() {
+		ended <- w.answerOf(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, s, nil)
+	}()
+	testutil.Until(t, 20*time.Millisecond, "the session is asked", func() bool {
+		return strings.Contains(read(t, os.Getenv("STAGE"), "notes"), "again claude "+item+" ")
+	}, func() string { return "" })
+	before := filesOf(t, home)
+	if said := w.dropsLeft(week); len(said) != 0 || len(namedIn(before, s.id)) < 4 || !maps.Equal(before, filesOf(t, home)) {
+		t.Errorf("while it is asked something is removed: %q", said)
+	}
+	goOn()
+	if r := <-ended; r.Verdict != engine.Passed || r.Session != s.id {
+		t.Fatalf("%+v", r)
+	}
+	if said := w.dropsLeft(week); len(said) != 0 || len(filesOf(t, home)) != 0 || len(w.recordsLeft()) != 0 {
+		t.Errorf("after the time there is still %v: %q", slices.Sorted(maps.Keys(filesOf(t, home))), said)
 	}
 }
 

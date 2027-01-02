@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+used=$(df -P "$SATELLE_FACTORY" | awk 'NR == 2 { print $5 + 0 }')
+echo "$used% of the disk is used"
+[ "$used" -le 90 ] || exit 1
+echo nothing > "$SATELLE_ANSWER"

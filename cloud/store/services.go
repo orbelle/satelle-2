@@ -178,7 +178,7 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 				err = tx.QueryRow(ctx, `UPDATE cloud.acts a SET act = jsonb_set(a.act, '{alert,count}', to_jsonb((a.act->'alert'->>'count')::integer + 1))
 					WHERE a.factory = $1 AND a.account = $2 AND a.event IS NULL AND NOT a.handed AND a.act->'alert'->'notice' IS NOT NULL RETURNING a.subject`, factory, by.ID).Scan(&request)
 				if err == nil {
-					return nil
+					return raisesAll(ctx, tx, factory)
 				}
 				if !errors.Is(err, pgx.ErrNoRows) {
 					return err
@@ -193,7 +193,10 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6)", factory, a.ID, by.ID, by.Principal, a.About, string(text))
-		return err
+		if err != nil {
+			return err
+		}
+		return raisesAll(ctx, tx, factory)
 	})
 	return request, wait, err
 }

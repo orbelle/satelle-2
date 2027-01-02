@@ -61,13 +61,11 @@ func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	pages := s.StartServer(cloudtest.Ann, server.URL).URL
-	to, err := url.Parse(pages)
-	must(t, err)
-	next = httputil.NewSingleHostReverseProxy(to)
+	next = cloudtest.Both(pages, s.StartHub().URL)
 	login(t, s.SignIn(pages, cloudtest.Ann), server.URL, pages)
 	w := newTrial(t)
 	w.apply()
-	_, err = w.Join(t.Context(), "", "")
+	_, err := w.Join(t.Context(), "", "")
 	must(t, err)
 	found := func() (all []Finding) {
 		d := &doctor{f: w.Factory}
@@ -157,6 +155,8 @@ func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) 
 	}
 	must(t, other.setJoined(func(*joined) *joined { return &joined{Server: server, Name: "trial", Sent: 0} }))
 	holds(t, other.send(t.Context()), "not the first of this ledger")
+	_, err = other.Join(t.Context(), server, "")
+	holds(t, err, "another factory has joined as trial")
 }
 
 func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {

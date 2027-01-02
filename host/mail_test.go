@@ -86,6 +86,11 @@ func TestAnAnswerByMailIsAddedToTheRequestAlsoBeforeItsFirstMailIsInTheLedger(t 
 	stranger := mailed("act_stranger", cloud.Outside, cloud.MailAnswers, cloud.Story{Text: "Or the other."})
 	stranger.About = e.Subject
 	must(t, w.obey(t.Context(), []cloud.Act{stranger}))
+	for _, act := range []string{answer.ID, stranger.ID} {
+		if got := w.carried(act); got.Operation != engine.OpMessageReceived || got.Subject != e.Subject || got.Actor != satelle.Name || got.ActorKind != satelle.Kind || got.Host != cloud.Web {
+			t.Errorf("the answer %s is in the ledger as %+v", act, got)
+		}
+	}
 	it, err := w.item(e.Subject)
 	must(t, err)
 	if len(it.Messages) != 2 || it.Title != "A lamp" {

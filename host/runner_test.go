@@ -16,37 +16,39 @@ import (
 )
 
 func TestTheAgentsWorkOfAnItemRunsAloneAndItsGatesTogether(t *testing.T) {
-	w := newTrial(t)
-	most := func(kinds ...engine.Kind) int64 {
-		var now, top atomic.Int64
-		run := w.runner(func(context.Context, engine.Action) (engine.Report, error) {
-			top.Store(max(top.Load(), now.Add(1)))
-			time.Sleep(200 * time.Millisecond)
-			now.Add(-1)
-			return engine.Report{Verdict: engine.Passed}, nil
-		})
-		done := make(chan struct{})
-		for _, kind := range kinds {
-			a := engine.Action{Item: "sto_1", Kind: kind, Revision: engine.Revision{ID: "r"}}
-			if kind != engine.KindAgent {
-				a.Gate = "review"
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		most := func(kinds ...engine.Kind) int64 {
+			var now, top atomic.Int64
+			run := w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+				top.Store(max(top.Load(), now.Add(1)))
+				time.Sleep(200 * time.Millisecond)
+				now.Add(-1)
+				return engine.Report{Verdict: engine.Passed}, nil
+			})
+			done := make(chan struct{})
+			for _, kind := range kinds {
+				a := engine.Action{Item: "sto_1", Kind: kind, Revision: engine.Revision{ID: "r"}}
+				if kind != engine.KindAgent {
+					a.Gate = "review"
+				}
+				go func() {
+					run.Run(context.Background(), a)
+					done <- struct{}{}
+				}()
 			}
-			go func() {
-				run.Run(context.Background(), a)
-				done <- struct{}{}
-			}()
+			for range kinds {
+				<-done
+			}
+			return top.Load()
 		}
-		for range kinds {
-			<-done
+		if n := most(engine.KindAgent, engine.KindCommand, engine.KindAgent); n != 1 {
+			t.Errorf("%d worked in one worktree at once, with an agent among them", n)
 		}
-		return top.Load()
-	}
-	if n := most(engine.KindAgent, engine.KindCommand, engine.KindAgent); n != 1 {
-		t.Errorf("%d worked in one worktree at once, with an agent among them", n)
-	}
-	if n := most(engine.KindCommand, engine.KindCold); n != 2 {
-		t.Errorf("%d gates ran at once and not 2", n)
-	}
+		if n := most(engine.KindCommand, engine.KindCold); n != 2 {
+			t.Errorf("%d gates ran at once and not 2", n)
+		}
+	})
 }
 
 func TestTheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
@@ -107,8 +109,8 @@ func TestTheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
 				}
 				write(t, answer, "")
 			}
-			if r := <-judged; r.Verdict != engine.Passed {
-				t.Errorf("the gate: %s", r.Reason)
+			if r := <-judged; first == "the gate" && r.Verdict != engine.Passed || first == "the work" && !r.Barred {
+				t.Errorf("the gate ended %s: %s", r.Verdict, r.Reason)
 			}
 			if r := <-worked; r.Verdict != engine.Passed || r.Reason != landed || head() != landed {
 				t.Errorf("the work ended %s at %s and not at %s: %s", r.Verdict, head(), landed, r.Reason)

@@ -21,7 +21,7 @@ type area struct {
 
 var areas = []area{
 	{"Workflows and stories", []string{"engine", "staff"}},
-	{"Machines and agents", []string{"host"}},
+	{"Machines and agents", []string{"host", "host/placing", "cloud/offers"}},
 	{"Commands and the screen", []string{"cmd/satelle", "cloud/query"}},
 	{"The public site", []string{"cloud/blog", "cloud/web/public_test.go", "web/assets"}},
 	{"Pages and AI clients", []string{"cloud/pages", "cloud/web"}},

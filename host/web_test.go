@@ -2,10 +2,12 @@ package host
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -83,7 +85,7 @@ func newDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{site: newSite(t, cloudtest.Migrated(t))}
 	d.Store = blobtest.New(t)
-	d.hub = d.StartServer(cloudtest.Ann, "").URL
+	d.hub = d.StartHub().URL
 	w := newLetters(t)
 	d.a, d.b = d.member(w, false), d.member(w.clone(), false)
 	_, err := d.a.Join(t.Context(), d.a.server, "")
@@ -185,8 +187,71 @@ func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.send("ann", cloud.Act{ID: "act_start", What: cloud.ActStart, About: "post"})
 	is(d.settled("act_start"), engine.OpCreated, "")
 	d.a.until("the letter is sent", func() bool { return d.a.ended("sto_1") })
-	d.send("ann", cloud.Act{ID: "act_burn", What: "burn", About: "sto_1"})
-	d.refused("act_burn", "does not know the act burn")
+}
+
+func (w *trial) carried(act string) ledger.Event {
+	w.t.Helper()
+	events, err := w.Log("")
+	must(w.t, err)
+	events = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != act })
+	if len(events) != 1 {
+		w.t.Fatalf("%s left the events %+v", act, events)
+	}
+	return events[0]
+}
+
+func TestThePrimeCarriesOutEveryKindOfAct(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	const unknown = "burn"
+	for _, kind := range append(slices.Clone(cloud.Kinds), cloud.Kind{Name: unknown}) {
+		what := kind.Name
+		a := cloud.Act{ID: "act_" + what, By: "ann", What: what}
+		if what == cloud.ActMember {
+			a.To, a.About, a.At = "joined", "cy", "reader"
+		}
+		must(t, w.obey(t.Context(), []cloud.Act{a}))
+		e := w.carried(a.ID)
+		actor, kind := "ann", ledger.KindPerson
+		if slices.Contains([]string{cloud.ActLetter, cloud.ActCarried, cloud.ActIssue}, what) {
+			actor, kind = satelle.Name, satelle.Kind
+		}
+		if e.Actor != actor || e.ActorKind != kind || e.Host != cloud.Web {
+			t.Errorf("the act %s is in the ledger as %+v", what, e)
+		}
+		if refused := strings.Contains(e.Evidence, "does not know the act"); refused != (what == unknown) {
+			t.Errorf("the act %s is refused as unknown: %t, %s", what, refused, e.Evidence)
+		}
+	}
+}
+
+func TestThePrimeRecordsATalkAndAScheduleAsThePersonOnTheWeb(t *testing.T) {
+	t.Parallel()
+	m := advising(t)
+	m.put(map[string]string{"workflows/tidy.toml": tidy + "on = \"factory\"\n", "scripts/tidy": tidies})
+	m.wishes("sto_bell", cy, "A bell")
+	obeys := func(a cloud.Act, operation, subject string) ledger.Event {
+		t.Helper()
+		must(t, m.obey(t.Context(), []cloud.Act{a}))
+		e := m.carried(a.ID)
+		if e.Operation != operation || e.Subject != subject && subject != "" || e.Actor != a.By || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web {
+			t.Errorf("the act %s is in the ledger as %+v", a.ID, e)
+		}
+		return e
+	}
+	obeys(cloud.Act{ID: "act_hold", By: "ann", What: cloud.ActSchedule, About: "tidy", To: cloud.ScheduleHold, Reason: "wait"}, engine.OpScheduleHeld, "tidy")
+	obeys(cloud.Act{ID: "act_unhold", By: "ann", What: cloud.ActSchedule, About: "tidy", To: cloud.ScheduleUnhold}, engine.OpScheduleReleased, "tidy")
+	task := obeys(cloud.Act{ID: "act_start", By: "ann", What: cloud.ActSchedule, About: "tidy", To: cloud.ScheduleStart}, engine.OpCreated, "").Subject
+	if run := m.runOf(task); run == nil || run.Schedule != "tidy" {
+		t.Errorf("the schedule started %s with the run %+v", task, run)
+	}
+
+	word := obeys(cloud.Act{ID: "act_talk", By: "cy", What: cloud.ActTalk, About: "sto_bell", Reason: "It rings."}, engine.OpTalkSaid, "sto_bell").Sequence
+	turn, err := m.Book.TalkBegin("sto_bell", word, "", "adviser", satelle)
+	must(t, err)
+	must(t, m.Book.TalkAnswer("sto_bell", turn, "One.", []engine.NewStory{{ID: "sto_gong", Created: engine.Created{Title: "a gong", Repository: "child"}}}, satelle))
+	worded := obeys(cloud.Act{ID: "act_wording", By: "cy", What: cloud.ActWording, About: "sto_bell", To: "sto_gong", For: m.talkOf("sto_bell").Drafts[0].Worded, Story: &cloud.Story{Title: "a loud gong"}}, engine.OpTalkWorded, "sto_bell").Sequence
+	obeys(cloud.Act{ID: "act_raise", By: "ann", What: cloud.ActRaise, About: "sto_bell", To: "sto_gong", For: worded}, engine.OpCreated, "sto_gong")
 }
 
 func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {
@@ -225,7 +290,7 @@ func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 	})
 	invite := func(name string) string {
 		t.Helper()
-		secret, err := d.held.Invite(t.Context(), d.account, "trial", name+"@example.com", name, "user")
+		secret, err := d.held.Invite(t.Context(), d.account, "trial", name+"@example.com", name, "user", false)
 		must(t, err)
 		return secret
 	}
@@ -527,7 +592,7 @@ func TestTheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	must(t, d.a.send(t.Context()))
 	_, err := d.b.Join(t.Context(), d.b.server, "")
 	must(t, err)
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp()")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'", "UPDATE cloud.hosts SET serves = clock_timestamp()")
 	it, _ := d.a.item("sto_1")
 	act := cloud.Act{ID: "act_stop", By: "ann", What: cloud.ActMove, About: "sto_1", To: "aside", For: it.EnteredBy}
 	d.send("ann", act)
@@ -1319,4 +1384,31 @@ func TestAnAnswerFromTheWebThatCameSecondIsToldWhoWasFirst(t *testing.T) {
 	if !strings.HasSuffix(said.Reason, "is closed: claude as orchestrator answered it first, with yes") || events[len(events)-1].Operation != cloud.OpRefused {
 		t.Errorf("the late answer is told %+v", said)
 	}
+}
+
+func TestThePageStatusHasTheSameNumbersOfItemsAsSatelleStatus(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	lead := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		d.a.raise(id)
+		must(t, d.a.Book.Pause(id, "", time.Now().Add(time.Hour), "no paper", lead))
+	}
+	must(t, d.a.Book.Unpause("sto_2", "there is paper", lead))
+	must(t, d.a.Book.Pause("sto_2", "", time.Time{}, "no ink", lead))
+	d.a.serve()
+	s, err := d.a.Status(t.Context())
+	must(t, err)
+	p := s.Progress
+	if p.Open != 3 || p.Nothing != 1 || p.Longest == nil || p.Longest.ID != "sto_1" {
+		t.Fatalf("satelle status has %+v", p)
+	}
+	want := []string{fmt.Sprint(p.Open), p.Longest.ID, p.Longest.Since.UTC().Format("2006-01-02T15:04:05Z"), fmt.Sprint(p.Nothing)}
+	b, form := d.SignIn(d.a.server, cloudtest.Ann), regexp.MustCompile(`(?s)<dt>Not ended</dt><dd>(\d+)</dd>.*?/stories/([^"]+)">.*?datetime="([^"]+)".*?<dt>Nothing moves</dt><dd[^>]*><a [^>]*>(\d+)</a>`)
+	var body string
+	d.a.until("the page has the numbers of satelle status", func() bool {
+		body = b.Open(d.a.server + "/f/trial/status").Body
+		m := form.FindStringSubmatch(body)
+		return m != nil && slices.Equal(m[1:], want)
+	})
 }

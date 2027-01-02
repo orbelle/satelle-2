@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -69,14 +70,14 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 		}
 	}
 	story := &cloud.Story{Title: "Elegy", Tags: []string{" long ", ""}}
-	is("with no prime", w.ask(cloud.Act{ID: idOf(1), What: cloud.ActNew, Story: story}), "waits for a machine", "no machine is the orchestrator now")
+	is("with no prime", w.ask(cloud.Act{ID: idOf(1), What: cloud.ActNew, Story: story}), "waits for a machine", "no machine leads now")
 	if held := w.source.acts[0].Story; !slices.Equal(held.Tags, []string{"long"}) {
 		t.Errorf("AC1: the story is not taken as from the page: %+v", held)
 	}
 	w.source.hosts = []cloud.Host{{ID: 1, Machine: "nut", Prime: true, Serves: true}}
 	is("an act that was sent", w.told(idOf(1)), "waits for a machine", "It is sent. Read this act")
 	w.source.acts[0].Made = time.Now().Add(-cloud.LeaseLife - time.Second)
-	is("an act that the prime leaves", w.told(idOf(1)), "waits for a machine", "the orchestrator has not taken it. The satelle that it runs may be too old for acts of AI clients")
+	is("an act that the prime leaves", w.told(idOf(1)), "waits for a machine", "the lead has not taken it. The satelle that it runs may be too old for acts of AI clients")
 	w.source.acts[0].Handed, w.source.acts[0].Back = true, true
 	is("an act that a machine has", w.told(idOf(1)), "is being taken back", "It is sent")
 	w.source.acts[0].Back = false
@@ -240,6 +241,41 @@ func TestAC7TheFormHoldsAnExampleThatPassed(t *testing.T) {
 	if e := w.source.events["fac_1"]; e[len(e)-1].ActorKind != ledger.KindPerson {
 		t.Errorf("the ledger ends with %+v", e[len(e)-1])
 	}
+}
+
+func TestTheFormSaysThatStoriesAreStillBeingReadWhenItFindsNoExampleYet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.create("sto_old", engine.Created{Title: "Ballad"})
+		w.work("sto_old")
+		w.start("sto_old")
+		w.must(w.book.Move("sto_old", "binned", "", "no", patron))
+		for i := range 30 {
+			w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Title: "Draft"})
+		}
+		for i := range 30 {
+			w.must(w.book.Move(fmt.Sprintf("sto_%02d", i), "binned", "", "no", patron))
+		}
+		sent := w.watched()
+		w.lacks()
+		subjects(sent)
+		form := func() pages.FormAnswer {
+			t.Helper()
+			a, err := w.handler.(*pages.Pages).Form(t.Context(), "fac_1")
+			w.must(err)
+			return a.Data.(pages.FormAnswer)
+		}
+		if f := form(); f.Example != nil || f.Note != "Stories are still being read, so there is no example yet." {
+			t.Errorf("before the filling the example is %+v, with %q", f.Example, f.Note)
+		}
+		if stories, atOnce := storiesIn(subjects(sent)); stories != 20 || atOnce > 5 {
+			t.Errorf("the form reads the events of %d stories, and of %d at once", stories, atOnce)
+		}
+		w.must(w.source.settled(t.Context()))
+		if f := form(); f.Example == nil || f.Example.Story != "sto_old" || f.Note != "" {
+			t.Errorf("after the filling the example is %+v, with %q", f.Example, f.Note)
+		}
+	})
 }
 
 func TestAC7TheExampleOfAFactoryWithAnInboxPassedTheGatesThere(t *testing.T) {

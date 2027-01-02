@@ -313,14 +313,19 @@ func (c *club) gitTokens() (all []string) {
 
 func (c *club) getsTokenFor(at client.SignIn, factory string, want ...int64) {
 	c.t.Helper()
+	c.getsTokenWith(at, factory, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "metadata": "read"}, want...)
+}
+
+func (c *club) getsTokenWith(at client.SignIn, factory string, rights map[string]string, want ...int64) {
+	c.t.Helper()
 	given, err := at.GitToken(c.t.Context(), factory)
 	if err != nil {
 		c.t.Fatalf("a machine of %s gets no token: %v", factory, err)
 	}
 	repositories, permissions, ends := c.GitHub.Given(given.Token)
 	slices.Sort(repositories)
-	if !slices.Equal(repositories, want) || !maps.Equal(permissions, map[string]string{"contents": "write", "metadata": "read"}) {
-		c.t.Errorf("the token of %s is for %v with %v, and not for %v", factory, repositories, permissions, want)
+	if !slices.Equal(repositories, want) || !maps.Equal(permissions, rights) {
+		c.t.Errorf("the token of %s is for %v with %v, and not for %v with %v", factory, repositories, permissions, want, rights)
 	}
 	if !given.Ends.Equal(ends) || ends.IsZero() {
 		c.t.Errorf("the answer says that the token ends at %v, and GitHub ends it at %v", given.Ends, ends)
@@ -363,6 +368,30 @@ func TestAMachineThatWorksForAFactoryGetsATokenThatWritesOnlyToItsRepositories(t
 	c.getsTokenFor(worker, "north", 72)
 	c.GitHub.Installs(7, "acme", []string{"mo-at-github"}, githubtest.Repository{ID: 73, Name: "acme/shed"})
 	c.getsNoToken("a factory whose repositories are all lost", worker, "north", http.StatusConflict, "no repository")
+}
+
+func TestAMachineGetsATokenWithTheRightsThatTheInstallationHasAccepted(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.ties(c.ann, "north")
+	c.confirms("north", "71", "72")
+	for _, one := range []struct {
+		accepted []string
+		rights   map[string]string
+	}{
+		{[]string{"contents", "pull_requests", "statuses"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "metadata": "read"}},
+		{[]string{"contents", "statuses"}, map[string]string{"contents": "write", "statuses": "write", "metadata": "read"}},
+		{[]string{"contents", "pull_requests"}, map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}},
+		{[]string{"contents"}, map[string]string{"contents": "write", "metadata": "read"}},
+		{[]string{"contents", "pull_requests", "statuses", "actions"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "actions": "write", "metadata": "read"}},
+		{[]string{"contents", "actions"}, map[string]string{"contents": "write", "actions": "write", "metadata": "read"}},
+		{[]string{"contents", "pull_requests", "statuses", "actions", "workflows"}, map[string]string{"contents": "write", "pull_requests": "write", "statuses": "write", "actions": "write", "metadata": "read"}},
+	} {
+		c.GitHub.Accepts(7, one.accepted...)
+		c.getsTokenWith(c.at, "north", one.rights, 71, 72)
+	}
+	c.GitHub.Accepts(7, "pull_requests", "statuses")
+	c.getsNoToken("a factory whose installation has not accepted contents", c.at, "north", http.StatusBadGateway, "GitHub gave no token")
 }
 
 func TestAMachineWhoseSignInEndedOrIsForAnotherFactoryGetsNoGitToken(t *testing.T) {
@@ -418,12 +447,13 @@ func TestTheAnswerToAMachineSaysWhyAFactoryHasNoGitToken(t *testing.T) {
 		c.GitHub.Fails(how)
 		says(c, http.StatusBadGateway, away)
 	}
-	c.GitHub.Fails(githubtest.Narrow)
+	c.GitHub.Fails("")
+	c.GitHub.Accepts(7, "pull_requests", "statuses")
 	says(c, http.StatusBadGateway, refused)
 	if !strings.Contains(c.Log.String(), "with status 422") {
 		t.Errorf("the log does not say what GitHub answered:\n%s", c.Log.String())
 	}
-	c.GitHub.Fails("")
+	c.GitHub.Accepts(7, "contents", "pull_requests", "statuses")
 	c.getsTokenFor(c.at, "north", 71)
 	c.GitHub.Uninstalls(7)
 	says(c, http.StatusConflict, gone)
@@ -463,11 +493,14 @@ func TestAGitTokenIsInNoTableLogPageOrLedger(t *testing.T) {
 	worker := c.worker("remotes", "north")
 	c.getsTokenFor(c.at, "north", 71)
 	c.getsTokenFor(worker, "north", 71)
-	for how, says := range map[string]string{githubtest.Away: "does not answer", githubtest.Garbled: "does not answer", githubtest.Narrow: "gave no token"} {
+	for _, how := range []string{githubtest.Away, githubtest.Garbled} {
 		c.GitHub.Fails(how)
-		c.getsNoToken("a machine while GitHub is "+how, worker, "north", http.StatusBadGateway, says)
+		c.getsNoToken("a machine while GitHub is "+how, worker, "north", http.StatusBadGateway, "does not answer")
 	}
 	c.GitHub.Fails("")
+	c.GitHub.Accepts(7, "pull_requests", "statuses")
+	c.getsNoToken("a machine while GitHub refuses", worker, "north", http.StatusBadGateway, "gave no token")
+	c.GitHub.Accepts(7, "contents", "pull_requests", "statuses")
 	c.carriesOut()
 
 	places := map[string]string{"the log": c.Log.String()}

@@ -28,6 +28,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -43,7 +44,7 @@ const (
 	betweenEvents    = time.Hour / 1000
 	sizeOfOffer      = 3400
 	aCall            = 10 * time.Second
-	theStateIsMade   = 10 * time.Minute
+	theStateIsMade   = 3 * time.Hour
 
 	itemsMadeUp    = 20_000
 	openMadeUp     = 104
@@ -316,8 +317,12 @@ func relayed(t *testing.T, database string) (*timed, string) {
 type crowd struct {
 	*large
 	server *pinned
+	hub    *pinned
+	size   int
+	atWork int
+	each   time.Duration
+	makes  func(n int) (ledger.Event, error)
 	all    []*station
-	open   []*engine.Item
 
 	mu     sync.Mutex
 	lead   *station
@@ -370,13 +375,13 @@ func (c *crowd) beat(m *station) (n cloud.Naming, err error) {
 	for _, name := range []string{"scribe", "grumbler", "reader"} {
 		b.Agents = append(b.Agents, cloud.Agent{Name: name, Program: "quill", Model: "goose", Effort: "high", State: cloud.Working, Checked: now})
 	}
-	offer := map[string]any{"items": 3, "type": "linux", "max_stories": 4, "load": cloud.Load{At: now, Number: 1, Most: 4, Why: "the load is low", Measures: []cloud.Measure{{Name: "processor", Value: 0.3}, {Name: "memory", Value: 0.5}}}}
+	offer := offers.Offer{Items: 3, Type: "linux", MaxStories: 4, Load: &cloud.Load{At: now, Number: 1, Most: 4, Why: "the load is low", Measures: []cloud.Measure{{Name: "processor", Value: 0.3}, {Name: "memory", Value: 0.5}}}}
 	has := []string{"agent scribe", "agent grumbler", "agent reader"}
 	for size := 300; size < sizeOfOffer; size += len(has[len(has)-1]) + 3 {
 		has = append(has, fmt.Sprintf("tool number-%03d", len(has)))
 	}
-	offer["has"] = has
-	if b.Offer, err = json.Marshal(offer); err != nil {
+	offer.Has = has
+	if b.Offer, err = offers.Write(offer); err != nil {
 		return n, err
 	}
 	for _, l := range m.leases {
@@ -423,9 +428,9 @@ func (c *crowd) joins() {
 			c.t.Fatalf("a machine is not answered: status %d", client.Status(err))
 		}
 	}
-	for i := range machinesThatCall {
-		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= machinesAtWork, notices: make(chan struct{}, 1)}
-		m.Server, m.Hub = c.server.address, c.server.address
+	for i := range c.size {
+		m := &station{SignIn: signedIn(c.t, c.large.server, "", c.browser), atWork: i != 0 && i <= c.atWork, notices: make(chan struct{}, 1)}
+		m.Server, m.Hub = c.server.address, c.hub.address
 		m.last, m.hash = c.last.Sequence, c.last.Hash
 		if _, err := m.Join(c.t.Context(), "north", c.events[0], ""); err != nil {
 			c.t.Fatalf("a machine cannot join: status %d", client.Status(err))
@@ -440,8 +445,8 @@ func (c *crowd) joins() {
 		calls(m)
 		held += len(m.leases)
 	}
-	if held != machinesAtWork {
-		c.t.Fatalf("%d machines hold work, and not %d", held, machinesAtWork)
+	if held != c.atWork {
+		c.t.Fatalf("%d machines hold work, and not %d", held, c.atWork)
 	}
 }
 
@@ -482,7 +487,7 @@ func (c *crowd) callsOn() {
 			return ctx.Err() == nil
 		}
 		c.running.Go(func() {
-			for ok := rest(time.Duration(i) * time.Second / machinesThatCall); ok; {
+			for ok := rest(time.Duration(i) * time.Second / time.Duration(c.size)); ok; {
 				asked := time.Now()
 				n, err := c.beat(m)
 				if err != nil {
@@ -504,8 +509,8 @@ func (c *crowd) callsOn() {
 	}
 	c.running.Go(func() {
 		made := 0
-		for rest(time.Until(c.began.Add(time.Duration(made+1) * betweenEvents))) {
-			for ; made < int(time.Since(c.began)/betweenEvents); made++ {
+		for rest(time.Until(c.began.Add(time.Duration(made+1) * c.each))) {
+			for ; made < int(time.Since(c.began)/c.each); made++ {
 				if err := c.adds(made); err != nil {
 					c.t.Errorf("a new event cannot be made: %v", err)
 					return
@@ -516,14 +521,21 @@ func (c *crowd) callsOn() {
 	})
 }
 
+func describes(open []*engine.Item) func(n int) (ledger.Event, error) {
+	return func(n int) (ledger.Event, error) {
+		it := open[n%len(open)]
+		evidence, err := json.Marshal(engine.Created{Category: it.Category, Tags: append(slices.Clone(it.Tags), fmt.Sprintf("measured-%d", n))})
+		return ledger.Event{Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpDescribed, Subject: it.ID, Station: it.Step, Evidence: string(evidence)}, err
+	}
+}
+
 func (c *crowd) adds(n int) error {
-	it := c.open[n%len(c.open)]
-	evidence, err := json.Marshal(engine.Created{Category: it.Category, Tags: append(slices.Clone(it.Tags), fmt.Sprintf("measured-%d", n))})
+	e, err := c.makes(n)
 	if err != nil {
 		return err
 	}
-	next := ledger.Append([]ledger.Event{c.last}, ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpDescribed, Subject: it.ID, Station: it.Step, Evidence: string(evidence)})
-	c.last = next[1]
+	e.At = time.Now().UTC().Format(time.RFC3339Nano)
+	c.last = ledger.Append([]ledger.Event{c.last}, e)[1]
 	c.unsent = append(c.unsent, c.last)
 	return nil
 }
@@ -595,7 +607,7 @@ type measured struct {
 	name, path, route      string
 	status, late           int
 	statements, rows, wait float64
-	beside                 float64
+	visits, looks          float64
 	bytes                  []int
 	took                   []time.Duration
 	used                   used
@@ -681,12 +693,12 @@ func (c *crowd) measure(r *timed, m *measured) {
 	}
 	load()
 	m.late, m.bytes, m.took = 0, nil, nil
-	beside := func() float64 {
+	beside := func() (visits, looks float64) {
 		text := c.metrics()
-		return metricIn(c.t, text, "satelle_database_statements_total", "visit") + metricIn(c.t, text, "satelle_database_statements_total", "look")
+		return metricIn(c.t, text, "satelle_database_statements_total", "visit"), metricIn(c.t, text, "satelle_database_statements_total", "look")
 	}
 	count, statements, rows, seconds := figures(1)
-	others := beside()
+	visits, looks := beside()
 	before := c.used(r)
 	for len(m.took) < loadsOfAPage && m.late < loadsOfAPage {
 		load()
@@ -695,7 +707,8 @@ func (c *crowd) measure(r *timed, m *measured) {
 	loads := float64(len(m.took) + m.late)
 	_, statementsNow, rowsNow, secondsNow := figures(count + loads)
 	m.statements, m.rows = (statementsNow-statements)/loads, (rowsNow-rows)/loads
-	m.beside = (beside() - others) / loads
+	visitsNow, looksNow := beside()
+	m.visits, m.looks = (visitsNow-visits)/loads, looksNow-looks
 	m.wait = 1000 * (secondsNow - seconds) / max(1, statementsNow-statements)
 	slices.Sort(m.bytes)
 	slices.Sort(m.took)
@@ -753,15 +766,18 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	l := placed(t, events)
 	l.Stop()
 	between, database := relayed(t, l.Database.Server)
-	c := &crowd{large: l, server: &pinned{t: t, name: cloud.ServerName, quiet: true}, open: open, last: events[len(events)-1]}
-	c.server.begins(folder, 0, l.settings(database)...)
-	for end := time.Now().Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
+	server := &pinned{t: t, name: cloud.ServerName, quiet: true}
+	c := &crowd{large: l, server: server, hub: &pinned{t: t, name: cloud.HubName, quiet: true}, size: machinesThatCall, atWork: machinesAtWork, each: betweenEvents, makes: describes(open), last: events[len(events)-1]}
+	c.server.begins(folder, "0", l.settings(database)...)
+	c.hub.begins(folder, "1", l.ofHub()...)
+	from := time.Now()
+	for end := from.Add(theStateIsMade); !l.reached(c.last.Sequence); time.Sleep(500 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatalf("the server has not read the ledger within %s", theStateIsMade)
 		}
 	}
 	cloudtest.Exec(t, l.Owner, "VACUUM ANALYZE")
-	t.Log("the server has read the ledger")
+	t.Logf("the server has read the ledger in %s", time.Since(from).Round(time.Second))
 	c.joins()
 	awake(t, 0)
 	c.server.share(share())
@@ -815,8 +831,9 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 	ms := func(d time.Duration) float64 { return 1000 * d.Seconds() }
 	var whole, ofDatabase, ofProcessor time.Duration
 	var loading used
+	looks := 0.0
 	for _, m := range pages {
-		loading = loading.and(m.used)
+		loading, looks = loading.and(m.used), looks+m.looks
 		if len(m.took) == 0 {
 			fmt.Fprintf(&out, "| %s | | %d |\n", m.name, m.late)
 			continue
@@ -827,13 +844,14 @@ func TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines(t *testing.T) {
 			ms(m.took[len(m.took)/2]), ms(m.took[(len(m.took)*95+99)/100-1]), ms(m.mean()), ms(database), ms(processor), ms(m.mean()-database-processor), m.wait)
 	}
 	for _, m := range pages {
-		if all := m.statements + m.beside; m.path == home && (all == 0 || all > 10) {
-			t.Errorf("%s takes %.1f statements with the visit and the looks, and may take 10", m.name, all)
+		if all := m.statements + m.visits; all == 0 || all > 10 {
+			t.Errorf("%s takes %.1f statements with the visit, and may take 10", m.name, all)
 		}
 	}
 	percent := func(d time.Duration) float64 { return 100 * d.Seconds() / whole.Seconds() }
 	fmt.Fprintf(&out, "\nOf the time of all pages together the database took %.0f%%, the processor %.0f%%, and waiting for either %.0f%%.\n", percent(ofDatabase), percent(ofProcessor), percent(whole-ofDatabase-ofProcessor))
 	fmt.Fprintf(&out, "While the pages were loaded the server ran on the processor for %.2f%% of the time, and was held back by its share for %.0f%%.\n", loading.share(loading.processor), loading.share(loading.held))
+	fmt.Fprintf(&out, "The looks at the factory, which go by the time and not by the loads, took %.0f statements in that time.\n", looks)
 	for id := range state.Items {
 		if strings.Contains(out.String(), id) {
 			t.Fatal("the result names an item of the ledger, and is not shown")

@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/github"
-	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/post"
 	"github.com/orbelle/satelle/v2/cloud/service"
@@ -31,28 +31,31 @@ var (
 )
 
 const (
-	hubSetting   = "SATELLE_SERVER_HUB_URL"
-	hubLogin     = "SATELLE_SERVER_HUB_LOGIN"
-	hubPassword  = "SATELLE_SERVER_HUB_PASSWORD"
-	mailKey      = "SATELLE_SERVER_RESEND_KEY"
-	mailSecret   = "SATELLE_SERVER_RESEND_WEBHOOK_SECRET"
-	mailDomain   = "SATELLE_SERVER_MAIL_DOMAIN"
-	mailOrigin   = "SATELLE_SERVER_RESEND_URL"
-	slackSetting = "SATELLE_SERVER_SLACK_"
-	githubApp    = "SATELLE_SERVER_GITHUB_APP_"
-	githubHook   = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
-	githubSite   = "SATELLE_SERVER_GITHUB_URL"
-	githubAPI    = "SATELLE_SERVER_GITHUB_API_URL"
-	checkSetting = "SATELLE_SERVER_CHECK_"
+	formerSetting = "SATELLE_SERVER_FORMER_URLS"
+	parkedSetting = "SATELLE_SERVER_VERSION_ONE_URLS"
+	hubLogin      = "SATELLE_SERVER_HUB_LOGIN"
+	hubPassword   = "SATELLE_SERVER_HUB_PASSWORD"
+	mailKey       = "SATELLE_SERVER_RESEND_KEY"
+	mailSecret    = "SATELLE_SERVER_RESEND_WEBHOOK_SECRET"
+	mailDomain    = "SATELLE_SERVER_MAIL_DOMAIN"
+	mailOrigin    = "SATELLE_SERVER_RESEND_URL"
+	slackSetting  = "SATELLE_SERVER_SLACK_"
+	githubApp     = "SATELLE_SERVER_GITHUB_APP_"
+	githubHook    = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
+	githubSite    = "SATELLE_SERVER_GITHUB_URL"
+	githubAPI     = "SATELLE_SERVER_GITHUB_API_URL"
+	checkSetting  = "SATELLE_SERVER_CHECK_"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
 
-The server is for people: it shows them their factories. It signs people and machines in, and also answers the machines that are not told of a hub.
+The server is for people: it shows them their factories. It signs people and machines in. The work of the machines is done by satelle-hub, which has to run beside it.
 It listens on a loopback address, or with --behind-proxy on a private one behind a TLS proxy.
 HOST may be the word private: each private address of this machine.
 
   SATELLE_SERVER_BASE_URL            the address that people open
+  SATELLE_SERVER_HUB_URL             the address of satelle-hub, which does the work of the machines. Machines are told it, and it is not that of SATELLE_SERVER_BASE_URL.
+                                     The server asks it for /healthz when somebody asks at /v1/services how the services do
   SATELLE_SERVER_DATABASE_URL        the Postgres database, as a login that may make the schema cloud in it, which the server does when it starts
   SATELLE_SERVER_OIDC_ISSUER         the sign-in service
   SATELLE_SERVER_OIDC_CLIENT_ID      this server's name there
@@ -61,10 +64,16 @@ HOST may be the word private: each private address of this machine.
   SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin and alone makes factories; whoever a factory invites signs in too
   SATELLE_SERVER_OWNER_PRINCIPAL     the name of the owner
 
-With satelle-hub, which does the work of the machines:
+After the server got another address:
 
-  SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL.
-                                     The server asks it for /healthz when somebody asks at /v1/services how the services do
+  SATELLE_SERVER_FORMER_URLS         the https addresses that it had before, with a space or a comma between them. Machines go on there, keys and checks sign in there,
+                                     and a link to a page there leads to SATELLE_SERVER_BASE_URL. Without it the server has one address
+
+Where version 1 of Satelle was before. A server that never was version 1 leaves it out:
+
+  SATELLE_SERVER_VERSION_ONE_URLS    the other https addresses that version 1 had, each with =main or =ended behind it, and a space or a comma between them.
+                                     One with =main leads to the same path at SATELLE_SERVER_BASE_URL. One with =ended says that Satelle 1.x is parked.
+                                     With at least one of them, the paths that only version 1 had are answered too: they lead on or say what has ended
 
 Both or neither of these:
 
@@ -119,7 +128,8 @@ These have a default:
   SATELLE_SERVER_RESEND_URL          the address of the API of Resend, https://api.resend.com when it is not set
   SATELLE_SERVER_SLACK_URL           the address of Slack, ` + slack.Site + ` when it is not set
   SATELLE_SERVER_GITHUB_URL          the address of GitHub, ` + github.Site + ` when it is not set
-  SATELLE_SERVER_GITHUB_API_URL      the address of its API, ` + github.API + ` when it is not set`
+  SATELLE_SERVER_GITHUB_API_URL      the address of its API, ` + github.API + ` when it is not set
+  GOMEMLIMIT                         the memory limit of Go, such as 700MiB; three quarters of the memory of the machine, or of its container when that has less, when it is not set`
 
 func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
@@ -137,6 +147,7 @@ func mailSettings(s *service.Service) (m post.Settings, on bool, err error) {
 }
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
+	limitMemory(s.Log)
 	var none service.Work
 	c := web.Config{Version: Version}
 	var setup store.Setup
@@ -147,6 +158,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		into *string
 	}{
 		{"BASE_URL", service.Origin, &c.Base},
+		{"HUB_URL", service.Origin, &c.Hub},
 		{"OIDC_ISSUER", service.Setting, &issuer},
 		{"OIDC_CLIENT_ID", service.Setting, &client},
 		{"OIDC_CLIENT_SECRET", service.Setting, &secret},
@@ -160,11 +172,15 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 			return none, err
 		}
 	}
-	if os.Getenv(hubSetting) != "" {
-		var err error
-		if c.Hub, err = service.Origin(hubSetting); err != nil {
-			return none, err
-		}
+	if c.Hub == c.Base {
+		return none, errors.New("SATELLE_SERVER_HUB_URL is the same address as SATELLE_SERVER_BASE_URL: give it the address of satelle-hub")
+	}
+	var err error
+	if c.Former, err = formers(c.Base); err != nil {
+		return none, err
+	}
+	if c.Leads, c.Ended, err = versionOne(c.Base, c.Former); err != nil {
+		return none, err
 	}
 	if os.Getenv(hubLogin) != "" || os.Getenv(hubPassword) != "" {
 		var err error
@@ -209,13 +225,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 			return none, fmt.Errorf("the settings of the mail: %w", err)
 		}
 	}
-	hosts, err := store.OpenHub(s.Report.Under(ctx, service.KindMachine, "notices"), setup.Address, s.Report)
-	if err != nil {
-		held.Close()
-		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
-	}
 	held.As(Version)
-	hosts.As(Version)
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
 	running, stop := context.WithCancel(ctx)
 	var works sync.WaitGroup
@@ -225,15 +235,14 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if app != nil {
 		c.Slack = slack.Start(app, held, s, c.Base, slack.Pause)
 	}
-	site := web.New(c, provider, s, held, machine.New(s, hosts, c.Contents))
+	site := web.New(c, provider, s, held)
 	works.Go(func() { site.Run(running) })
-	return service.Work{Handler: site, Known: hosts.Known, Tell: hosts.Tell, Close: func() {
+	return service.Work{Handler: site, Elsewhere: site.Elsewhere, Known: held.Known, Tell: held.Tell, Close: func() {
 		if c.Slack != nil {
 			c.Slack.Close()
 		}
 		stop()
 		works.Wait()
-		hosts.Close()
 		held.Close()
 	}}, nil
 }
@@ -253,13 +262,81 @@ func allOrNone(prefix string, keys map[string]*string) (set bool, err error) {
 	return true, nil
 }
 
+func each(list string) []string {
+	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
+}
+
+func besides(base, value, not string) (string, error) {
+	address, err := cloud.Origin(value)
+	if err != nil || !strings.HasPrefix(address, "https://") {
+		return "", errors.New(not)
+	}
+	address = strings.TrimSuffix(address, ":443")
+	if address == strings.TrimSuffix(base, ":443") {
+		return "", errors.New("is the address in SATELLE_SERVER_BASE_URL")
+	}
+	return address, nil
+}
+
+func formers(base string) (former []string, err error) {
+	set := os.Getenv(formerSetting)
+	if strings.TrimSpace(set) == "" {
+		return nil, nil
+	}
+	for i, value := range each(set) {
+		address, err := besides(base, value, "is not an https address, such as https://old.satelle.example")
+		if err != nil {
+			return nil, fmt.Errorf("%s: value %d %w", formerSetting, i+1, err)
+		}
+		former = append(former, address)
+	}
+	if len(former) == 0 {
+		return nil, fmt.Errorf("%s: it holds no address", formerSetting)
+	}
+	return former, nil
+}
+
+func versionOne(base string, former []string) (leads, ended []string, err error) {
+	set := os.Getenv(parkedSetting)
+	if strings.TrimSpace(set) == "" {
+		return nil, nil, nil
+	}
+	const not = "is not an https address with =main or =ended, such as https://www.satelle.example=main"
+	for i, value := range each(set) {
+		refuse := func(says error) ([]string, []string, error) {
+			return nil, nil, fmt.Errorf("%s: value %d %w", parkedSetting, i+1, says)
+		}
+		named, does, _ := strings.Cut(value, "=")
+		if does != "main" && does != "ended" {
+			return refuse(errors.New(not))
+		}
+		address, err := besides(base, named, not)
+		switch {
+		case err != nil:
+			return refuse(err)
+		case slices.Contains(former, address):
+			return refuse(errors.New("is also in " + formerSetting))
+		case slices.Contains(leads, address) || slices.Contains(ended, address):
+			return refuse(errors.New("repeats an address"))
+		case does == "main":
+			leads = append(leads, address)
+		default:
+			ended = append(ended, address)
+		}
+	}
+	if len(leads)+len(ended) == 0 {
+		return nil, nil, fmt.Errorf("%s: it holds no address", parkedSetting)
+	}
+	return leads, ended, nil
+}
+
 func checks() (keys []ed25519.PublicKey, factory string, err error) {
 	var values string
 	set, err := allOrNone(checkSetting, map[string]*string{"KEYS": &values, "FACTORY": &factory})
 	if err != nil || !set {
 		return nil, "", err
 	}
-	for i, value := range strings.FieldsFunc(values, func(r rune) bool { return r == ',' || unicode.IsSpace(r) }) {
+	for i, value := range each(values) {
 		der, _ := base64.StdEncoding.DecodeString(value)
 		parsed, _ := x509.ParsePKIXPublicKey(der)
 		key, ok := parsed.(ed25519.PublicKey)
