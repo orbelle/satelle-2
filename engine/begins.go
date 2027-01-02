@@ -3,13 +3,142 @@ package engine
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const begunField = "BegunFor"
+const (
+	begunField = "BegunFor"
+	clockField = "ByClock"
+)
+
+type byClock struct {
+	Of  string
+	For *time.Duration `json:",omitempty"`
+}
+
+type firstSeen struct{ told, at time.Time }
+
+func (it *Item) foreign(host string) bool {
+	return host != "" && it.Clock != "" && it.Clock != host
+}
+
+func (d decider) stayed(it *Item, from *time.Time) *time.Duration {
+	if it.Began.IsZero() {
+		return nil
+	}
+	for _, open := range it.Open {
+		if !open.Tells && it.ofStay(open) {
+			return nil
+		}
+	}
+	last, stands := it.Told, true
+	switch first := d.met[it.ID]; {
+	case it.Paused != nil:
+		last = it.Paused.At
+	case len(it.Waiting) != 0:
+		last = it.Waited
+	case it.Rests:
+	case first.told.Equal(it.Told):
+		last, stands = last.Add(max(0, d.now.Sub(first.at))), false
+	case from != nil:
+		last, stands = last.Add(max(0, d.now.Sub(*from))), false
+	default:
+		stands = false
+	}
+	spent := max(0, last.Sub(it.began(last)))
+	for _, open := range it.telling() {
+		if s := d.heard[open.seq]; !stands && it.ofStay(open) && !s.Began.IsZero() {
+			spent = max(spent, cmp.Or(open.Began, open.Started).Sub(it.Began)+d.now.Sub(s.Began)-open.Rest)
+		}
+	}
+	return &spent
+}
+
+func (it *Item) turns(to byClock, at time.Time) {
+	it.Clock = to.Of
+	if to.For == nil || it.Began.IsZero() {
+		return
+	}
+	by := at.Add(-*to.For).Sub(it.Began)
+	turned := func(t time.Time) time.Time {
+		if t.IsZero() {
+			return t
+		}
+		return t.Add(by)
+	}
+	it.Began, it.Yielded, it.Away = turned(it.Began), turned(it.Yielded), turned(it.Away)
+	if it.Rests {
+		it.Away = at
+	}
+	if it.Paused != nil || len(it.Waiting) != 0 {
+		it.Turned = at
+	}
+	for k, open := range it.Open {
+		if open.Tells {
+			open.Started, open.Began = turned(open.Started), turned(open.Began)
+			it.Open[k] = open
+		}
+	}
+}
+
+func (d decider) here(it *Item) *Item {
+	if !it.foreign(d.host) {
+		return it
+	}
+	c := *it
+	c.Open = maps.Clone(it.Open)
+	c.turns(byClock{d.host, d.stayed(it, nil)}, d.now)
+	return &c
+}
+
+func (b *Book) meets() {
+	all := map[string]firstSeen{}
+	for _, id := range b.f.state.Live {
+		it := b.f.state.Items[id]
+		if !it.foreign(b.host) || it.Began.IsZero() {
+			continue
+		}
+		first := b.met[id]
+		if !first.told.Equal(it.Told) {
+			first = firstSeen{it.Told, b.now()}
+		}
+		all[id] = first
+	}
+	b.met = all
+}
+
+func (b *Book) clockOf(n entry) *byClock {
+	it := b.f.state.Items[n.item]
+	switch {
+	case it == nil || b.host == "" || it.Clock == b.host:
+		return nil
+	case it.Began.IsZero() && n.op != OpStarted || !it.Began.IsZero() && it.Clock == "":
+		return nil
+	}
+	a, _ := n.payload.(Action)
+	return &byClock{b.host, b.deciding().stayed(it, a.From)}
+}
+
+func (it *Item) clocked(e ledger.Event, at time.Time) error {
+	if strings.Contains(e.Evidence, `"`+clockField+`"`) {
+		err := with(e, func(v struct{ ByClock *byClock }) {
+			if v.ByClock != nil && v.ByClock.Of != it.Clock {
+				it.turns(*v.ByClock, at)
+			}
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if it.Clock != "" {
+		it.Told = at
+	}
+	return nil
+}
 
 func (a Action) light() bool { return a.Kind == KindCommand && a.NoPlace }
 

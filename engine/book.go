@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -52,6 +53,7 @@ type Book struct {
 	lost   func(why error) (done func(), err error)
 	heard  map[uint64]Script
 	around time.Duration
+	met    map[string]firstSeen
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -275,6 +277,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		if begun := b.begunSince(n); err == nil && len(begun) != 0 {
 			evidence, err = withField(evidence, begunField, begun)
 		}
+		if clock := b.clockOf(n); err == nil && clock != nil && bytes.HasPrefix(evidence, []byte("{")) {
+			evidence, err = withField(evidence, clockField, clock)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -298,6 +303,7 @@ func (b *Book) Due() ([]Action, error) {
 	if err := b.sync(); err != nil {
 		return nil, err
 	}
+	b.meets()
 	items, queues := b.deciding().due()
 	return append(items, queues...), nil
 }
@@ -322,16 +328,21 @@ func (b *Book) Left(a Action) (time.Duration, bool) {
 }
 
 func (b *Book) RunsUntil(a Action, s Script) (until time.Time) {
-	b.View(func(applied Applied, state State) {
+	b.View(func(_ Applied, state State) {
 		it := state.Items[a.Item]
 		if it == nil || it.Rests {
 			return
 		}
+		d := b.deciding()
+		if !s.Began.IsZero() {
+			d.heard = map[uint64]Script{a.seq: s}
+		}
+		v := d.view(it)
+		it = v.it
 		open, is := it.Open[key(a.Gate, a.Part)]
 		if !is || open.seq != a.seq {
 			return
 		}
-		v := deciding(applied, state, b.now()).view(it)
 		began := cmp.Or(open.Began, open.Started)
 		switch {
 		case !open.Tells || open.Asked:
@@ -1447,7 +1458,7 @@ func (b *Book) Unpause(id, reason string, by Actor) error {
 func (b *Book) Begun(want func(Action) bool) (found []Action) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	d := deciding(b.f.applied, b.f.state, b.now())
+	d := b.deciding()
 	for _, id := range b.f.state.Live {
 		it := b.f.state.Items[id]
 		for _, k := range slices.Sorted(maps.Keys(it.Open)) {

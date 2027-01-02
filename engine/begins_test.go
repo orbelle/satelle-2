@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -361,6 +362,103 @@ func TestTheNextLeadGivesWorkItsWholeLimitWhateverItsClockSays(t *testing.T) {
 				w.movesTo(name, "held", "the limit of 20m0s at this step ran out")
 			}
 			w.book = first
+		}
+	}
+
+	for _, ahead := range []time.Duration{0, 5 * time.Minute, -5 * time.Minute, 3 * time.Hour, -3 * time.Hour} {
+		for _, first := range []bool{true, false} {
+			for _, unled := range []time.Duration{0, 30 * time.Second} {
+				name := fmt.Sprintf("a later gate given out by the lead before: %v, after %s without a lead, with a clock that is off by %s", first, unled, ahead)
+				w := (&world{t: t}).atStep(Duration(limit), func(s *Step) { s.Gates = [][]string{{"look"}} })
+				r := w.handsOut(KindCommand, "")
+				r.began = w.now()
+				w.pass(time.Minute)
+				r.ended = w.now()
+				w.hear(r)
+				w.passed(r.action)
+				var gate *told
+				if first {
+					gate = w.handsOut(KindCommand, "look")
+					gate.began = w.now()
+					w.pass(time.Minute)
+				}
+				now := func() time.Time { return w.now().Add(ahead) }
+				next, err := Open(w.store, "host-2", now)
+				w.must(err)
+				w.book = next
+				hears := func() {
+					heard := map[uint64]Script{}
+					if gate != nil {
+						s := gate.script(w.now())
+						s.Began = s.Began.Add(ahead)
+						heard[gate.event] = s
+					}
+					next.Hears(heard, Around)
+				}
+				from := now()
+				w.pass(unled)
+				hears()
+				if unled != 0 {
+					w.must(next.Away(from, satelle))
+				}
+				w.staysOn(name + ", at once,")
+				left := limit - time.Minute
+				if gate == nil {
+					gate = w.handsOut(KindCommand, "look")
+					gate.began = w.now()
+				} else {
+					left -= time.Minute
+				}
+				w.pass(time.Minute)
+				hears()
+				a := next.Begun(func(Action) bool { return true })[0]
+				s := gate.script(w.now())
+				s.Began = s.Began.Add(ahead)
+				if got, want := next.RunsUntil(a, s), now().Add(left-time.Minute); !got.Equal(want) {
+					t.Errorf("%s: it runs until %s and not %s", name, got, want)
+				}
+				w.pass(left - time.Minute - time.Second)
+				hears()
+				w.staysOn(name + " before the limit of the step")
+				w.pass(time.Second)
+				hears()
+				w.movesTo(name, "held", "the limit of 20m0s at this step ran out")
+			}
+		}
+	}
+}
+
+func TestTheTimeOfAStepWithoutWorkThatRunsGoesOnUnderTheNextLeadWhateverItsClockSays(t *testing.T) {
+	t.Parallel()
+	const limit = 20 * time.Minute
+	for _, ahead := range []time.Duration{0, 3 * time.Hour, -3 * time.Hour} {
+		for _, held := range []bool{false, true} {
+			name := fmt.Sprintf("on hold: %v, with a clock that is off by %s", held, ahead)
+			w := (&world{t: t}).atStep(Duration(limit), func(s *Step) { s.Gates = [][]string{{"look"}} })
+			r := w.handsOut(KindCommand, "")
+			r.began = w.now()
+			w.pass(5 * time.Minute)
+			r.ended = w.now()
+			w.hear(r)
+			w.passed(r.action)
+			if held {
+				w.must(w.book.Pause("sto_1", "", time.Time{}, "it waits", keeper))
+				w.pass(time.Hour)
+			}
+			next, err := Open(w.store, "host-2", func() time.Time { return w.now().Add(ahead) })
+			w.must(err)
+			w.book = next
+			if held {
+				_, err := next.Tag([]string{"sto_1"}, []string{"green"}, nil, "it is green", keeper)
+				w.must(err)
+				w.pass(time.Hour)
+				w.must(next.Unpause("sto_1", "it goes on", keeper))
+			}
+			w.staysOn(name + ", at once,")
+			w.pass(15*time.Minute - time.Second)
+			w.staysOn(name + " before the limit")
+			w.pass(time.Second)
+			w.movesTo(name, "held", "the limit of 20m0s at this step ran out")
 		}
 	}
 }

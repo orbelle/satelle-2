@@ -492,7 +492,7 @@ func (d decider) inHands(c Begun, yields Duration) error {
 
 func (b *Book) deciding() decider {
 	d := deciding(b.f.applied, b.f.state, b.now())
-	d.heard, d.around = b.heard, b.around
+	d.heard, d.around, d.host, d.met = b.heard, b.around, b.host, b.met
 	return d
 }
 

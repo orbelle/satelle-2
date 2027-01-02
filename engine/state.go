@@ -336,6 +336,9 @@ type Item struct {
 	Yielded  time.Time `json:",omitzero"`
 	Unbegun  bool      `json:",omitempty"`
 	InTime   bool      `json:",omitempty"`
+	Clock    string    `json:",omitempty"`
+	Told     time.Time `json:",omitzero"`
+	Turned   time.Time `json:",omitzero"`
 
 	LeftSince time.Time
 	Overdue   bool
@@ -1076,6 +1079,9 @@ func (f *folder) fold(e ledger.Event) error {
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
+	if err := it.clocked(e, at); err != nil {
+		return err
+	}
 	it.standsStill(at)
 	if it.Rests {
 		f.passesBy(it, at)
@@ -1473,7 +1479,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Entered = at
 	it.Since = at
 	it.Began = time.Time{}
-	it.Unbegun, it.InTime = false, false
+	it.Unbegun, it.InTime, it.Turned = false, false, time.Time{}
 	it.Open = map[string]Attempt{}
 	it.Spoiled = nil
 	it.Waiting = nil
@@ -1521,7 +1527,7 @@ func (it *Item) waited() time.Time {
 
 func (it *Item) resume(at time.Time) {
 	if len(it.Waiting) != 0 && !it.Began.IsZero() {
-		from := it.Waited
+		from := cmp.Or(it.Turned, it.Waited)
 		if it.Began.After(from) {
 			from = it.Began
 		}
@@ -1531,6 +1537,9 @@ func (it *Item) resume(at time.Time) {
 		it.yieldsFrom(at)
 	}
 	it.Waiting = nil
+	if it.Paused == nil {
+		it.Turned = time.Time{}
+	}
 }
 
 func (it *Item) unpause(at time.Time) {
@@ -1542,7 +1551,11 @@ func (it *Item) unpause(at time.Time) {
 		from = it.Entered
 	}
 	away := max(0, at.Sub(from))
-	for _, since := range []*time.Time{&it.Began, &it.Since} {
+	worked := away
+	if !it.Turned.IsZero() {
+		worked = at.Sub(it.Turned)
+	}
+	for since, away := range map[*time.Time]time.Duration{&it.Began: worked, &it.Since: away} {
 		if since.IsZero() {
 			continue
 		}
@@ -1553,6 +1566,9 @@ func (it *Item) unpause(at time.Time) {
 	it.yieldsFrom(at)
 	it.Rested += away
 	it.Paused = nil
+	if len(it.Waiting) == 0 {
+		it.Turned = time.Time{}
+	}
 }
 
 func (it *Item) tally(at time.Time, asked bool) {

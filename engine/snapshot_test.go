@@ -99,7 +99,7 @@ func (s inFull) Rows() ([]ShelfRow, error) {
 
 func goesLike(t *testing.T, events []ledger.Event, kept *inMemory, all *Book, at func() time.Time, same func(what string, got, want any)) {
 	t.Helper()
-	b, err := Reopen(&memory{events: events}, inFull{kept}, "host", at)
+	b, err := Reopen(&memory{events: events}, inFull{kept}, "", at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int) {
 	t.Helper()
 	at := func() time.Time { return now }
-	all, err := Open(&memory{events: events}, "host", at)
+	all, err := Open(&memory{events: events}, "", at)
 	if err != nil {
 		return
 	}
@@ -184,9 +184,9 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 		first := &memory{events: events[:cut]}
 		var b *Book
 		if i == 0 {
-			b, err = Open(first, "host", at)
+			b, err = Open(first, "", at)
 		} else {
-			b, err = Restore(first, shelf, 0, "host", at)
+			b, err = Restore(first, shelf, 0, "", at)
 		}
 		if err != nil {
 			t.Fatal(err)
@@ -202,7 +202,7 @@ func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int)
 		if goesLike(t, events, shelf, all, at, same); t.Failed() {
 			return
 		}
-		b, err = Restore(&memory{events: events}, shelf, 0, "host", at)
+		b, err = Restore(&memory{events: events}, shelf, 0, "", at)
 		if err != nil {
 			t.Fatal(err)
 		}

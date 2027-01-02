@@ -190,6 +190,8 @@ type decider struct {
 	known   *known
 	heard   map[uint64]Script
 	around  time.Duration
+	host    string
+	met     map[string]firstSeen
 }
 
 func deciding(applied Applied, state State, now time.Time) decider {
@@ -208,6 +210,7 @@ type view struct {
 }
 
 func (d decider) view(it *Item) view {
+	it = d.here(it)
 	set := d.applied.set(it.Version)
 	flow := set.Workflows[it.Workflow]
 	counts := d.now
