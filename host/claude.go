@@ -327,10 +327,11 @@ func claudeEmpties(home, dir string) error {
 
 func init() {
 	hooked["claude"] = &hooks{
-		file:   ".claude/settings.json",
-		dir:    "CLAUDE_PROJECT_DIR",
-		key:    "hooks",
-		each:   []hook{{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}, again: true}, asksOwner(runsCommands)},
+		file: ".claude/settings.json",
+		dir:  "CLAUDE_PROJECT_DIR",
+		key:  "hooks",
+		each: []hook{{name: briefName, event: "SessionStart", handler: briefHook, calls: []string{"brief"}, again: true}, asksOwner(runsCommands),
+			{name: stopName, event: "Stop", handler: claudeCalls("satelle " + StopCommand), calls: []string{StopCommand}}},
 		change: claudeHooks,
 	}
 }
@@ -345,6 +346,7 @@ var claude = adapter{
 	},
 	stdin:    func(s session) string { return s.prompt },
 	goesOn:   func(args []string, _, _, prompt string) ([]string, string) { return resuming(args), prompt },
+	session:  "CLAUDE_CODE_SESSION_ID",
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
 	levels:   []string{"low", "medium", "high", "xhigh", "max"},
 	outranks: []string{"CLAUDE_CODE_EFFORT_LEVEL"},

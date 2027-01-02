@@ -8,7 +8,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/whole"
 )
 
-const stateMade = "3c6f9acccea9d74641a9edddc782df3d4baa16ef09b43eaf308179f5d63f973f"
+const stateMade = "0956f5b56e9de47fd49f8e7259e2b807bed6c694ac79de4838e006e9fed2ccc9"
 
 func StateForm() string {
 	return formOf(stateTables, append(engine.Shelved(), keptAside{}), stateMade)

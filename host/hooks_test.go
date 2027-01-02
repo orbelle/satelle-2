@@ -366,6 +366,7 @@ func TestAnEarlierFormOfEachHookIsReplacedAndWhatOthersWroteStays(t *testing.T) 
 	dir, _ := checkout(t, opening+`{
 		"SessionStart": [{"hooks":[`+oldHook("hook-v2", "SessionStart")+`,`+greets+`]}, {"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}, {"hooks":[{"type":"command","command":"/opt/bin/satelle brief","timeout":30}]}],
 		"PreToolUse": [{"matcher":"Bash","hooks":[`+ownsHook+`,`+lint+`]}, {"matcher":"Bash|Monitor","hooks":[{"type":"command","command":"satelle may-change"},`+among+`]}, {"hooks":[{"type":"command","command":"/opt/bin/satelle may-change || exit 1","timeout":5},`+prompts+`]}]
+		,"Stop": [{"hooks":[{"type":"command","command":"satelle may-stop"},`+lint+`]}]
 	}`+closing)
 	write(t, filepath.Join(dir, ".claude/settings.local.json"), local)
 	git(t, dir, "init", "--quiet")
@@ -373,14 +374,15 @@ func TestAnEarlierFormOfEachHookIsReplacedAndWhatOthersWroteStays(t *testing.T) 
 	did := theirs(t, all, err, "claude")
 	must(t, did.Err)
 	brief, owns := Hook{"SessionStart", "satelle brief"}, Hook{"PreToolUse", "satelle may-change"}
-	if want := []Hook{{"SessionStart", "satelle hook-v2 claude SessionStart"}, brief, brief, owns, owns, owns}; !did.Changed || !slices.Equal(did.Taken, want) {
+	if want := []Hook{{"SessionStart", "satelle hook-v2 claude SessionStart"}, brief, brief, owns, {"Stop", "satelle may-stop"}, owns, owns}; !did.Changed || !slices.Equal(did.Taken, want) {
 		t.Errorf("it took away %+v", did.Taken)
 	}
 	made := read(t, dir, claudeFile)
 	inside, starts := strings.CutPrefix(made, opening)
 	inside, ends := strings.CutSuffix(inside, closing)
 	want := `{"SessionStart":[{"hooks":[` + greets + `]},{"hooks":[` + briefHook + `]}],` +
-		`"PreToolUse":[{"matcher":"Bash","hooks":[` + lint + `]},{"matcher":"Bash|Monitor","hooks":[` + among + `]},{"hooks":[` + prompts + `]},{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}]}`
+		`"PreToolUse":[{"matcher":"Bash","hooks":[` + lint + `]},{"matcher":"Bash|Monitor","hooks":[` + among + `]},{"hooks":[` + prompts + `]},{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}],` +
+		`"Stop":[{"hooks":[` + lint + `]},{"hooks":[` + stopHook + `]}]}`
 	if !starts || !ends || !sameJSON([]byte(inside), []byte(want)) || !strings.Contains(inside, "7.50") {
 		t.Errorf("the settings are now\n%s", made)
 	}
@@ -396,7 +398,7 @@ func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(
 	}
 	for name, use := range map[string]*hooks{
 		"aaa-broken": made(".broken/settings.json"),
-		"zzz-later":  made(".later/settings.json", hook{name: "third", event: "Stop", handler: third, calls: []string{"status"}}),
+		"zzz-later":  made(".later/settings.json", hook{name: "third", event: "SessionEnd", handler: third, calls: []string{"status"}}),
 	} {
 		hooked[name] = use
 		t.Cleanup(func() { delete(hooked, name) })
@@ -412,13 +414,13 @@ func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(
 	if bad.Changed || read(t, dir, ".broken/settings.json") != "{half" {
 		t.Errorf("the file that cannot be read became %q", read(t, dir, ".broken/settings.json"))
 	}
-	both := `"SessionStart":[{"hooks":[` + briefHook + `]}],"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}]`
+	both := `"SessionStart":[{"hooks":[` + briefHook + `]}],"PreToolUse":[{"matcher":"Bash|Monitor","hooks":[` + ownsHook + `]}],"Stop":[{"hooks":[` + stopHook + `]}]`
 	for program, want := range map[string]struct {
 		file, hooks string
 		names       []string
 	}{
-		"claude":    {claudeFile, both, []string{"brief", "owns"}},
-		"zzz-later": {".later/settings.json", both + `,"Stop":[{"hooks":[` + third + `]}]`, []string{"brief", "owns", "third"}},
+		"claude":    {claudeFile, both, []string{"brief", "owns", "stop"}},
+		"zzz-later": {".later/settings.json", both + `,"SessionEnd":[{"hooks":[` + third + `]}]`, []string{"brief", "owns", "stop", "third"}},
 	} {
 		did := theirs(t, all, err, program)
 		must(t, did.Err)

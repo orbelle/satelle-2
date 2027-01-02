@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ type adapter struct {
 	told     func(session) string
 	out      func([]byte, *answer)
 	limit    func(said string, now time.Time) (until time.Time, reached bool)
+	session  string
 	markers  []string
 	levels   []string
 	outranks []string
@@ -470,6 +472,22 @@ func agentAround() string {
 		}
 	}
 	return ""
+}
+
+var sessionID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
+
+func sessionNamed(id string) string {
+	if !sessionID.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
+func sessionAround() (program, id string) {
+	if program = agentAround(); program == "" || adapters[program].session == "" {
+		return program, ""
+	}
+	return program, sessionNamed(os.Getenv(adapters[program].session))
 }
 
 func withoutMarkers(env []string) []string {

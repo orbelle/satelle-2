@@ -524,20 +524,22 @@ func TestThePrimeTakesACommandOnlyFromAPersonOrAnAgentSession(t *testing.T) {
 	for _, c := range []struct {
 		command cloud.Command
 		may     bool
+		session string
 	}{
-		{cloud.Command{By: "laptop", Kind: ledger.KindPerson, Account: "bo"}, true},
-		{cloud.Command{By: "claude", Kind: ledger.KindAgent, Account: "bo"}, true},
-		{cloud.Command{By: "satelle", Kind: ledger.KindSatelle, Account: "bo"}, false},
-		{cloud.Command{By: "laptop", Account: "bo"}, false},
-		{cloud.Command{Kind: ledger.KindPerson, Account: "bo"}, false},
-		{cloud.Command{By: "laptop", Kind: ledger.KindPerson}, false},
+		{cloud.Command{By: "laptop", Kind: ledger.KindPerson, Account: "bo", Session: "s-1"}, true, ""},
+		{cloud.Command{By: "claude", Kind: ledger.KindAgent, Account: "bo", Session: "s-1"}, true, "s-1"},
+		{cloud.Command{By: "claude", Kind: ledger.KindAgent, Account: "bo", Session: "../s 1"}, true, ""},
+		{cloud.Command{By: "satelle", Kind: ledger.KindSatelle, Account: "bo"}, false, ""},
+		{cloud.Command{By: "laptop", Account: "bo"}, false, ""},
+		{cloud.Command{Kind: ledger.KindPerson, Account: "bo"}, false, ""},
+		{cloud.Command{By: "laptop", Kind: ledger.KindPerson}, false, ""},
 	} {
 		c.command.ID = "cmd_1"
 		by, err := w.CallerOf(Carried{Command: c.command})
 		if may := err == nil; may != c.may {
 			t.Errorf("%+v is taken: %v, %v", c.command, may, err)
 		}
-		if c.may && (by.Name != c.command.By || by.Kind != c.command.Kind || by.SignedIn != "bo" || by.Act != "cmd_1") {
+		if c.may && (by.Name != c.command.By || by.Kind != c.command.Kind || by.SignedIn != "bo" || by.Act != "cmd_1" || by.Session != c.session) {
 			t.Errorf("%+v is taken as %+v", c.command, by)
 		}
 	}

@@ -247,6 +247,7 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 	if err != nil {
 		return nil, err
 	}
+	takes := b.deciding().taking(by, all)
 	events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
 	ended := map[uint64]bool{}
 	for i, n := range all {
@@ -262,6 +263,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		}
 		if err == nil && len(orchestrates) != 0 {
 			evidence, err = withField(evidence, orchestratesField, orchestrates[i])
+		}
+		if err == nil && len(takes) != 0 && takes[i] != nil {
+			evidence, err = withField(evidence, bySessionField, takes[i])
 		}
 		if tags := b.f.tagsOfEnded(n, ended); err == nil && len(tags) != 0 {
 			evidence, err = withField(evidence, "MachineTags", tags)
