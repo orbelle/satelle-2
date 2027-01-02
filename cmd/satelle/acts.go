@@ -155,7 +155,7 @@ func (c call) check(dir string) error {
 		return errUsage
 	}
 	notes, err := host.Check(dir)
-	for _, note := range append(host.DeadHooks(dir, c.knows), host.BriefLacks(dir)...) {
+	for _, note := range append(host.HookNotes(dir, c.knows), host.BriefLacks(dir)...) {
 		notes = append(notes, plain(note))
 	}
 	for _, note := range notes {
@@ -1193,7 +1193,7 @@ func (c call) goesOn(err error, handed ...*host.Factory) error {
 func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
 
 func (c call) doctor(root string) error {
-	findings := host.Doctor(c.ctx, root, Version, Build == released)
+	findings := host.Doctor(c.ctx, root, Version, Build == released, c.knows)
 	if c.json {
 		if err := c.encode(findings); err != nil {
 			return err
@@ -1211,7 +1211,7 @@ func (c call) doctor(root string) error {
 		switch {
 		case c.json:
 		case n.Note != "":
-			c.say("ok     %s: %s", what, n.Note)
+			c.say("ok     %s: %s", what, plain(n.Note))
 		case n.Works:
 			c.say("ok     %s", what)
 		default:

@@ -362,7 +362,7 @@ func TestAPrimeWithoutItsLedgerChangesNothing(t *testing.T) {
 		if _, err := f.findingFromAgent(t.Context(), "sto_1", cloud.Finding{Kind: "unchecked", Text: "it"}, time.Hour); !errors.As(err, new(NotWhole)) {
 			t.Errorf("a finding ends with %v", err)
 		}
-		found := Doctor(t.Context(), m.Root, "", false)
+		found := Doctor(t.Context(), m.Root, "", false, anyCall)
 		if i := slices.IndexFunc(found, func(d Finding) bool { return d.What == "ledger" }); i < 0 || found[i].Works || found[i].Fix != "satelle join" {
 			t.Errorf("doctor finds %+v", found)
 		}

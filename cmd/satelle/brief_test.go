@@ -287,13 +287,13 @@ func TestCheckNamesDeadHooksUntilTheyAreReplaced(t *testing.T) {
 		return list
 	}
 	want := []string{
-		"note: .claude/settings.json: the hook of Stop calls satelle hook-v2 claude Stop, which this program does not have: satelle claude install brief replaces it",
-		"note: .claude/settings.json: the hook of SessionEnd calls satelle story gone, which this program does not have: satelle claude install brief replaces it",
+		"note: " + file + ": the hook of Stop calls satelle hook-v2 claude Stop, which this program does not have: satelle install hooks, run in that checkout, takes it away",
+		"note: " + file + ": the hook of SessionEnd calls satelle story gone, which this program does not have: satelle install hooks, run in that checkout, takes it away",
 	}
 	if got := notes(); !slices.Equal(got, want) {
 		t.Errorf("check names %q", got)
 	}
-	w.contains(w.ok("claude", "install", "brief"), "took away the hook of Stop that calls satelle hook-v2 claude Stop\n", "took away the hook of SessionEnd that calls satelle story gone\n")
+	w.contains(w.ok("install", "hooks"), "took away the hook of Stop that calls satelle hook-v2 claude Stop\n", "took away the hook of SessionEnd that calls satelle story gone\n")
 	if got := notes(); len(got) != 0 {
 		t.Errorf("after they were replaced check names %q", got)
 	}
@@ -436,7 +436,7 @@ func TestInitMakesTheFactoryAndNamesTheSettingsItLeaves(t *testing.T) {
 	}
 }
 
-func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
+func TestCheckNamesEachHookThatAFactoryLacksUntilItIsThere(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.factory = filepath.Join(w.stage, "fresh")
@@ -460,17 +460,15 @@ func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
 	}
 	installs := func(dir string) {
 		t.Helper()
-		for _, program := range host.Briefed() {
-			if out, fault, err := w.in(dir, w.env, w.program, program, "install", "brief"); err != nil {
-				t.Fatalf("%v\n%s%s", err, out, fault)
-			}
+		if out, fault, err := w.in(dir, w.env, w.program, "install", "hooks"); err != nil {
+			t.Fatalf("%v\n%s%s", err, out, fault)
 		}
 	}
-	says(w.factory, withoutBrief(w.factory))
-	says(linked, withoutBrief(linked))
+	says(w.factory, withoutHooks(w.factory))
+	says(linked, withoutHooks(linked))
 	installs(linked)
 	says(linked, withoutSkill)
-	says(w.factory, withoutBrief(w.factory))
+	says(w.factory, withoutHooks(w.factory))
 	installs(w.factory)
 	says(w.factory, withoutSkill)
 	w.write(w.path("skills/session.md"), "Ask before a deploy.\n")
@@ -480,7 +478,7 @@ func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
 	says(w.factory, "")
 }
 
-func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
+func TestCheckAsksTheServerNothingForTheHooksThatAreMissing(t *testing.T) {
 	t.Parallel()
 	w, server := newWorld(t), newCloud(t)
 	var asked atomic.Int64
@@ -496,7 +494,7 @@ func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the machine did not reach the server that counts")
 	}
-	w.contains(w.ok("check"), withoutAnyBrief(w.factory))
+	w.contains(w.ok("check"), withoutAnyHook(w.factory))
 	if after := asked.Load(); after != before {
 		t.Errorf("check asked the server %d times", after-before)
 	}

@@ -29,6 +29,28 @@ func hasStatus(words []string) bool {
 	return len(words) == 0 || words[0] == "status" || words[0] == "brief"
 }
 
+func deadHooks(dir string) []string {
+	return slices.DeleteFunc(HookNotes(dir, hasStatus), func(note string) bool { return !strings.Contains(note, "this program does not have") })
+}
+
+func noteOf(dir, program, file, hook, how string) string {
+	return filepath.Join(dir, file) + ": the hook " + hook + " of " + program + " is " + how + ": satelle install hooks, run in that checkout, puts it there"
+}
+
+func uses(program string) string {
+	return "[agents.coder]\nprogram = \"" + program + "\"\nmodel = \"m\"\nfamily = \"f\"\nlimit = \"1h\"\n"
+}
+
+func onlyGit(t *testing.T) (bin string) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	must(t, err)
+	bin = t.TempDir()
+	must(t, os.Symlink(real, filepath.Join(bin, "git")))
+	t.Setenv("PATH", bin)
+	return bin
+}
+
 func checkout(t *testing.T, settings string) (dir, file string) {
 	t.Helper()
 	dir = t.TempDir()
@@ -96,7 +118,7 @@ func TestOnlyHooksOfSatelleThatCallAMissingCommandAreReplaced(t *testing.T) {
 	if b.Changed || !os.SameFile(info, again) || read(t, dir, claudeFile) != made {
 		t.Errorf("run again it changes the file:\n%s", read(t, dir, claudeFile))
 	}
-	if notes := DeadHooks(dir, hasStatus); len(notes) != 0 {
+	if notes := deadHooks(dir); len(notes) != 0 {
 		t.Errorf("it still names %q", notes)
 	}
 }
@@ -113,7 +135,7 @@ func TestOnlyWhatSatelleWroteInTheHooksOfAgyIsReplaced(t *testing.T) {
 	const own = `{"type":"command","command":"./greet.sh && satelle brief","timeout":7.50}`
 	const stop = `"Stop":[{"command":"satelle hook gate"}]`
 	dir, file := checkoutOfAgy(t, before+`{`+stop+`, "SessionStart": [`+status+`, {"command":"satelle hook gate"}, {"type":"command","command":"satelle brief"}, `+own+`]}`+after)
-	if notes := DeadHooks(dir, hasStatus); len(notes) != 1 || !strings.Contains(notes[0], agyFile+": the hook of SessionStart calls satelle hook gate") || !strings.Contains(notes[0], "satelle agy install brief") {
+	if notes := deadHooks(dir); len(notes) != 1 || !strings.Contains(notes[0], agyFile+": the hook of SessionStart calls satelle hook gate") || !strings.Contains(notes[0], "satelle install hooks") {
 		t.Errorf("before it is installed the check names %q", notes)
 	}
 	b, err := InstallBrief(dir, "agy", hasStatus)
@@ -140,7 +162,7 @@ func TestOnlyWhatSatelleWroteInTheHooksOfAgyIsReplaced(t *testing.T) {
 	if b.Changed || !os.SameFile(info, again) || read(t, dir, agyFile) != made {
 		t.Errorf("run again it changes the file:\n%s", read(t, dir, agyFile))
 	}
-	if notes := DeadHooks(dir, hasStatus); len(notes) != 0 {
+	if notes := deadHooks(dir); len(notes) != 0 {
 		t.Errorf("it still names %q", notes)
 	}
 }
@@ -152,7 +174,7 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 		_, err := InstallBrief(dir, program, hasStatus)
 		holds(t, err, file)
 		holds(t, err, "left as it is")
-		if notes := DeadHooks(dir, hasStatus); len(notes) != 1 || !strings.Contains(notes[0], file) {
+		if notes := deadHooks(dir); len(notes) != 1 || !strings.Contains(notes[0], file) {
 			t.Errorf("of %q the check says %q", settings, notes)
 		}
 		if now := read(t, filepath.Dir(file), filepath.Base(file)); now != settings {
@@ -181,7 +203,7 @@ func TestHarnessSettingsThatCannotBeReadAreLeft(t *testing.T) {
 	_, err := InstallBrief(dir, "agy", hasStatus)
 	holds(t, err, file+" is left as it is")
 	holds(t, err, "switched off")
-	if notes := DeadHooks(dir, hasStatus); len(notes) != 0 || read(t, dir, agyFile) != off {
+	if notes := deadHooks(dir); len(notes) != 0 || read(t, dir, agyFile) != off {
 		t.Errorf("of a hook that is switched off the check says %q, and the file is\n%s", notes, read(t, dir, agyFile))
 	}
 
@@ -269,7 +291,7 @@ func TestAnExtensionOfPiThatSatelleDidNotWriteIsLeft(t *testing.T) {
 		if _, had := c.files[brief]; !had && exists(filepath.Join(dir, brief)) {
 			t.Errorf("beside %q it wrote the file that pi would not load", c.files)
 		}
-		if notes := DeadHooks(dir, hasStatus); len(notes) != 0 {
+		if notes := deadHooks(dir); len(notes) != 0 {
 			t.Errorf("beside %q the check says %q", c.files, notes)
 		}
 	}
@@ -285,37 +307,36 @@ func TestAnExtensionOfPiThatSatelleDidNotWriteIsLeft(t *testing.T) {
 	}
 }
 
-func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
+func TestAHookIsMissingOrOldOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 	const (
 		stands  = "#!/bin/sh\n"
 		byHand  = `{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"satelle brief"}]}]}}`
 		dead    = `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}]}}`
+		earlier = `{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[` + ownsHook + `]}]}}`
 		besides = `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}],"SessionStart":[{"hooks":[` + briefHook + `]}]}}`
 	)
-	real, err := exec.LookPath("git")
-	must(t, err)
-	uses := func(program string) string {
-		return "[agents.coder]\nprogram = \"" + program + "\"\nmodel = \"m\"\nfamily = \"f\"\nlimit = \"1h\"\n"
-	}
+	type named struct{ hook, how string }
+	all := []named{{"brief", "missing"}, {"owns", "missing"}, {"stop", "missing"}}
 	for _, c := range []struct {
 		name, settings, agents string
 		onPath, tool, linked   bool
-		lacks                  bool
+		lacks                  []named
+		dead                   string
 	}{
-		{name: "used", settings: "{}", agents: uses("claude"), lacks: true},
-		{name: "on the PATH", settings: "{}", onPath: true, lacks: true},
-		{name: "a tool of the factory", settings: "{}", tool: true, lacks: true},
-		{name: "a tool of the factory, seen from a worktree", settings: "{}", tool: true, linked: true, lacks: true},
-		{name: "only a dead hook", settings: dead, onPath: true, lacks: true},
+		{name: "used", settings: "{}", agents: uses("claude"), lacks: all},
+		{name: "on the PATH", settings: "{}", onPath: true, lacks: all},
+		{name: "a tool of the factory", settings: "{}", tool: true, lacks: all},
+		{name: "a tool of the factory, seen from a worktree", settings: "{}", tool: true, linked: true, lacks: all},
+		{name: "only a dead hook", settings: dead, onPath: true, lacks: all, dead: "SessionStart"},
 		{name: "neither used nor found", settings: "{}"},
-		{name: "only another program is used", settings: "{}", agents: uses("grok")},
-		{name: "a brief written by hand", settings: byHand, onPath: true},
-		{name: "a brief beside a dead hook", settings: besides, onPath: true},
+		{name: "a dead hook of one that is neither used nor found", settings: dead, dead: "SessionStart"},
+		{name: "only another program is used", settings: "{}", agents: uses("codex")},
+		{name: "a brief written by hand", settings: byHand, onPath: true, lacks: []named{{"brief", "old"}, all[1], all[2]}},
+		{name: "a brief beside a dead hook", settings: besides, onPath: true, lacks: all[1:], dead: "Stop"},
+		{name: "an earlier form of another hook", settings: earlier, onPath: true, lacks: []named{all[0], {"owns", "old"}, all[2]}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			bin := t.TempDir()
-			must(t, os.Symlink(real, filepath.Join(bin, "git")))
-			t.Setenv("PATH", bin)
+			bin := onlyGit(t)
 			dir, _ := checkout(t, c.settings)
 			write(t, filepath.Join(dir, folder, configFile), "name = \"trial\"\n[session]\nskill = \"session\"\n")
 			write(t, filepath.Join(dir, folder, agentsFile), c.agents)
@@ -334,11 +355,85 @@ func TestABriefIsLackingOnlyForAProgramThatIsUsedOrFound(t *testing.T) {
 				dir = linked
 			}
 			var want []string
-			if c.lacks {
-				want = []string{filepath.Join(dir, claudeFile) + ": no hook gives a session of claude the brief: satelle claude install brief, run in that checkout, adds it"}
+			if c.dead != "" {
+				want = append(want, filepath.Join(dir, claudeFile)+": the hook of "+c.dead+" calls satelle hook gate, which this program does not have: satelle install hooks, run in that checkout, takes it away")
 			}
-			if notes := BriefLacks(dir); !slices.Equal(notes, want) {
+			for _, n := range c.lacks {
+				want = append(want, noteOf(dir, "claude", claudeFile, n.hook, n.how))
+			}
+			if notes := HookNotes(dir, hasStatus); !slices.Equal(notes, want) {
 				t.Errorf("it names %q", notes)
+			}
+		})
+	}
+}
+
+func TestEachHookFileIsNamedWithWhatMendsIt(t *testing.T) {
+	const (
+		grokFile = ".grok/hooks/satelle.json"
+		piOwns   = ".pi/extensions/satelle-owns.ts"
+		piBriefs = ".pi/extensions/satelle-brief.js"
+		off      = `"satelle":{"enabled":false,"SessionStart":[{"command":"satelle brief"}]}`
+		gate     = `"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}]`
+		oldOwns  = `"PreToolUse":[{"matcher":"Bash","hooks":[` + ownsHook + `]}]`
+		byItself = ": satelle agy install owns, run in that checkout, puts it there"
+		replaced = "satelle install hooks, run in that checkout, takes it away"
+		moved    = "satelle install hooks leaves it as it is: move it away, and then run that command"
+	)
+	for _, c := range []struct {
+		name, program string
+		files         map[string]string
+		want          [][]string
+	}{
+		{"nothing for agy", "agy", nil, [][]string{{agyFile, "hook brief of agy is missing: satelle install hooks"}, {agyFile, "hook owns of agy is missing: satelle install hooks"}}},
+		{"both of agy old", "agy", map[string]string{agyFile: `{"satelle":{"SessionStart":[{"command":"satelle brief"}]},"satelle-owns":{` + oldOwns + `}}`},
+			[][]string{{agyFile, "hook brief of agy is old: satelle install hooks"}, {agyFile, "hook owns of agy is old: satelle install hooks"}}},
+		{"the brief of agy switched off", "agy", map[string]string{agyFile: `{` + off + `}`}, [][]string{{"hook owns of agy is missing" + byItself}}},
+		{"the brief of agy switched off and owns old", "agy", map[string]string{agyFile: `{` + off + `,"satelle-owns":{` + oldOwns + `}}`}, [][]string{{"hook owns of agy is old" + byItself}}},
+		{"a dead call beside a brief that is switched off", "", map[string]string{agyFile: `{` + off + `,"satelle-owns":{` + gate + `}}`}, [][]string{{agyFile, "calls satelle hook gate", "take it out by hand"}}},
+		{"a dead call under satelle-owns", "", map[string]string{agyFile: `{"satelle-owns":{` + gate + `}}`}, [][]string{{agyFile, "calls satelle hook gate", replaced}}},
+		{"owns of agy switched off", "agy", map[string]string{agyFile: `{"satelle-owns":{"enabled":false}}`}, [][]string{{agyFile, "it was not checked", "enabled is no list"}}},
+		{"a brief switched off beside owns that cannot be read", "agy", map[string]string{agyFile: `{` + off + `,"satelle-owns":{"enabled":false}}`}, [][]string{{agyFile, "it was not checked", "enabled is no list"}}},
+		{"nothing for grok", "grok", nil, [][]string{{grokFile, "hook owns of grok is missing: satelle install hooks"}}},
+		{"a dead call of grok", "", map[string]string{grokFile: `{"hooks":{` + gate + `}}`}, [][]string{{grokFile, "calls satelle hook gate", replaced}}},
+		{"a file of grok that cannot be read", "grok", map[string]string{grokFile: `{half`}, [][]string{{grokFile, "it was not checked", "is not plain JSON"}}},
+		{"nothing for pi", "pi", nil, [][]string{{piOwns, "hook owns of pi is missing: satelle install hooks"}, {piBriefs, "hook brief of pi is missing: satelle install hooks"}}},
+		{"another text for pi", "pi", map[string]string{piOwns: piExtension, piBriefs: piBrief + "// mine"}, [][]string{{piBriefs, "hook brief of pi may be old", moved}}},
+		{"another text for pi, which is neither used nor found", "", map[string]string{piOwns: "mine", piBriefs: "mine"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			onlyGit(t)
+			dir := t.TempDir()
+			write(t, filepath.Join(dir, folder, configFile), "name = \"trial\"\n")
+			if c.program != "" {
+				tool := filepath.Join(dir, folder, "runtime/tools/bin", c.program)
+				write(t, tool, "#!/bin/sh\n")
+				must(t, os.Chmod(tool, 0o755))
+			}
+			for name, text := range c.files {
+				write(t, filepath.Join(dir, name), text)
+			}
+			notes := HookNotes(dir, hasStatus)
+			if len(notes) != len(c.want) {
+				t.Fatalf("it names %q", notes)
+			}
+			for i, parts := range c.want {
+				for _, part := range parts {
+					if !strings.Contains(notes[i], part) {
+						t.Errorf("%q does not say %q", notes[i], part)
+					}
+				}
+			}
+			if len(notes) != 1 || !strings.Contains(notes[0], byItself) {
+				return
+			}
+			_, err := InstallOwns(dir, "agy")
+			must(t, err)
+			if now := read(t, dir, agyFile); !strings.Contains(now, off) || !strings.Contains(now, "satelle may-change") {
+				t.Errorf("the file is now\n%s", now)
+			}
+			if notes := HookNotes(dir, hasStatus); len(notes) != 0 {
+				t.Errorf("after the command it still names %q", notes)
 			}
 		})
 	}
@@ -407,6 +502,28 @@ func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(
 	git(t, dir, "init", "--quiet")
 	broken := filepath.Join(dir, ".broken/settings.json")
 	write(t, broken, "{half")
+	onlyGit(t)
+	tool := filepath.Join(dir, folder, "runtime/tools/bin/zzz-later")
+	write(t, tool, "#!/bin/sh\n")
+	must(t, os.Chmod(tool, 0o755))
+	named := func(when string, want ...string) {
+		t.Helper()
+		var found []string
+		for _, f := range Doctor(t.Context(), dir, "", false, hasStatus) {
+			if f.What == "hooks" && f.Works {
+				found = append(found, f.Note)
+			}
+		}
+		notes := HookNotes(dir, hasStatus)
+		if len(notes) == 0 || !strings.Contains(notes[0], broken+": it was not checked") || !slices.Equal(notes[1:], want) || !slices.Equal(found, notes) {
+			t.Errorf("%s check names %q, and doctor %q", when, notes, found)
+		}
+	}
+	var missing []string
+	for _, name := range []string{"brief", "owns", "stop", "third"} {
+		missing = append(missing, noteOf(dir, "zzz-later", ".later/settings.json", name, "missing"))
+	}
+	named("before they are installed", missing...)
 	all, err := InstallHooks(t.Context(), dir, hasStatus)
 	bad := theirs(t, all, err, "aaa-broken")
 	holds(t, bad.Err, broken)
@@ -431,6 +548,7 @@ func TestEveryHookOfEveryProgramIsInstalledAndAFileThatCannotBeReadStopsNoOther(
 			t.Errorf("the hooks of %s are\n%s", program, now)
 		}
 	}
+	named("after they were installed")
 }
 
 func TestTheLineByWhichGitIgnoresTheHooksIsNamed(t *testing.T) {

@@ -123,7 +123,7 @@ func agyHooks(value []byte, wanted hook, known func([]string) bool) ([]byte, []H
 		if wanted.event == "" {
 			return value, nil, nil
 		}
-		return nil, nil, fmt.Errorf(`the hook %s is switched off there with "enabled": false`, agyNamed)
+		return nil, nil, fmt.Errorf("the hook %s is %w", agyNamed, errSwitchedOff)
 	}
 	at := slices.IndexFunc(fields, func(f jsonField) bool { return f.name == agyStart })
 	var handlers, kept []json.RawMessage

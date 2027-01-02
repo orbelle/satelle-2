@@ -66,6 +66,14 @@ const (
 )
 
 const (
+	installsAll = "satelle install hooks"
+	isMissing   = "missing"
+	isOld       = "old"
+)
+
+var errSwitchedOff = errors.New(`switched off there with "enabled": false`)
+
+const (
 	inProgram = `\$\w+|\$\{\w+\}`
 	bareWord  = "[^\\s\"'\\\\`;&|<>()*?\\[\\]{}#!$]"
 	oneQuoted = `'[^']*'`
@@ -276,38 +284,95 @@ func (h *hooks) install(root string, wanted []hook, known func(words []string) b
 	return b, nil
 }
 
-func (h *hooks) lacksBrief(dir string) (path string, lacks bool) {
-	h, brief, has := h.holding(briefName)
-	path, data, err := h.read(dir)
-	if err != nil || !has {
-		return path, false
-	}
-	if h.whole != "" {
-		return path, !exists(path)
-	}
-	made, taken, err := h.rewritten(path, data, brief, anyCall)
-	return path, err == nil && made != string(data) && len(taken) == 0
-}
-
-func DeadHooks(dir string, known func(words []string) bool) (notes []string) {
-	for _, program := range Briefed() {
-		h, brief, _ := hooked[program].holding(briefName)
-		if h.whole != "" {
-			continue
-		}
-		path, data, err := h.read(dir)
-		var dead []Hook
-		if err == nil {
-			_, dead, err = h.rewritten(path, data, hook{key: brief.key, change: brief.change}, known)
-		}
-		if err != nil {
-			notes = append(notes, fmt.Sprintf("it was not checked whether a hook calls a command that this program does not have, or gives a session the brief: %v", err))
-		}
-		for _, hook := range dead {
-			notes = append(notes, fmt.Sprintf("%s: the hook of %s calls %s, which this program does not have: satelle %s install brief replaces it", h.file, hook.Event, hook.Calls, program))
+func HookNotes(dir string, known func(words []string) bool) (notes []string) {
+	uses := usedIn(dir)
+	for _, program := range slices.Sorted(maps.Keys(hooked)) {
+		used := uses(program)
+		for _, h := range hooked[program].files() {
+			notes = append(notes, h.notes(dir, program, used, known)...)
 		}
 	}
 	return notes
+}
+
+func usedIn(dir string) func(program string) bool {
+	substrate := filepath.Join(dir, folder)
+	if !exists(filepath.Join(substrate, configFile)) {
+		return func(string) bool { return false }
+	}
+	agents, _ := agentsIn(substrate)
+	machine := &Factory{Root: mainCheckout(dir)}
+	return func(program string) bool {
+		_, err := machine.finds(program)
+		return err == nil || len(usersOf(program, agents)) != 0
+	}
+}
+
+func (h *hooks) notes(dir, program string, used bool, known func(words []string) bool) (notes []string) {
+	path, data, err := h.read(dir)
+	say := func(format string, args ...any) { notes = append(notes, path+": "+fmt.Sprintf(format, args...)) }
+	lacks, dead, off := map[string]string{}, []Hook(nil), false
+	if err == nil && h.whole == "" {
+		lacks, dead, off, err = h.lacking(path, data, known)
+	}
+	if err != nil {
+		say("it was not checked whether a hook of %s is missing or old, or calls a command that this program does not have: %v", program, err)
+		return notes
+	}
+	for _, call := range dead {
+		does := installsAll + ", run in that checkout, takes it away"
+		if off {
+			does = "take it out by hand, because " + installsAll + " leaves the file as it is while the brief is switched off there"
+		}
+		say("the hook of %s calls %s, which this program does not have: %s", call.Event, call.Calls, does)
+	}
+	if !used {
+		return notes
+	}
+	for _, one := range h.each {
+		installs := installsAll
+		if off {
+			installs = fmt.Sprintf("satelle %s install %s", program, one.name)
+		}
+		switch {
+		case h.whole != "" && !exists(path):
+			lacks[one.name] = isMissing
+		case h.whole != "" && string(data) != h.whole:
+			say("the hook %s of %s may be old, because the file holds another text than this program writes there. %s leaves it as it is: move it away, and then run that command in that checkout", one.name, program, installsAll)
+		}
+		if how := lacks[one.name]; how != "" {
+			say("the hook %s of %s is %s: %s, run in that checkout, puts it there", one.name, program, how, installs)
+		}
+	}
+	return notes
+}
+
+func (h *hooks) lacking(path string, data []byte, known func(words []string) bool) (lacks map[string]string, dead []Hook, off bool, err error) {
+	lacks = map[string]string{}
+	looked := map[string]bool{}
+	for _, one := range h.each {
+		made, taken, err := h.rewritten(path, data, one, anyCall)
+		switch {
+		case errors.Is(err, errSwitchedOff):
+			off = true
+		case err != nil:
+			return nil, nil, false, err
+		case made != string(data) && len(taken) == 0:
+			lacks[one.name] = isMissing
+		case made != string(data):
+			lacks[one.name] = isOld
+		}
+		if looked[one.key] {
+			continue
+		}
+		looked[one.key] = true
+		_, calls, err := h.rewritten(path, data, hook{key: one.key, change: one.change}, known)
+		if err != nil {
+			return nil, nil, false, err
+		}
+		dead = append(dead, calls...)
+	}
+	return lacks, dead, off, nil
 }
 
 type jsonField struct {

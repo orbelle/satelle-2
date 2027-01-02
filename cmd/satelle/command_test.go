@@ -59,16 +59,20 @@ const withoutFor = "note: delivery.toml: workflow delivery, step blocked is park
 
 const withoutSkill = "note: satelle.toml: session.skill is not set, so the brief has no words of the factory\n"
 
-func lacksBrief(dir, program, file string) string {
-	return "note: " + filepath.Join(dir, file) + ": no hook gives a session of " + program + " the brief: satelle " + program + " install brief, run in that checkout, adds it\n"
+func lacksHooks(dir, program, file string, hooks ...string) (notes string) {
+	for _, hook := range hooks {
+		notes += "note: " + filepath.Join(dir, file) + ": the hook " + hook + " of " + program + " is missing: satelle install hooks, run in that checkout, puts it there\n"
+	}
+	return notes
 }
 
-func withoutBrief(dir string) string {
-	return lacksBrief(dir, "agy", ".agents/hooks.json") + lacksBrief(dir, "claude", ".claude/settings.json") + withoutSkill
+func withoutHooks(dir string) string {
+	return lacksHooks(dir, "agy", ".agents/hooks.json", "brief", "owns") + lacksHooks(dir, "claude", ".claude/settings.json", "brief", "owns", "stop") + withoutSkill
 }
 
-func withoutAnyBrief(dir string) string {
-	return lacksBrief(dir, "agy", ".agents/hooks.json") + lacksBrief(dir, "claude", ".claude/settings.json") + lacksBrief(dir, "pi", piFile) + withoutSkill
+func withoutAnyHook(dir string) string {
+	return strings.TrimSuffix(withoutHooks(dir), withoutSkill) + lacksHooks(dir, "grok", ".grok/hooks/satelle.json", "owns") +
+		lacksHooks(dir, "pi", ".pi/extensions/satelle-owns.ts", "owns") + lacksHooks(dir, "pi", piFile, "brief") + withoutSkill
 }
 
 func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
@@ -76,11 +80,11 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	w := newWorld(t)
 	before := w.ok("log")
 	w.env = append(w.env, "CLAUDECODE=1", "SATELLE_ITEM=sto_1", "SATELLE_GATE=validate", "SATELLE_SESSION=s")
-	if got := w.ok("check"); got != withoutWords+withoutFor+withoutAnyBrief(w.factory)+w.factory+" can be applied" {
+	if got := w.ok("check"); got != withoutWords+withoutFor+withoutAnyHook(w.factory)+w.factory+" can be applied" {
 		t.Errorf("check says %q", got)
 	}
 	w.edit("workflows/factory.toml", "[gates.vet]", "[principles.simple]\ntext = \"Keep it simple.\"\n\n[gates.vet]")
-	if got := w.ok("check"); got != withoutWords+"note: principle simple: no step or gate lists it\n"+withoutFor+withoutAnyBrief(w.factory)+w.factory+" can be applied" {
+	if got := w.ok("check"); got != withoutWords+"note: principle simple: no step or gate lists it\n"+withoutFor+withoutAnyHook(w.factory)+w.factory+" can be applied" {
 		t.Errorf("with a principle that nothing lists check says %q", got)
 	}
 	w.edit("workflows/delivery.toml", "[steps.plan]", "[steps.plan]\nprinciples = [\"simpel\"]")
@@ -112,7 +116,7 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	}
 	want := "satelle: " + id + " has not ended and still uses agent coder, which agents.toml no longer holds"
 	before := w.ok("log")
-	if out, err := w.run("check"); err == nil || out != withoutWords+withoutFor+withoutAnyBrief(w.factory)+want {
+	if out, err := w.run("check"); err == nil || out != withoutWords+withoutFor+withoutAnyHook(w.factory)+want {
 		t.Errorf("AC1: check says %q, %v", out, err)
 	}
 	if after := w.ok("log"); after != before {
@@ -122,7 +126,7 @@ func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	w.must(os.Mkdir(alone, 0o755))
 	w.must(exec.Command("cp", "-R", w.path(""), alone).Run())
 	w.must(os.RemoveAll(filepath.Join(alone, ".satelle", "runtime")))
-	if out := w.ok("check", alone); out != withoutWords+withoutFor+withoutAnyBrief(alone)+"note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
+	if out := w.ok("check", alone); out != withoutWords+withoutFor+withoutAnyHook(alone)+"note: no ledger is here, so it was not checked whether an open item still uses what this change takes away\n"+alone+" can be applied" {
 		t.Errorf("AC1: without a ledger check says %q", out)
 	}
 }
@@ -185,7 +189,45 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 	if after := w.snapshot(); after != before {
 		t.Errorf("doctor changed the factory from\n%s\nto\n%s", before, after)
 	}
+}
 
+func TestDoctorNamesTheHooksThatCheckNamesAndPassesUntilTheyAreInstalled(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.install()
+	w.write(filepath.Join(w.factory, ".grok/hooks/satelle.json"), `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}]}}`)
+	same := func() (notes []string) {
+		t.Helper()
+		for line := range strings.Lines(w.ok("check")) {
+			if strings.Contains(line, "install hooks") {
+				notes = append(notes, strings.TrimSuffix(strings.TrimPrefix(line, "note: "), "\n"))
+			}
+		}
+		var found []host.Finding
+		w.json(&found, "doctor")
+		var inJSON, inText []string
+		for _, f := range found {
+			if f.What == "hooks" {
+				inJSON = append(inJSON, f.Note)
+			}
+		}
+		for line := range strings.Lines(w.ok("doctor")) {
+			if note, is := strings.CutPrefix(line, "ok     hooks: "); is {
+				inText = append(inText, strings.TrimSpace(note))
+			}
+		}
+		if !slices.Equal(inJSON, notes) || !slices.Equal(inText, notes) {
+			t.Errorf("check names %q, and doctor %q with --json and %q without", notes, inJSON, inText)
+		}
+		return notes
+	}
+	if notes := same(); len(notes) != 9 {
+		t.Errorf("before they are installed it names %q", notes)
+	}
+	w.ok("install", "hooks")
+	if notes := same(); len(notes) != 0 {
+		t.Errorf("after they were installed it names %q", notes)
+	}
 }
 
 func (w *world) snapshot() string {

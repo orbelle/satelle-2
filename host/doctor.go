@@ -50,7 +50,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 	return err == nil
 }
 
-func Doctor(ctx context.Context, root, version string, released bool) []Finding {
+func Doctor(ctx context.Context, root, version string, released bool, known func(words []string) bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
 	d.f.begun, d.f.role.started, _ = d.f.started()
 	d.findings = LookAtService(ctx, root, true).Parts
@@ -62,6 +62,7 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 	}
 	d.serve(ctx)
 	d.temporary()
+	d.hooks(known)
 	if !d.git(ctx) {
 		return d.findings
 	}
@@ -146,6 +147,12 @@ func (d *doctor) temporary() {
 	os.Remove(dir)
 	if liesInMemory(filepath.Dir(dir)) {
 		d.findings[len(d.findings)-1].Note = fmt.Sprintf("the temporary folders of runs are in memory, in %s: make /var/tmp a folder on a disk, or give satelle serve one with TMPDIR", filepath.Dir(dir))
+	}
+}
+
+func (d *doctor) hooks(known func(words []string) bool) {
+	for _, note := range HookNotes(d.f.Root, known) {
+		d.findings = append(d.findings, Finding{What: "hooks", Works: true, Note: veil(note)})
 	}
 }
 

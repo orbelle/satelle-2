@@ -4087,6 +4087,26 @@ A hook is a help and no wall. Whoever has the files can take it out, and a sessi
 it. A rule that has to hold is held by a gate of the workflow: see
 [The workflow files](SUBSTRATE.md#the-workflow-files).
 
+### See which hooks are missing or old
+
+`satelle check` names them in notes for the checked folder, and `satelle doctor` names the same for the checkout of the
+factory. Each note names the file and what to do. A factory with only these notes passes both.
+
+| What is named | When | What to do |
+|---|---|---|
+| a hook that is missing | its program is used by an agent in `agents.toml`, or is found on this machine | `satelle install hooks` |
+| a hook that is old: an earlier form, a second one, or a plain call of `satelle brief` written by hand | the same | `satelle install hooks` |
+| a file of `pi` that holds another text than this program writes there, so that its hook may be old | the same | move the file away, and then run `satelle install hooks` |
+| a hook that calls a command which this program does not have | always | `satelle install hooks` |
+| a file of hooks that cannot be read, or that `satelle install hooks` would refuse for what it holds | always | mend what the note names. No hook of that file is named as missing or old |
+
+- Run the command in the checkout that was checked, and commit the files. After it ended without an error, no hook is
+  named there.
+- When you switched the brief of `agy` off with `"enabled": false`, it is not named. `satelle install hooks` then leaves
+  the whole file as it is, so for the other hook there the note names `satelle agy install owns`, which leaves the brief
+  switched off. A call under `satelle-owns` of a command that this program does not have is then taken out by hand.
+- A script of yours that calls `satelle` among other things is not seen.
+
 ### Land the hooks by a story
 
 In a factory made by [the starter](#start-from-a-factory-that-works), a story of the category `hooks` runs
@@ -4183,13 +4203,10 @@ satelle claude install brief
   Satelle 1. What counts as one is a hook that only calls `satelle`, and the line that the installer of an earlier
   program wrote. Every other hook stays, also a script of yours that calls `satelle` among other things, and so does all
   else in the file.
-- `satelle check` names each such hook in a note until then.
-- `satelle check` prints a note for each agent program with such an installer that an agent in `agents.toml` uses or that
-  is found on this machine, when no hook in the checked folder runs `satelle brief` at the start of its sessions, or for pi
-  when the file named below is not there. The note names the program and the command, and is gone once the command was
-  run in that folder. A script of yours that calls `satelle brief` among other things is not seen.
-- `satelle check` prints another note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
-  factory. A factory with only these notes passes, and neither asks the server anything.
+- `satelle check` and `satelle doctor` name this hook when it is missing or old: see
+  [what they name](#see-which-hooks-are-missing-or-old).
+- `satelle check` prints a note when `satelle.toml` sets no `session.skill`: the brief then has no words of the
+  factory. A factory with only this note passes, and it asks the server nothing.
 - A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
 
 For that of agy alone, run this once, also where the brief is installed for Claude Code:

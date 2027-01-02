@@ -257,7 +257,7 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 			delete(want, cloud.HubName)
 		}
 		got := map[string]string{}
-		for _, f := range Doctor(t.Context(), w.Root, "dev", false) {
+		for _, f := range Doctor(t.Context(), w.Root, "dev", false, anyCall) {
 			if slices.Contains([]string{cloud.ServerName, cloud.HubName, "sign-in", "address"}, f.What) {
 				got[f.What] = f.Fix
 				if f.Works != (f.Fix == "") || f.Works != (f.Fault == "") {

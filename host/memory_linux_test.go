@@ -56,7 +56,7 @@ func holdsInNeitherWay(t *testing.T, files map[string]string) {
 		}
 		return false
 	})
-	if all := Doctor(t.Context(), m.Root, "dev", false); !slices.ContainsFunc(all, func(n Finding) bool { return n.What == "memory of a run" && says(n.Note) }) {
+	if all := Doctor(t.Context(), m.Root, "dev", false, anyCall); !slices.ContainsFunc(all, func(n Finding) bool { return n.What == "memory of a run" && says(n.Note) }) {
 		t.Errorf("doctor says %+v", all)
 	}
 	c, err := m.Config(t.Context())

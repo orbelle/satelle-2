@@ -19,7 +19,7 @@ func TestDoctorNamesTheSettingThatLetsAServiceWeighTheDisk(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	note := func() string {
 		t.Helper()
-		findings := Doctor(t.Context(), dir, "", false)
+		findings := Doctor(t.Context(), dir, "", false, anyCall)
 		i := slices.IndexFunc(findings, func(f Finding) bool { return f.What == "weight" })
 		if i < 0 || !findings[i].Works || findings[i].Fix != "" {
 			t.Fatalf("doctor finds %+v", findings)
