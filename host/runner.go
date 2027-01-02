@@ -535,7 +535,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 		return nil, nil, false, err
 	}
 	s.env = append(s.env, "SATELLE_REPOSITORIES="+repositories)
-	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: limited(through, f.runMemory(s.config).Most), Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: limited(through, f.memoryFor(s.config, a)), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -604,7 +604,11 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	}
 	a.Command = filepath.Base(a.Command)
 	if c.spent != 0 {
-		return engine.Report{Verdict: engine.Cannot, Reason: f.outOfMemory(a.Command, c.spent), Barred: a.Kind == engine.KindCheck}, nil
+		script := a.Command
+		if f.scriptMemory(a) != 0 {
+			script = workAt(a) + ": " + script
+		}
+		return engine.Report{Verdict: engine.Cannot, Reason: f.outOfMemory(script, c.spent), Barred: a.Kind == engine.KindCheck}, nil
 	}
 	hide := hidesIn(c.signIn)
 	r := engine.Commands{Hide: hide}.Read(a, c.scratch, code, err)

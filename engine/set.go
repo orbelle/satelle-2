@@ -178,6 +178,7 @@ type Step struct {
 	Stuck      string
 	Hold       *Hold
 	Limit      Duration
+	Memory     *Memory  `json:",omitempty"`
 	AgentWait  Duration `toml:"agent_wait" json:",omitempty"`
 	When       When
 	End        bool
@@ -253,6 +254,7 @@ type Gate struct {
 	Carry       bool
 	CarryPaths  bool `toml:"carry_paths" json:",omitempty"`
 	Limit       Duration
+	Memory      *Memory  `json:",omitempty"`
 	Every       Duration `json:",omitempty"`
 	Room        Duration `json:",omitempty"`
 	Criteria    bool     `json:",omitempty"`

@@ -624,20 +624,25 @@ up = "3m"
 
 A run is one session of an agent, or one script of a step, a gate or a question. Without a limit it takes what it can get.
 A limit is an amount such as `"8G"`: a whole number above 0 with `M`, `G` or `T`, each 1024 times the one before. It is
-set in two places:
+set in three places:
 
 - The factory sets `run_memory` in `machines.toml`, for all machines, or `machines.NAME.run_memory` for one, which goes
   first. An amount that is none is refused by `satelle check`.
 - The user of a machine sets `run_memory` in `~/.config/satelle/machine.toml`, for the runs of each factory there. An amount
   that is none does not count, and `satelle status` names the fault. The limit of the factory still counts.
+- The factory sets `memory` at a step with `command`, or at a gate with `command` or `ask`, in a file of the workflows, for
+  the scripts of that step or gate alone. So a short script is ended long before it takes as much as a run of the tests may.
+  An amount that is none, and the key where no script runs, are refused by `satelle check`. An item goes by the version
+  of the workflows that it is under.
 
-Where both are set, the lower one counts. `satelle status` shows it with the file that it is from. A change counts for each
-run that starts after it.
+Where more than one is set, the lowest one counts. `satelle status` shows that of `run_memory` with the file that it is from,
+and not those of single steps and gates. A change of `run_memory` counts for each run that starts after it.
 
 The limit is for all processes of the run together, also for one that left its group of processes. When they go above it,
 all of them are ended at once. Satelle and the other runs go on. The ledger then says that the limit of memory ended the
 run, with the limit and the machine, and the verdict of the run is `cannot`: the item goes where it goes when the limit
-of time ends such a run.
+of time ends such a run. For a script with a `memory` of its own it names the step or the gate too, as in
+`gate turn at step first: look was ended: the limit of 512M of memory for one run ended it on MACHINE`.
 
 - A run with a limit gets no swap. Its files in a file system in memory, such as `/tmp` on many machines, count too.
 - What a run asks another service to start is outside the run and its limit: a container of Docker, a unit of `systemd-run`,
@@ -645,6 +650,7 @@ of time ends such a run.
 - The scripts of `machine.check` and of `checks`, the commands of `secrets.NAME.command` and the install of a tool have no such limit.
 - A machine that cannot hold the limit starts the run without it. `satelle status` then lists the machine under
   "machines lack" with "limit of memory of a run" and the reason, and `satelle doctor` gives the reason at "memory of a run".
+  Both do so for `memory` in the workflows in force as well, also without `run_memory`.
   See [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 
 ### How many stories a factory runs
@@ -1188,6 +1194,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
 | `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. For a step with `command` and `no_place` it is the most that the script may run, from its start to its end, and 2 minutes without this key. What comes before the script and after it does not count, nor do the `needs` and `gates` of the step, which have their own limits. What ends such work when its script does not start is at `steps.NAME.no_place`. |
+| `steps.NAME.memory` | The most memory that the script of this step and all its processes may take together: a whole number above 0 with `M`, `G` or `T`, as in `"512M"`. Above it they are ended, and the work could not be done. Where the machine has a `run_memory` too, the lower one counts. Without this key only `run_memory` holds. Only for a step with `command`. See "How much memory a run takes". Releases up to 2.3.505 cannot read this key and refuse the file. The first one that can is the first whose `satelle check` takes it; an older one says `unknown key`. Set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates`, or the one that reviews its action, is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |
@@ -1249,6 +1256,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
 | `gates.NAME.room` | The gate judges whether there is room for one more story at the step that `waits` names. It is told which stories finished within this length of time, up to now. See "A gate that judges the room". |
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. For a gate with `command` and `no_place` it is the most that the script may run, from its start to its end, and 2 minutes without this key. Such a gate could also not be done when its script has not started 10 minutes after it was asked, or when no result is there 10 minutes after the script ended. For a gate with `ask` the script `ask` has 2 minutes without this key, counted from when it was asked, and the wait for the answer has no end. |
+| `gates.NAME.memory` | The same as `steps.NAME.memory`, for the script of this gate. For a gate with `ask` it holds for `ask` and for `answer`, for each run by itself. Above it the gate could not be done. Only for a gate with `command` or `ask`. See "How much memory a run takes". Releases up to 2.3.505 cannot read this key and refuse the file. The first one that can is the first whose `satelle check` takes it; an older one says `unknown key`. Set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.apart` | With `true`, the gate is marked to run apart: it goes to a machine that runs no other marked gate of the same step and item, while one that may take it has a free place. For a gate with `review`, a machine where the agent itself works goes before that. `false` is the same as leaving it out. Not for a gate with `person` or `no_place`, nor for the one that `look.gate` names. Without effect at a gate with `ask`, which needs no place. See "Gates that run apart". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |

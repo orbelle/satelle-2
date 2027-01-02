@@ -422,7 +422,9 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if keepsApart != nil {
 		look(setApart, accessGood, again, keepsApart)
 	}
-	if limit := f.runMemory(c).Most; limit != 0 {
+	var inForce *engine.Set
+	f.Book.View(func(applied engine.Applied, _ engine.State) { inForce = applied.Sets[applied.Current] })
+	if limit := f.memoryToHold(c, inForce); limit != 0 {
 		look(holdsRun, accessGood, secretBad, func() error { return f.holdsMemory(ctx, c, limit) })
 	}
 	f.lookAtTools(ctx, tools, Tool.scoped, look)
