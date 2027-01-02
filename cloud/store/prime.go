@@ -740,32 +740,28 @@ var (
 )
 
 var hostsAtOnce = `(SELECT json_build_object('In', (SELECT ` + reachOf(calledMaker) + ` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1),
-		'Hosts', (SELECT json_agg(h ORDER BY h."ID") FROM (` + strings.NewReplacer("$2", "0", "$3", "$5", "$4", "$6", "$5", "NULL", "$6", "NULL", "h.aside::text", "h.aside", "h.agents::text", "h.agents", "h.offer::text", "h.offer").Replace(machinesWhere("", "NOT "+hasLeft)) + `)
-		h ("ID", "Machine", "Signed", "Seen", until, "HandedBack", "Serves", "Prime", "Gone", "left", "ForWork", "Principal", "Account", "Chose", "Attachments", picked, lost, gave, freed, despite, sum, "Version", "Aside", "Agents", "Offer"))))`
+		'Hosts', (SELECT json_agg(h ORDER BY h.id) FROM (` + strings.NewReplacer("$2", "0", "$3", "$5", "$4", "$6", "$5", "NULL", "$6", "NULL", "h.aside::text", "h.aside", "h.agents::text", "h.agents", "h.offer::text", "h.offer").Replace(machinesWhere("", "NOT "+hasLeft)) + `)
+		h (id, machine, signed_in_as, seen, until, handed_back, serves, prime, gone, "left", for_work, principal, account, chosen, attachments, picked, lost, gave, freed, despite, sum, version, aside, agents, offer))))`
 
 type living struct {
 	In    reach
-	Hosts []struct {
-		ID, Account                         int64
-		Machine, Signed, Principal, Version string
-		Chose                               string
-		Seen                                time.Time
-		HandedBack, Serves, Prime, Gone     bool
-		ForWork, Attachments                bool
-		Aside, Agents, Offer                json.RawMessage
-	}
+	Hosts []json.RawMessage
 }
 
 func (l *living) ScanBytes(text []byte) error { return whole.ReadText(text, l, nil) }
 
 func (l living) hosts() ([]cloud.Host, error) {
 	found := []cloud.Host{}
-	for _, h := range l.Hosts {
-		s := serving{Host: cloud.Host{ID: h.ID, Machine: h.Machine, Signed: h.Signed, ForWork: h.ForWork, Seen: h.Seen, Prime: h.Prime, HandedBack: h.HandedBack, Version: h.Version, Principal: h.Principal,
-			Gone: h.Gone, Serves: h.Serves, Attachments: h.Attachments}, chose: h.Chose}
-		if err := errors.Join(json.Unmarshal(h.Aside, &s.Aside), json.Unmarshal(h.Agents, &s.Agents), json.Unmarshal(h.Offer, &s.Offer)); err != nil {
+	for _, text := range l.Hosts {
+		var h struct {
+			cloud.Host
+			Account int64
+			Chosen  string
+		}
+		if err := json.Unmarshal(text, &h); err != nil {
 			return nil, err
 		}
+		s := serving{Host: h.Host, chose: h.Chosen}
 		in, _ := l.In.access(h.Account)
 		s.may(in.Rights)
 		found = append(found, s.Host)
