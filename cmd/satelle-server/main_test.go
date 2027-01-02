@@ -454,3 +454,51 @@ func TestTheServerStartsOnlyWithFormerAddressesThatCanBeOnes(t *testing.T) {
 		work.Close()
 	}
 }
+
+func TestTheServerStartsOnlyWithAddressesOfVersionOneThatCanBeOnes(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	t.Setenv("SATELLE_SERVER_FORMER_URLS", "https://old.example")
+	const setting, no = "SATELLE_SERVER_VERSION_ONE_URLS", " is not an https address with =main or =ended, such as https://www.satelle.example=main"
+	if !strings.Contains(usage, setting+" ") {
+		t.Errorf("the usage does not name %s", setting)
+	}
+	for value, says := range map[string]string{
+		"https://www.example":                                    "value 1" + no,
+		"https://www.example=":                                   "value 1" + no,
+		"https://www.example=parked":                             "value 1" + no,
+		"http://www.example=main":                                "value 1" + no,
+		"https://www.example/path=main":                          "value 1" + no,
+		"https://www.example=main,www.example=ended":             "value 2" + no,
+		"HTTPS://SERVER.EXAMPLE:443=main":                        "value 1 is the address in SATELLE_SERVER_BASE_URL",
+		"https://old.example:443=ended":                          "value 1 is also in SATELLE_SERVER_FORMER_URLS",
+		"https://www.example=main https://WWW.example:443=ended": "value 2 repeats an address",
+		"https://api.example=ended https://api.example=ended":    "value 2 repeats an address",
+		",": "it holds no address",
+	} {
+		t.Setenv(setting, value)
+		if err := opened(t); err == nil || err.Error() != setting+": "+says {
+			t.Errorf("with %q the server says %v, and not %q", value, err, says)
+		}
+	}
+	for value, answers := range map[string]map[string]int{
+		" ": {"https://www.example": http.StatusOK, "https://api.example": http.StatusOK},
+		"https://www.example=main,https://API.example:443=ended https://api.example:8443=ended": {
+			"https://www.example": http.StatusFound, "https://api.example": http.StatusGone, "https://api.example:8443": http.StatusGone, "https://server.example": http.StatusOK,
+		},
+	} {
+		t.Setenv(setting, value)
+		work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(io.Discard, "", 0)})
+		if err != nil {
+			t.Errorf("with %q the server does not start: %v", value, err)
+			continue
+		}
+		for address, status := range answers {
+			answer, asks := httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, address+"/", nil)
+			work.Handler.ServeHTTP(answer, asks)
+			if answer.Code != status || work.Elsewhere(asks.Host) != (status != http.StatusOK) {
+				t.Errorf("with %q a page at %s is answered %d, and not %d, and its health is left to the work: %t", value, address, answer.Code, status, work.Elsewhere(asks.Host))
+			}
+		}
+		work.Close()
+	}
+}

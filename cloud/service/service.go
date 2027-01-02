@@ -41,10 +41,11 @@ type Program struct {
 }
 
 type Work struct {
-	Handler http.Handler
-	Known   func(context.Context) (int, error)
-	Tell    func(context.Context, cloud.Copy) error
-	Close   func()
+	Handler   http.Handler
+	Elsewhere func(name string) bool
+	Known     func(context.Context) (int, error)
+	Tell      func(context.Context, cloud.Copy) error
+	Close     func()
 }
 
 type Service struct {
@@ -122,7 +123,7 @@ func (p Program) serve(ctx context.Context, args []string, logs io.Writer) error
 	defer work.Close()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+cloud.HealthPath, p.health(work.Known, s.Log))
-	handler := s.Report.Watch(through(mux, work.Handler, *proxy))
+	handler := s.Report.Watch(through(mux, work, *proxy))
 	servers := []*http.Server{{Handler: handler}, {Handler: metricsOnly(s.Report)}}
 	ended := make(chan error, len(public)+len(private))
 	at := ""
@@ -174,9 +175,9 @@ func copyID(at string) string {
 	return strings.TrimSpace(name + " " + at)
 }
 
-func through(own *http.ServeMux, work http.Handler, proxy bool) http.Handler {
+func through(own *http.ServeMux, work Work, proxy bool) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == cloud.HealthPath {
+		if r.URL.Path == cloud.HealthPath && (work.Elsewhere == nil || !work.Elsewhere(r.Host)) {
 			own.ServeHTTP(w, r)
 			return
 		}
@@ -184,7 +185,7 @@ func through(own *http.ServeMux, work http.Handler, proxy bool) http.Handler {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		work.ServeHTTP(w, r)
+		work.Handler.ServeHTTP(w, r)
 	})
 }
 

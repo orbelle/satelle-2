@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -32,6 +33,7 @@ var (
 
 const (
 	formerSetting = "SATELLE_SERVER_FORMER_URLS"
+	parkedSetting = "SATELLE_SERVER_VERSION_ONE_URLS"
 	hubSetting    = "SATELLE_SERVER_HUB_URL"
 	hubLogin      = "SATELLE_SERVER_HUB_LOGIN"
 	hubPassword   = "SATELLE_SERVER_HUB_PASSWORD"
@@ -66,6 +68,12 @@ After the server got another address:
 
   SATELLE_SERVER_FORMER_URLS         the https addresses that it had before, with a space or a comma between them. Machines go on there, keys and checks sign in there,
                                      and a link to a page there leads to SATELLE_SERVER_BASE_URL. Without it the server has one address
+
+Where version 1 of Satelle was before. A server that never was version 1 leaves it out:
+
+  SATELLE_SERVER_VERSION_ONE_URLS    the other https addresses that version 1 had, each with =main or =ended behind it, and a space or a comma between them.
+                                     One with =main leads to the same path at SATELLE_SERVER_BASE_URL. One with =ended says that Satelle 1.x is parked.
+                                     With at least one of them, the paths that only version 1 had are answered too: they lead on or say what has ended
 
 With satelle-hub, which does the work of the machines:
 
@@ -172,6 +180,9 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if c.Former, err = formers(c.Base); err != nil {
 		return none, err
 	}
+	if c.Leads, c.Ended, err = versionOne(c.Base, c.Former); err != nil {
+		return none, err
+	}
 	if os.Getenv(hubSetting) != "" {
 		var err error
 		if c.Hub, err = service.Origin(hubSetting); err != nil {
@@ -239,7 +250,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	}
 	site := web.New(c, provider, s, held, machine.New(s, hosts, c.Contents))
 	works.Go(func() { site.Run(running) })
-	return service.Work{Handler: site, Known: hosts.Known, Tell: hosts.Tell, Close: func() {
+	return service.Work{Handler: site, Elsewhere: site.Elsewhere, Known: hosts.Known, Tell: hosts.Tell, Close: func() {
 		if c.Slack != nil {
 			c.Slack.Close()
 		}
@@ -269,19 +280,27 @@ func each(list string) []string {
 	return strings.FieldsFunc(list, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 }
 
+func besides(base, value, not string) (string, error) {
+	address, err := cloud.Origin(value)
+	if err != nil || !strings.HasPrefix(address, "https://") {
+		return "", errors.New(not)
+	}
+	address = strings.TrimSuffix(address, ":443")
+	if address == strings.TrimSuffix(base, ":443") {
+		return "", errors.New("is the address in SATELLE_SERVER_BASE_URL")
+	}
+	return address, nil
+}
+
 func formers(base string) (former []string, err error) {
 	set := os.Getenv(formerSetting)
 	if strings.TrimSpace(set) == "" {
 		return nil, nil
 	}
 	for i, value := range each(set) {
-		address, err := cloud.Origin(value)
-		if err != nil || !strings.HasPrefix(address, "https://") {
-			return nil, fmt.Errorf("%s: value %d is not an https address, such as https://old.satelle.example", formerSetting, i+1)
-		}
-		address = strings.TrimSuffix(address, ":443")
-		if address == strings.TrimSuffix(base, ":443") {
-			return nil, fmt.Errorf("%s: value %d is the address in SATELLE_SERVER_BASE_URL", formerSetting, i+1)
+		address, err := besides(base, value, "is not an https address, such as https://old.satelle.example")
+		if err != nil {
+			return nil, fmt.Errorf("%s: value %d %w", formerSetting, i+1, err)
 		}
 		former = append(former, address)
 	}
@@ -289,6 +308,40 @@ func formers(base string) (former []string, err error) {
 		return nil, fmt.Errorf("%s: it holds no address", formerSetting)
 	}
 	return former, nil
+}
+
+func versionOne(base string, former []string) (leads, ended []string, err error) {
+	set := os.Getenv(parkedSetting)
+	if strings.TrimSpace(set) == "" {
+		return nil, nil, nil
+	}
+	const not = "is not an https address with =main or =ended, such as https://www.satelle.example=main"
+	for i, value := range each(set) {
+		refuse := func(says error) ([]string, []string, error) {
+			return nil, nil, fmt.Errorf("%s: value %d %w", parkedSetting, i+1, says)
+		}
+		named, does, _ := strings.Cut(value, "=")
+		if does != "main" && does != "ended" {
+			return refuse(errors.New(not))
+		}
+		address, err := besides(base, named, not)
+		switch {
+		case err != nil:
+			return refuse(err)
+		case slices.Contains(former, address):
+			return refuse(errors.New("is also in " + formerSetting))
+		case slices.Contains(leads, address) || slices.Contains(ended, address):
+			return refuse(errors.New("repeats an address"))
+		case does == "main":
+			leads = append(leads, address)
+		default:
+			ended = append(ended, address)
+		}
+	}
+	if len(leads)+len(ended) == 0 {
+		return nil, nil, fmt.Errorf("%s: it holds no address", parkedSetting)
+	}
+	return leads, ended, nil
 }
 
 func checks() (keys []ed25519.PublicKey, factory string, err error) {
