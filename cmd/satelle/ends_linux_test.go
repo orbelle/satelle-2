@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -178,6 +180,32 @@ func TestACommandThatIsToldToEndWhileItWritesTheStateLeavesARightOne(t *testing.
 	for i, args := range reads {
 		if anew := w.shows(args); !reflect.DeepEqual(kept[i], anew) {
 			t.Errorf("after the write was ended %v shows\n%v\nand of the whole ledger\n%v", args, kept[i], anew)
+		}
+	}
+}
+
+func TestACommandThatCannotReadTheLedgerToItsEndFailsAndPrintsNoWholeJSON(t *testing.T) {
+	t.Parallel()
+	w := newNoted(t)
+	const id, tagged = "sto_00000000", 12
+	broken := 0
+	w.grow(func(g *grown, b *engine.Book) {
+		g.notes(b, "sto", 1, "said", false)
+		g.adds(tagged, engine.OpTagged, id, "first", strings.Repeat("x", 20<<10))
+		broken = len(g.events)
+		g.adds(1, "host.checked", "", "", "it is so")
+	})
+	w.losesItsState()
+	w.ok("status")
+	w.onLedger(fmt.Sprintf("DROP TRIGGER events_fixed; UPDATE events SET event = json_set(event, '$.At', 7) WHERE sequence = %d", broken))
+	for _, args := range [][]string{{"query", question(`"stories":{},"events":{"give":["evidence"]}`)}, {"log", id, "--json"}} {
+		out, err := w.command(args...).Output()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || len(exit.Stderr) == 0 {
+			t.Errorf("%q ends with %v", args, err)
+		}
+		if len(out) == 0 || json.Valid(out) {
+			t.Errorf("%q prints %d bytes, and whether they are whole JSON is %t", args, len(out), json.Valid(out))
 		}
 	}
 }

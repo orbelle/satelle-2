@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -478,32 +479,49 @@ func (f *Factory) Awaits(id string) (awaits string) {
 	return awaits
 }
 
-func (f *Factory) Items() []engine.Item {
-	items := []engine.Item{}
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
-			items = append(items, *state.Items[id])
+func (f *Factory) EachItem(see func(engine.Item) error) error {
+	var order []string
+	f.Book.View(func(_ engine.Applied, state engine.State) { order = slices.Clone(state.Order) })
+	for _, id := range order {
+		var it engine.Item
+		f.Book.View(func(_ engine.Applied, state engine.State) { it = *state.Items[id] })
+		if err := see(it); err != nil {
+			return err
 		}
-	})
-	return items
+	}
+	return nil
 }
 
-func (f *Factory) EachEvent(see func(ledger.Event) error) (err error) {
-	failed := f.store.each(func(e ledger.Event) bool {
-		err = see(e)
-		return err == nil
-	}, "SELECT event FROM events ORDER BY sequence")
-	return cmp.Or(err, failed)
+func (f *Factory) EachEvent(see func(ledger.Event) error) error {
+	return f.store.through(see, "SELECT event FROM events ORDER BY sequence")
 }
 
 func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if id == "" {
 		return f.store.Read(0)
 	}
-	of, err := f.store.about(id)
-	if err == nil && f.reads == nil {
-		err = f.Book.Follow()
+	each, err := f.EachOf(id)
+	if err != nil {
+		return nil, err
 	}
+	var of []ledger.Event
+	err = each(func(e ledger.Event) error {
+		of = append(of, e)
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return of, nil
+}
+
+func (f *Factory) EachOf(id string) (each func(see func(ledger.Event) error) error, err error) {
+	if f.reads == nil {
+		if err := f.Book.Follow(); err != nil {
+			return nil, err
+		}
+	}
+	last, err := f.store.last()
 	if err != nil {
 		return nil, err
 	}
@@ -511,6 +529,7 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if err != nil {
 		return nil, err
 	}
+	var made []ledger.Event
 	for _, story := range born.Stories {
 		e, err := f.store.born(story)
 		if err != nil {
@@ -522,9 +541,29 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 				return nil, err
 			}
 			e.Evidence = string(alone)
-			of = append(of, e)
+			made = append(made, e)
 		}
 	}
-	slices.SortFunc(of, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
-	return of, nil
+	slices.SortFunc(made, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	return func(see func(ledger.Event) error) error {
+		left := made
+		upTo := func(sequence uint64) error {
+			for ; len(left) != 0 && left[0].Sequence < sequence; left = left[1:] {
+				if err := see(left[0]); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		err := f.store.through(func(e ledger.Event) error {
+			if err := upTo(e.Sequence); err != nil {
+				return err
+			}
+			return see(e)
+		}, "SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? AND sequence <= ? ORDER BY sequence", id, int64(last))
+		if err != nil {
+			return err
+		}
+		return upTo(math.MaxUint64)
+	}, nil
 }

@@ -2,6 +2,7 @@ package query
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -455,22 +456,119 @@ func (t *Telling) At(f *Facts) Line {
 	return Line{Version: Version, Last: t.last}
 }
 
-func (t *Telling) Whole(f *Facts) (Line, error) {
+func (t *Telling) Stands(f *Facts) (map[string]Given, error) {
 	t.turn, t.restTurn = time.Time{}, time.Time{}
 	given, all := map[string]Given{}, []told{}
 	for _, a := range t.question.asks {
+		if a.part.stream {
+			continue
+		}
 		rows, err := t.rows(a, f, true)
 		if err != nil {
-			return Line{}, err
+			return nil, err
 		}
 		if given[a.part.name] = whole(rows); a.part.rest {
 			all = append(all, rows...)
 		}
 	}
 	t.digests(all)
+	return given, nil
+}
+
+func (t *Telling) Whole(f *Facts, anew bool, out io.Writer) error {
+	given, err := t.Stands(f)
+	if err != nil {
+		return err
+	}
 	line := t.At(f)
-	line.Parts = given
-	return line, nil
+	line.Anew = anew
+	head, err := line.JSON()
+	if err != nil {
+		return err
+	}
+	before := string(bytes.TrimSuffix(head, []byte("}\n"))) + `,"parts":{`
+	asks := slices.SortedFunc(slices.Values(t.question.asks), func(a, b ask) int { return strings.Compare(a.part.name, b.part.name) })
+	for _, a := range asks {
+		if _, err := fmt.Fprintf(out, "%s%q:", before, a.part.name); err != nil {
+			return err
+		}
+		if before = ","; a.part.stream {
+			err = a.streams(f, out)
+		} else {
+			err = writes(out, given[a.part.name])
+		}
+		if err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(out, "}}\n")
+	return err
+}
+
+func writes(out io.Writer, g Given) error {
+	text, err := encoded(g)
+	if err == nil {
+		_, err = out.Write(bytes.TrimSpace(text))
+	}
+	return err
+}
+
+func (a ask) streams(f *Facts, out io.Writer) error {
+	if _, err := io.WriteString(out, `{"whole":true,"rows":[`); err != nil {
+		return err
+	}
+	given, before := 0, ""
+	write := func(r row) (more bool, err error) {
+		text, err := a.text(r)
+		if err == nil {
+			_, err = io.WriteString(out, before+text)
+		}
+		given, before = given+1, ","
+		return a.most == 0 || given < a.most, err
+	}
+	var err error
+	if a.byID() {
+		err = a.fitting(f, write)
+	} else {
+		err = a.sorted(f, write)
+	}
+	if err == nil {
+		_, err = io.WriteString(out, "]}")
+	}
+	return err
+}
+
+func (a ask) fitting(f *Facts, see func(row) (more bool, err error)) (err error) {
+	failed := a.part.each(f, looking{a, true, func(of any) bool {
+		r, more := row{a.part, of}, true
+		if fits, _ := a.fits(f, r); fits {
+			more, err = see(r)
+		}
+		return more && err == nil
+	}})
+	return cmp.Or(err, failed)
+}
+
+func (a ask) sorted(f *Facts, see func(row) (more bool, err error)) error {
+	var down []bool
+	for _, by := range a.order {
+		down = append(down, by.down)
+	}
+	return f.Sorted(down, func(add func(id int64, by []any) error) error {
+		return a.fitting(f, func(r row) (bool, error) { return true, add(r.value(0).(int64), a.by(r)) })
+	}, func(id int64) (more bool, err error) {
+		found := false
+		one := ask{part: a.part, where: []condition{{one: []any{id}}}}
+		err = one.fitting(f, func(r row) (bool, error) {
+			found = true
+			more, err = see(r)
+			return false, err
+		})
+		if err == nil && !found {
+			err = fmt.Errorf("entry %d of the ledger was there, and is gone", id)
+		}
+		return more, err
+	})
 }
 
 func (t *Telling) From(f *Facts, rest string) error {
@@ -585,6 +683,29 @@ func (t *Telling) digests(rows []told) {
 	t.last.Rest = hex.EncodeToString(sum.Sum(nil)[:8])
 }
 
+func (a ask) fits(f *Facts, r row) (fits bool, next time.Time) {
+	for _, c := range a.where {
+		if !c.moves() && !c.fits(r.value(c.field), f.At) {
+			return false, next
+		}
+	}
+	fits = true
+	for _, c := range a.where {
+		if c.moves() {
+			next = sooner(next, c.turns(r.value(c.field), f.At), f.At)
+			fits = fits && c.fits(r.value(c.field), f.At)
+		}
+	}
+	return fits, next
+}
+
+func (a ask) by(r row) (values []any) {
+	for _, by := range a.order {
+		values = append(values, r.value(by.field))
+	}
+	return values
+}
+
 func (t *Telling) rows(a ask, f *Facts, whole bool) (given []told, err error) {
 	turn := &t.turn
 	if a.part.rest {
@@ -600,29 +721,13 @@ func (t *Telling) rows(a ask, f *Facts, whole bool) (given []told, err error) {
 	var fit []chosen
 	see := func(of any) bool {
 		r := row{a.part, of}
-		for _, c := range a.where {
-			if !c.moves() && !c.fits(r.value(c.field), f.At) {
-				return true
-			}
-		}
-		next, fits := time.Time{}, true
-		for _, c := range a.where {
-			if c.moves() {
-				next = sooner(next, c.turns(r.value(c.field), f.At), f.At)
-				fits = fits && c.fits(r.value(c.field), f.At)
-			}
-		}
+		fits, next := a.fits(f, r)
 		if !a.part.stream {
 			*turn = sooner(*turn, next, f.At)
 		}
-		if !fits {
-			return true
+		if fits {
+			fit = append(fit, chosen{r, a.by(r)})
 		}
-		one := chosen{row: r}
-		for _, by := range a.order {
-			one.by = append(one.by, r.value(by.field))
-		}
-		fit = append(fit, one)
 		return !a.part.stream || !whole || a.most == 0 || !a.byID() || len(fit) < a.most
 	}
 	if err := a.part.each(f, looking{a, whole, see}); err != nil {

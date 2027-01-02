@@ -358,7 +358,7 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 
 func rowsOf(t *testing.T, f *query.Facts, parts string) (rows []map[string]any) {
 	t.Helper()
-	line, err := reads(t, parts).Tell().Whole(f)
+	line, err := wholly(reads(t, parts).Tell(), f)
 	if err != nil {
 		t.Fatal(err)
 	}
