@@ -75,6 +75,31 @@ that does not is the first whose `satelle help` says that each command takes it.
 [Factories on machines of your own](MACHINES.md) says when a second machine is worth it, what loads a machine, and how a
 busy one shows.
 
+### When something is wrong
+
+Begin with `satelle doctor`. It changes nothing, and answers within 10 seconds, or within 30 when it has to ask an agent.
+It answers in three parts, and a part in which nothing is wrong is one line:
+
+- **This machine**: the service and the serve, the release, git, the folder for temporary files, the sign-in and whether
+  the server and the hub answer, the tools, the repositories and the agents. An agent whose last result is good is not
+  asked again. Every other one is asked, all at the same time.
+- **The files of the factory**: the ledger, the applied commit, and the committed files of `.satelle`.
+- **The work that stands still**: the items that `satelle status` says nothing moves, and those that came no nearer to
+  their end in [the time that the factory sets](SUBSTRATE.md#how-long-an-item-may-stand-still). Items with the same cause
+  are one entry.
+
+Each fault has its cause and, after `fix:`, the one next command. A word in capitals, such as `FILE` or `BACKUP`, is for
+you to fill in. Run the command, and then `satelle doctor` again.
+
+- `note` is something to know that is no fault.
+- `nothing to do about` counts the agents at their limit and the items that wait for a time or for a person.
+- `not looked at in time` names what took too long. That is no fault. A ledger without a kept state, as after an update, is
+  read whole, which can take longer than doctor waits: `satelle status` makes the state.
+- With a kept state, doctor checks the hashes of the ledger from that state on, and not those before it.
+- It ends with an error when it names a fault, and without one otherwise.
+- With `--json` each entry has `Part`: `machine`, `files` or `work`. What works is listed there too. An entry on the work has
+  the IDs in `Items`. `Waits` marks what is only counted, and `Missed` what was not looked at in time.
+
 ### Start from a factory that works
 
 ```sh

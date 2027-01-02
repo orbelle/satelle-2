@@ -686,7 +686,7 @@ func (w *world) faults() map[string]string {
 	text, _ := w.run("doctor")
 	status := w.ok("status")
 	for what, fix := range found {
-		if !strings.Contains(text, "fault  "+what+": ") || !strings.Contains(text, "fix: "+fix) || !strings.Contains(status, ": "+fix) {
+		if !regexp.MustCompile(`(?m)^fault  (service[^:]*, )?`+what+`[:,]`).MatchString(text) || !strings.Contains(text, "fix: "+fix) || !strings.Contains(status, ": "+fix) {
 			w.t.Errorf("%s with %q is not in doctor or status:\n%s\n%s", what, fix, text, status)
 		}
 	}
@@ -697,7 +697,11 @@ func (w *world) faults() map[string]string {
 			w.t.Errorf("doctor --json does not name %s", what)
 		}
 	}
-	if n := strings.Count(text, "fault  service"); n != len(found) {
+	commands := map[string]bool{}
+	for _, fix := range found {
+		commands[fix] = true
+	}
+	if n := strings.Count(text, "fault  service"); n != len(commands) {
 		w.t.Errorf("doctor finds %d faults of the service, and status %v:\n%s", n, found, text)
 	}
 	return found
@@ -831,7 +835,7 @@ func TestAServiceOfAnotherCopyIsNoFault(t *testing.T) {
 	w.wants("another copy runs", map[string]string{})
 	want := "it runs " + theirs + ", " + line(older)
 	out, _ := w.run("doctor")
-	if status := w.ok("status"); !strings.Contains(status, want) || !strings.Contains(out, "ok     service: "+want) ||
+	if status := w.ok("status"); !strings.Contains(status, want) || !strings.Contains(out, "note   service: "+want) ||
 		!strings.Contains(status, "the service runs, starts at boot, and works for this factory") {
 		t.Errorf("status and doctor do not say %q:\n%s\n%s", want, status, out)
 	}
@@ -851,7 +855,7 @@ func TestAnotherCopyThatCannotWorkIsAFault(t *testing.T) {
 	const anew = "satelle service install --replace"
 	for _, act := range []string{"story", "check"} {
 		w.replaceProgram(theirs, "if test \"$1\" = "+act+"; then echo first >&2; echo \"it knows no "+act+" of this kind\" >&2; exit 1; fi\nexec "+built[older]+" \"$@\"")
-		w.wants("it refuses "+act, map[string]string{there: "'" + theirs + "' update, or " + anew})
+		w.wants("it refuses "+act, map[string]string{there: anew})
 		if said := w.finding(there).Fault; said != "it runs "+theirs+", "+line(older)+", which cannot work for this factory: it knows no "+act+" of this kind" {
 			t.Errorf("doctor says %s", said)
 		}

@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -449,6 +450,13 @@ func (f *Factory) ActsHere(ctx context.Context, by Caller, act string) error {
 	return nil
 }
 
+const (
+	oneAnswer   = 3 * time.Second
+	allAnswers  = 7 * time.Second
+	asksAddress = time.Second
+	asksAll     = "satelle services"
+)
+
 func (d *doctor) joined(ctx context.Context) {
 	j, err := d.f.joined()
 	if err != nil {
@@ -457,39 +465,51 @@ func (d *doctor) joined(ctx context.Context) {
 	if j == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, answering)
+	ctx, cancel := context.WithTimeout(ctx, allAnswers)
 	defer cancel()
-	login := "satelle login " + j.Server
-	answers := d.service(ctx, cloud.ServerName, j.Server, login)
-	d.f.Tells(func(fault string) {
-		d.found("address", errors.New(fault), "mend the address of the hub in the settings of the server, as docs/HOSTING.md says")
-	})
-	s, err := d.f.signedIn(ctx, j.Server)
+	answers := d.service(ctx, cloud.ServerName, j.Server, "curl -sS "+word(j.Server+cloud.HealthPath))
+	s, err := client.SignedIn(j.Server)
 	if err != nil {
-		d.found("sign-in", err, login)
+		d.found("sign-in", err, "satelle login "+j.Server)
 		return
 	}
+	if answers {
+		asked, cancel := context.WithTimeout(ctx, asksAddress)
+		hub, err := client.HubOf(asked, j.Server)
+		cancel()
+		if err != nil {
+			d.found("address", fmt.Errorf("%w; whoever runs the server mends it in its settings, as docs/HOSTING.md says", err), "curl -sS "+word(j.Server+cloud.AddressPath))
+		}
+		s.Hub = cmp.Or(hub, s.Hub)
+	}
 	if s.Hub != s.Server {
-		answers = d.service(ctx, cloud.HubName, s.Hub, login)
+		answers = d.service(ctx, cloud.HubName, s.Hub, asksAll)
 	}
 	if !answers {
+		d.missed("sign-in")
 		return
 	}
 	_, err = s.Head(ctx, j.Name)
-	fix := login
-	if client.Status(err) == http.StatusNotFound {
+	fix := asksAll
+	switch {
+	case client.Status(err) == http.StatusUnauthorized:
+		fix = "satelle login " + j.Server
+	case client.Status(err) == http.StatusNotFound, client.Removed(err):
 		fix = "satelle join " + j.Server
+	case client.Away(err):
+		err = fmt.Errorf("%s answers too slowly or not at all: %w", s.Hub, err)
 	}
 	d.found("sign-in", err, fix)
 }
 
-func (d *doctor) service(ctx context.Context, name, address, login string) bool {
+func (d *doctor) service(ctx context.Context, name, address, fix string) bool {
+	ctx, cancel := context.WithTimeout(ctx, oneAnswer)
+	defer cancel()
 	err := client.Answers(ctx, name, address)
-	fix := "on its machine, " + name + " serve; and if its address has changed, " + login
-	if errors.Is(err, client.ErrDatabase) {
-		fix = "on its machine, start its database; and if that runs, satelle-server serve, which sets it up"
-	}
-	if err != nil {
+	switch {
+	case ctx.Err() != nil && err != nil:
+		err = fmt.Errorf("%s: it answers too slowly or not at all: %w", address, err)
+	case err != nil:
 		err = fmt.Errorf("%s: %w", address, err)
 	}
 	return d.found(name, err, fix)

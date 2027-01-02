@@ -119,7 +119,7 @@ func TestCommandsThatStartTogetherMakeTheStateOnce(t *testing.T) {
 		},
 	} {
 		spoils()
-		first := w.reading("doctor")
+		first := w.reading("brief")
 		showing, listing := other.starts(show...), other.starts(list...)
 		all := []*testutil.Program{showing, listing, other.starts("status"), other.starts("query", question(`"stories":{}`))}
 		other.wait(all...)
@@ -142,7 +142,7 @@ func TestOnlyOneCommandOfAUserReadsAWholeLedgerAtATime(t *testing.T) {
 	other := w.other()
 	stories := question(`"stories":{}`)
 	w.readsForever(whileEarly)
-	for _, args := range [][]string{{"doctor"}, {"brief"}, {"query", "--follow", stories}, {"status"}} {
+	for _, args := range [][]string{{"brief"}, {"query", "--follow", stories}, {"status"}} {
 		if args[0] == "status" {
 			w.losesItsState()
 		}
@@ -158,7 +158,7 @@ func TestOnlyOneCommandOfAUserReadsAWholeLedgerAtATime(t *testing.T) {
 		first.Kill()
 		other.succeed(rest...)
 		doctor.Wait()
-		if said := doctor.Said(); !strings.Contains(said, "ok     ledger") {
+		if said := doctor.Said(); strings.Contains(said, "fault  ledger") {
 			t.Errorf("doctor waited for %v and says\n%s", args, said)
 		}
 		other.until("the question that follows is answered", func() bool {
@@ -202,7 +202,7 @@ func TestACommandThatWaitsForItsTurnEndsSoon(t *testing.T) {
 	before := other.entries("", "")
 	stories := question(`"stories":{}`)
 	w.readsForever(whileEarly)
-	first := w.reading("doctor")
+	first := w.reading("brief")
 	other.losesItsState()
 	t.Run("told", func(t *testing.T) {
 		for name, told := range toldToEnd {
@@ -231,7 +231,7 @@ func TestACommandWithAKeptStateWaitsForNoOther(t *testing.T) {
 	other := w.other()
 	other.ok("status")
 	w.readsForever(whileEarly)
-	first := w.reading("doctor")
+	first := w.reading("brief")
 	for _, args := range [][]string{{"story", "ls"}, {"status"}, {"query", question(`"stories":{}`)}} {
 		other.ok(args...)
 	}
@@ -268,7 +268,7 @@ func TestServeStartsWhileACommandMakesTheState(t *testing.T) {
 	other := w.other()
 	other.ok("login", c.URL)
 	w.readsForever(whileEarly)
-	first := w.reading("doctor")
+	first := w.reading("brief")
 	other.losesItsState()
 	other.serve()
 	other.until("serve keeps the state that it made", other.keepsState)
@@ -390,7 +390,7 @@ func TestAMachineBecomesAWorkerWhileACommandMakesTheState(t *testing.T) {
 	for _, settings := range []string{filepath.Join(r.stage, ".config"), filepath.Join(r.home, "settings")} {
 		one := *w
 		one.env = append(slices.Clone(w.env), "XDG_CONFIG_HOME="+settings)
-		reading = append(reading, one.reading("doctor"))
+		reading = append(reading, one.reading("brief"))
 	}
 	r.whole(r.worker(""))
 	r.until("the machine has the ledger", func() bool { return exists(filepath.Join(r.root(), ".satelle", "runtime", "ledger.db")) })
@@ -418,7 +418,7 @@ func TestAMachineStartsAsAWorkerWhileACommandMakesTheState(t *testing.T) {
 	other.until("the ledger is sent", func() bool { s := other.status(); return s.Serving && s.Joined.Unsent == 0 })
 	other.stop()
 	w.readsForever(whileEarly)
-	first := w.reading("doctor")
+	first := w.reading("brief")
 	root := filepath.Join(w.stage, "new")
 	cmd := other.command("worker", "--start")
 	cmd.Dir = w.stage

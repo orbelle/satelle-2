@@ -241,13 +241,16 @@ func TestStatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
 		}
 	}
 	w.repair("coder-model")
-	before := w.checks("coder-model")
+	before, others := w.checks("coder-model"), w.checks("planner-model")
 	var found []host.Finding
 	w.json(&found, "doctor")
 	for _, name := range []string{"planner", "coder", "writer", "reviewer"} {
 		if !slices.ContainsFunc(found, func(f host.Finding) bool { return f.What == "agent "+name+" in child" && f.Works }) {
 			t.Errorf("doctor does not say that %s works: %+v", name, found)
 		}
+	}
+	if n := w.checks("planner-model") - others; n != 0 {
+		t.Errorf("an agent whose last result is good was asked %d times", n)
 	}
 	if n := w.checks("coder-model"); n != before+2 || w.agent("coder").State != cloud.Failing {
 		t.Errorf("the agent was asked %d times, and not by doctor alone in two repositories", n-before)
@@ -287,8 +290,8 @@ func TestDoctorAndStatusUseTheSameWords(t *testing.T) {
 		if n.State != a.State || !n.Until.Equal(a.Until) || n.Works != (a.State == cloud.Working) {
 			t.Errorf("status says %+v, and doctor %+v", a, n)
 		}
-		if want := "agent " + a.Name + " in child: " + words[a.Name]; !strings.Contains(text, want) {
-			t.Errorf("doctor does not say %q:\n%s", want, text)
+		if want := "agent " + a.Name + " in child, agent " + a.Name + " in factory: " + words[a.Name]; strings.Contains(text, want) != (a.State == cloud.Failing) {
+			t.Errorf("doctor says %q only of an agent that fails:\n%s", want, text)
 		}
 		if a.State != cloud.Working && !strings.Contains(status, words[a.Name]) {
 			t.Errorf("status does not say %q:\n%s", words[a.Name], status)
@@ -305,23 +308,18 @@ func TestDoctorDoesNotAskAnAgentAtItsLimit(t *testing.T) {
 		t.Helper()
 		before := w.checks("coder-model")
 		out, err := w.run("doctor")
-		if n := w.checks("coder-model") - before; err == nil || n != asked {
+		if n := w.checks("coder-model") - before; n != asked {
 			t.Errorf("%s doctor asked the agent %d times and not %d: %v", when, n, asked, err)
 		}
-		for _, where := range []string{"child", "factory"} {
-			want := "fault  agent coder in " + where + ": at its limit until " + clock(until) + ": claude: You've hit your 5-hour limit"
-			_, after, ok := strings.Cut(out, want)
-			_, fix, _ := strings.Cut(after, "\n")
-			if !ok || !strings.HasPrefix(fix, "       fix: satelle doctor, once that time has passed") {
-				t.Errorf("%s doctor does not say %q with its repair:\n%s", when, want, out)
-			}
+		if !strings.Contains(out, "\nnothing to do about: 1 agent at the limit") || strings.Contains(out, "agent coder in ") {
+			t.Errorf("%s doctor does not only count the agent:\n%s", when, out)
 		}
 	}
-	is("before serve", 1)
+	is("before serve", 2)
 	w.story("Part one", part("one", "2", "2"))
 	w.serve()
 	w.until("the limit is in the ledger", func() bool { return len(w.entries("", "limited")) == 1 })
-	w.until("the check is kept", func() bool { return w.checks("coder-model") == 2 && strings.Contains(w.kept(), "coder-model") })
+	w.until("the check is kept", func() bool { return w.checks("coder-model") == 3 && strings.Contains(w.kept(), "coder-model") })
 	w.stop()
 	is("after serve", 0)
 	w.must(os.Remove(w.path("runtime/agents.json")))
@@ -353,15 +351,13 @@ func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
 	if n := found["tool quill 1.2"]; !n.Works {
 		t.Errorf("of a tool that is right doctor says %+v", n)
 	}
-	const run = "run satelle machine tools in the folder of this factory on that machine"
-	const either = "on the PATH of its login shell, or " + run
 	for what, want := range map[string][2]string{
-		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + either},
-		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + either},
-		"tool ink 4":   {ink + " is not the right one: ink --version does not say 4: ink 3", run},
-		"tool seal 5":  {"seal is not on the PATH", "install seal 5 from " + from + "seal " + either},
-		"tool chalk 7": {"chalk is not on the PATH; it is for repository child", "install chalk 7 from " + from + "chalk " + either},
-		"tool slate 8": {"slate is not on the PATH; it is for workflow article and workflow delivery", "install slate 8 from " + from + "slate " + either},
+		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "satelle machine tools"},
+		"tool pen 3":   {"pen is not on the PATH", "satelle machine tools"},
+		"tool ink 4":   {ink + " is not the right one: ink --version does not say 4: ink 3", "satelle machine tools"},
+		"tool seal 5":  {"seal is not on the PATH", "satelle machine tools"},
+		"tool chalk 7": {"chalk is not on the PATH; it is for repository child", "satelle machine tools"},
+		"tool slate 8": {"slate is not on the PATH; it is for workflow article and workflow delivery", "satelle machine tools"},
 	} {
 		if n := found[what]; n.Works || n.Fault != want[0] || n.Fix != want[1] {
 			t.Errorf("of %s doctor says %+v", what, n)

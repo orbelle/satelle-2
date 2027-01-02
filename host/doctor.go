@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -10,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -17,22 +20,50 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+const (
+	PartMachine = "machine"
+	PartFiles   = "files"
+	PartWork    = "work"
+
+	WaitsForTime   = "for a time"
+	WaitsForPerson = "for somebody outside"
+)
+
+const (
+	looksFor  = 8 * time.Second
+	agentsFor = 17 * time.Second
+	endsIn    = 3 * time.Second
+)
+
 type Finding struct {
-	What  string
-	Works bool
-	State string    `json:",omitempty"`
-	Until time.Time `json:",omitzero"`
-	Fault string    `json:",omitempty"`
-	Note  string    `json:",omitempty"`
-	Fix   string    `json:",omitempty"`
+	What   string
+	Part   string `json:",omitempty"`
+	Works  bool
+	State  string    `json:",omitempty"`
+	Until  time.Time `json:",omitzero"`
+	Fault  string    `json:",omitempty"`
+	Note   string    `json:",omitempty"`
+	Fix    string    `json:",omitempty"`
+	Items  []string  `json:",omitempty"`
+	Waits  string    `json:",omitempty"`
+	Missed bool      `json:",omitempty"`
 }
+
+func (n Finding) Wrong() bool { return !n.Works && n.State != cloud.AtLimit }
 
 type doctor struct {
 	f        *Factory
+	form     string
+	part     string
+	mu       sync.Mutex
+	over     bool
+	left     []string
 	findings []Finding
+	asks     []askedAgent
+	config   Config
 	limits   map[engine.Account]engine.Limit
+	holds    func(cloud.Head) bool
 	probes   map[engine.Account]engine.Probe
-	events   []ledger.Event
 	kept     map[string]cloud.Agent
 	rule     *engine.Applies
 	brought  engine.Brought
@@ -40,40 +71,135 @@ type doctor struct {
 	inForce  bool
 }
 
+type askedAgent struct {
+	what  string
+	name  string
+	agent Agent
+	path  string
+}
+
+type lookOf struct {
+	part  string
+	names []string
+	does  func(*doctor, context.Context)
+}
+
+func (d *doctor) add(n Finding) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.over {
+		n.Part = d.part
+		d.findings = append(d.findings, n)
+	}
+}
+
+func (d *doctor) looked(name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.over {
+		d.left = slices.DeleteFunc(d.left, func(other string) bool { return other == name })
+	}
+}
+
+func (d *doctor) ends() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.over = true
+}
+
+func (d *doctor) missed(what string) { d.add(Finding{What: what, Works: true, Missed: true}) }
+
 func (d *doctor) found(what string, err error, fix string) bool {
 	n := Finding{What: what, Works: err == nil}
 	if err != nil {
 		n.Fault = veil(err.Error())
 		n.Fix = fix
 	}
-	d.findings = append(d.findings, n)
+	d.add(n)
 	return err == nil
 }
 
-func Doctor(ctx context.Context, root, version string, released bool) []Finding {
-	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
-	d.f.begun, d.f.role.started, _ = d.f.started()
-	d.findings = LookAtService(ctx, root, true).Parts
-	if runtime.GOOS == "linux" {
-		d.weight(ctx)
+func Doctor(ctx context.Context, root, version, form string, released bool) (findings []Finding) {
+	looks := []lookOf{
+		{PartMachine, []string{"service"}, func(d *doctor, ctx context.Context) {
+			for _, n := range LookAtService(ctx, root, true).Parts {
+				d.add(n)
+			}
+			if runtime.GOOS == "linux" {
+				d.weight(ctx)
+			}
+		}},
+		{PartMachine, []string{"serve"}, (*doctor).serve},
+		{PartMachine, []string{"temporary folder"}, (*doctor).temporary},
+		{PartMachine, []string{"git"}, (*doctor).git},
+		{PartMachine, []string{"sign-in"}, (*doctor).joined},
+		{PartFiles, []string{"ledger", lookedWork, lookedFiles}, (*doctor).factory},
 	}
 	if released {
-		d.release(ctx, version)
+		looks = slices.Insert(looks, 1, lookOf{PartMachine, []string{"release"}, func(d *doctor, ctx context.Context) { d.release(ctx, version) }})
 	}
-	d.serve(ctx)
-	d.temporary()
-	if !d.git(ctx) {
-		return d.findings
+	within, cancel := context.WithTimeout(ctx, looksFor)
+	defer cancel()
+	all := make([]*doctor, len(looks))
+	done := make([]chan struct{}, len(looks))
+	for i, l := range looks {
+		d := &doctor{f: &Factory{Root: root, live: map[string]int{}}, form: form, part: l.part, left: slices.Clone(l.names)}
+		d.f.begun, d.f.role.started, _ = d.f.started()
+		context.AfterFunc(within, d.ends)
+		all[i], done[i] = d, make(chan struct{})
+		go func() {
+			defer close(done[i])
+			if l.does(d, within); len(l.names) == 1 {
+				d.looked(l.names[0])
+			}
+		}()
 	}
-	source := d.ledger(ctx)
-	if ctx.Err() != nil {
-		return d.findings
+	for i, d := range all {
+		select {
+		case <-done[i]:
+		case <-within.Done():
+		}
+		d.ends()
+		findings = append(findings, d.findings...)
+		for _, name := range d.left {
+			part := looks[i].part
+			if name == lookedWork {
+				part = PartWork
+			}
+			findings = append(findings, Finding{What: name, Part: part, Works: true, Missed: true})
+		}
 	}
-	d.joined(ctx)
+	last := all[len(all)-1]
+	findings = append(findings, last.ask(ctx)...)
+	slices.SortStableFunc(findings, func(a, b Finding) int {
+		of := []string{PartMachine, PartFiles, PartWork}
+		return cmp.Compare(slices.Index(of, a.Part), slices.Index(of, b.Part))
+	})
+	return findings
+}
+
+const (
+	lookedWork  = "the work"
+	lookedFiles = "the files of the factory"
+)
+
+func (d *doctor) factory(ctx context.Context) {
+	source, whole := d.ledger(ctx)
+	if !whole && ctx.Err() != nil {
+		return
+	}
+	d.looked("ledger")
+	if whole {
+		d.looked(lookedWork)
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		return
+	}
 	head := d.f.tree().commit(ctx, "HEAD")
 	if head == "" {
-		d.found("factory", errors.New("the factory repository has no commit"), "git add "+folder+" && git commit")
-		return d.findings
+		d.found("factory", errors.New("the factory repository has no commit"), "git add "+folder+" && git commit -m 'The factory'")
+		d.looked(lookedFiles)
+		return
 	}
 	if source == "" {
 		d.found("applied", errors.New("nothing is applied"), "satelle apply")
@@ -84,13 +210,13 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 		d.brings()
 	}
 	d.substrate(ctx, source)
-	return d.findings
+	d.looked(lookedFiles)
 }
 
 func (d *doctor) release(ctx context.Context, version string) {
 	newest, err := Newest(ctx)
 	if err != nil {
-		d.findings = append(d.findings, Finding{What: "release", Works: true, Note: veil("whether a newer one is there is not known: " + err.Error())})
+		d.add(Finding{What: "release", Works: true, Missed: true, Note: veil("whether a newer one is there is not known: " + err.Error())})
 		return
 	}
 	if newerThan(newest, version) {
@@ -103,8 +229,11 @@ func (d *doctor) serve(ctx context.Context) {
 	if !d.f.Serving() {
 		return
 	}
-	again := "stop serve, and run satelle serve"
+	again := `pgrep -fl "satelle serve"`
 	now, err := d.f.served()
+	if now.Process != 0 {
+		again = fmt.Sprintf("kill %d", now.Process)
+	}
 	if now.Service {
 		satelle := "satelle"
 		if own, err := os.Executable(); err == nil && now.Program != "" && now.Program != own {
@@ -134,25 +263,28 @@ func (d *doctor) serve(ctx context.Context) {
 	d.found("serve", err, again)
 }
 
-func (d *doctor) temporary() {
+func (d *doctor) temporary(context.Context) {
 	places := temporaryIn()
 	if now, err := d.f.served(); d.f.Serving() && err == nil && len(now.Temporary) != 0 {
 		places = now.Temporary
 	}
 	dir, err := madeIn(places, func(string) error { return nil })
-	if !d.found("temporary folder", err, "make room in /var/tmp, or give satelle serve a folder on a disk with TMPDIR") {
+	if err != nil {
+		d.found("temporary folder", fmt.Errorf("%w; make room there, or give satelle serve a folder on a disk with TMPDIR", err), "df -h "+word(cmp.Or(slices.Concat(places, []string{"/var/tmp"})...)))
 		return
 	}
 	os.Remove(dir)
+	n := Finding{What: "temporary folder", Works: true}
 	if liesInMemory(filepath.Dir(dir)) {
-		d.findings[len(d.findings)-1].Note = fmt.Sprintf("the temporary folders of runs are in memory, in %s: make /var/tmp a folder on a disk, or give satelle serve one with TMPDIR", filepath.Dir(dir))
+		n.Note = fmt.Sprintf("the temporary folders of runs are in memory, in %s: make /var/tmp a folder on a disk, or give satelle serve one with TMPDIR", filepath.Dir(dir))
 	}
+	d.add(n)
 }
 
-func (d *doctor) git(ctx context.Context) bool {
+func (d *doctor) git(ctx context.Context) {
 	_, err := exec.LookPath("git")
-	if !d.found("git", err, "install git and put it on PATH") {
-		return false
+	if !d.found("git", err, installsGit()) {
+		return
 	}
 	for _, key := range []string{"user.name", "user.email"} {
 		value, _ := d.f.tree().line(ctx, "config", key)
@@ -160,28 +292,101 @@ func (d *doctor) git(ctx context.Context) bool {
 			d.found("git "+key, errors.New("it is not set, and a script that commits or merges needs it"), "git config --global "+key+" VALUE")
 		}
 	}
-	return true
 }
 
-func (d *doctor) ledger(ctx context.Context) string {
+func installsGit() string {
+	for _, by := range [][2]string{{"apt-get", "sudo apt-get install -y git"}, {"dnf", "sudo dnf install -y git"}, {"apk", "sudo apk add git"}, {"pacman", "sudo pacman -S --noconfirm git"}, {"zypper", "sudo zypper install -y git"}, {"brew", "brew install git"}} {
+		if _, err := exec.LookPath(by[0]); err == nil {
+			return by[1]
+		}
+	}
+	if runtime.GOOS == "darwin" {
+		return "xcode-select --install"
+	}
+	return "curl -sSL https://git-scm.com/install/linux"
+}
+
+func (d *doctor) ledger(ctx context.Context) (source string, whole bool) {
 	path := d.f.runtime("ledger.db")
 	if !exists(path) {
-		return ""
+		return "", true
+	}
+	store, err := openStore(path, "ro")
+	if err != nil {
+		d.found("ledger", err, "cp BACKUP "+word(path))
+		return "", false
+	}
+	defer store.Close()
+	applied, state, err := d.folded(ctx, store, path)
+	if err != nil && ctx.Err() != nil {
+		return "", false
+	}
+	if !d.found("ledger", err, "cp BACKUP "+word(path)) {
+		return "", false
+	}
+	d.work(applied, state)
+	if applied.Current == "" {
+		return "", true
+	}
+	d.limits, d.probes, d.running = state.Limits, state.Probes, applied.Running
+	kept, err := d.f.results()
+	if err != nil {
+		path := d.f.runtime(checksFile)
+		d.found("results of the agents", err, "mv "+word(path)+" "+word(path+".old"))
+	}
+	d.kept = stand(kept, d.probes, func(h cloud.Head) bool { return store.holds(h.Sequence, h.Hash) })
+	set := applied.Sets[applied.Current]
+	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
+	return set.Source, true
+}
+
+func (d *doctor) folded(ctx context.Context, store *Store, path string) (applied engine.Applied, state engine.State, err error) {
+	last, err := store.last()
+	if err != nil {
+		return applied, state, err
+	}
+	if s, err := openShelfAs(d.f.runtime(stateFile), "ro"); err == nil {
+		defer s.close()
+		if store.fits(s.stateHead, d.form, last) == nil {
+			if book, err := engine.Reopen(noWrites{store}, wholeShelf{s}, "", time.Now); err == nil {
+				book.View(func(a engine.Applied, s engine.State) { applied, state = a, s })
+				return applied, state, nil
+			}
+		}
 	}
 	done, err := d.f.takesTurn(ctx)
 	if err != nil {
-		return ""
+		return applied, state, err
 	}
-	fix := "cp BACKUP " + path
-	events, applied, state, err := recorded(path)
-	done()
-	if !d.found("ledger", err, fix) || applied.Current == "" {
-		return ""
+	defer done()
+	_, applied, state, err = recorded(path)
+	return applied, state, err
+}
+
+func (d *doctor) work(applied engine.Applied, state engine.State) {
+	was := d.part
+	d.part = PartWork
+	defer func() { d.part = was }()
+	p := engine.ProgressOf(applied, state, time.Now())
+	for _, c := range p.Causes() {
+		n := Finding{What: strings.Join(c.Items, ", "), Fault: veil(c.Says), Items: c.Items}
+		n.Fix = "satelle story show " + c.Items[0]
+		if it := state.Items[c.On]; it != nil && !it.Ended {
+			n.Fix = "satelle story show " + c.On
+		}
+		d.add(n)
 	}
-	d.limits, d.probes, d.events, d.running = state.Limits, state.Probes, events, applied.Running
-	set := applied.Sets[applied.Current]
-	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
-	return set.Source
+	for _, waits := range [][2]string{{engine.ByTime, WaitsForTime}, {engine.ByPerson, WaitsForPerson}} {
+		n := Finding{What: "waits " + waits[1], Works: true, Waits: waits[1]}
+		for _, s := range p.Items {
+			if s.By == waits[0] && !s.Nothing {
+				n.Items = append(n.Items, s.ID)
+			}
+		}
+		if len(n.Items) != 0 {
+			d.add(n)
+		}
+	}
 }
 
 func recorded(path string) (events []ledger.Event, applied engine.Applied, state engine.State, err error) {
@@ -209,71 +414,63 @@ func (d *doctor) applied(ctx context.Context, source, head string) {
 	fix := "satelle apply"
 	if d.rule != nil {
 		changed = changed && d.f.newer(ctx, source) != ""
-		fix = d.story()
+		fix = "satelle story new FILE"
 	}
 	if err == nil && changed {
 		err = errors.New("the committed " + folder + " differs from what is applied")
+		if d.rule != nil {
+			err = fmt.Errorf("%w; a story that workflow %s takes and that changes %s applies it", err, d.rule.Workflow, folder)
+		}
 	}
 	d.found("applied", err, fix)
 }
 
-func (d *doctor) story() string {
-	return "satelle story new FILE, with a story that workflow " + d.rule.Workflow + " takes and that changes " + folder
-}
-
 func (d *doctor) brings() {
 	if d.brought.As != "" || d.brought.Item == "" {
-		d.findings = append(d.findings, Finding{What: "applied commit", Works: true, Note: veil(d.brought.String())})
+		d.add(Finding{What: "applied commit", Works: true, Note: veil(d.brought.String())})
 	}
 	if d.rule == nil {
-		d.findings = append(d.findings, Finding{What: "apply", Works: true, Note: engine.NoneApplies})
+		d.add(Finding{What: "apply", Works: true, Note: engine.NoneApplies})
 	}
 }
 
 func (d *doctor) substrate(ctx context.Context, commit string) {
-	scratch, err := os.MkdirTemp("", "satelle-")
+	f, done, err := d.apart()
 	if err != nil {
-		d.found(folder, err, "make room in "+os.TempDir())
+		d.found(folder, err, "df -h "+word(os.TempDir()))
 		return
 	}
-	defer os.RemoveAll(scratch)
-	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun, folded: d.running, tell: func(string) {}}
-	f.role.started = d.f.role.started
-	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
-	if d.rule != nil {
-		edit = d.story() + "; or, when that workflow cannot run, " + edit + " --repair REASON"
-	}
+	defer done()
+	const edit = "satelle check"
 	c, err := f.configAt(ctx, commit)
 	if !d.found(configFile, err, edit) {
 		return
 	}
+	d.config = c
 	set, _, unloaded := f.load(ctx, commit)
+	agents, err := f.agentsAt(ctx, commit)
+	d.found(agentsFile, err, edit)
+	tools, unread := f.toolsAt(ctx, commit)
+	if unread != nil {
+		d.found(toolsFile, unread, edit)
+	}
+	d.found("workflows", unloaded, edit)
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		if change := agents[name].instead(); change != "" {
+			d.add(Finding{What: "level of agent " + name, Works: true, Note: "in " + agentsFile + " write " + change})
+		}
+	}
+	d.part = PartMachine
 	d.memory(ctx, f, c, set)
 	if d.inForce {
 		d.automodes(c.Permits)
 	}
-	agents, err := f.agentsAt(ctx, commit)
-	d.found(agentsFile, err, edit)
-	d.tools(ctx, f, c, commit, edit)
-	d.found("workflows", unloaded, edit)
-	kept, err := d.f.results()
-	d.kept = stand(kept, d.probes, func(h cloud.Head) bool {
-		return h.Sequence != 0 && h.Sequence <= uint64(len(d.events)) && d.events[h.Sequence-1].Hash == h.Hash
-	})
-	if err != nil {
-		path := d.f.runtime(checksFile)
-		d.found("results of the agents", err, "mv "+path+" "+path+".old")
-	}
-	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		if change := agents[name].instead(); change != "" {
-			d.findings = append(d.findings, Finding{What: "level of agent " + name, Works: true, Note: "in " + agentsFile + " write " + change})
-		}
-	}
+	d.tools(ctx, f, c, tools)
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
 		if d.repository(ctx, name, r) {
 			for _, agent := range slices.Sorted(maps.Keys(agents)) {
-				d.agent(ctx, f, agent, agents[agent], name, c)
+				d.agent(f, agent, agents[agent], name, r.Path)
 			}
 		}
 	}
@@ -294,54 +491,123 @@ func (d *doctor) memory(ctx context.Context, f *Factory, c Config, set *engine.S
 	} else if err := f.holdsMemory(ctx, c, limit); err != nil {
 		n.Note = veil(err.Error())
 	}
-	d.findings = append(d.findings, n)
+	d.add(n)
 }
 
-func (d *doctor) tools(ctx context.Context, f *Factory, c Config, commit, edit string) {
-	tools, err := f.toolsAt(ctx, commit)
+func (d *doctor) apart() (f *Factory, done func(), err error) {
+	scratch, err := os.MkdirTemp("", "satelle-")
 	if err != nil {
-		d.found(toolsFile, err, edit)
+		return nil, nil, err
 	}
+	f = &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun, folded: d.running, tell: func(string) {}}
+	f.role.started = d.f.role.started
+	return f, func() { os.RemoveAll(scratch) }, nil
+}
+
+func (d *doctor) tools(ctx context.Context, f *Factory, c Config, tools map[string]Tool) {
 	for _, name := range slices.Sorted(maps.Keys(tools)) {
 		t := tools[name]
 		if len(t.Secrets) != 0 && !f.readsAny(ctx, c, t.Secrets) {
 			continue
 		}
 		_, err := f.toolFault(ctx, name, t)
-		d.found(toolOf(name, t.Version), err, f.mendsTool(name, t))
+		d.found(toolOf(name, t.Version), err, "satelle machine tools")
 	}
 }
 
 func (d *doctor) repository(ctx context.Context, name string, r Repository) bool {
-	what := "repository " + name
-	fix := "git clone URL " + r.Path
-	if _, err := r.tree().line(ctx, "rev-parse", "--git-dir"); err == nil {
-		fix = "git -C " + r.Path + " branch " + r.Branch
+	path := word(r.Path)
+	fix := "git -C " + path + " worktree repair"
+	if _, err := r.tree().line(ctx, "rev-parse", "--git-dir"); err != nil {
+		fix = "git -C " + path + " status"
+		if !exists(r.Path) {
+			fix = "git clone " + word(cmp.Or(r.URL, "URL")) + " " + path
+		}
+	} else if r.tree().commit(ctx, "refs/heads/"+r.preferred()) == "" {
+		fix = "git -C " + path + " branch " + word(r.preferred())
 	}
-	return d.found(what, r.there(ctx), fix)
+	return d.found("repository "+name, r.there(ctx), fix)
 }
 
-func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, where string, c Config) {
+func (d *doctor) agent(f *Factory, name string, a Agent, where, path string) {
 	use := adapters[a.Program]
 	what := fmt.Sprintf("agent %s in %s", name, where)
 	if _, err := f.finds(a.Program); err != nil {
 		d.state(what, cloud.Agent{State: cloud.Failing}, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}
-	n := stateOf(name, a, d.kept[name], d.limits[engine.Account{Agent: name, Program: a.Program, Model: a.Model}], time.Now())
-	if n.State != cloud.AtLimit {
-		r := f.tries(ctx, a, c.Repositories[where].Path, c)
-		if n = resultOf(name, a, r, time.Now()); n.State != cloud.AtLimit {
-			d.state(what, n, fault(r), use.signIn)
-			return
+	kept := d.kept[name]
+	n := stateOf(name, a, kept, d.limits[engine.Account{Agent: name, Program: a.Program, Model: a.Model}], time.Now())
+	switch {
+	case n.State == cloud.AtLimit:
+		d.state(what, n, errors.New(n.Reason), "")
+	case a.counts(kept) && kept.State == cloud.Working:
+		n.State = cloud.Working
+		d.state(what, n, nil, "")
+	default:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		if !d.over {
+			d.asks = append(d.asks, askedAgent{what, name, a, path})
 		}
-		d.kept[name] = n
 	}
-	d.state(what, n, errors.New(n.Reason), "satelle doctor, once that time has passed")
+}
+
+func (d *doctor) ask(ctx context.Context) []Finding {
+	if len(d.asks) == 0 {
+		return nil
+	}
+	by := &doctor{f: d.f, part: PartMachine}
+	f, done, err := d.apart()
+	if err != nil {
+		by.found(folder, err, "df -h "+word(os.TempDir()))
+		return by.findings
+	}
+	defer done()
+	defer f.dropsAllLeft()
+	within, cancel := context.WithTimeout(ctx, agentsFor)
+	defer cancel()
+	said := make([]chan engine.Report, len(d.asks))
+	for i, a := range d.asks {
+		said[i] = make(chan engine.Report, 1)
+		go func() {
+			r := f.tries(within, a.agent, a.path, d.config)
+			if within.Err() == nil || r.Verdict == engine.Passed {
+				said[i] <- r
+			}
+			close(said[i])
+		}()
+	}
+	late := make(chan struct{})
+	defer context.AfterFunc(within, func() { time.AfterFunc(endsIn, func() { close(late) }) })()
+	for i, a := range d.asks {
+		var r engine.Report
+		answered := false
+		select {
+		case r, answered = <-said[i]:
+		case <-late:
+		}
+		if !answered {
+			by.missed(a.what)
+			continue
+		}
+		n := resultOf(a.name, a.agent, r, time.Now())
+		fix := ""
+		if n.State == cloud.Failing {
+			fix = adapters[a.agent.Program].signIn
+			if !cloud.SignedOut(r.Reason) {
+				fix = "cd " + word(a.path) + " && " + adapters[a.agent.Program].hello(a.agent.Model)
+			}
+		}
+		by.state(a.what, n, fault(r), fix)
+	}
+	return by.findings
 }
 
 func (d *doctor) state(what string, n cloud.Agent, err error, fix string) {
-	d.found(what, err, fix)
-	last := &d.findings[len(d.findings)-1]
-	last.State, last.Until = n.State, n.Until
+	said := Finding{What: what, Works: err == nil, State: n.State, Until: n.Until}
+	if err != nil {
+		said.Fault, said.Fix = veil(err.Error()), fix
+	}
+	d.add(said)
 }

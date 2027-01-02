@@ -318,8 +318,10 @@ func (s *Store) holds(sequence uint64, hash string) bool {
 	return err == nil && e.Sequence == sequence && e.Hash == hash
 }
 
-func openShelf(path string) (*stateShelf, error) {
-	store, err := openStore(path, "rw")
+func openShelf(path string) (*stateShelf, error) { return openShelfAs(path, "rw") }
+
+func openShelfAs(path, mode string) (*stateShelf, error) {
+	store, err := openStore(path, mode)
 	if err != nil {
 		return nil, err
 	}

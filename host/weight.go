@@ -104,7 +104,7 @@ func (d *doctor) weight(ctx context.Context) {
 		n.Note = lacksWeight(ctx)
 	}
 	n.Note = veil(n.Note)
-	d.findings = append(d.findings, n)
+	d.add(n)
 }
 
 func lacksWeight(ctx context.Context) string {

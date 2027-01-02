@@ -1158,35 +1158,3 @@ func (c call) goesOn(err error, handed ...*host.Factory) error {
 }
 
 func logged(s string) { fmt.Fprintln(os.Stderr, time.Now().Format(time.RFC3339), s) }
-
-func (c call) doctor(root string) error {
-	findings := host.Doctor(c.ctx, root, Version, Build == released)
-	if c.json {
-		if err := c.encode(findings); err != nil {
-			return err
-		}
-	}
-	faults := 0
-	for _, n := range findings {
-		if !n.Works {
-			faults++
-		}
-		what := n.What
-		if n.State != "" {
-			what += ": " + stateText(n.State, n.Until)
-		}
-		switch {
-		case c.json:
-		case n.Note != "":
-			c.say("ok     %s: %s", what, n.Note)
-		case n.Works:
-			c.say("ok     %s", what)
-		default:
-			c.say("fault  %s: %s\n       fix: %s", what, n.Fault, n.Fix)
-		}
-	}
-	if faults != 0 {
-		return errors.New("doctor found faults")
-	}
-	return nil
-}

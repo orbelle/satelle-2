@@ -45,6 +45,7 @@ type Stop struct {
 	ID     string
 	Circle []string `json:",omitempty"`
 	Items  []Still
+	says   string
 }
 
 type Progress struct {
@@ -67,6 +68,33 @@ func (p Progress) Of(id string) *Still {
 		}
 	}
 	return nil
+}
+
+type Cause struct {
+	On    string
+	Says  string
+	Items []string
+}
+
+func (p Progress) Causes() (all []Cause) {
+	add := func(on, says string, items ...Still) {
+		i := slices.IndexFunc(all, func(c Cause) bool { return c.Says == says })
+		if i < 0 {
+			i, all = len(all), append(all, Cause{On: on, Says: says})
+		}
+		for _, s := range items {
+			all[i].Items = append(all[i].Items, s.ID)
+		}
+	}
+	for _, s := range p.Stops {
+		add(s.ID, s.says, s.Items...)
+	}
+	for _, s := range p.Items {
+		if s.Late && !s.Nothing && s.By != ByTime && s.By != ByPerson {
+			add(s.ID, s.Says+", and no nearer to its end in the time that the factory sets", s)
+		}
+	}
+	return all
 }
 
 func ProgressOf(applied Applied, state State, now time.Time) (p Progress) {
@@ -150,8 +178,14 @@ func (p *Progress) stops(d decider, at map[string]int) {
 	}
 	for _, of := range order {
 		stop := Stop{Kind: of[0], ID: of[1]}
-		if stop.Kind == StopCircle {
+		switch stop.Kind {
+		case StopCircle:
 			stop.Circle = circle(stop.ID)
+			stop.says = "each waits for the other: " + strings.Join(stop.Circle, ", ")
+		case StopItem:
+			stop.says = d.forItems(stop.ID).Says
+		default:
+			stop.says = p.Items[in[of][0]].Says
 		}
 		for _, i := range in[of] {
 			stop.Items = append(stop.Items, p.Items[i])

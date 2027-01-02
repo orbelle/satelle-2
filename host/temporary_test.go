@@ -147,7 +147,7 @@ func TestATemporaryFolderIsNeitherInACheckoutNorTooLongForASocket(t *testing.T) 
 
 func (w *trial) doctorOnTemporary() Finding {
 	w.t.Helper()
-	findings := Doctor(w.t.Context(), w.Root, "dev", false)
+	findings := Doctor(w.t.Context(), w.Root, "dev", "", false)
 	i := slices.IndexFunc(findings, func(f Finding) bool { return f.What == "temporary folder" })
 	if i < 0 {
 		w.t.Fatalf("doctor finds %+v", findings)

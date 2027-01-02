@@ -223,6 +223,9 @@ var agy = adapter{
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
 	signIn:  "agy login",
+	hello: func(model string) string {
+		return "echo " + word(strings.TrimSpace(agyAsks("hello"))) + " | agy --model " + word(model) + " --input-format stream-json --output-format stream-json"
+	},
 	trust:   agyTrust,
 	records: agyTrust.record,
 	apart:   true,

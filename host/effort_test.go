@@ -171,7 +171,7 @@ func TestASubstrateFromBeforeGoesOnAsItsNamesSay(t *testing.T) {
 		}
 		return found
 	}
-	if found := said(); len(found) != 1 || found[0] != (Finding{What: "level of agent planner", Works: true, Note: "in agents.toml write " + change}) {
+	if found := said(); len(found) != 1 || found[0].Note != "in agents.toml write "+change || !found[0].Works {
 		t.Errorf("doctor says %+v", found)
 	}
 	w.hires(agentText("planner", "agy", "gemini-helium", `effort = "high"`))
@@ -219,10 +219,11 @@ func TestAModelThatTakesNoLevelIsToldApart(t *testing.T) {
 	standIns(t, map[string]string{"claude": "echo 'no effort here' >&2; exit 1"})
 	d := &doctor{f: w.Factory}
 	d.substrate(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
-	if !slices.ContainsFunc(d.findings, func(n Finding) bool {
+	found := d.ask(t.Context())
+	if !slices.ContainsFunc(found, func(n Finding) bool {
 		return n.What == "agent coder in child" && strings.Contains(n.Fault, "the model coder-model does not take the level medium: no effort here")
 	}) {
-		t.Errorf("doctor says %+v", d.findings)
+		t.Errorf("doctor says %+v", found)
 	}
 }
 

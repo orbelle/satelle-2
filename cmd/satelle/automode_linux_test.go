@@ -214,7 +214,7 @@ func TestDoctorSaysWhenAutoModeDiffersFromWhatTheFactoryAsksFor(t *testing.T) {
 	w.write(settings, strings.Replace(whole, "Reading the wind", "Hearing the wind", 1))
 	faulty("entries to add: 1", install)
 	w.write(settings, whole[:len(whole)/2])
-	faulty(settings, "mend "+settings)
+	faulty(settings, "$EDITOR "+settings)
 	w.write(settings, whole)
 	works()
 	w.write(record, "{half")

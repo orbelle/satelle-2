@@ -294,7 +294,9 @@ Read first what a factory is made of and how it works, on one short page: satell
                                     nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
                                     heard, a copy that is heard has no database that answers, or satelle-hub does not
                                     answer, and with 1 when the server could not be asked
-` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
+` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            begin here when something is wrong: what is wrong with this machine, the files of the
+                                    factory and the work that stands still, each with its cause and the next command;
+                                    it changes nothing, and ends with an error when it names a fault
   help [factory], -h, --help        list the commands; with factory print the page on what a factory is made of
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
@@ -428,7 +430,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if endsSoon(name) {
 		defer c.endedByForce()()
 	}
-	if name != "newer" {
+	if name != "newer" && name != "doctor" {
 		defer heard(ctx, name, args)()
 	}
 	if do, ok := anywhere[name]; ok {

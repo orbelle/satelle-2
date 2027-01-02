@@ -168,7 +168,7 @@ func TestWithoutTheSettingApplyWorksByHandAndSaysSo(t *testing.T) {
 	if got := w.lastSource(); got != w.head() {
 		t.Errorf("AC7: %s is applied", got)
 	}
-	if got := w.ok("doctor"); !strings.Contains(got, "ok     apply: "+none) {
+	if got := w.ok("doctor"); !strings.Contains(got, "note   apply: "+none) {
 		t.Errorf("AC7: doctor says %s", got)
 	}
 	for _, args := range [][]string{{"apply", "now"}, {"apply", "--first"}, {"apply", "--repair"}, {"apply", "--story", "sto_1"}, {"apply", "--first", "x", "--story", "sto_1"}} {

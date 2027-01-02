@@ -380,3 +380,32 @@ func TestAMoveThatBringsAnItemNoNearerStartsTheTimeAgainOnlyOnceItWasOver(t *tes
 	w.late()
 	since("when it begins again after its end", w.now())
 }
+
+func TestItemsThatStandStillForTheSameCauseAreToldTogether(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, poems(t, after("write", time.Hour)))
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_5", "sto_6"} {
+		w.poem(id, "")
+	}
+	w.pause("sto_1")
+	w.pause("sto_2")
+	w.holdOn("sto_3", "sto_1", time.Time{})
+	w.holdOn("sto_4", "sto_5", time.Time{})
+	w.holdOn("sto_5", "sto_4", time.Time{})
+	w.goes("sto_6", "write")
+	w.pass(2 * time.Hour)
+	var got []string
+	for _, c := range w.progress().Causes() {
+		got = append(got, c.On+": "+strings.Join(c.Items, " ")+": "+c.Says)
+	}
+	slices.Sort(got)
+	want := []string{
+		"sto_1: sto_1 sto_2: nothing moves it: its hold has neither a time nor an item",
+		"sto_1: sto_3: it waits for sto_1, which is on hold at idea",
+		"sto_4: sto_4 sto_5: each waits for the other: sto_4, sto_5",
+		"sto_6: sto_6: step write waits for a place, and no nearer to its end in the time that the factory sets",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the causes are\n%s\nand not\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

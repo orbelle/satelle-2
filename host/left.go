@@ -72,7 +72,21 @@ func (s stores) home(env []string, dir string) (string, error) {
 }
 
 func (f *Factory) leftFile(id string) string {
-	return filepath.Join(f.Root, folder, "runtime", leftFolder, id+leftEnd)
+	return f.runtime(leftFolder, id+leftEnd)
+}
+
+func (f *Factory) dropsAllLeft() {
+	entries, _ := os.ReadDir(filepath.Dir(f.leftFile("")))
+	due := map[[2]string][]*left{}
+	for _, e := range entries {
+		if l, err := readLeft(f.leftFile(strings.TrimSuffix(e.Name(), leftEnd))); err == nil {
+			at := [2]string{l.Program, l.Home}
+			due[at] = append(due[at], l)
+		}
+	}
+	for at, those := range due {
+		adapters[at[0]].stores.sweep(at[1], those)
+	}
 }
 
 func (l *left) write() error {

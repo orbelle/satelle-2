@@ -350,6 +350,7 @@ var claude = adapter{
 	outranks: []string{"CLAUDE_CODE_EFFORT_LEVEL"},
 	install:  "curl -fsSL https://claude.ai/install.sh | bash",
 	signIn:   "claude auth login",
+	hello:    func(model string) string { return "claude --print --model " + word(model) + " hello" },
 	records:  claudeTrusts,
 	automode: &automode{
 		file:    ".claude/settings.json",

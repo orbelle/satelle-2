@@ -216,22 +216,29 @@ func (s SignIn) hub(ctx context.Context, method, path string, q url.Values, body
 	return asks()
 }
 
+func HubOf(ctx context.Context, server string) (hub string, err error) {
+	answers, cancel := context.WithTimeout(ctx, asking)
+	defer cancel()
+	var now cloud.Address
+	if ask(answers, cloud.ServerName, http.MethodGet, server+cloud.AddressPath, "", nil, &now) != nil {
+		return "", nil
+	}
+	if hub, err = cloud.Origin(now.Hub); err != nil {
+		return "", fmt.Errorf("the address of the hub, %q: %w", now.Hub, err)
+	}
+	return hub, nil
+}
+
 func Moved(ctx context.Context, server string) (SignIn, error) {
 	s, err := SignedIn(server)
 	if err != nil {
 		return s, err
 	}
-	answers, cancel := context.WithTimeout(ctx, asking)
-	defer cancel()
-	var now cloud.Address
-	if ask(answers, cloud.ServerName, http.MethodGet, server+cloud.AddressPath, "", nil, &now) != nil {
-		return s, nil
-	}
-	hub, err := cloud.Origin(now.Hub)
+	hub, err := HubOf(ctx, server)
 	if err != nil {
-		return s, fmt.Errorf("the address of the hub, %q: %w", now.Hub, err)
+		return s, err
 	}
-	if hub == s.Hub {
+	if hub == "" || hub == s.Hub {
 		return s, nil
 	}
 	err = hold(server, func(path string) error {

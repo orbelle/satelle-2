@@ -153,4 +153,4 @@ failed because there was one line, `write` ran again, and `check` passed.
   [From one machine to several](MACHINES.md#from-one-machine-to-several).
 - Why it is made this way: [What Satelle is](PRINCIPLES.md#what-satelle-is).
 
-`satelle help` lists every command, `satelle status` shows what needs you, and `satelle doctor` finds what is wrong.
+`satelle help` lists every command, `satelle status` shows what needs you, and `satelle doctor` is where to begin when something is wrong.

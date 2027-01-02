@@ -21,6 +21,8 @@ const (
 
 const notRecorded = "Work that happens outside of Satelle is not recorded in it.\n"
 
+const beginsHere = "When something is wrong, begin with: satelle doctor\n"
+
 const howToAsk = `
 A question to the operator is put with: satelle ask ITEM FILE
 It then stands under Actions, in satelle status and on the page of the factory, and its answer is kept with it. A question that is only in the chat of a session does not stand there.
@@ -125,7 +127,7 @@ func followsOf(t engine.Trouble) string {
 
 func briefOf(s host.Status, root, words string) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
-	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
+	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + beginsHere + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
 	text += "\n" + briefLine("satelle role says what the roles of machines are for, and why; this machine: %s", briefRole(s))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"

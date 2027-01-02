@@ -243,6 +243,7 @@ var grok = adapter{
 	levels:  []string{"low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
+	hello:   func(model string) string { return "grok --model " + word(model) + " -p hello" },
 	records: grokTrusts,
 	args: func(s session) []string {
 		tools := []string{"read_file", "grep", "list_dir"}

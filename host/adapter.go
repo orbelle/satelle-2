@@ -31,6 +31,7 @@ type adapter struct {
 	sets     []string
 	install  string
 	signIn   string
+	hello    func(model string) string
 	trust    *trust
 	records  func(dir string) error
 	automode *automode

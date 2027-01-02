@@ -493,7 +493,7 @@ func lookAtAnother(ctx context.Context, root, program string, waits, unstarted b
 	mend = word(program) + " service install"
 	runs := fmt.Sprintf("it runs %s, %s", program, version)
 	if err := canWork(ctx, root, program, waits); err != nil {
-		return mend, word(program) + " update, or " + anew, "", fmt.Errorf("%s, which cannot work for this factory: %w", runs, err)
+		return mend, anew, "", fmt.Errorf("%s, which cannot work for this factory: %w", runs, err)
 	}
 	if unstarted {
 		return mend, mend, "", fmt.Errorf("%s, and was not started since its definition was written", runs)

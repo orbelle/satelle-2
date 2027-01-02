@@ -147,7 +147,7 @@ func automodeOf(program, root string, asked map[string]string) (*Automode, error
 	}
 	if err != nil {
 		return nil, unread{fmt.Errorf("%s cannot be read as settings, and it is left as it is: %w", m.Path, err),
-			fmt.Sprintf("mend %s by hand, or cp BACKUP %s", word(m.Path), word(m.Path))}
+			"$EDITOR " + word(m.Path)}
 	}
 	m.before = record.Entries
 	if record.Next != nil && record.Next.Settings == sum(m.settings) {
@@ -294,11 +294,12 @@ func (d *doctor) automodes(asked map[string]string) {
 		var u unread
 		switch {
 		case errors.As(err, &u):
-			d.found(what, u.err, u.fix)
+			fix, _, _ := strings.Cut(u.fix, ", and ")
+			d.found(what, u.err, fix)
 		case err != nil:
-			d.found(what, err, "set XDG_CONFIG_HOME to another folder")
+			d.found(what, err, "export XDG_CONFIG_HOME=FOLDER")
 		case m.counts:
-			d.found(what, m.differs(), "satelle "+program+" install automode, at a terminal")
+			d.found(what, m.differs(), "satelle "+program+" install automode")
 		}
 	}
 }

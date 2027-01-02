@@ -12,6 +12,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -74,11 +75,11 @@ func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
 		d.joined(t.Context())
 		return d.findings
 	}
-	if got := found(); !slices.Equal(got, []Finding{{What: cloud.ServerName, Works: true}, {What: "sign-in", Works: true}}) {
+	if got := found(); !reflect.DeepEqual(got, []Finding{{What: cloud.ServerName, Works: true}, {What: "sign-in", Works: true}}) {
 		t.Errorf("doctor finds %+v", got)
 	}
 	server.Close()
-	if got := found(); len(got) != 1 || got[0].What != cloud.ServerName || got[0].Works {
+	if got := found(); len(got) != 2 || got[0].What != cloud.ServerName || got[0].Works || !got[1].Missed {
 		t.Errorf("of a server that is gone doctor finds %+v", got)
 	}
 }
@@ -192,9 +193,22 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 	}
 }
 
+const (
+	headNever = -1
+	allNever  = -2
+)
+
 func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
-	service := func(name string, database bool, hub string) *httptest.Server {
+	service := func(name string, database bool, hub string, head int) *httptest.Server {
 		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if head == allNever || head == headNever && r.URL.Path == cloud.HeadPath {
+				<-r.Context().Done()
+				return
+			}
+			if head > 0 && r.URL.Path == cloud.HeadPath {
+				w.WriteHeader(head)
+				return
+			}
 			if r.URL.Path == cloud.HealthPath {
 				json.NewEncoder(w).Encode(cloud.Health{Name: name, Database: database})
 				return
@@ -215,18 +229,24 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 		server, hub, signed bool
 		database            bool
 		names               string
+		head                int
 	}{
-		{"all is well", true, true, true, true, ""},
-		{"the hub is away", true, false, true, true, ""},
-		{"the server is away", false, true, true, true, ""},
-		{"the database of the hub is away", true, true, true, false, ""},
-		{"the server names an address that is not safe", true, true, true, true, "http://hub.example"},
-		{"the sign-in is gone", true, true, false, true, ""},
+		{"all is well", true, true, true, true, "", 0},
+		{"the hub is away", true, false, true, true, "", 0},
+		{"the server is away", false, true, true, true, "", 0},
+		{"the database of the hub is away", true, true, true, false, "", 0},
+		{"the server names an address that is not safe", true, true, true, true, "http://hub.example", 0},
+		{"the sign-in is gone", true, true, false, true, "", 0},
+		{"the sign-in is refused", true, true, true, true, "", http.StatusUnauthorized},
+		{"the factory is not there", true, true, true, true, "", http.StatusNotFound},
+		{"the hub fails", true, true, true, true, "", http.StatusBadGateway},
+		{"the hub answers only that it is well", true, true, true, true, "", headNever},
+		{"the hub answers nothing", true, true, true, true, "", allNever},
 	} {
 		config := t.TempDir()
 		t.Setenv("XDG_CONFIG_HOME", config)
-		hub := service(cloud.HubName, c.database, "")
-		server := service(cloud.ServerName, true, cmp.Or(c.names, hub.URL))
+		hub := service(cloud.HubName, c.database, "", c.head)
+		server := service(cloud.ServerName, true, cmp.Or(c.names, hub.URL), 0)
 		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
 		if c.signed {
 			kept, err := json.Marshal(client.SignIn{Server: server.URL, Hub: hub.URL, Principal: "ann", Token: "a-token"})
@@ -234,34 +254,45 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 			write(t, filepath.Join(config, "satelle", "sign-ins", url.PathEscape(server.URL)+".json"), string(kept))
 		}
 		login := "satelle login " + server.URL
-		serve := func(name string) string {
-			return "on its machine, " + name + " serve; and if its address has changed, " + login
-		}
 		want := map[string]string{cloud.ServerName: "", cloud.HubName: "", "sign-in": ""}
 		if c.names != "" {
-			want["address"] = "mend the address of the hub in the settings of the server, as docs/HOSTING.md says"
+			want["address"] = "curl -sS " + server.URL + cloud.AddressPath
 		}
 		if !c.server {
 			server.Close()
-			want[cloud.ServerName] = serve(cloud.ServerName)
+			want[cloud.ServerName] = "curl -sS " + server.URL + cloud.HealthPath
 		}
 		if !c.hub {
 			hub.Close()
-			want[cloud.HubName] = serve(cloud.HubName)
-			delete(want, "sign-in")
+			want[cloud.HubName] = "satelle services"
 		}
 		if !c.database {
-			want[cloud.HubName] = "on its machine, start its database; and if that runs, satelle-server serve, which sets it up"
-			delete(want, "sign-in")
+			want[cloud.HubName] = "satelle services"
 		}
 		if !c.signed {
 			want["sign-in"] = login
 			delete(want, cloud.HubName)
 		}
+		switch c.head {
+		case http.StatusUnauthorized:
+			want["sign-in"] = login
+		case http.StatusNotFound:
+			want["sign-in"] = "satelle join " + server.URL
+		case http.StatusBadGateway, headNever:
+			want["sign-in"] = "satelle services"
+		case allNever:
+			want[cloud.HubName] = "satelle services"
+		}
 		got := map[string]string{}
-		for _, f := range Doctor(t.Context(), w.Root, "dev", false) {
+		for _, f := range Doctor(t.Context(), w.Root, "dev", "", false) {
 			if slices.Contains([]string{cloud.ServerName, cloud.HubName, "sign-in", "address"}, f.What) {
 				got[f.What] = f.Fix
+				if late := c.head == headNever || c.head == allNever; late && !f.Works && !strings.Contains(f.Fault, "answers too slowly or not at all") {
+					t.Errorf("%s: it does not say that the hub is slow: %+v", c.name, f)
+				}
+				if away := !c.hub || !c.database || c.head == allNever; f.What == "sign-in" && c.signed && f.Missed != away {
+					t.Errorf("%s: %+v", c.name, f)
+				}
 				if f.Works != (f.Fix == "") || f.Works != (f.Fault == "") {
 					t.Errorf("%s: %+v", c.name, f)
 				}
