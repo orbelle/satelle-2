@@ -54,6 +54,7 @@ var paths = []string{
 	"TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnAgentConnectsASecondFactoryWithCommandsAlone",
+	"TestAnAgentInvitesPeopleWithCommandsAlone",
 	"TestAnAgentSetsUpAFactoryWithTheCommandsOfThePageUntilARemoteMachineHasDoneAStory",
 	"TestAnAgentThatAnswersEarlyWorksAgainOnEveryMachine",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",

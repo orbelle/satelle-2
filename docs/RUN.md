@@ -5210,6 +5210,7 @@ holds one test for each of these paths and no other:
 38. The same factory has a lead and one worker: the lead reads the request, and the worker builds, tests, reviews and lands the story.
 39. A server gets another address: a machine that was signed in goes on, a new one joins at the former address with a key, and a link to a story there leads to it at the main one.
 40. An agent sets up a factory with the commands of [the page to start with](START.md): a person acts at the start alone, a first story is done on one machine without a server, and the next one on a remote machine.
+41. An agent invites people to a factory with commands alone: it lists the invitations, sends one again and withdraws another, and the person who was invited joins with the new link.
 
 Anything smaller is a unit test, beside the code.
 
