@@ -23,11 +23,12 @@ var (
 
 func TestThePagesToReadFirstAreShort(t *testing.T) {
 	t.Parallel()
-	for name, most := range map[string]int{"docs/FACTORY.md": 1200, "docs/STAGES.md": 1500} {
-		text := fileOnThePage.ReplaceAllString(page(t, name), "")
-		if n := len(strings.Fields(text)); n > most {
-			t.Errorf("%s has %d words without the files of a factory on it, and at most %d are allowed", name, n, most)
-		}
+	factory := fileOnThePage.ReplaceAllString(page(t, "docs/FACTORY.md"), "")
+	if n := len(strings.Fields(factory)); n > 1200 {
+		t.Errorf("docs/FACTORY.md has %d words without the files of the smallest factory, and at most 1200 are allowed", n)
+	}
+	if n := len(strings.Fields(page(t, "docs/STAGES.md"))); n > 1500 {
+		t.Errorf("docs/STAGES.md has %d words, and at most 1500 are allowed", n)
 	}
 }
 
