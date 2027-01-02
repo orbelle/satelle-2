@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -176,64 +175,66 @@ func TestASecretInACommandOrAPrintedLineIsHiddenInWhatIsSeen(t *testing.T) {
 
 func TestWhatRunsOnAnotherMachineIsSeenAndOnlyTheLastIsKept(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	long := strings.Repeat("y", 150)
-	fl := s.fleet(2, "", map[string]string{"small.toml": strings.Replace(oneStep, `"small"`+"\npass", `"talk"`+"\npass", 1)}, map[string]string{
-		"talk": "echo said first\nwhile [ ! -e $stage/next ]; do sleep 0.1; done\necho then " + long + "\nwhile [ ! -e $stage/open ]; do sleep 0.1; done\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	var mu sync.Mutex
-	paths := map[string]bool{}
-	asked := func(r *http.Request) {
-		data, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(data))
-		if bytes.Contains(data, []byte("said first")) || bytes.Contains(data, []byte("then yyy")) {
-			mu.Lock()
-			defer mu.Unlock()
-			paths[r.URL.Path] = true
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		long := strings.Repeat("y", 150)
+		fl := s.fleet(2, "", map[string]string{"small.toml": strings.Replace(oneStep, `"small"`+"\npass", `"talk"`+"\npass", 1)}, map[string]string{
+			"talk": "echo said first\n" + awaits("$stage/next") + "echo then " + long + "\n" + awaits("$stage/open")})
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		var mu sync.Mutex
+		paths := map[string]bool{}
+		asked := func(r *http.Request) {
+			data, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			if bytes.Contains(data, []byte("said first")) || bytes.Contains(data, []byte("then yyy")) {
+				mu.Lock()
+				defer mu.Unlock()
+				paths[r.URL.Path] = true
+			}
 		}
-	}
-	b.asked.Store(&asked)
-	for i, id := range []string{"sto_1", "sto_2"} {
-		a.raise(id)
-		a.until(id+" is begun", a.started(id))
-		if who := a.runs(id); who != fmt.Sprintf("host %d", i+1) {
-			t.Fatalf("%s is with %s", id, who)
+		b.asked.Store(&asked)
+		for i, id := range []string{"sto_1", "sto_2"} {
+			a.raise(id)
+			a.until(id+" is begun", a.started(id))
+			if who := a.runs(id); who != fmt.Sprintf("host %d", i+1) {
+				t.Fatalf("%s is with %s", id, who)
+			}
 		}
-	}
-	view := a.liveView()
-	sees := func(want string) {
-		t.Helper()
-		a.until("the other machine is seen at "+want, func() bool {
-			l := a.lives(view)
-			for _, v := range l.Views {
-				for _, e := range v.Entries {
-					if e.ID == "sto_2" && len(e.Runs) == 1 {
-						return l.Does[e.Runs[0].Event].What == want
+		view := a.liveView()
+		sees := func(want string) {
+			t.Helper()
+			a.until("the other machine is seen at "+want, func() bool {
+				l := a.lives(view)
+				for _, v := range l.Views {
+					for _, e := range v.Entries {
+						if e.ID == "sto_2" && len(e.Runs) == 1 {
+							return l.Does[e.Runs[0].Event].What == want
+						}
 					}
 				}
-			}
-			return false
-		})
-	}
-	sees("said first")
-	write(t, filepath.Join(fl.stage, "next"), "")
-	sees(("then " + long)[:shownMost])
-	kept := column(t, s.Owner, "SELECT offer::text FROM cloud.hosts WHERE host = 2")
-	var o offer
-	must(t, json.Unmarshal([]byte(kept[0]), &o))
-	if len(kept) != 1 || len(o.Does) != 1 || len(o.Does[0].What) != shownMost || strings.Contains(kept[0], "said first") {
-		t.Errorf("the server keeps %q", kept)
-	}
-	mu.Lock()
-	if len(paths) != 1 || !paths[cloud.PrimePath] {
-		t.Errorf("what is done goes to %v, and not only with the beat", paths)
-	}
-	mu.Unlock()
-	for _, e := range a.events0() {
-		if strings.Contains(e.Evidence, "said first") || strings.Contains(e.Evidence, "yyy") {
-			t.Errorf("the ledger holds what is done: %+v", e)
+				return false
+			})
 		}
-	}
-	write(t, filepath.Join(fl.stage, "open"), "")
+		sees("said first")
+		write(t, filepath.Join(fl.stage, "next"), "")
+		sees(("then " + long)[:shownMost])
+		kept := s.memory.Offer(2)
+		var o offer
+		must(t, json.Unmarshal([]byte(kept), &o))
+		if len(o.Does) != 1 || len(o.Does[0].What) != shownMost || strings.Contains(kept, "said first") {
+			t.Errorf("the server keeps %q", kept)
+		}
+		mu.Lock()
+		if len(paths) != 1 || !paths[cloud.PrimePath] {
+			t.Errorf("what is done goes to %v, and not only with the beat", paths)
+		}
+		mu.Unlock()
+		for _, e := range a.events0() {
+			if strings.Contains(e.Evidence, "said first") || strings.Contains(e.Evidence, "yyy") {
+				t.Errorf("the ledger holds what is done: %+v", e)
+			}
+		}
+		write(t, filepath.Join(fl.stage, "open"), "")
+	})
 }

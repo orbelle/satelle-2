@@ -43,17 +43,19 @@ func isUnreadable(t *testing.T, reply string) {
 }
 
 func TestAnAnswerWithRawLineBreaksInItsReasonIsReadWithThem(t *testing.T) {
-	const reason = "Two faults:\n\t1. no test\r\n2. a stray \x01 byte"
-	reply := "I have read the change.\n" + `{"verdict":"failed","reason":"` + reason + `"}`
-	readsAs(t, reply, engine.Failed, reason)
-	readsAs(t, `{"verdict":"passed","reason":"größer`+"\n\n"+`als 日本"} or shorter: `+replyPassed, engine.Passed, "fine")
+	virtually(t, func(t *testing.T) {
+		const reason = "Two faults:\n\t1. no test\r\n2. a stray \x01 byte"
+		reply := "I have read the change.\n" + `{"verdict":"failed","reason":"` + reason + `"}`
+		readsAs(t, reply, engine.Failed, reason)
+		readsAs(t, `{"verdict":"passed","reason":"größer`+"\n\n"+`als 日本"} or shorter: `+replyPassed, engine.Passed, "fine")
 
-	w := newTrial(t)
-	standIns(t, map[string]string{"grok": "cat <<'END'\n" + grokPrints(t, reply) + "\nEND"})
-	r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
-	if r.Verdict != engine.Failed || r.Reason != reason {
-		t.Errorf("%+v", r)
-	}
+		w := newTrial(t)
+		standIns(t, map[string]string{"grok": "cat <<'END'\n" + grokPrints(t, reply) + "\nEND"})
+		r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+		if r.Verdict != engine.Failed || r.Reason != reason {
+			t.Errorf("%+v", r)
+		}
+	})
 }
 
 func TestTheLastWholeAnswerIsTakenWhateverTextStandsAroundIt(t *testing.T) {

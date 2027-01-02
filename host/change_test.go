@@ -61,7 +61,7 @@ func (r *replaceable) until(what string, done func() bool) {
 
 func (w *trial) holds(open string) {
 	w.t.Helper()
-	write(w.t, filepath.Join(w.Root, folder, "scripts", "small"), fmt.Sprintf("#!/bin/sh\nwhile [ ! -e %q ]; do sleep 0.05; done\necho it is so\n", open))
+	write(w.t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\n"+awaits(open)+"echo it is so\n")
 }
 
 func (w *trial) counts(id string) map[string]int {
@@ -77,51 +77,53 @@ func (w *trial) counts(id string) map[string]int {
 
 func TestAProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	open := filepath.Join(t.TempDir(), "open")
-	w.holds(open)
-	w.edit(configFile, "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
-	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Hold")
-	w.apply()
-	w.checkPasses()
-	raise := func(id string) {
-		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
-	}
-	ended := func(id string) func() bool {
-		return func() bool { it, err := w.item(id); return err == nil && it.Ended }
-	}
-	raise("sto_1")
-	r := w.replaceable(1)
-	r.turn(r.ctx)
-	r.until("the step is at work", func() bool { return w.counts("sto_1")[engine.OpStarted] == 1 })
-	loop := r.done
-	r.replace()
-	must(t, r.step(r.ctx))
-	if !r.f.ends.Load() || r.Change == nil || r.Next != "satelle 2.9.2" || r.Until == nil {
-		t.Fatalf("serve does not wait to change its program: %+v", r.Change)
-	}
-	raise("sto_2")
-	r.until("the time is over", func() bool {
-		must(t, r.step(r.ctx))
-		return r.Change == nil
-	})
-	if r.f.ends.Load() || r.done != loop || w.counts("sto_1")[engine.OpLapsed] != 0 || len(w.held()[worker])+len(w.held()[w.me()]) == 0 {
-		t.Fatalf("the wait was not taken back whole: %v\n%s", w.counts("sto_1"), r.said.String())
-	}
-	if said := r.said.String(); !strings.Contains(said, "does not run") || !strings.Contains(said, "stays satelle 2.9.1") {
-		t.Errorf("serve says\n%s", said)
-	}
-	write(t, open, "")
-	r.until("both are done", func() bool { return ended("sto_1")() && ended("sto_2")() })
-	for _, id := range []string{"sto_1", "sto_2"} {
-		if n := w.counts(id); n[engine.OpStarted] != 1 || n[engine.OpFinished] != 1 || n[engine.OpLapsed] != 0 {
-			t.Errorf("the record of %s is %v", id, n)
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		open := filepath.Join(t.TempDir(), "open")
+		w.holds(open)
+		w.edit(configFile, "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
+		git(t, w.Root, "commit", "--quiet", "--all", "-m", "Hold")
+		w.apply()
+		w.checkPasses()
+		raise := func(id string) {
+			must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 		}
-	}
-	must(t, r.step(r.ctx))
-	if r.Change != nil {
-		t.Error("a program that was found not to run is asked again")
-	}
+		ended := func(id string) func() bool {
+			return func() bool { it, err := w.item(id); return err == nil && it.Ended }
+		}
+		raise("sto_1")
+		r := w.replaceable(1)
+		r.turn(r.ctx)
+		r.until("the step is at work", func() bool { return w.counts("sto_1")[engine.OpStarted] == 1 })
+		loop := r.done
+		r.replace()
+		must(t, r.step(r.ctx))
+		if !r.f.ends.Load() || r.Change == nil || r.Next != "satelle 2.9.2" || r.Until == nil {
+			t.Fatalf("serve does not wait to change its program: %+v", r.Change)
+		}
+		raise("sto_2")
+		r.until("the time is over", func() bool {
+			must(t, r.step(r.ctx))
+			return r.Change == nil
+		})
+		if r.f.ends.Load() || r.done != loop || w.counts("sto_1")[engine.OpLapsed] != 0 || len(w.held()[worker])+len(w.held()[w.me()]) == 0 {
+			t.Fatalf("the wait was not taken back whole: %v\n%s", w.counts("sto_1"), r.said.String())
+		}
+		if said := r.said.String(); !strings.Contains(said, "does not run") || !strings.Contains(said, "stays satelle 2.9.1") {
+			t.Errorf("serve says\n%s", said)
+		}
+		write(t, open, "")
+		r.until("both are done", func() bool { return ended("sto_1")() && ended("sto_2")() })
+		for _, id := range []string{"sto_1", "sto_2"} {
+			if n := w.counts(id); n[engine.OpStarted] != 1 || n[engine.OpFinished] != 1 || n[engine.OpLapsed] != 0 {
+				t.Errorf("the record of %s is %v", id, n)
+			}
+		}
+		must(t, r.step(r.ctx))
+		if r.Change != nil {
+			t.Error("a program that was found not to run is asked again")
+		}
+	})
 }
 
 func TestStatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
@@ -146,62 +148,66 @@ func TestStatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
 
 func TestALoopThatEndedForAProgramThatThenBreaksIsBegunAgain(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.apply()
-	w.checkPasses()
-	r := w.replaceable(1)
-	ctx, cancel := context.WithCancel(t.Context())
-	done := make(chan error, 1)
-	r.replace()
-	r.turn(ctx)
-	go func() { done <- r.run(ctx) }()
-	r.until("serve says that it stays", func() bool { return strings.Contains(r.said.String(), "stays satelle 2.9.1") })
-	must(t, w.Book.Create("sto_1", engine.Created{Title: "a", Repository: "child"}, ann))
-	r.until("what is raised later is done", func() bool { it, err := w.item("sto_1"); return err == nil && it.Ended })
-	cancel()
-	must(t, <-done)
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.apply()
+		w.checkPasses()
+		r := w.replaceable(1)
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		r.replace()
+		r.turn(ctx)
+		go func() { done <- r.run(ctx) }()
+		r.until("serve says that it stays", func() bool { return strings.Contains(r.said.String(), "stays satelle 2.9.1") })
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "a", Repository: "child"}, ann))
+		r.until("what is raised later is done", func() bool { it, err := w.item("sto_1"); return err == nil && it.Ended })
+		cancel()
+		must(t, <-done)
+	})
 }
 
 func TestAHostThatStandsByBeginsNothingWhenTheChangeIsTakenBack(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	a.serve()
-	a.says("this machine is prime under number")
-	r := b.replaceable(1)
-	b.role.set(true, true, 0, time.Time{})
-	stands := func() {
-		t.Helper()
-		if _, may := b.role.may(); may || r.done != nil {
-			t.Errorf("a host that stands by works: %t %v\n%s", may, r.done, r.said.String())
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		r := b.replaceable(1)
+		b.role.set(true, true, 0, time.Time{})
+		stands := func() {
+			t.Helper()
+			if _, may := b.role.may(); may || r.done != nil {
+				t.Errorf("a host that stands by works: %t %v\n%s", may, r.done, r.said.String())
+			}
 		}
-	}
-	r.turn(r.ctx)
-	stands()
-	r.replace()
-	must(t, r.step(r.ctx))
-	if r.Change != nil || r.f.ends.Load() || !strings.Contains(r.said.String(), "stays satelle 2.9.1") {
-		t.Errorf("the change is not taken back: %+v\n%s", r.Change, r.said.String())
-	}
-	stands()
-	r.turn(r.ctx)
-	stands()
-	hosts, err := a.askHosts(t.Context(), a.server, "trial")
-	must(t, err)
-	if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime }); i < 0 || !hosts[i].This {
-		t.Errorf("the prime lost its role: %+v", hosts)
-	}
+		r.turn(r.ctx)
+		stands()
+		r.replace()
+		must(t, r.step(r.ctx))
+		if r.Change != nil || r.f.ends.Load() || !strings.Contains(r.said.String(), "stays satelle 2.9.1") {
+			t.Errorf("the change is not taken back: %+v\n%s", r.Change, r.said.String())
+		}
+		stands()
+		r.turn(r.ctx)
+		stands()
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime }); i < 0 || !hosts[i].This {
+			t.Errorf("the prime lost its role: %+v", hosts)
+		}
 
-	left := b.clone().replaceable(9)
-	left.replace()
-	if err := left.step(left.ctx); !errors.As(err, new(Replaced)) {
-		t.Errorf("a host where nothing runs does not go on at once: %v", err)
-	}
-	var kept served
-	must(t, json.Unmarshal([]byte(read(t, left.f.runtime(), "serve.json")), &kept))
-	if kept.Change == nil || kept.Next != "satelle 2.9.2" {
-		t.Errorf("what serve waits for is written as %+v", kept)
-	}
+		left := b.clone().replaceable(9)
+		left.replace()
+		if err := left.step(left.ctx); !errors.As(err, new(Replaced)) {
+			t.Errorf("a host where nothing runs does not go on at once: %v", err)
+		}
+		var kept served
+		must(t, json.Unmarshal([]byte(read(t, left.f.runtime(), "serve.json")), &kept))
+		if kept.Change == nil || kept.Next != "satelle 2.9.2" {
+			t.Errorf("what serve waits for is written as %+v", kept)
+		}
+	})
 }
 
 func (m *member) serveReplaceable() (replace func(), over chan error) {
@@ -290,30 +296,32 @@ func (m *member) starts(id, step string) (n int) {
 
 func TestAHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	a, b, replace, over := fl.shares()
-	replace()
-	b.until("serve waits", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
-	a.raise("sto_3")
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, "m1: this machine works on 1 of 1 items", "m2: it starts nothing new until it has changed its program")
-	select {
-	case err := <-over:
-		t.Fatalf("serve did not wait for the work it was given: %v\n%s", err, b.said.String())
-	default:
-	}
-	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
-	b.goesOn(over)
-	a.until("the new program is given the third", func() bool { return a.runs("sto_3") == "host 2" })
-	for _, id := range []string{"sto_1", "sto_3"} {
-		write(t, filepath.Join(fl.stage, "open-"+id), "")
-	}
-	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-		a.until(id+" ends", func() bool { return a.ended(id) })
-		if n := a.starts(id, "first"); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
-			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+		a, b, replace, over := fl.shares()
+		replace()
+		b.until("serve waits", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
+		a.raise("sto_3")
+		a.lists("sto_3", func(s Status) []Line { return s.Places }, "m1: this machine works on 1 of 1 items", "m2: it starts nothing new until it has changed its program")
+		select {
+		case err := <-over:
+			t.Fatalf("serve did not wait for the work it was given: %v\n%s", err, b.said.String())
+		default:
 		}
-	}
+		write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+		b.goesOn(over)
+		a.until("the new program is given the third", func() bool { return a.runs("sto_3") == "host 2" })
+		for _, id := range []string{"sto_1", "sto_3"} {
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
+		}
+		for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+			a.until(id+" ends", func() bool { return a.ended(id) })
+			if n := a.starts(id, "first"); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
+				t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+			}
+		}
+	})
 }
 
 func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
@@ -363,111 +371,119 @@ func (m *member) overhears(what string) (found *atomic.Bool) {
 	return found
 }
 
-func leasesOf(t *testing.T, s *site, where string) []string {
-	t.Helper()
-	return column(t, s.Owner, "SELECT id::text FROM cloud.leases WHERE "+where)
+func (s *site) leasesOf(host int64, turns ...int) (ids []string) {
+	for _, l := range s.memory.Leases(host) {
+		if len(turns) == 0 || slices.Contains(turns, l.Turn) {
+			ids = append(ids, fmt.Sprint(l.ID))
+		}
+	}
+	return ids
 }
 
 func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 2
-	fl, a, b := s.handing("", agents(""), nil)
-	fl.able("coder")
-	a.until("each has two places", func() bool {
-		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return o.Items != 2 })
-	})
-	door := a.holdsContent("the door.png", "a door")
-	b.holdsContent("the door.png", "a door")
-	var goOn []func()
-	of := map[string][]string{}
-	for i := range 3 {
-		id := fmt.Sprintf("sto_stand%d", i)
-		goOn = append(goOn, a.paused(id))
-		must(t, a.Book.Create(id, engine.Created{Title: id, Repository: "child", Attachments: []ledger.Attachment{door}}, ann))
-		a.atWork(id)
-		of[a.runs(id)] = append(of[a.runs(id)], id)
-	}
-	if len(of["host 1"]) != 2 || len(of["host 2"]) != 1 {
-		t.Fatalf("the work is with %v", of)
-	}
-	id := of["host 2"][0]
-	leases := leasesOf(t, s, "host = 2")
-	leaves := b.overhears(`"leaves":true`)
-	r := b.handsOver()
-	if len(r.Work) != 1 || r.Work[0].Item != id {
-		t.Fatalf("%+v was handed over", r.Work)
-	}
-	if l := r.Work[0].Lease; l == nil || fmt.Sprint(l.ID) != leases[0] {
-		t.Errorf("the work is handed over under the lease %+v and not %s", l, leases[0])
-	}
-	reads := func(when string) {
-		t.Helper()
-		if data, err := os.ReadFile(b.copiesFor(r.Work[0].Session)[0]); err != nil || string(data) != "a door" {
-			t.Errorf("%s the agent reads %q of what came with its story: %v", when, data, err)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.items = 2
+		fl, a, b := s.handing("", agents(""), nil)
+		fl.able("coder")
+		a.until("each has two places", func() bool {
+			return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return o.Items != 2 })
+		})
+		door := a.holdsContent("the door.png", "a door")
+		b.holdsContent("the door.png", "a door")
+		var goOn []func()
+		of := map[string][]string{}
+		for i := range 3 {
+			id := fmt.Sprintf("sto_stand%d", i)
+			goOn = append(goOn, a.paused(id))
+			must(t, a.Book.Create(id, engine.Created{Title: id, Repository: "child", Attachments: []ledger.Attachment{door}}, ann))
+			a.atWork(id)
+			of[a.runs(id)] = append(of[a.runs(id)], id)
 		}
-	}
-	reads("after the hand-over")
-	b.serveNext(takes)
-	a.raise("sto_more")
-	a.until("another is done meanwhile", func() bool { return a.ended("sto_more") })
-	if who := a.did("sto_more", engine.OpStarted)[0].Worker; who != "host 2" {
-		t.Errorf("the free place was on host 2, and the work went to %s", who)
-	}
-	if now := leasesOf(t, s, "host = 2"); !slices.Contains(now, leases[0]) || leaves.Load() {
-		t.Errorf("the lease was %v and is %v, and the hub was told that the host leaves: %v", leases, now, leaves.Load())
-	}
-	reads("under the new program")
-	write(t, filepath.Join(b.workDir(id), "late"), "x\n")
-	for _, let := range goOn {
-		let()
-	}
-	for i := range 3 {
-		a.once(fmt.Sprintf("sto_stand%d", i))
-	}
-	b.noCopies()
-	it, err := a.item(id)
-	must(t, err)
-	if got := git(t, a.child, "show", it.Revision.ID+":late"); got != "x" || len(began(id)) != 1 {
-		t.Errorf("the prime has %q of what the agent made, and it began %d times", got, len(began(id)))
-	}
+		if len(of["host 1"]) != 2 || len(of["host 2"]) != 1 {
+			t.Fatalf("the work is with %v", of)
+		}
+		id := of["host 2"][0]
+		leases := s.leasesOf(2)
+		leaves := b.overhears(`"leaves":true`)
+		r := b.handsOver()
+		if len(r.Work) != 1 || r.Work[0].Item != id {
+			t.Fatalf("%+v was handed over", r.Work)
+		}
+		if l := r.Work[0].Lease; l == nil || fmt.Sprint(l.ID) != leases[0] {
+			t.Errorf("the work is handed over under the lease %+v and not %s", l, leases[0])
+		}
+		reads := func(when string) {
+			t.Helper()
+			if data, err := os.ReadFile(b.copiesFor(r.Work[0].Session)[0]); err != nil || string(data) != "a door" {
+				t.Errorf("%s the agent reads %q of what came with its story: %v", when, data, err)
+			}
+		}
+		reads("after the hand-over")
+		b.serveNext(takes)
+		a.raise("sto_more")
+		a.until("another is done meanwhile", func() bool { return a.ended("sto_more") })
+		if who := a.did("sto_more", engine.OpStarted)[0].Worker; who != "host 2" {
+			t.Errorf("the free place was on host 2, and the work went to %s", who)
+		}
+		if now := s.leasesOf(2); !slices.Contains(now, leases[0]) || leaves.Load() {
+			t.Errorf("the lease was %v and is %v, and the hub was told that the host leaves: %v", leases, now, leaves.Load())
+		}
+		reads("under the new program")
+		write(t, filepath.Join(b.workDir(id), "late"), "x\n")
+		for _, let := range goOn {
+			let()
+		}
+		for i := range 3 {
+			a.once(fmt.Sprintf("sto_stand%d", i))
+		}
+		b.noCopies()
+		it, err := a.item(id)
+		must(t, err)
+		if got := git(t, a.child, "show", it.Revision.ID+":late"); got != "x" || len(began(id)) != 1 {
+			t.Errorf("the prime has %q of what the agent made, and it began %d times", got, len(began(id)))
+		}
+	})
 }
 
 func TestAPrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, a, b := s.handing("", agents(""), nil)
-	fl.able("coder")
-	id := "sto_role"
-	goOn := a.paused(id)
-	a.raise(id)
-	pid := a.atWork(id)
-	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
-	if a.runs(id) != "host 1" {
-		t.Fatalf("the work is with %s", a.runs(id))
-	}
-	leaves := a.overhears(`"leaves":true`)
-	a.hears = func(said string) {
-		if strings.Contains(said, "is handed over to") {
-			a.cut.Store(true)
-			a.role.set(true, true, 1, time.Time{})
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl, a, b := s.handing("", agents(""), nil)
+		fl.able("coder")
+		id := "sto_role"
+		goOn := a.paused(id)
+		a.raise(id)
+		pid := a.atWork(id)
+		a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+		if a.runs(id) != "host 1" {
+			t.Fatalf("the work is with %s", a.runs(id))
 		}
-	}
-	a.handsOver()
-	a.hears = nil
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
-	b.says("this machine is prime under number")
-	a.cut.Store(false)
-	a.serveNext(takes)
-	a.says("(machine 2) is prime under number")
-	if leaves.Load() || dead(pid) {
-		t.Errorf("the hub was told that the host leaves: %v, and the agent has ended: %v", leaves.Load(), dead(pid))
-	}
-	goOn()
-	b.once(id)
-	if n := len(began(id)); n != 1 {
-		t.Errorf("the agent began %d times", n)
-	}
+		leaves := a.overhears(`"leaves":true`)
+		a.hears = func(said string) {
+			if strings.Contains(said, "is handed over to") {
+				a.cut.Store(true)
+				a.role.set(true, true, 1, time.Time{})
+			}
+		}
+		a.handsOver()
+		a.hears = nil
+		s.memory.LeadEnds(func(now, _ time.Time) time.Time { return now.Add(-time.Minute) })
+		b.says("this machine is prime under number")
+		a.cut.Store(false)
+		a.serveNext(takes)
+		a.says("(machine 2) is prime under number")
+		if leaves.Load() || dead(pid) {
+			t.Errorf("the hub was told that the host leaves: %v, and the agent has ended: %v", leaves.Load(), dead(pid))
+		}
+		goOn()
+		b.once(id)
+		if n := len(began(id)); n != 1 {
+			t.Errorf("the agent began %d times", n)
+		}
+	})
 }
 
 const askedFlow = "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"asked\"]\npass = \"last\"\n[steps.last]\nend = true\n"
@@ -476,7 +492,7 @@ func (s *site) asking() (fl *fleet, a, b *member) {
 	s.t.Helper()
 	return s.handing("secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{"small.toml": askedFlow,
 		"rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\nsecrets = [\"ONE\"]\n[[workflows.rule]]\nworkflow = \"small\"\n"},
-		map[string]string{"one": "cat ../one\n", "send": "true\n", "reply": "pwd >> $stage/replies\nwhile [ ! -e $stage/open ]; do sleep 0.1; done\necho \"it is so\"\n"})
+		map[string]string{"one": "cat ../one\n", "send": "true\n", "reply": "pwd >> $stage/replies\n" + awaits("$stage/open") + "echo \"it is so\"\n"})
 }
 
 func (m *member) keeps(value string) {
@@ -497,115 +513,123 @@ func (fl *fleet) checksOnce(a *member) {
 
 func TestACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, a, b := s.asking()
-	a.keeps("a-value-of-one-4712")
-	b.keeps("a-value-of-one-4712")
-	a.until("the prime knows it", func() bool {
-		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return !slices.Contains(o.Has, secretOf("ONE")) })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl, a, b := s.asking()
+		a.keeps("a-value-of-one-4712")
+		b.keeps("a-value-of-one-4712")
+		a.until("the prime knows it", func() bool {
+			return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return !slices.Contains(o.Has, secretOf("ONE")) })
+		})
+		a.raise("sto_1")
+		a.until("the check runs", func() bool { at, _ := os.ReadFile(filepath.Join(fl.stage, "replies")); return len(at) > 0 })
+		if at := read(t, fl.stage, "replies"); !strings.HasPrefix(at, a.Root) {
+			t.Fatalf("the check runs in %s", at)
+		}
+		r := a.handsOver()
+		r.Found[secretOf("ONE")] = keptFinding{Until: time.Now().Add(-time.Hour)}
+		a.rewrite(r)
+		must(t, os.Remove(filepath.Join(filepath.Dir(a.Root), "one")))
+		gives := a.overhears(`"turn":1`)
+		a.serveNext(takes)
+		a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
+		a.until("it knows that the secret is gone", func() bool { return a.able.offer(nil).Lacks[secretOf("ONE")] != "" })
+		fl.checksOnce(a)
+		if gives.Load() {
+			t.Error("the check was given to a host")
+		}
 	})
-	a.raise("sto_1")
-	a.until("the check runs", func() bool { at, _ := os.ReadFile(filepath.Join(fl.stage, "replies")); return len(at) > 0 })
-	if at := read(t, fl.stage, "replies"); !strings.HasPrefix(at, a.Root) {
-		t.Fatalf("the check runs in %s", at)
-	}
-	r := a.handsOver()
-	r.Found[secretOf("ONE")] = keptFinding{Until: time.Now().Add(-time.Hour)}
-	a.rewrite(r)
-	must(t, os.Remove(filepath.Join(filepath.Dir(a.Root), "one")))
-	gives := a.overhears(`"turn":1`)
-	a.serveNext(takes)
-	a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
-	a.until("it knows that the secret is gone", func() bool { return a.able.offer(nil).Lacks[secretOf("ONE")] != "" })
-	fl.checksOnce(a)
-	if gives.Load() {
-		t.Error("the check was given to a host")
-	}
 }
 
 func TestACheckOnAnotherHostIsAnsweredOnceWhenThePrimeChanges(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, a, b := s.asking()
-	b.keeps("a-value-of-one-4712")
-	a.raise("sto_1")
-	a.until("the check runs", func() bool { at, _ := os.ReadFile(filepath.Join(fl.stage, "replies")); return len(at) > 0 })
-	if at := read(t, fl.stage, "replies"); !strings.HasPrefix(at, b.Root) {
-		t.Fatalf("the check runs in %s", at)
-	}
-	before := leasesOf(t, s, "turn = 1")
-	if r := a.handsOver(); len(r.Expected) != 1 || len(r.Work) != 0 {
-		t.Errorf("%+v was handed over, and %+v is expected", r.Work, r.Expected)
-	}
-	a.serveNext(takes)
-	a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
-	a.until("it waits for the answer", func() bool { a.share.mu.Lock(); defer a.share.mu.Unlock(); return len(a.share.errands) == 1 })
-	if now := leasesOf(t, s, "turn = 1"); !slices.Equal(now, before) || len(now) != 1 {
-		t.Errorf("the lease was %v and is %v", before, now)
-	}
-	fl.checksOnce(a)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl, a, b := s.asking()
+		b.keeps("a-value-of-one-4712")
+		a.raise("sto_1")
+		a.until("the check runs", func() bool { at, _ := os.ReadFile(filepath.Join(fl.stage, "replies")); return len(at) > 0 })
+		if at := read(t, fl.stage, "replies"); !strings.HasPrefix(at, b.Root) {
+			t.Fatalf("the check runs in %s", at)
+		}
+		before := s.leasesOf(2, 1)
+		if r := a.handsOver(); len(r.Expected) != 1 || len(r.Work) != 0 {
+			t.Errorf("%+v was handed over, and %+v is expected", r.Work, r.Expected)
+		}
+		a.serveNext(takes)
+		a.until("the new program is prime", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
+		a.until("it waits for the answer", func() bool { a.share.mu.Lock(); defer a.share.mu.Unlock(); return len(a.share.errands) == 1 })
+		if now := s.leasesOf(2, 1); !slices.Equal(now, before) || len(now) != 1 {
+			t.Errorf("the lease was %v and is %v", before, now)
+		}
+		fl.checksOnce(a)
+	})
 }
 
 func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	flows := agents("[gates.liked]\nreview = \"do\"\nagents = [\"coder\"]\n")
-	flows["small.toml"] = strings.Replace(askedFlow, "asked", "liked", 1)
-	fl, a, b := s.handing("", flows, map[string]string{"small": "true\n"})
-	fl.able("coder")
-	one, two := "sto_cold1", "sto_cold2"
-	goOn := []func(){a.paused(one), a.paused(two)}
-	a.raise(one)
-	a.atWork(one)
-	a.raise(two)
-	a.atWork(two)
-	r := b.handsOver()
-	if len(r.Work) != 1 || r.Work[0].Item != two || r.Work[0].Kind != engine.KindCold || r.Work[0].Session == "" {
-		t.Fatalf("%+v was handed over", r.Work)
-	}
-	over, empty, reads := b.runtime("sessions", "over", "repositories"), b.runtime("sessions", "over", "start"), filepath.Join(b.sessionDir(r.Work[0].Session), "repositories")
-	must(t, errors.Join(os.MkdirAll(over, 0o700), os.MkdirAll(empty, 0o700)))
-	b.serveNext(takes)
-	b.until("the files of a reader that is over are removed", func() bool { return !exists(over) && !exists(empty) })
-	if !exists(filepath.Join(reads, "child")) {
-		t.Error("the reader that goes on has lost the files of the repositories")
-	}
-	for _, let := range goOn {
-		let()
-	}
-	a.once(two)
-	named := false
-	for _, e := range a.events0() {
-		named = named || e.Subject == two && e.Operation == engine.OpFinished && strings.Contains(e.Evidence, r.Work[0].Session)
-	}
-	if n := len(began(two)); n != 1 || !named {
-		t.Errorf("the review was begun %d times, and its session is named: %v", n, named)
-	}
-	if exists(filepath.Join(b.sessionDir(r.Work[0].Session), "checkout")) {
-		t.Error("the files that were reviewed are still there")
-	}
-	if exists(reads) {
-		t.Error("the files of the repositories are still there")
-	}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		flows := agents("[gates.liked]\nreview = \"do\"\nagents = [\"coder\"]\n")
+		flows["small.toml"] = strings.Replace(askedFlow, "asked", "liked", 1)
+		fl, a, b := s.handing("", flows, map[string]string{"small": "true\n"})
+		fl.able("coder")
+		one, two := "sto_cold1", "sto_cold2"
+		goOn := []func(){a.paused(one), a.paused(two)}
+		a.raise(one)
+		a.atWork(one)
+		a.raise(two)
+		a.atWork(two)
+		r := b.handsOver()
+		if len(r.Work) != 1 || r.Work[0].Item != two || r.Work[0].Kind != engine.KindCold || r.Work[0].Session == "" {
+			t.Fatalf("%+v was handed over", r.Work)
+		}
+		over, empty, reads := b.runtime("sessions", "over", "repositories"), b.runtime("sessions", "over", "start"), filepath.Join(b.sessionDir(r.Work[0].Session), "repositories")
+		must(t, errors.Join(os.MkdirAll(over, 0o700), os.MkdirAll(empty, 0o700)))
+		b.serveNext(takes)
+		b.until("the files of a reader that is over are removed", func() bool { return !exists(over) && !exists(empty) })
+		if !exists(filepath.Join(reads, "child")) {
+			t.Error("the reader that goes on has lost the files of the repositories")
+		}
+		for _, let := range goOn {
+			let()
+		}
+		a.once(two)
+		named := false
+		for _, e := range a.events0() {
+			named = named || e.Subject == two && e.Operation == engine.OpFinished && strings.Contains(e.Evidence, r.Work[0].Session)
+		}
+		if n := len(began(two)); n != 1 || !named {
+			t.Errorf("the review was begun %d times, and its session is named: %v", n, named)
+		}
+		if exists(filepath.Join(b.sessionDir(r.Work[0].Session), "checkout")) {
+			t.Error("the files that were reviewed are still there")
+		}
+		if exists(reads) {
+			t.Error("the files of the repositories are still there")
+		}
+	})
 }
 
 func TestAProgramThatBreaksAtTheLastMomentLeavesThePrimeAsItWas(t *testing.T) {
 	t.Parallel()
-	m := alone(t, agentWork())
-	asked := filepath.Join(t.TempDir(), "asked")
-	goOn := m.paused("sto_last1")
-	m.serveNext("#!/bin/sh\ntest \"$*\" != \"version --takes\" || { echo 1 2; exit; }\necho x >> " + asked + "\ntest $(wc -l < " + asked + ") -le 1 && echo satelle 2.9.2\n")
-	m.raise("sto_last1")
-	pid := m.atWork("sto_last1")
-	m.replace()
-	m.says("stays satelle 2.9.1")
-	m.raise("sto_last2")
-	m.once("sto_last2")
-	if said := m.said.String(); !strings.Contains(said, "which takes over what runs") || strings.Contains(said, "is handed over") || exists(m.runtime(handedFile)) || dead(pid) {
-		t.Errorf("serve says\n%s", said)
-	}
-	goOn()
-	m.once("sto_last1")
+	virtually(t, func(t *testing.T) {
+		m := alone(t, agentWork())
+		asked := filepath.Join(t.TempDir(), "asked")
+		goOn := m.paused("sto_last1")
+		m.serveNext("#!/bin/sh\ntest \"$*\" != \"version --takes\" || { echo 1 2; exit; }\necho x >> " + asked + "\ntest $(wc -l < " + asked + ") -le 1 && echo satelle 2.9.2\n")
+		m.raise("sto_last1")
+		pid := m.atWork("sto_last1")
+		m.replace()
+		m.says("stays satelle 2.9.1")
+		m.raise("sto_last2")
+		m.once("sto_last2")
+		if said := m.said.String(); !strings.Contains(said, "which takes over what runs") || strings.Contains(said, "is handed over") || exists(m.runtime(handedFile)) || dead(pid) {
+			t.Errorf("serve says\n%s", said)
+		}
+		goOn()
+		m.once("sto_last1")
+	})
 }
 
 func TestWorkThatWaitsForTheGitRemoteOrTheHubGoesWithTheChange(t *testing.T) {
@@ -640,36 +664,38 @@ func TestWorkThatWaitsForTheGitRemoteOrTheHubGoesWithTheChange(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t, cloudtest.Migrated(t))
-			fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-			for _, id := range []string{"sto_1", "sto_2"} {
-				a.raise(id)
-				a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
-			}
-			c.away(fl, b, true)
-			write(t, filepath.Join(fl.stage, "open-sto_2"), "")
-			b.until("the result waits", func() bool {
-				b.share.mu.Lock()
-				defer b.share.mu.Unlock()
-				return c.waits(b)
+			virtually(t, func(t *testing.T) {
+				s := memorySite(t)
+				fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+				for _, id := range []string{"sto_1", "sto_2"} {
+					a.raise(id)
+					a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+				}
+				c.away(fl, b, true)
+				write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+				b.until("the result waits", func() bool {
+					b.share.mu.Lock()
+					defer b.share.mu.Unlock()
+					return c.waits(b)
+				})
+				if r := b.handsOver(); !c.right(b, r) {
+					t.Fatalf("%+v was handed over", r)
+				}
+				b.serveNext(takes)
+				c.away(fl, b, false)
+				a.once("sto_2")
+				if got := read(t, fl.stage, "sto_2"); got != "start\n" {
+					t.Errorf("the script ran as %q", got)
+				}
+				write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+				a.once("sto_1")
 			})
-			if r := b.handsOver(); !c.right(b, r) {
-				t.Fatalf("%+v was handed over", r)
-			}
-			b.serveNext(takes)
-			c.away(fl, b, false)
-			a.once("sto_2")
-			if got := read(t, fl.stage, "sto_2"); got != "start\n" {
-				t.Errorf("the script ran as %q", got)
-			}
-			write(t, filepath.Join(fl.stage, "open-sto_1"), "")
-			a.once("sto_1")
 		})
 	}
 }
 
 func TestAHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the script of a secret, of the pool or of a check is held")
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.handing("secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", agents(""),
 		map[string]string{"one": "[ ! -e $stage/hang ] || { touch $stage/hangs; while [ -e $stage/hang ]; do sleep 0.1; done; }\necho a-value-of-one-4712\n"})
@@ -694,14 +720,16 @@ func TestAHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
 }
 func TestAProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
 	t.Parallel()
-	path := installed(t, "satelle 2.9.2")
-	open, err := os.OpenFile(path, os.O_WRONLY, 0)
-	must(t, err)
-	defer open.Close()
-	time.AfterFunc(5*between, func() { open.Close() })
-	if said, err := versionOf(t.Context(), path); said != "satelle 2.9.2" || err != nil {
-		t.Errorf("it says %q, %v", said, err)
-	}
+	virtually(t, func(t *testing.T) {
+		path := installed(t, "satelle 2.9.2")
+		open, err := os.OpenFile(path, os.O_WRONLY, 0)
+		must(t, err)
+		defer open.Close()
+		time.AfterFunc(5*between, func() { open.Close() })
+		if said, err := versionOf(t.Context(), path); said != "satelle 2.9.2" || err != nil {
+			t.Errorf("it says %q, %v", said, err)
+		}
+	})
 }
 
 func TestAProgramThatAnswersLateIsTaken(t *testing.T) {

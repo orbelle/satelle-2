@@ -30,7 +30,11 @@ func TestAMachineThatHoldsTheMemoryOfARunInNeitherWayDoesTheWorkAndSaysWhy(t *te
 		"the limit of a step":      {"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nmemory = \"64M\"\n" + last},
 		"the limit of a gate":      {"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ngates = [\"seen\"]\n" + last + "[gates.seen]\ncommand = \"small\"\nmemory = \"64M\"\n"},
 	} {
-		t.Run(name, func(t *testing.T) { holdsInNeitherWay(t, files) })
+		t.Run(name, func(t *testing.T) {
+			virtually(t, func(t *testing.T) {
+				holdsInNeitherWay(t, files)
+			})
+		})
 	}
 }
 

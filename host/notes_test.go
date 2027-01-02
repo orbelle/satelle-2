@@ -14,7 +14,6 @@ import (
 	"unicode/utf16"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -169,63 +168,67 @@ func TestANoteThatCannotBeHandedOnStopsNothingAndIsNotCalledGiven(t *testing.T) 
 
 func TestANoteReachesAnAgentThatWorksOnAnotherMachineAndTheLedgerSaysSoOnce(t *testing.T) {
 	t.Parallel()
-	out := t.TempDir()
-	runsAs(t, "noted-at-work", `prompt=$(cat)
+	virtually(t, func(t *testing.T) {
+		out := t.TempDir()
+		runsAs(t, "noted-at-work", `prompt=$(cat)
 case $prompt in *"- item: sto_"*)
 	for given; do
 		case $given in *PostToolBatch*) hook=$(printf '%s\n' "$given" | sed 's/.*"command":"\([^"]*\)".*/\1/') ;; esac
 	done
 	echo > "`+out+`/started-$SATELLE_ITEM"
 	said=
+	echo always > "$TMPDIR/../waits"
 	while [ -z "$said" ]; do
 		sleep 0.1
 		said=$(echo '`+anAct+`' | sh -c "$hook")
 	done
+	rm "$TMPDIR/../waits"
 	printf '%s' "$said" > "`+out+`/said-$SATELLE_ITEM" ;;
 esac
 echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
 `)
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n",
-		"../agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"noted-at-work\"\nfamily = \"one\"\nlimit = \"2m\"\n"}, nil)
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	works := func(id string) func() bool {
-		return func() bool { return exists(filepath.Join(out, "started-"+id)) }
-	}
-	a.raise("sto_1")
-	a.until("an agent works on the first", works("sto_1"))
-	a.raise("sto_2")
-	a.until("an agent works on the second", works("sto_2"))
-	for _, id := range []string{"sto_1", "sto_2"} {
-		_, err := a.Tell(id, "Mind the margin of "+id, lead)
-		must(t, err)
-	}
-	given := func(id string) (hosts []string) {
-		for _, e := range a.events0() {
-			if e.Operation == engine.OpNoteGiven && e.Subject == id {
-				hosts = append(hosts, e.Host)
+		s := memorySite(t)
+		fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n",
+			"../agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"noted-at-work\"\nfamily = \"one\"\nlimit = \"2m\"\n"}, nil)
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		works := func(id string) func() bool {
+			return func() bool { return exists(filepath.Join(out, "started-"+id)) }
+		}
+		a.raise("sto_1")
+		a.until("an agent works on the first", works("sto_1"))
+		a.raise("sto_2")
+		a.until("an agent works on the second", works("sto_2"))
+		for _, id := range []string{"sto_1", "sto_2"} {
+			_, err := a.Tell(id, "Mind the margin of "+id, lead)
+			must(t, err)
+		}
+		given := func(id string) (hosts []string) {
+			for _, e := range a.events0() {
+				if e.Operation == engine.OpNoteGiven && e.Subject == id {
+					hosts = append(hosts, e.Host)
+				}
+			}
+			return hosts
+		}
+		files := func() int { found, _ := filepath.Glob(b.runtime("given", "*")); return len(found) }
+		a.until("both notes are in the ledger as given", func() bool { return len(given("sto_1")) != 0 && len(given("sto_2")) != 0 })
+		a.until("both end", func() bool { return a.ended("sto_1") && a.ended("sto_2") })
+		b.until("its file is gone", func() bool { return files() == 0 })
+		time.Sleep(again + every)
+		workers := map[string]bool{}
+		for _, id := range []string{"sto_1", "sto_2"} {
+			at := given(id)
+			if len(at) != 1 {
+				t.Errorf("the note of %s is noted as given at %q", id, at)
+			}
+			workers[cmp.Or(at...)] = true
+			if said := read(t, out, "said-"+id); strings.Count(said, "Mind the margin of ") != 1 || !strings.Contains(said, "Mind the margin of "+id) {
+				t.Errorf("the agent of %s is given %s", id, said)
 			}
 		}
-		return hosts
-	}
-	files := func() int { found, _ := filepath.Glob(b.runtime("given", "*")); return len(found) }
-	a.until("both notes are in the ledger as given", func() bool { return len(given("sto_1")) != 0 && len(given("sto_2")) != 0 })
-	a.until("both end", func() bool { return a.ended("sto_1") && a.ended("sto_2") })
-	b.until("its file is gone", func() bool { return files() == 0 })
-	time.Sleep(again + every)
-	workers := map[string]bool{}
-	for _, id := range []string{"sto_1", "sto_2"} {
-		at := given(id)
-		if len(at) != 1 {
-			t.Errorf("the note of %s is noted as given at %q", id, at)
+		if len(workers) != 2 {
+			t.Errorf("both agents worked at %v", workers)
 		}
-		workers[cmp.Or(at...)] = true
-		if said := read(t, out, "said-"+id); strings.Count(said, "Mind the margin of ") != 1 || !strings.Contains(said, "Mind the margin of "+id) {
-			t.Errorf("the agent of %s is given %s", id, said)
-		}
-	}
-	if len(workers) != 2 {
-		t.Errorf("both agents worked at %v", workers)
-	}
+	})
 }

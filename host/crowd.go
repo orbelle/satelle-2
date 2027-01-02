@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"slices"
-	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -17,7 +16,7 @@ type placeless struct {
 }
 
 type crowd struct {
-	mu      sync.Mutex
+	mu      doors
 	waits   map[piece]placeless
 	pressed map[int64]time.Time
 	room    *cloud.Room

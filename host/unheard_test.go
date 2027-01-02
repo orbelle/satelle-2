@@ -11,6 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const noGrace = "work_grace = \"0s\"\n"
@@ -53,52 +54,58 @@ func TestTheWorkOfAMachineOutOfReachGoesOnAndCounts(t *testing.T) {
 	for name, endsAway := range map[string]bool{"it ends while the machine is out of reach": true, "it ends after the machine is heard again": false} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t, cloudtest.Migrated(t))
-			fl := outageOf(s, "")
-			a, b := fl.hosts[0], fl.hosts[1]
-			fl.ready()
-			fl.works(a, "sto_1")
-			fl.works(b, "sto_2")
-			b.cutOff()
-			s.silent(time.Minute, 2)
-			a.keepsWorkOf(2, time.Minute)
-			a.raise("sto_3")
-			a.lists("sto_3", func(s Status) []Line { return s.Places }, "m2: its serve does not run")
-			if endsAway {
-				b.opens("sto_2")
-				b.until("it keeps its result", func() bool {
-					b.share.mu.Lock()
-					defer b.share.mu.Unlock()
-					for _, t := range b.share.tasks {
-						return t.result != ""
-					}
-					return false
-				})
-			}
-			if started, lapsed := a.did("sto_3", engine.OpStarted), a.did("sto_2", engine.OpLapsed); len(started)+len(lapsed) != 0 {
-				t.Errorf("new work was begun as %+v, and what was under way lapsed as %+v", started, lapsed)
-			}
-			b.cut.Store(false)
-			a.until("status names it no more", func() bool { return a.unheardOf(2).Since.IsZero() })
-			b.opens("sto_2")
-			a.until("its work counts", func() bool { return a.ended("sto_2") })
-			fl.begins("sto_2", 1)
-			if got := a.finished("sto_2", "first"); len(got) != 1 || got[0].Verdict != engine.Passed || len(a.did("sto_2", engine.OpLapsed)) != 0 {
-				t.Errorf("the step ended as %+v, and lapsed as %+v", got, a.did("sto_2", engine.OpLapsed))
-			}
-			for _, m := range fl.hosts {
-				for _, id := range []string{"sto_1", "sto_3"} {
-					m.opens(id)
+			virtually(t, func(t *testing.T) {
+				s := memorySite(t)
+				fl := outageOf(s, "")
+				a, b := fl.hosts[0], fl.hosts[1]
+				fl.ready()
+				fl.works(a, "sto_1")
+				fl.works(b, "sto_2")
+				b.cutOff()
+				s.silent(time.Minute, 2)
+				a.keepsWorkOf(2, time.Minute)
+				a.raise("sto_3")
+				a.lists("sto_3", func(s Status) []Line { return s.Places }, "m2: its serve does not run")
+				if endsAway {
+					b.opens("sto_2")
+					b.until("it keeps its result", func() bool {
+						b.share.mu.Lock()
+						defer b.share.mu.Unlock()
+						for _, t := range b.share.tasks {
+							return t.result != ""
+						}
+						return false
+					})
 				}
-			}
-			a.until("the others end", func() bool { return a.ended("sto_1") && a.ended("sto_3") })
+				if started, lapsed := a.did("sto_3", engine.OpStarted), a.did("sto_2", engine.OpLapsed); len(started)+len(lapsed) != 0 {
+					t.Errorf("new work was begun as %+v, and what was under way lapsed as %+v", started, lapsed)
+				}
+				b.cut.Store(false)
+				a.until("status names it no more", func() bool { return a.unheardOf(2).Since.IsZero() })
+				b.opens("sto_2")
+				a.until("its work counts", func() bool { return a.ended("sto_2") })
+				fl.begins("sto_2", 1)
+				if got := a.finished("sto_2", "first"); len(got) != 1 || got[0].Verdict != engine.Passed || len(a.did("sto_2", engine.OpLapsed)) != 0 {
+					t.Errorf("the step ended as %+v, and lapsed as %+v", got, a.did("sto_2", engine.OpLapsed))
+				}
+				for _, m := range fl.hosts {
+					for _, id := range []string{"sto_1", "sto_3"} {
+						m.opens(id)
+					}
+				}
+				a.until("the others end", func() bool { return a.ended("sto_1") && a.ended("sto_3") })
+			})
 		})
 	}
 }
 
 func (s *site) onlyWorks(prime *member, id int64, name string) {
 	s.t.Helper()
-	cloudtest.Exec(s.t, s.Owner, fmt.Sprintf("UPDATE cloud.credentials SET factory = 'trial', signed = '%s', machine = '%s' WHERE id = %d", cloud.ByDevice, name, id))
+	if s.memory != nil {
+		s.memory.OnlyWorks(id, name)
+	} else {
+		cloudtest.Exec(s.t, s.Owner, fmt.Sprintf("UPDATE cloud.credentials SET factory = 'trial', signed = '%s', machine = '%s' WHERE id = %d", cloud.ByDevice, name, id))
+	}
 	prime.until("the prime knows "+name, func() bool { return cloud.NameOf(prime.role.known(), id) == name })
 }
 
@@ -111,69 +118,73 @@ func (m *member) listsMachine(id int64) bool {
 
 func TestWhatAMachineThatLeftWorkedOnStartsAgainAndStillNamesIt(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := outageOf(s, "")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	s.onlyWorks(a, 2, "attic")
-	fl.works(a, "sto_1")
-	fl.works(b, "sto_2")
-	b.cutOff()
-	s.silent(11*time.Minute, 2)
-	a.until("the machine has left the list", func() bool { return !a.listsMachine(2) })
-	a.opens("sto_1")
-	a.until("its work starts again", func() bool { return a.runs("sto_2") == "host 1" })
-	started, lapsed := a.did("sto_2", engine.OpStarted), a.did("sto_2", engine.OpLapsed)
-	if len(started) != 2 || started[0].Worker != "host 2" || started[0].Machine != "attic (host 2)" {
-		t.Errorf("the work began as %+v", started)
-	}
-	if len(lapsed) != 1 || !strings.Contains(lapsed[0].Reason, "attic") {
-		t.Errorf("the work lapsed as %+v", lapsed)
-	}
-	l, err := a.liveView().Read(t.Context(), 1000)
-	must(t, err)
-	var who []string
-	for _, e := range l.Latest {
-		if e.Subject == "sto_2" && e.Operation == engine.OpStarted || e.Operation == engine.OpLapsed {
-			who = append(who, e.Who)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := outageOf(s, "")
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		s.onlyWorks(a, 2, "attic")
+		fl.works(a, "sto_1")
+		fl.works(b, "sto_2")
+		b.cutOff()
+		s.silent(11*time.Minute, 2)
+		a.until("the machine has left the list", func() bool { return !a.listsMachine(2) })
+		a.opens("sto_1")
+		a.until("its work starts again", func() bool { return a.runs("sto_2") == "host 1" })
+		started, lapsed := a.did("sto_2", engine.OpStarted), a.did("sto_2", engine.OpLapsed)
+		if len(started) != 2 || started[0].Worker != "host 2" || started[0].Machine != "attic (host 2)" {
+			t.Errorf("the work began as %+v", started)
 		}
-	}
-	if len(who) != 3 || !strings.HasSuffix(who[1], "@attic") || !strings.HasSuffix(who[2], "@attic") {
-		t.Errorf("the log names %q for the second start, the lapse and the first start", who)
-	}
-	b.cut.Store(false)
-	a.until("the machine is listed again", func() bool { return a.listsMachine(2) })
-	fl.works(b, "sto_3")
-	a.opens("sto_2")
-	b.opens("sto_3")
-	a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
+		if len(lapsed) != 1 || !strings.Contains(lapsed[0].Reason, "attic") {
+			t.Errorf("the work lapsed as %+v", lapsed)
+		}
+		l, err := a.liveView().Read(t.Context(), 1000)
+		must(t, err)
+		var who []string
+		for _, e := range l.Latest {
+			if e.Subject == "sto_2" && e.Operation == engine.OpStarted || e.Operation == engine.OpLapsed {
+				who = append(who, e.Who)
+			}
+		}
+		if len(who) != 3 || !strings.HasSuffix(who[1], "@attic") || !strings.HasSuffix(who[2], "@attic") {
+			t.Errorf("the log names %q for the second start, the lapse and the first start", who)
+		}
+		b.cut.Store(false)
+		a.until("the machine is listed again", func() bool { return a.listsMachine(2) })
+		fl.works(b, "sto_3")
+		a.opens("sto_2")
+		b.opens("sto_3")
+		a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
+	})
 }
 
 func TestWorkIsKeptForTheWholeGraceAlsoWhenItsMachineHasLeftTheList(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = "work_grace = \"30m\"\n"
-	fl := outageOf(s, "")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	s.onlyWorks(a, 2, "attic")
-	fl.works(a, "sto_1")
-	fl.works(b, "sto_2")
-	b.cutOff()
-	s.silent(11*time.Minute, 2)
-	a.keepsWorkOf(2, 11*time.Minute)
-	if a.listsMachine(2) {
-		t.Error("the machine is still listed")
-	}
-	b.cut.Store(false)
-	b.opens("sto_2")
-	a.until("its work counts", func() bool { return a.ended("sto_2") })
-	fl.begins("sto_2", 1)
-	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
-		t.Errorf("its work lapsed as %+v", lapsed)
-	}
-	a.opens("sto_1")
-	a.until("the other ends", func() bool { return a.ended("sto_1") })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = "work_grace = \"30m\"\n"
+		fl := outageOf(s, "")
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		s.onlyWorks(a, 2, "attic")
+		fl.works(a, "sto_1")
+		fl.works(b, "sto_2")
+		b.cutOff()
+		s.silent(11*time.Minute, 2)
+		a.keepsWorkOf(2, 11*time.Minute)
+		if a.listsMachine(2) {
+			t.Error("the machine is still listed")
+		}
+		b.cut.Store(false)
+		b.opens("sto_2")
+		a.until("its work counts", func() bool { return a.ended("sto_2") })
+		fl.begins("sto_2", 1)
+		if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
+			t.Errorf("its work lapsed as %+v", lapsed)
+		}
+		a.opens("sto_1")
+		a.until("the other ends", func() bool { return a.ended("sto_1") })
+	})
 }
 
 func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
@@ -225,7 +236,7 @@ func TestTheWorkOfARemovedMachineStartsAgainAtOnce(t *testing.T) {
 	t.Parallel()
 	for name, prime := range map[string]bool{"a worker": false, "the prime": true} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 			s := newSite(t, cloudtest.Migrated(t))
 			fl := outageOf(s, "")
 			gone, stays, id, its, other := fl.hosts[1], fl.hosts[0], int64(2), "sto_2", "sto_1"

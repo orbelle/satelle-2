@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const unknownObject = "Not a valid object name"
@@ -90,6 +91,8 @@ func TestACommitFetchedOrAppliedDuringARoundOfWatchIsNoFault(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 			c, held, next := betweenCommits(t)
 			between(t, c, held, next)
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
@@ -129,6 +132,8 @@ func TestACommitFetchedOrAppliedDuringARoundOfWatchIsNoFault(t *testing.T) {
 }
 
 func TestACommitAppliedDuringARoundOfLearnIsNoFault(t *testing.T) {
+	testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 	c, held, next := betweenCommits(t)
 	afterGitNames(t, held, func() error { return c.applies(next) })
 	if err := c.learn(t.Context()); err != nil {

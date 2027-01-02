@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -212,312 +213,321 @@ func TestACommandWithoutAnAnswerIsWithdrawnAndSaysWhatIsKnown(t *testing.T) {
 
 func TestAnApplyThatOutlastsItsCommandIsCarriedOutOnce(t *testing.T) {
 	t.Parallel()
-	_, a, b := notes(t)
-	write(t, filepath.Join(b.Root, folder, "skills", "more.md"), "Do more.\n")
-	git(t, b.Root, "add", "--all")
-	git(t, b.Root, "commit", "--quiet", "-m", "More")
-	git(t, b.Root, "push", "--quiet", "origin", "HEAD:refs/heads/side")
-	commit := git(t, b.Root, "rev-parse", "HEAD")
-	release, ran := make(chan struct{}), atomic.Int32{}
-	a.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
-		ran.Add(1)
-		select {
-		case <-release:
-		case <-ctx.Done():
-			return cloud.Answer{}, ctx.Err()
-		}
-		by, err := a.CallerOf(c)
-		if err == nil {
-			_, err = a.Apply(ctx, by, Exception{Commit: c.Commit})
-		}
-		return cloud.Answer{Exit: new(int)}, err
-	}
-	b.whenAsking(func(*http.Request) { hurry(a) })
-	a.serve()
-	a.says("this machine is prime under number")
-
-	_, err := b.commandWithin(t.Context(), cloud.Command{Act: "apply", Commit: commit, By: "laptop", Kind: ledger.KindPerson}, 10*time.Second)
-	for _, want := range []string{"the prime did not answer within 10s", "whether it is carried out is not known, and satelle log shows it"} {
-		holds(t, err, want)
-	}
-	if errors.As(err, new(NotNow)) {
-		t.Errorf("it is to be tried again, though the prime has it: %v", err)
-	}
-
-	applied := func() (n int) {
-		for _, e := range a.events0() {
-			if e.Operation == engine.OpApplied && strings.Contains(e.Evidence, commit) {
-				n++
+	virtually(t, func(t *testing.T) {
+		_, a, b := notes(t)
+		write(t, filepath.Join(b.Root, folder, "skills", "more.md"), "Do more.\n")
+		git(t, b.Root, "add", "--all")
+		git(t, b.Root, "commit", "--quiet", "-m", "More")
+		git(t, b.Root, "push", "--quiet", "origin", "HEAD:refs/heads/side")
+		commit := git(t, b.Root, "rev-parse", "HEAD")
+		release, ran := make(chan struct{}), atomic.Int32{}
+		a.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
+			ran.Add(1)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return cloud.Answer{}, ctx.Err()
 			}
+			by, err := a.CallerOf(c)
+			if err == nil {
+				_, err = a.Apply(ctx, by, Exception{Commit: c.Commit})
+			}
+			return cloud.Answer{Exit: new(int)}, err
 		}
-		return n
-	}
-	if n := applied(); n != 0 {
-		t.Errorf("before the prime went on it has %d entries", n)
-	}
-	close(release)
-	a.until("the prime has applied it", func() bool { return applied() != 0 })
-	beats := atomic.Int32{}
-	a.whenAsking(func(r *http.Request) {
-		if r.URL.Path == cloud.PrimePath {
-			beats.Add(1)
+		b.whenAsking(func(*http.Request) { hurry(a) })
+		a.serve()
+		a.says("this machine is prime under number")
+
+		_, err := b.commandWithin(t.Context(), cloud.Command{Act: "apply", Commit: commit, By: "laptop", Kind: ledger.KindPerson}, 10*time.Second)
+		for _, want := range []string{"the prime did not answer within 10s", "whether it is carried out is not known, and satelle log shows it"} {
+			holds(t, err, want)
+		}
+		if errors.As(err, new(NotNow)) {
+			t.Errorf("it is to be tried again, though the prime has it: %v", err)
+		}
+
+		applied := func() (n int) {
+			for _, e := range a.events0() {
+				if e.Operation == engine.OpApplied && strings.Contains(e.Evidence, commit) {
+					n++
+				}
+			}
+			return n
+		}
+		if n := applied(); n != 0 {
+			t.Errorf("before the prime went on it has %d entries", n)
+		}
+		close(release)
+		a.until("the prime has applied it", func() bool { return applied() != 0 })
+		beats := atomic.Int32{}
+		a.whenAsking(func(r *http.Request) {
+			if r.URL.Path == cloud.PrimePath {
+				beats.Add(1)
+			}
+		})
+		a.until("the prime leads on", func() bool { hurry(a); return beats.Load() > 2 })
+		if source, _ := a.source(); ran.Load() != 1 || applied() != 1 || source != commit {
+			t.Errorf("it ran %d times, with %d entries, and %s is applied", ran.Load(), applied(), source)
 		}
 	})
-	a.until("the prime leads on", func() bool { hurry(a); return beats.Load() > 2 })
-	if source, _ := a.source(); ran.Load() != 1 || applied() != 1 || source != commit {
-		t.Errorf("it ran %d times, with %d entries, and %s is applied", ran.Load(), applied(), source)
-	}
 }
 
 func TestACommandIsCarriedOutOnceWhenItsAnswerIsLostOrThePrimeChanges(t *testing.T) {
 	t.Parallel()
-	s, a, b := notes(t)
-	type ending struct {
-		answer cloud.Answer
-		err    error
-	}
-	hurries := func(r *http.Request) {
-		if r.URL.Path == cloud.CommandsPath {
-			hurry(a, b)
+	virtually(t, func(t *testing.T) {
+		s, a, b := notes(t)
+		type ending struct {
+			answer cloud.Answer
+			err    error
 		}
-	}
-	b.whenAsking(hurries)
-	gives := func(title string) chan ending {
-		done := make(chan ending, 1)
-		go func() {
-			answer, err := b.commandWithin(t.Context(), newNote(title), 2*time.Minute)
-			done <- ending{answer, err}
-		}()
-		return done
-	}
-	ends := func(done chan ending) string {
-		t.Helper()
-		got := <-done
-		if got.err != nil || got.answer.Exit == nil || *got.answer.Exit != 0 {
-			t.Fatalf("the command ended with %+v %v\n%s\n%s", got.answer, got.err, a.said.String(), b.said.String())
-		}
-		return string(got.answer.Out) + string(got.answer.Err)
-	}
-	once := func(m *member, title string) string {
-		t.Helper()
-		made := m.titled(title)
-		if len(made) != 1 {
-			t.Fatalf("%q was raised as %v", title, made)
-		}
-		return made[0]
-	}
-	var lost atomic.Int32
-	loses := func(alsoEvents bool) {
-		lost.Store(0)
-		a.whenAsking(func(r *http.Request) {
-			answers := false
-			if r.URL.Path == cloud.PrimePath {
-				data, _ := io.ReadAll(r.Body)
-				var beat cloud.Beat
-				json.Unmarshal(data, &beat)
-				answers, r.Body = len(beat.Answers) != 0, io.NopCloser(strings.NewReader(string(data)))
+		hurries := func(r *http.Request) {
+			if r.URL.Path == cloud.CommandsPath {
+				hurry(a, b)
 			}
-			if answers || alsoEvents && r.Method == http.MethodPost && r.URL.Path == cloud.EventsPath {
-				lost.Add(1)
+		}
+		b.whenAsking(hurries)
+		gives := func(title string) chan ending {
+			done := make(chan ending, 1)
+			go func() {
+				answer, err := b.commandWithin(t.Context(), newNote(title), 2*time.Minute)
+				done <- ending{answer, err}
+			}()
+			return done
+		}
+		ends := func(done chan ending) string {
+			t.Helper()
+			got := <-done
+			if got.err != nil || got.answer.Exit == nil || *got.answer.Exit != 0 {
+				t.Fatalf("the command ended with %+v %v\n%s\n%s", got.answer, got.err, a.said.String(), b.said.String())
+			}
+			return string(got.answer.Out) + string(got.answer.Err)
+		}
+		once := func(m *member, title string) string {
+			t.Helper()
+			made := m.titled(title)
+			if len(made) != 1 {
+				t.Fatalf("%q was raised as %v", title, made)
+			}
+			return made[0]
+		}
+		var lost atomic.Int32
+		loses := func(alsoEvents bool) {
+			lost.Store(0)
+			a.whenAsking(func(r *http.Request) {
+				answers := false
+				if r.URL.Path == cloud.PrimePath {
+					data, _ := io.ReadAll(r.Body)
+					var beat cloud.Beat
+					json.Unmarshal(data, &beat)
+					answers, r.Body = len(beat.Answers) != 0, io.NopCloser(strings.NewReader(string(data)))
+				}
+				if answers || alsoEvents && r.Method == http.MethodPost && r.URL.Path == cloud.EventsPath {
+					lost.Add(1)
+					panic(http.ErrAbortHandler)
+				}
+			})
+		}
+		isLost := func() {
+			t.Helper()
+			a.until("what the prime did is lost on its way", func() bool { return lost.Load() != 0 })
+		}
+		reaches := func() { a.whenAsking(func(*http.Request) {}) }
+
+		onA, onB := a.carries(func() {}), b.carries(func() {})
+		a.serve()
+		a.says("this machine is prime under number")
+
+		loses(false)
+		done := gives("one")
+		isLost()
+		reaches()
+		if said := ends(done); said != once(a, "one")+"\n" {
+			t.Errorf("after a lost answer it prints %q", said)
+		}
+
+		loses(false)
+		done = gives("two")
+		isLost()
+		a.stop()
+		reaches()
+		a.serve()
+		if said := ends(done); said != once(a, "two")+"\n" {
+			t.Errorf("after serve started again it prints %q", said)
+		}
+
+		var posts atomic.Int32
+		b.whenAsking(func(r *http.Request) {
+			hurries(r)
+			if r.Method == http.MethodPost && r.URL.Path == cloud.CommandsPath && posts.Add(1) == 1 {
+				answer := httptest.NewRecorder()
+				if s.hubs.ServeHTTP(answer, r.Clone(r.Context())); answer.Code != http.StatusOK {
+					t.Errorf("the server does not take the command: %d %s", answer.Code, answer.Body)
+				}
 				panic(http.ErrAbortHandler)
 			}
 		})
-	}
-	isLost := func() {
-		t.Helper()
-		a.until("what the prime did is lost on its way", func() bool { return lost.Load() != 0 })
-	}
-	reaches := func() { a.whenAsking(func(*http.Request) {}) }
-
-	onA, onB := a.carries(func() {}), b.carries(func() {})
-	a.serve()
-	a.says("this machine is prime under number")
-
-	loses(false)
-	done := gives("one")
-	isLost()
-	reaches()
-	if said := ends(done); said != once(a, "one")+"\n" {
-		t.Errorf("after a lost answer it prints %q", said)
-	}
-
-	loses(false)
-	done = gives("two")
-	isLost()
-	a.stop()
-	reaches()
-	a.serve()
-	if said := ends(done); said != once(a, "two")+"\n" {
-		t.Errorf("after serve started again it prints %q", said)
-	}
-
-	var posts atomic.Int32
-	b.whenAsking(func(r *http.Request) {
-		hurries(r)
-		if r.Method == http.MethodPost && r.URL.Path == cloud.CommandsPath && posts.Add(1) == 1 {
-			passed := r.Clone(r.Context())
-			passed.RequestURI, passed.URL.Scheme, passed.URL.Host = "", "http", strings.TrimPrefix(s.hub, "http://")
-			if answer, err := http.DefaultTransport.RoundTrip(passed); err != nil || answer.StatusCode != http.StatusOK {
-				t.Errorf("the server does not take the command: %+v %v", answer, err)
-			} else {
-				answer.Body.Close()
-			}
-			panic(http.ErrAbortHandler)
+		if said := ends(gives("sent again")); said != once(a, "sent again")+"\n" || posts.Load() != 2 {
+			t.Errorf("a command that was sent %d times, for its first answer was lost, prints %q", posts.Load(), said)
 		}
-	})
-	if said := ends(gives("sent again")); said != once(a, "sent again")+"\n" || posts.Load() != 2 {
-		t.Errorf("a command that was sent %d times, for its first answer was lost, prints %q", posts.Load(), said)
-	}
-	b.whenAsking(hurries)
+		b.whenAsking(hurries)
 
-	first, second := ends(gives("twice")), ends(gives("twice"))
-	if made := a.titled("twice"); len(made) != 2 || first == second {
-		t.Errorf("the same command given twice raised %v, and printed %q and %q", made, first, second)
-	}
-	if n := onA.Load(); n != 5 {
-		t.Errorf("the prime ran %d commands for five", n)
-	}
+		first, second := ends(gives("twice")), ends(gives("twice"))
+		if made := a.titled("twice"); len(made) != 2 || first == second {
+			t.Errorf("the same command given twice raised %v, and printed %q and %q", made, first, second)
+		}
+		if n := onA.Load(); n != 5 {
+			t.Errorf("the prime ran %d commands for five", n)
+		}
 
-	b.serve()
-	b.says("and this machine stands by")
-	loses(false)
-	done = gives("three")
-	isLost()
-	b.until("the entry is on the other machine", func() bool { hurry(a, b); return len(b.titled("three")) == 1 })
-	a.stop()
-	said := ends(done)
-	if id := once(b, "three"); !strings.Contains(said, "story new was carried out: it is entry ") || !strings.Contains(said, id) || onB.Load() != 0 {
-		t.Errorf("under the next prime, which ran %d, it prints %q", onB.Load(), said)
-	}
-	reaches()
-	a.serve()
-	a.until("the first machine stands by", func() bool { hurry(a, b); return strings.Contains(a.said.String(), "and this machine stands by") })
-	b.stop()
-	a.until("the first machine leads again", func() bool { hurry(a, b); _, may := a.role.may(); return may })
-	b.serve()
-	b.until("the other machine stands by again", func() bool { hurry(a, b); return strings.Count(b.said.String(), "and this machine stands by") > 1 })
+		b.serve()
+		b.says("and this machine stands by")
+		loses(false)
+		done = gives("three")
+		isLost()
+		b.until("the entry is on the other machine", func() bool { hurry(a, b); return len(b.titled("three")) == 1 })
+		a.stop()
+		said := ends(done)
+		if id := once(b, "three"); !strings.Contains(said, "story new was carried out: it is entry ") || !strings.Contains(said, id) || onB.Load() != 0 {
+			t.Errorf("under the next prime, which ran %d, it prints %q", onB.Load(), said)
+		}
+		reaches()
+		a.serve()
+		a.until("the first machine stands by", func() bool { hurry(a, b); return strings.Contains(a.said.String(), "and this machine stands by") })
+		b.stop()
+		a.until("the first machine leads again", func() bool { hurry(a, b); _, may := a.role.may(); return may })
+		b.serve()
+		b.until("the other machine stands by again", func() bool { hurry(a, b); return strings.Count(b.said.String(), "and this machine stands by") > 1 })
 
-	loses(true)
-	done = gives("four")
-	isLost()
-	a.stop()
-	if said := ends(done); said != once(b, "four")+"\n" || onB.Load() != 1 {
-		t.Errorf("when the first prime could not tell of it, the next ran %d and it prints %q", onB.Load(), said)
-	}
-	reaches()
-	a.serve()
-	a.until("the first machine has the ledger of the next prime", func() bool {
-		hurry(a, b)
-		made := a.titled("four")
-		return len(made) == 1 && made[0] == once(b, "four")
+		loses(true)
+		done = gives("four")
+		isLost()
+		a.stop()
+		if said := ends(done); said != once(b, "four")+"\n" || onB.Load() != 1 {
+			t.Errorf("when the first prime could not tell of it, the next ran %d and it prints %q", onB.Load(), said)
+		}
+		reaches()
+		a.serve()
+		a.until("the first machine has the ledger of the next prime", func() bool {
+			hurry(a, b)
+			made := a.titled("four")
+			return len(made) == 1 && made[0] == once(b, "four")
+		})
 	})
 }
 
 func TestAMessageTakenFromAnotherMachineIsGivenOutOnceAndThePrimeLeadsOn(t *testing.T) {
 	t.Parallel()
-	s, a, b := notes(t)
-	for _, m := range []*member{a, b} {
-		m.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
-			by, err := m.CallerOf(c)
-			if err != nil {
-				return cloud.Answer{}, err
+	virtually(t, func(t *testing.T) {
+		s, a, b := notes(t)
+		for _, m := range []*member{a, b} {
+			m.Carry = func(ctx context.Context, _ *Factory, c Carried) (cloud.Answer, error) {
+				by, err := m.CallerOf(c)
+				if err != nil {
+					return cloud.Answer{}, err
+				}
+				taken, err := m.TakeMessage(ctx, c.Args[0], by.Actor)
+				return cloud.Answer{Out: []byte(taken.Text), Exit: new(int)}, err
 			}
-			taken, err := m.TakeMessage(ctx, c.Args[0], by.Actor)
-			return cloud.Answer{Out: []byte(taken.Text), Exit: new(int)}, err
 		}
-	}
-	a.serve()
-	a.says("this machine is prime under number")
-	must(t, a.Book.Create("sto_1", engine.Created{Title: "a wish", Category: "note", Repository: "child", Origin: eve}, ann))
-	first, err := a.WriteMessage("sto_1", "one", writer)
-	must(t, err)
-	second, err := a.WriteMessage("sto_1", "two", writer)
-	must(t, err)
-	a.until("the server has the messages", func() bool { return a.at().Sent >= second })
+		a.serve()
+		a.says("this machine is prime under number")
+		must(t, a.Book.Create("sto_1", engine.Created{Title: "a wish", Category: "note", Repository: "child", Origin: eve}, ann))
+		first, err := a.WriteMessage("sto_1", "one", writer)
+		must(t, err)
+		second, err := a.WriteMessage("sto_1", "two", writer)
+		must(t, err)
+		a.until("the server has the messages", func() bool { return a.at().Sent >= second })
 
-	var held atomic.Bool
-	var beats atomic.Int32
-	held.Store(true)
-	a.whenAsking(func(r *http.Request) {
-		switch {
-		case r.Method == http.MethodPost && r.URL.Path == cloud.EventsPath && held.Load():
-			panic(http.ErrAbortHandler)
-		case r.URL.Path == cloud.PrimePath:
-			data, _ := io.ReadAll(r.Body)
-			var beat cloud.Beat
-			json.Unmarshal(data, &beat)
-			r.Body = io.NopCloser(strings.NewReader(string(data)))
-			if beat.Term != 0 && !beat.Leaves {
-				beats.Add(1)
-			}
-			if len(beat.Answers) != 0 {
+		var held atomic.Bool
+		var beats atomic.Int32
+		held.Store(true)
+		a.whenAsking(func(r *http.Request) {
+			switch {
+			case r.Method == http.MethodPost && r.URL.Path == cloud.EventsPath && held.Load():
 				panic(http.ErrAbortHandler)
+			case r.URL.Path == cloud.PrimePath:
+				data, _ := io.ReadAll(r.Body)
+				var beat cloud.Beat
+				json.Unmarshal(data, &beat)
+				r.Body = io.NopCloser(strings.NewReader(string(data)))
+				if beat.Term != 0 && !beat.Leaves {
+					beats.Add(1)
+				}
+				if len(beat.Answers) != 0 {
+					panic(http.ErrAbortHandler)
+				}
 			}
+		})
+		take := func() (cloud.Answer, error) {
+			return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, 2*time.Minute)
+		}
+		var answer cloud.Answer
+		done := make(chan error, 1)
+		go func() {
+			var err error
+			answer, err = take()
+			done <- err
+		}()
+		a.until("the prime gives the message out", func() bool { return !a.message("sto_1", first).Given.IsZero() })
+		lead := func() (until time.Time) {
+			host, _, until := s.memory.Prime()
+			if host != 1 {
+				return time.Time{}
+			}
+			return until
+		}
+		before, n := lead(), beats.Load()
+		a.until("the machine still asks the server as the prime", func() bool { return beats.Load() >= n+2 })
+		if now := lead(); now.IsZero() || now.Equal(before) {
+			t.Errorf("the server did not renew the lead while the prime could not send what it gave out: until %s, and before until %s", now, before)
+		}
+		held.Store(false)
+		given := a.events0()
+		a.until("the server has what the prime gave out", func() bool { return a.at().Sent >= given[len(given)-1].Sequence })
+		a.stop()
+		b.serve()
+		must(t, <-done)
+		if said := string(answer.Out) + string(answer.Err); !strings.Contains(said, "message take was carried out: it is entry ") || !strings.Contains(said, "about sto_1") {
+			t.Errorf("under the next prime it prints %q", said)
+		}
+		if m := b.message("sto_1", first); m.State != engine.MessageWaits {
+			t.Errorf("the message that was given out is %+v", m)
+		}
+		if m := b.message("sto_1", second); !m.Given.IsZero() {
+			t.Errorf("one command gave out another message too: %+v", m)
+		}
+		if answer, err := take(); err != nil || string(answer.Out) != "two" {
+			t.Errorf("the next command prints %q %v", answer.Out, err)
 		}
 	})
-	take := func() (cloud.Answer, error) {
-		return b.commandWithin(t.Context(), cloud.Command{Act: "message take", Args: []string{"mail"}, By: "laptop", Kind: ledger.KindPerson}, 2*time.Minute)
-	}
-	var answer cloud.Answer
-	done := make(chan error, 1)
-	go func() {
-		var err error
-		answer, err = take()
-		done <- err
-	}()
-	a.until("the prime gives the message out", func() bool { return !a.message("sto_1", first).Given.IsZero() })
-	lead := func() string {
-		return strings.Join(column(t, s.Owner, "SELECT until::text FROM cloud.primes WHERE host = 1"), "")
-	}
-	before, n := lead(), beats.Load()
-	a.until("the machine still asks the server as the prime", func() bool { return beats.Load() >= n+2 })
-	if now := lead(); now == "" || now == before {
-		t.Errorf("the server did not renew the lead while the prime could not send what it gave out: until %q, and before until %q", now, before)
-	}
-	held.Store(false)
-	given := a.events0()
-	a.until("the server has what the prime gave out", func() bool { return a.at().Sent >= given[len(given)-1].Sequence })
-	a.stop()
-	b.serve()
-	must(t, <-done)
-	if said := string(answer.Out) + string(answer.Err); !strings.Contains(said, "message take was carried out: it is entry ") || !strings.Contains(said, "about sto_1") {
-		t.Errorf("under the next prime it prints %q", said)
-	}
-	if m := b.message("sto_1", first); m.State != engine.MessageWaits {
-		t.Errorf("the message that was given out is %+v", m)
-	}
-	if m := b.message("sto_1", second); !m.Given.IsZero() {
-		t.Errorf("one command gave out another message too: %+v", m)
-	}
-	if answer, err := take(); err != nil || string(answer.Out) != "two" {
-		t.Errorf("the next command prints %q %v", answer.Out, err)
-	}
 }
 
 func TestACommandSaysWhetherTheServerOrThePrimeHasToBeUpdated(t *testing.T) {
 	t.Parallel()
-	_, a, b := notes(t)
-	a.serve()
-	a.says("this machine is prime under number")
-	refused := func(want string) {
-		t.Helper()
-		_, err := b.commandWithin(t.Context(), newNote("one"), time.Hour)
-		if errors.As(err, new(NotNow)) {
-			t.Errorf("it is to be tried again: %v", err)
+	virtually(t, func(t *testing.T) {
+		_, a, b := notes(t)
+		a.serve()
+		a.says("this machine is prime under number")
+		refused := func(want string) {
+			t.Helper()
+			_, err := b.commandWithin(t.Context(), newNote("one"), time.Hour)
+			if errors.As(err, new(NotNow)) {
+				t.Errorf("it is to be tried again: %v", err)
+			}
+			holds(t, err, want)
+			holds(t, err, "was not carried out, and nothing was changed")
 		}
-		holds(t, err, want)
-		holds(t, err, "was not carried out, and nothing was changed")
-	}
-	refused("the lead does not carry out commands of other machines: it needs a newer satelle")
-	b.whenAsking(func(r *http.Request) {
-		if r.URL.Path == cloud.CommandsPath {
-			r.URL.Path = "/v1/not-there-yet"
+		refused("the lead does not carry out commands of other machines: it needs a newer satelle")
+		b.whenAsking(func(r *http.Request) {
+			if r.URL.Path == cloud.CommandsPath {
+				r.URL.Path = "/v1/not-there-yet"
+			}
+		})
+		refused("does not pass on commands of other machines yet, and has to be updated")
+		if made := a.titled("one"); len(made) != 0 {
+			t.Errorf("a command that was refused raised %v", made)
 		}
 	})
-	refused("does not pass on commands of other machines yet, and has to be updated")
-	if made := a.titled("one"); len(made) != 0 {
-		t.Errorf("a command that was refused raised %v", made)
-	}
 }
 
 func TestThePrimeTakesACommandOnlyFromAPersonOrAnAgentSession(t *testing.T) {

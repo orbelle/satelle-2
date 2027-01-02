@@ -90,38 +90,40 @@ func TestSystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
 }
 
 func TestLaunchdIsInstalledStartedAndRemoved(t *testing.T) {
-	dir := home(t)
-	s := launchd{}
-	did, err := install(t.Context(), s, false, "")
-	must(t, err)
-	path, _, _ := s.define(t.Context(), "")
-	if got := strings.Join(did, "|"); got != "wrote "+path+"|started the service" || !exists(filepath.Join(dir, "system", "loaded")) {
-		t.Errorf("install did %s", got)
-	}
-	before := calls(dir)
-	did, err = install(t.Context(), s, false, "")
-	must(t, err)
-	if again := strings.TrimPrefix(calls(dir), before); len(did) != 0 || strings.Contains(again, "boot") || strings.Contains(again, "enable ") {
-		t.Errorf("the second time it did %v:\n%s", did, again)
-	}
-	write(t, path, "another")
-	write(t, filepath.Join(dir, "system", "disabled"), "")
-	did, err = install(t.Context(), s, false, "")
-	must(t, err)
-	if len(did) != 3 || did[1] != "enabled the service" || !strings.Contains(did[2], "started it as it is defined now") {
-		t.Errorf("a wrong definition is mended by %v", did)
-	}
-	if on, runs, err := s.state(t.Context()); !on || !runs || err != nil {
-		t.Errorf("after that it is enabled %v, runs %v, %v", on, runs, err)
-	}
-	_, err = remove(t.Context(), s)
-	must(t, err)
-	if exists(path) || exists(filepath.Join(dir, "system", "loaded")) {
-		t.Error("remove left something")
-	}
-	if did, err := remove(t.Context(), s); len(did) != 0 || err != nil {
-		t.Errorf("the second time remove did %v, %v", did, err)
-	}
+	virtually(t, func(t *testing.T) {
+		dir := home(t)
+		s := launchd{}
+		did, err := install(t.Context(), s, false, "")
+		must(t, err)
+		path, _, _ := s.define(t.Context(), "")
+		if got := strings.Join(did, "|"); got != "wrote "+path+"|started the service" || !exists(filepath.Join(dir, "system", "loaded")) {
+			t.Errorf("install did %s", got)
+		}
+		before := calls(dir)
+		did, err = install(t.Context(), s, false, "")
+		must(t, err)
+		if again := strings.TrimPrefix(calls(dir), before); len(did) != 0 || strings.Contains(again, "boot") || strings.Contains(again, "enable ") {
+			t.Errorf("the second time it did %v:\n%s", did, again)
+		}
+		write(t, path, "another")
+		write(t, filepath.Join(dir, "system", "disabled"), "")
+		did, err = install(t.Context(), s, false, "")
+		must(t, err)
+		if len(did) != 3 || did[1] != "enabled the service" || !strings.Contains(did[2], "started it as it is defined now") {
+			t.Errorf("a wrong definition is mended by %v", did)
+		}
+		if on, runs, err := s.state(t.Context()); !on || !runs || err != nil {
+			t.Errorf("after that it is enabled %v, runs %v, %v", on, runs, err)
+		}
+		_, err = remove(t.Context(), s)
+		must(t, err)
+		if exists(path) || exists(filepath.Join(dir, "system", "loaded")) {
+			t.Error("remove left something")
+		}
+		if did, err := remove(t.Context(), s); len(did) != 0 || err != nil {
+			t.Errorf("the second time remove did %v, %v", did, err)
+		}
+	})
 }
 
 func TestLaunchdNamesTheAutomaticLogin(t *testing.T) {

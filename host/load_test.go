@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -591,28 +590,30 @@ func TestTheLimitsHoldWithAndWithoutAHardLimitAndAnUnreadMeasureDoesNotCount(t *
 			items int
 		}{{"a hot machine", true, 1}, {"a machine that cannot be read", false, 3}} {
 			t.Run(name+", "+c.when, func(t *testing.T) {
-				w := newTrial(t)
-				proc(t)
-				w.stories(3)
-				w.parallel("[machine]\n", "[machine]\n"+limit)
-				w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}})
-				start := time.Now()
-				w.left(2, start.Add(-5*time.Minute))
-				w.recall(start)
-				for i := range 12 {
-					if c.read {
-						stat(t, 100*i, 0)
+				virtually(t, func(t *testing.T) {
+					w := newTrial(t)
+					proc(t)
+					w.stories(3)
+					w.parallel("[machine]\n", "[machine]\n"+limit)
+					w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}})
+					start := time.Now()
+					w.left(2, start.Add(-5*time.Minute))
+					w.recall(start)
+					for i := range 12 {
+						if c.read {
+							stat(t, 100*i, 0)
+						}
+						must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
 					}
-					must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
-				}
-				must(t, w.learn(t.Context()))
-				o := w.offers()
-				if got := w.number(w.settings()); got != c.items || o.Items != c.items {
-					t.Errorf("it takes %d items and offers %d, and not %d: %s", got, o.Items, c.items, o.Load.Why)
-				}
-				if m := o.Load.Measures[0]; m.Name != cpuUse || (m.Fault == "") != c.read {
-					t.Errorf("the load is shown as %+v", o.Load.Measures)
-				}
+					must(t, w.learn(t.Context()))
+					o := w.offers()
+					if got := w.number(w.settings()); got != c.items || o.Items != c.items {
+						t.Errorf("it takes %d items and offers %d, and not %d: %s", got, o.Items, c.items, o.Load.Why)
+					}
+					if m := o.Load.Measures[0]; m.Name != cpuUse || (m.Fault == "") != c.read {
+						t.Errorf("the load is shown as %+v", o.Load.Measures)
+					}
+				})
 			})
 		}
 	}
@@ -920,25 +921,27 @@ func TestTheNumberMovesByOneFromWhereItBegan(t *testing.T) {
 
 func TestAMachineThatWasAwayCountsOnlyTheItemsThatTheOthersLeftIt(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 3
-	fl := s.fleet(2, "",
-		map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "true\n"})
-	fl.ready()
-	b := fl.hosts[1]
-	b.stop()
-	for _, id := range []string{"sto_1", "sto_2"} {
-		b.raise(id)
-		b.begin(id, "host 2")
-	}
-	b.left(3, time.Now().Add(-2*time.Hour))
-	b.serve()
-	b.until("it holds the common ledger and counts again", func() bool {
-		return slices.Equal(b.events0(), fl.hosts[0].events0()) && b.kept().Why == "it began with one place, and had no item"
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.items = 3
+		fl := s.fleet(2, "",
+			map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "true\n"})
+		fl.ready()
+		b := fl.hosts[1]
+		b.stop()
+		for _, id := range []string{"sto_1", "sto_2"} {
+			b.raise(id)
+			b.begin(id, "host 2")
+		}
+		b.left(3, time.Now().Add(-2*time.Hour))
+		b.serve()
+		b.until("it holds the common ledger and counts again", func() bool {
+			return slices.Equal(b.events0(), fl.hosts[0].events0()) && b.kept().Why == "it began with one place, and had no item"
+		})
+		if n := b.kept().Number; n != 1 {
+			t.Errorf("it begins with %d places", n)
+		}
 	})
-	if n := b.kept().Number; n != 1 {
-		t.Errorf("it begins with %d places", n)
-	}
 }
 
 func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {

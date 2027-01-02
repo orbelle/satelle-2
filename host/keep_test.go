@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func pidsIn(t *testing.T, file string) (pids []int) {
@@ -39,35 +40,37 @@ func allDead(pids []int) bool {
 
 func TestWhatAStepLeftRunningHasEndedWhenItsResultIsRecorded(t *testing.T) {
 	t.Parallel()
-	at := t.TempDir()
-	const id = "sto_left"
-	m := alone(t, agentWork(
-		configFile, "name = \"trial\"\n[machine]\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
-		"workflows/small.toml", strings.Replace(works, "pass = \"last\"\n", "pass = \"second\"\n[steps.second]\ncommand = \"small\"\nsecrets = [\"ONE\"]\ngates = [\"seen\"]\npass = \"last\"\n", 1),
-		"workflows/rules.toml", seen,
-		"scripts/one", "#!/bin/sh\nleave "+at+"/secret\necho the-value-of-one-5513\n",
-		"scripts/small", "#!/bin/sh\nleave "+at+"/script\n",
-		"scripts/look", "#!/bin/sh\nleave "+at+"/gate\n",
-	))
-	m.serveNext(takes)
-	must(t, m.Book.Create(id, engine.Created{Title: id, Text: "behave leave", Repository: "child"}, ann))
-	m.until("the work of the agent is recorded", func() bool { return len(m.finished(id, "first")) != 0 })
-	if left := pidsIn(t, filepath.Join(os.Getenv("STAGE"), "left-"+id)); !allDead(left) {
-		t.Errorf("AC1: something that the agent left is not dead: %v", left)
-	}
-	m.until("the story ends", func() bool { return m.ended(id) })
-	for _, of := range []string{"secret", "script", "gate"} {
-		if left := pidsIn(t, filepath.Join(at, of)); !allDead(left) {
-			t.Errorf("AC4: something that the %s left is not dead: %v", of, left)
+	virtually(t, func(t *testing.T) {
+		at := t.TempDir()
+		const id = "sto_left"
+		m := alone(t, agentWork(
+			configFile, "name = \"trial\"\n[machine]\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
+			"workflows/small.toml", strings.Replace(works, "pass = \"last\"\n", "pass = \"second\"\n[steps.second]\ncommand = \"small\"\nsecrets = [\"ONE\"]\ngates = [\"seen\"]\npass = \"last\"\n", 1),
+			"workflows/rules.toml", seen,
+			"scripts/one", "#!/bin/sh\nleave "+at+"/secret\necho the-value-of-one-5513\n",
+			"scripts/small", "#!/bin/sh\nleave "+at+"/script\n",
+			"scripts/look", "#!/bin/sh\nleave "+at+"/gate\n",
+		))
+		m.serveNext(takes)
+		must(t, m.Book.Create(id, engine.Created{Title: id, Text: "behave leave", Repository: "child"}, ann))
+		m.until("the work of the agent is recorded", func() bool { return len(m.finished(id, "first")) != 0 })
+		if left := pidsIn(t, filepath.Join(os.Getenv("STAGE"), "left-"+id)); !allDead(left) {
+			t.Errorf("AC1: something that the agent left is not dead: %v", left)
 		}
-	}
-	if files := m.runningFiles(); len(files) != 0 {
-		t.Errorf("these are still registered: %v", files)
-	}
+		m.until("the story ends", func() bool { return m.ended(id) })
+		for _, of := range []string{"secret", "script", "gate"} {
+			if left := pidsIn(t, filepath.Join(at, of)); !allDead(left) {
+				t.Errorf("AC4: something that the %s left is not dead: %v", of, left)
+			}
+		}
+		if files := m.runningFiles(); len(files) != 0 {
+			t.Errorf("these are still registered: %v", files)
+		}
+	})
 }
 
 func TestOnlyWhatTheStepStartedIsEnded(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it kills, starts or times real processes")
 	at := t.TempDir()
 	m := alone(t, map[string]string{
 		"scripts/small": "#!/bin/sh\nleave " + at + "/$SATELLE_ITEM\nwhile [ ! -e " + at + "/open-$SATELLE_ITEM ]; do sleep 0.1; done\n",

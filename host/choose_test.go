@@ -349,32 +349,34 @@ func choosing() map[string]string {
 
 func TestAChosenBranchIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	t.Parallel()
-	m := alone(t, choosing())
-	git(t, m.child, "branch", fixes)
-	goOn := m.paused("sto_chosen")
-	m.serveNext(takes)
-	must(t, m.Book.Create("sto_chosen", engine.Created{Title: "a fix", Text: "branch " + fixes + " " + fix, Repository: "child"}, ann))
-	m.atWork("sto_chosen")
-	m.handsOver()
-	m.serveNext(takes)
-	goOn()
-	m.once("sto_chosen")
-	if b := m.branchOf("sto_chosen"); b == nil || *b != (engine.Chosen{Name: fixes, Reason: fix}) {
-		t.Errorf("the story is on %+v", b)
-	}
+	virtually(t, func(t *testing.T) {
+		m := alone(t, choosing())
+		git(t, m.child, "branch", fixes)
+		goOn := m.paused("sto_chosen")
+		m.serveNext(takes)
+		must(t, m.Book.Create("sto_chosen", engine.Created{Title: "a fix", Text: "branch " + fixes + " " + fix, Repository: "child"}, ann))
+		m.atWork("sto_chosen")
+		m.handsOver()
+		m.serveNext(takes)
+		goOn()
+		m.once("sto_chosen")
+		if b := m.branchOf("sto_chosen"); b == nil || *b != (engine.Chosen{Name: fixes, Reason: fix}) {
+			t.Errorf("the story is on %+v", b)
+		}
 
-	wrong := "/wrong/test"
-	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{branch: engine.Chosen{Name: fixes, Reason: fix},
-		missed: &wrong, commands: []string{"/s/test"}, dir: "/work"}}
-	must(t, os.MkdirAll(m.sessionDir(c.session), 0o755))
-	p, err := c.recorded(m.Factory, &loans{})
-	must(t, err)
-	again, err := p.child(m.Factory)
-	must(t, err)
-	defer again.log.Close()
-	if a := again.answer; a.branch != c.answer.branch || a.missed == nil || *a.missed != wrong || !slices.Equal(a.commands, c.answer.commands) || a.dir != c.answer.dir {
-		t.Errorf("%+v", a)
-	}
+		wrong := "/wrong/test"
+		c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{branch: engine.Chosen{Name: fixes, Reason: fix},
+			missed: &wrong, commands: []string{"/s/test"}, dir: "/work"}}
+		must(t, os.MkdirAll(m.sessionDir(c.session), 0o755))
+		p, err := c.recorded(m.Factory, &loans{})
+		must(t, err)
+		again, err := p.child(m.Factory)
+		must(t, err)
+		defer again.log.Close()
+		if a := again.answer; a.branch != c.answer.branch || a.missed == nil || *a.missed != wrong || !slices.Equal(a.commands, c.answer.commands) || a.dir != c.answer.dir {
+			t.Errorf("%+v", a)
+		}
+	})
 }
 
 func shareable() (flows, scripts map[string]string) {

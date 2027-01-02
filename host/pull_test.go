@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -91,7 +92,7 @@ func differs(with, without string) string {
 }
 
 func TestAMachineWithoutTheLedgerAnswersEachPartOfAQuestionAsOneWithIt(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 	a, b, stage := sharedTrial(t, "limit = 1\n")
 	for _, id := range []string{"sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
 		write(t, filepath.Join(stage, "open-"+id), "")
@@ -128,7 +129,7 @@ func TestAMachineWithoutTheLedgerAnswersEachPartOfAQuestionAsOneWithIt(t *testin
 }
 
 func TestAPersonWhoReadsOnlyTheirOwnReadsNoMoreWithoutTheLedger(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	me, err := Username()
@@ -179,7 +180,7 @@ func statusSaid(t *testing.T, f *Factory, err error) map[string]any {
 }
 
 func TestAMachineWithoutTheLedgerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 	a, b, stage := sharedTrial(t, "limit = 1\n")
 	alike := func(when string, says ...string) {
 		t.Helper()
@@ -292,7 +293,7 @@ func (m *member) whole(ctx context.Context) map[string]func() error {
 }
 
 func TestAnAnswerThatBreaksOffGivesNothingAndNamesWhatIsMissing(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.member(newSmall(t), false)
 	m.apply()
@@ -339,7 +340,7 @@ func TestAnAnswerThatBreaksOffGivesNothingAndNamesWhatIsMissing(t *testing.T) {
 }
 
 func TestAPrimeWithoutItsLedgerChangesNothing(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.member(newSmall(t), false)
 	m.apply()

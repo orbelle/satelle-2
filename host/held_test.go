@@ -461,31 +461,33 @@ func TestStatusNamesWhatHoldsTheMachineBackAtEachItemThatWaits(t *testing.T) {
 }
 
 func TestAMachineHeldBackByRoomIsOneLimitForTheOrchestratorUntilItIsFree(t *testing.T) {
-	disks(t)
-	strain{}.write(t)
-	m := alone(t, nil)
-	m.serve()
-	m.until("it is measured", func() bool { m.gauge.mu.Lock(); defer m.gauge.mu.Unlock(); return !m.gauge.at.IsZero() })
-	now := time.Now().Add(time.Hour)
-	m.strainedBy(now, strain{swap: 60, load: 52})
-	m.until("the limit is there", func() bool { return len(m.openTroubles()) == 1 })
-	found := m.openTroubles()[0]
-	if found.Kind != engine.KindLimit || found.For != engine.ForOrchestrator || !strings.HasSuffix(found.Title, ": held back by swap") || found.Reason != swapIsFull || len(found.Machines) != 1 {
-		t.Errorf("the limit is %+v", found)
-	}
-	m.strainedBy(now.Add(time.Hour), strain{swap: 70})
-	m.strainedBy(now.Add(2*time.Hour), strain{})
-	m.strainedBy(now.Add(3*time.Hour), strain{})
-	m.until("the limit is over", func() bool { return len(m.openTroubles()) == 0 })
-	var did []string
-	for _, e := range m.events0() {
-		if strings.HasPrefix(e.Operation, "trouble.") {
-			did = append(did, e.Operation)
+	virtually(t, func(t *testing.T) {
+		disks(t)
+		strain{}.write(t)
+		m := alone(t, nil)
+		m.serve()
+		m.until("it is measured", func() bool { m.gauge.mu.Lock(); defer m.gauge.mu.Unlock(); return !m.gauge.at.IsZero() })
+		now := time.Now().Add(time.Hour)
+		m.strainedBy(now, strain{swap: 60, load: 52})
+		m.until("the limit is there", func() bool { return len(m.openTroubles()) == 1 })
+		found := m.openTroubles()[0]
+		if found.Kind != engine.KindLimit || found.For != engine.ForOrchestrator || !strings.HasSuffix(found.Title, ": held back by swap") || found.Reason != swapIsFull || len(found.Machines) != 1 {
+			t.Errorf("the limit is %+v", found)
 		}
-	}
-	if !slices.Equal(did, []string{engine.OpTroubleRaised, engine.OpTroubleEnded}) {
-		t.Errorf("the ledger has %q", did)
-	}
+		m.strainedBy(now.Add(time.Hour), strain{swap: 70})
+		m.strainedBy(now.Add(2*time.Hour), strain{})
+		m.strainedBy(now.Add(3*time.Hour), strain{})
+		m.until("the limit is over", func() bool { return len(m.openTroubles()) == 0 })
+		var did []string
+		for _, e := range m.events0() {
+			if strings.HasPrefix(e.Operation, "trouble.") {
+				did = append(did, e.Operation)
+			}
+		}
+		if !slices.Equal(did, []string{engine.OpTroubleRaised, engine.OpTroubleEnded}) {
+			t.Errorf("the ledger has %q", did)
+		}
+	})
 }
 
 func TestAnItemKeepsItsPlaceFromAFactoryThatWaitsWhileTheMachineIsHeldBack(t *testing.T) {

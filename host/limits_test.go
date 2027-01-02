@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -283,72 +282,74 @@ func TestALimitStandsWhenTheAgentDoesNotAnswer(t *testing.T) {
 
 func TestOneMachineAsksAnAgentAtItsLimitAndItsAnswerEndsTheLimitOnAll(t *testing.T) {
 	t.Parallel()
-	const model = "answers-early"
-	dir := t.TempDir()
-	limit, asked := filepath.Join(dir, "limit"), filepath.Join(dir, "asked")
-	until := time.Now().Add(100 * time.Hour).Truncate(time.Second)
-	write(t, limit, "")
-	runsAs(t, model, "pwd >> "+asked+"\nif test -e "+limit+"; then\n"+atEnd(until)+"fi\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
-	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.put(map[string]string{agentsFile: limitedAgents(model)})
-	w.apply()
-	coder := engine.Account{Agent: "coder", Program: "claude", Model: model}
-	must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: engine.AtMachine{Account: coder}, Until: until, Named: true}, satelle))
-	a := s.member(w, false)
-	_, err := a.Join(t.Context(), a.server, "")
-	must(t, err)
-	must(t, a.send(t.Context()))
-	b := s.member(w.clone(), false)
-	_, err = b.Join(t.Context(), b.server, "")
-	must(t, err)
-	if n := len(b.ofLimit(engine.OpLimitSaid, "coder")); n != 1 {
-		t.Fatalf("the other machine begins with %d limits in its ledger", n)
-	}
-	a.serve()
-	a.until("the first machine leads", func() bool { term, may := a.role.may(); return may && term != 0 })
-	b.serve()
-	a.raise("sto_1")
-	keptBy := func(m *member) lately {
-		kept, err := m.Factory.results()
+	virtually(t, func(t *testing.T) {
+		const model = "answers-early"
+		dir := t.TempDir()
+		limit, asked := filepath.Join(dir, "limit"), filepath.Join(dir, "asked")
+		until := time.Now().Add(100 * time.Hour).Truncate(time.Second)
+		write(t, limit, "")
+		runsAs(t, model, "pwd >> "+asked+"\nif test -e "+limit+"; then\n"+atEnd(until)+"fi\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+		s := memorySite(t)
+		w := newSmall(t)
+		w.put(map[string]string{agentsFile: limitedAgents(model)})
+		w.apply()
+		coder := engine.Account{Agent: "coder", Program: "claude", Model: model}
+		must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: engine.AtMachine{Account: coder}, Until: until, Named: true}, satelle))
+		a := s.member(w, false)
+		_, err := a.Join(t.Context(), a.server, "")
 		must(t, err)
-		return kept["coder"]
-	}
-	asks := func(m *member, id int64) {
-		t.Helper()
-		must(t, a.Book.Note(engine.OpLimitAsked, "", engine.AtMachine{Account: coder, ID: id}, satelle))
-		_, _, p := a.probe("coder", Agent{Program: "claude", Model: model})
-		m.until("the machine that is named has asked", func() bool { return keptBy(m).Head.Sequence >= p.Asked })
-	}
-	asks(b, 2)
-	asks(a, 1)
-
-	a.Factory.kept.Lock()
-	kept, err := a.Factory.results()
-	must(t, err)
-	ahead := kept["coder"]
-	ahead.Checked = time.Now().Add(time.Hour)
-	kept["coder"] = ahead
-	text, err := json.Marshal(kept)
-	must(t, err)
-	must(t, replaceFile(a.runtime(checksFile), string(text)))
-	a.Factory.kept.Unlock()
-	must(t, os.Remove(limit))
-	asks(b, 2)
-	for _, m := range []*member{a, b} {
-		m.until("the limit has ended here", func() bool {
-			agents, err := m.agentsNow(t.Context())
+		must(t, a.send(t.Context()))
+		b := s.member(w.clone(), false)
+		_, err = b.Join(t.Context(), b.server, "")
+		must(t, err)
+		if n := len(b.ofLimit(engine.OpLimitSaid, "coder")); n != 1 {
+			t.Fatalf("the other machine begins with %d limits in its ledger", n)
+		}
+		a.serve()
+		a.until("the first machine leads", func() bool { term, may := a.role.may(); return may && term != 0 })
+		b.serve()
+		a.raise("sto_1")
+		keptBy := func(m *member) lately {
+			kept, err := m.Factory.results()
 			must(t, err)
-			return len(m.ofLimit(engine.OpLimitEnded, "coder")) == 1 && !slices.ContainsFunc(agents, func(n cloud.Agent) bool { return n.Name == "coder" && n.State == cloud.AtLimit })
-		})
-	}
-	if who := a.doneByNow("coder"); who != "coder" {
-		t.Errorf("%s does the work", who)
-	}
-	a.until("the agent works where its limit was seen last", func() bool { return keptBy(a).State == cloud.Working })
-	on, err := os.ReadFile(asked)
-	must(t, err)
-	if got, want := strings.Fields(string(on)), []string{b.Root, a.Root, b.Root, a.Root}; !slices.Equal(got, want) {
-		t.Errorf("it was asked in %v, and not in %v", got, want)
-	}
+			return kept["coder"]
+		}
+		asks := func(m *member, id int64) {
+			t.Helper()
+			must(t, a.Book.Note(engine.OpLimitAsked, "", engine.AtMachine{Account: coder, ID: id}, satelle))
+			_, _, p := a.probe("coder", Agent{Program: "claude", Model: model})
+			m.until("the machine that is named has asked", func() bool { return keptBy(m).Head.Sequence >= p.Asked })
+		}
+		asks(b, 2)
+		asks(a, 1)
+
+		a.Factory.kept.Lock()
+		kept, err := a.Factory.results()
+		must(t, err)
+		ahead := kept["coder"]
+		ahead.Checked = time.Now().Add(time.Hour)
+		kept["coder"] = ahead
+		text, err := json.Marshal(kept)
+		must(t, err)
+		must(t, replaceFile(a.runtime(checksFile), string(text)))
+		a.Factory.kept.Unlock()
+		must(t, os.Remove(limit))
+		asks(b, 2)
+		for _, m := range []*member{a, b} {
+			m.until("the limit has ended here", func() bool {
+				agents, err := m.agentsNow(t.Context())
+				must(t, err)
+				return len(m.ofLimit(engine.OpLimitEnded, "coder")) == 1 && !slices.ContainsFunc(agents, func(n cloud.Agent) bool { return n.Name == "coder" && n.State == cloud.AtLimit })
+			})
+		}
+		if who := a.doneByNow("coder"); who != "coder" {
+			t.Errorf("%s does the work", who)
+		}
+		a.until("the agent works where its limit was seen last", func() bool { return keptBy(a).State == cloud.Working })
+		on, err := os.ReadFile(asked)
+		must(t, err)
+		if got, want := strings.Fields(string(on)), []string{b.Root, a.Root, b.Root, a.Root}; !slices.Equal(got, want) {
+			t.Errorf("it was asked in %v, and not in %v", got, want)
+		}
+	})
 }

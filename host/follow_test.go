@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
@@ -199,23 +198,25 @@ func (fl *fleet) bothWork() {
 
 func TestEachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.line = shelf.newer
-	a, b := s.pair()
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serveProgram(installed(t, shelf.older), shelf.older)
-	for _, m := range []*member{a, b} {
-		m.until("status names both programs", func() bool {
-			return m.ofHost(1) == cloud.Compared{Program: shelf.newer} && m.ofHost(2) == cloud.Compared{Program: shelf.older, Differs: true}
-		})
-	}
-	hosts, err := a.askHosts(t.Context(), a.server, "trial")
-	must(t, err)
-	if got := hosts[1].Runs(); got == nil || *got != (cloud.Program{Version: fmt.Sprintf("%d.9.1", shelf.major), Commit: "0123abcd", Build: "release"}) {
-		t.Errorf("the hub holds %+v", got)
-	}
+	virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		s := memorySite(t)
+		s.line = shelf.newer
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serveProgram(installed(t, shelf.older), shelf.older)
+		for _, m := range []*member{a, b} {
+			m.until("status names both programs", func() bool {
+				return m.ofHost(1) == cloud.Compared{Program: shelf.newer} && m.ofHost(2) == cloud.Compared{Program: shelf.older, Differs: true}
+			})
+		}
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		if got := hosts[1].Runs(); got == nil || *got != (cloud.Program{Version: fmt.Sprintf("%d.9.1", shelf.major), Commit: "0123abcd", Build: "release"}) {
+			t.Errorf("the hub holds %+v", got)
+		}
+	})
 }
 
 func TestWithoutTheKeyNothingIsFetchedOrChanged(t *testing.T) {
@@ -269,36 +270,38 @@ func TestTheKeyIsReadFromAFileWithAnUnknownKey(t *testing.T) {
 
 func TestWorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf()
-	shelf.ship("9.2", says(shelf.newer))
-	s := newSite(t, cloudtest.Migrated(t))
-	s.line = shelf.newer
-	fl := s.held()
-	a, b := fl.hosts[0], fl.hosts[1]
-	path := installed(t, shelf.older)
-	over := b.serveProgram(path, shelf.older)
-	a.until("the prime knows the older program", func() bool { return a.ofHost(2).Differs })
-	fl.bothWork()
-	a.followKey()
-	b.until("serve waits to go on", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
-	holding(t, path, shelf.newer, shelf.older)
-	select {
-	case err := <-over:
-		t.Fatalf("serve did not wait for its work: %v", err)
-	default:
-	}
-	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
-	b.goesOn(over)
-	fl.open("sto_1", "sto_2")
-	for _, id := range []string{"sto_1", "sto_2"} {
-		if n := a.starts(id, "first"); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
-			t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+	virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		shelf.ship("9.2", says(shelf.newer))
+		s := memorySite(t)
+		s.line = shelf.newer
+		fl := s.held()
+		a, b := fl.hosts[0], fl.hosts[1]
+		path := installed(t, shelf.older)
+		over := b.serveProgram(path, shelf.older)
+		a.until("the prime knows the older program", func() bool { return a.ofHost(2).Differs })
+		fl.bothWork()
+		a.followKey()
+		b.until("serve waits to go on", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
+		holding(t, path, shelf.newer, shelf.older)
+		select {
+		case err := <-over:
+			t.Fatalf("serve did not wait for its work: %v", err)
+		default:
 		}
-	}
-	a.until("both run the same", func() bool { return a.ofHost(2) == cloud.Compared{Program: shelf.newer} })
-	if n := shelf.requests(); n != 2 {
-		t.Errorf("the releases were asked %d times", n)
-	}
+		write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+		b.goesOn(over)
+		fl.open("sto_1", "sto_2")
+		for _, id := range []string{"sto_1", "sto_2"} {
+			if n := a.starts(id, "first"); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
+				t.Errorf("the first step of %s was started %d times, and lapsed as %+v", id, n, a.did(id, engine.OpLapsed))
+			}
+		}
+		a.until("both run the same", func() bool { return a.ofHost(2) == cloud.Compared{Program: shelf.newer} })
+		if n := shelf.requests(); n != 2 {
+			t.Errorf("the releases were asked %d times", n)
+		}
+	})
 }
 
 func TestAnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T) {
@@ -347,65 +350,67 @@ func TestAnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T)
 
 func TestAHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf()
-	w := newTrial(t)
-	w.followKey()
-	path := installed(t, shelf.older)
-	w.program.starts(shelf.older)
-	refused := func(prime, want string) {
-		t.Helper()
-		before := shelf.requests()
-		w.besides(prime)
-		why := w.looks(path)
-		if !strings.Contains(why, want) {
-			t.Errorf("it says %q and not %q", why, want)
-		}
-		asked := shelf.requests()
-		for range 3 {
-			if again := w.looks(path); again != why {
-				t.Errorf("then it says %q", again)
+	virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		w := newTrial(t)
+		w.followKey()
+		path := installed(t, shelf.older)
+		w.program.starts(shelf.older)
+		refused := func(prime, want string) {
+			t.Helper()
+			before := shelf.requests()
+			w.besides(prime)
+			why := w.looks(path)
+			if !strings.Contains(why, want) {
+				t.Errorf("it says %q and not %q", why, want)
 			}
+			asked := shelf.requests()
+			for range 3 {
+				if again := w.looks(path); again != why {
+					t.Errorf("then it says %q", again)
+				}
+			}
+			if asked == before || shelf.requests() != asked {
+				t.Errorf("the releases were asked %d times and then %d more", asked-before, shelf.requests()-asked)
+			}
+			holding(t, path, shelf.older, "")
 		}
-		if asked == before || shelf.requests() != asked {
-			t.Errorf("the releases were asked %d times and then %d more", asked-before, shelf.requests()-asked)
+		refused(shelf.newer, "SHA256SUMS answers 404")
+		shelf.shipAs("9.3", says(shelf.line("9.3 release")), "something else")
+		refused(shelf.line("9.3 release"), "the checksum of satelle-")
+		shelf.ship("9.4", "this is no program")
+		refused(shelf.line("9.4 release"), "does not run")
+		shelf.ship("9.2", says(shelf.newer))
+		asked := shelf.requests()
+		w.besides(shelf.newer)
+		if why := w.looks(path); !strings.Contains(why, "404") || shelf.requests() != asked {
+			t.Errorf("a prime that goes back and forth is tried again: %q", why)
+		}
+
+		if os.Geteuid() != 0 {
+			shelf.ship("9.5", says(shelf.line("9.5 release")))
+			must(t, os.Chmod(filepath.Dir(path), 0o555))
+			refused(shelf.line("9.5 release"), "permission denied")
+			must(t, os.Chmod(filepath.Dir(path), 0o755))
+		}
+
+		letGo, err := holdProgram(path)
+		must(t, err)
+		shelf.ship("9.6", says(shelf.line("9.6 release")))
+		asked = shelf.requests()
+		w.besides(shelf.line("9.6 release"))
+		if why := w.looks(path); why != "" {
+			t.Errorf("while another serve changes the program it says %q", why)
 		}
 		holding(t, path, shelf.older, "")
-	}
-	refused(shelf.newer, "SHA256SUMS answers 404")
-	shelf.shipAs("9.3", says(shelf.line("9.3 release")), "something else")
-	refused(shelf.line("9.3 release"), "the checksum of satelle-")
-	shelf.ship("9.4", "this is no program")
-	refused(shelf.line("9.4 release"), "does not run")
-	shelf.ship("9.2", says(shelf.newer))
-	asked := shelf.requests()
-	w.besides(shelf.newer)
-	if why := w.looks(path); !strings.Contains(why, "404") || shelf.requests() != asked {
-		t.Errorf("a prime that goes back and forth is tried again: %q", why)
-	}
-
-	if os.Geteuid() != 0 {
-		shelf.ship("9.5", says(shelf.line("9.5 release")))
-		must(t, os.Chmod(filepath.Dir(path), 0o555))
-		refused(shelf.line("9.5 release"), "permission denied")
-		must(t, os.Chmod(filepath.Dir(path), 0o755))
-	}
-
-	letGo, err := holdProgram(path)
-	must(t, err)
-	shelf.ship("9.6", says(shelf.line("9.6 release")))
-	asked = shelf.requests()
-	w.besides(shelf.line("9.6 release"))
-	if why := w.looks(path); why != "" {
-		t.Errorf("while another serve changes the program it says %q", why)
-	}
-	holding(t, path, shelf.older, "")
-	letGo()
-	for end := time.Now().Add(10 * time.Second); shelf.requests() == asked && time.Now().Before(end); time.Sleep(between) {
-		if why := w.looks(path); why != "" {
-			t.Fatalf("the next release is not tried: %q", why)
+		letGo()
+		for end := time.Now().Add(10 * time.Second); shelf.requests() == asked && time.Now().Before(end); time.Sleep(between) {
+			if why := w.looks(path); why != "" {
+				t.Fatalf("the next release is not tried: %q", why)
+			}
 		}
-	}
-	holding(t, path, shelf.line("9.6 release"), shelf.older)
+		holding(t, path, shelf.line("9.6 release"), shelf.older)
+	})
 }
 
 func TestAProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *testing.T) {
@@ -489,27 +494,29 @@ func TestAnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing.T)
 
 func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.line = shelf.newer
-	fl := s.held()
-	a, b := fl.hosts[0], fl.hosts[1]
-	a.followKey()
-	path := installed(t, shelf.older)
-	b.serveProgram(path, shelf.older)
-	for _, m := range []*member{a, b} {
-		m.until("status says why it does not follow", func() bool {
-			at := m.ofHost(2)
-			return at.Differs && strings.Contains(at.Stays, "it does not follow the lead: "+shelf.line("9.2 is not taken, and nothing is changed: ")) && strings.Contains(at.Stays, "404")
-		})
-	}
-	fl.bothWork()
-	fl.open("sto_1", "sto_2")
-	time.Sleep(again + brisk)
-	if n := shelf.requests(); n != 1 {
-		t.Errorf("the releases were asked %d times", n)
-	}
-	holding(t, path, shelf.older, "")
+	virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		s := memorySite(t)
+		s.line = shelf.newer
+		fl := s.held()
+		a, b := fl.hosts[0], fl.hosts[1]
+		a.followKey()
+		path := installed(t, shelf.older)
+		b.serveProgram(path, shelf.older)
+		for _, m := range []*member{a, b} {
+			m.until("status says why it does not follow", func() bool {
+				at := m.ofHost(2)
+				return at.Differs && strings.Contains(at.Stays, "it does not follow the lead: "+shelf.line("9.2 is not taken, and nothing is changed: ")) && strings.Contains(at.Stays, "404")
+			})
+		}
+		fl.bothWork()
+		fl.open("sto_1", "sto_2")
+		time.Sleep(again + brisk)
+		if n := shelf.requests(); n != 1 {
+			t.Errorf("the releases were asked %d times", n)
+		}
+		holding(t, path, shelf.older, "")
+	})
 }
 
 func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
@@ -567,30 +574,32 @@ func TestAHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
 	for name, before := range map[string]int64{"as the prime": 1, "as a worker": 2} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			shelf := newShelf()
-			lines := []string{shelf.newer, shelf.older}
-			lines[before-1] = silent
-			s := newSite(t, cloudtest.Migrated(t))
-			s.line = lines[0]
-			fl := s.held()
-			a, b := fl.hosts[0], fl.hosts[1]
-			a.followKey()
-			path := installed(t, shelf.older)
-			b.serveProgram(path, lines[1])
-			fl.bothWork()
-			fl.open("sto_1", "sto_2")
-			if at := b.ofHost(before); at.Program != "does not say which satelle it runs" || at.Differs {
-				t.Errorf("status says %+v", at)
-			}
-			if before == 1 {
-				b.until("the other says why it does not follow", func() bool {
-					return b.ofHost(2).Stays == "it does not follow the lead: the lead does not say which satelle it runs"
-				})
-			}
-			holding(t, path, shelf.older, "")
-			if n := shelf.requests(); n != 0 {
-				t.Errorf("the releases were asked %d times", n)
-			}
+			virtually(t, func(t *testing.T) {
+				shelf := newShelf()
+				lines := []string{shelf.newer, shelf.older}
+				lines[before-1] = silent
+				s := memorySite(t)
+				s.line = lines[0]
+				fl := s.held()
+				a, b := fl.hosts[0], fl.hosts[1]
+				a.followKey()
+				path := installed(t, shelf.older)
+				b.serveProgram(path, lines[1])
+				fl.bothWork()
+				fl.open("sto_1", "sto_2")
+				if at := b.ofHost(before); at.Program != "does not say which satelle it runs" || at.Differs {
+					t.Errorf("status says %+v", at)
+				}
+				if before == 1 {
+					b.until("the other says why it does not follow", func() bool {
+						return b.ofHost(2).Stays == "it does not follow the lead: the lead does not say which satelle it runs"
+					})
+				}
+				holding(t, path, shelf.older, "")
+				if n := shelf.requests(); n != 0 {
+					t.Errorf("the releases were asked %d times", n)
+				}
+			})
 		})
 	}
 }
@@ -628,18 +637,20 @@ func TestTheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 
 func TestStatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	_, b := s.pairOf(withAgents(t))
-	source, err := b.source()
-	must(t, err)
-	dir, err := b.substrate(t.Context(), source)
-	must(t, err)
-	write(t, filepath.Join(dir, agentsFile), "of_a_later_release = 1\n"+read(t, dir, agentsFile))
-	now, err := b.Status(t.Context())
-	must(t, err)
-	if !strings.Contains(now.Unread, "agents.toml") || now.Items == 0 || now.Agents == nil || len(now.Agents) != 0 {
-		t.Errorf("status says %q, %d items and the agents %+v", now.Unread, now.Items, now.Agents)
-	}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		_, b := s.pairOf(withAgents(t))
+		source, err := b.source()
+		must(t, err)
+		dir, err := b.substrate(t.Context(), source)
+		must(t, err)
+		write(t, filepath.Join(dir, agentsFile), "of_a_later_release = 1\n"+read(t, dir, agentsFile))
+		now, err := b.Status(t.Context())
+		must(t, err)
+		if !strings.Contains(now.Unread, "agents.toml") || now.Items == 0 || now.Agents == nil || len(now.Agents) != 0 {
+			t.Errorf("status says %q, %d items and the agents %+v", now.Unread, now.Items, now.Agents)
+		}
+	})
 }
 
 func TestAPrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing.T) {
@@ -752,96 +763,108 @@ func TestMachinesTakeTheReleaseOfThePrimeOneAfterTheOther(t *testing.T) {
 		t.Helper()
 		shelf := newShelf()
 		shelf.ship("9.2", says(shelf.newer))
-		a, letGo, others := newSite(t, cloudtest.Migrated(t)).followed(shelf)
+		a, letGo, others := memorySite(t).followed(shelf)
 		return shelf, a, letGo, others
 	}
 	t.Run("each when the one before has its state", func(t *testing.T) {
 		t.Parallel()
-		shelf, a, letGo, others := begins(t)
-		for _, o := range others {
-			o.follows(shelf.older)
-		}
-		for i, o := range others {
-			a.letsWait(shelf, others[i:]...)
+		virtually(t, func(t *testing.T) {
+			shelf, a, letGo, others := begins(t)
+			for _, o := range others {
+				o.follows(shelf.older)
+			}
+			for i, o := range others {
+				a.letsWait(shelf, others[i:]...)
+				letGo()
+				letGo = o.goesOnAs(shelf.newer)
+			}
 			letGo()
-			letGo = o.goesOnAs(shelf.newer)
-		}
-		letGo()
-		a.until("all run the release", func() bool {
-			return a.program.given() == nil && !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { return h.Compared(a.role.known()).Differs || h.Making() })
+			a.until("all run the release", func() bool {
+				return a.program.given() == nil && !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { return h.Compared(a.role.known()).Differs || h.Making() })
+			})
 		})
 	})
 	t.Run("one that cannot take it and one that is late", func(t *testing.T) {
 		t.Parallel()
-		shelf, a, letGo, others := begins(t)
-		write(t, others[0].path, says(shelf.line("9.3 release")))
-		for _, o := range others {
-			o.follows(shelf.older)
-		}
-		a.letsWait(shelf, others[1:]...)
-		letGo()
-		others[1].goesOnAs(shelf.newer)
-		if why := a.ofHost(2).Stays; !strings.Contains(why, "which is not newer") {
-			t.Errorf("of the first one status says %q", why)
-		}
-		a.letsWait(shelf, others[2])
-		a.program.mu.Lock()
-		a.program.turn.Since = a.program.turn.Since.Add(-fetching)
-		a.program.mu.Unlock()
-		others[2].replaced()
+		virtually(t, func(t *testing.T) {
+			shelf, a, letGo, others := begins(t)
+			write(t, others[0].path, says(shelf.line("9.3 release")))
+			for _, o := range others {
+				o.follows(shelf.older)
+			}
+			a.until("the first one waits for its turn too", func() bool { return a.ofHost(2).Waits })
+			a.letsWait(shelf, others[1:]...)
+			letGo()
+			others[1].goesOnAs(shelf.newer)
+			if why := a.ofHost(2).Stays; !strings.Contains(why, "which is not newer") {
+				t.Errorf("of the first one status says %q", why)
+			}
+			a.letsWait(shelf, others[2])
+			a.program.mu.Lock()
+			a.program.turn.Since = a.program.turn.Since.Add(-fetching)
+			a.program.mu.Unlock()
+			others[2].replaced()
+		})
 	})
 	t.Run("one that cannot read the applied commit does not wait", func(t *testing.T) {
 		t.Parallel()
-		shelf, a, _, others := begins(t)
-		source, err := others[0].source()
-		must(t, err)
-		dir, err := others[0].substrate(t.Context(), source)
-		must(t, err)
-		write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
-		for _, o := range others {
-			o.follows(shelf.older)
-		}
-		others[0].replaced()
-		a.letsWait(shelf, others[1:]...)
-		if !a.makesState() {
-			t.Error("the state of the prime is in place already, so this shows nothing")
-		}
+		virtually(t, func(t *testing.T) {
+			shelf, a, _, others := begins(t)
+			source, err := others[0].source()
+			must(t, err)
+			dir, err := others[0].substrate(t.Context(), source)
+			must(t, err)
+			write(t, filepath.Join(dir, configFile), "of_a_later_release = 1\n"+read(t, dir, configFile))
+			for _, o := range others {
+				o.follows(shelf.older)
+			}
+			others[0].replaced()
+			a.letsWait(shelf, others[1:]...)
+			if !a.makesState() {
+				t.Error("the state of the prime is in place already, so this shows nothing")
+			}
+		})
 	})
 	t.Run("one that is gone", func(t *testing.T) {
 		t.Parallel()
-		shelf, a, letGo, others := begins(t)
-		for _, o := range others[1:] {
-			o.follows(shelf.older)
-		}
-		letGo()
-		others[1].replaced()
-		a.letsWait(shelf, others[2])
-		others[2].replaced()
+		virtually(t, func(t *testing.T) {
+			shelf, a, letGo, others := begins(t)
+			for _, o := range others[1:] {
+				o.follows(shelf.older)
+			}
+			a.letsWait(shelf, others[1:]...)
+			letGo()
+			others[1].replaced()
+			a.letsWait(shelf, others[2])
+			others[2].replaced()
+		})
 	})
 }
 
 func TestAMachineThatWaitsForItsTurnGoesOnWorking(t *testing.T) {
 	t.Parallel()
-	shelf := newShelf()
-	shelf.ship("9.2", says(shelf.newer))
-	s := newSite(t, cloudtest.Migrated(t))
-	s.hands = true
-	fl := s.held()
-	a, b := fl.hosts[0], fl.hosts[1]
-	a.followKey()
-	a.sentAll()
-	path := installed(t, shelf.older)
-	letGo := a.comesBack(shelf.newer)
-	over := b.serveProgram(path, shelf.older)
-	for _, m := range []*member{a, b} {
-		m.until("status says that it waits", func() bool { return m.ofHost(2).Waits })
-	}
-	fl.bothWork()
-	fl.open("sto_1", "sto_2")
-	if !b.ofHost(2).Waits {
-		t.Error("it waits no more, so this shows nothing")
-	}
-	holding(t, path, shelf.older, "")
-	letGo()
-	(&following{member: b, over: over}).replaced()
+	virtually(t, func(t *testing.T) {
+		shelf := newShelf()
+		shelf.ship("9.2", says(shelf.newer))
+		s := memorySite(t)
+		s.hands = true
+		fl := s.held()
+		a, b := fl.hosts[0], fl.hosts[1]
+		a.followKey()
+		a.sentAll()
+		path := installed(t, shelf.older)
+		letGo := a.comesBack(shelf.newer)
+		over := b.serveProgram(path, shelf.older)
+		for _, m := range []*member{a, b} {
+			m.until("status says that it waits", func() bool { return m.ofHost(2).Waits })
+		}
+		fl.bothWork()
+		fl.open("sto_1", "sto_2")
+		if !b.ofHost(2).Waits {
+			t.Error("it waits no more, so this shows nothing")
+		}
+		holding(t, path, shelf.older, "")
+		letGo()
+		(&following{member: b, over: over}).replaced()
+	})
 }

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -58,54 +57,56 @@ func (w *trial) beginGate(id, name, who string) engine.Action {
 
 func TestMarkedGatesRunOnDifferentMachinesAndOnlyTheOneOfAMachineThatIsGoneStartsAnew(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = noGrace
-	const waits = "git rev-parse HEAD > $stage/%[1]s-$SATELLE_ATTEMPT.part\nmv $stage/%[1]s-$SATELLE_ATTEMPT.part $stage/%[1]s-$SATELLE_ATTEMPT\nwhile [ ! -e $stage/open-%[1]s ]; do sleep 0.1; done\n"
-	fl := s.fleet(2, "", map[string]string{
-		"small.toml": strings.Replace(twoSteps, "command = \"small\"\ngates = [\"seen\"]", "gates = [[\"left\", \"right\"]]", 1),
-		"rules.toml": apartGates + "[[workflows.rule]]\nworkflow = \"small\"\n",
-	}, map[string]string{"hold": hold, "left": fmt.Sprintf(waits, "left"), "right": fmt.Sprintf(waits, "right"), "third": "", "usual": ""})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
-	a.raise("sto_1")
-	ran := func(name string) func() bool {
-		return func() bool { return exists(filepath.Join(fl.stage, name)) }
-	}
-	a.until("the first gate runs", ran("left-1"))
-	a.until("the second gate runs beside it", ran("right-1"))
-	starts := func(gate string) (who []string) {
-		for _, start := range a.did("sto_1", engine.OpStarted) {
-			if start.Gate == gate {
-				who = append(who, fmt.Sprintf("%d on %s", start.Attempt, start.Worker))
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = noGrace
+		waits := "git rev-parse HEAD > $stage/%[1]s-$SATELLE_ATTEMPT.part\nmv $stage/%[1]s-$SATELLE_ATTEMPT.part $stage/%[1]s-$SATELLE_ATTEMPT\n" + awaits("$stage/open-%[1]s")
+		fl := s.fleet(2, "", map[string]string{
+			"small.toml": strings.Replace(twoSteps, "command = \"small\"\ngates = [\"seen\"]", "gates = [[\"left\", \"right\"]]", 1),
+			"rules.toml": apartGates + "[[workflows.rule]]\nworkflow = \"small\"\n",
+		}, map[string]string{"hold": hold, "left": fmt.Sprintf(waits, "left"), "right": fmt.Sprintf(waits, "right"), "third": "", "usual": ""})
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+		a.raise("sto_1")
+		ran := func(name string) func() bool {
+			return func() bool { return exists(filepath.Join(fl.stage, name)) }
+		}
+		a.until("the first gate runs", ran("left-1"))
+		a.until("the second gate runs beside it", ran("right-1"))
+		starts := func(gate string) (who []string) {
+			for _, start := range a.did("sto_1", engine.OpStarted) {
+				if start.Gate == gate {
+					who = append(who, fmt.Sprintf("%d on %s", start.Attempt, start.Worker))
+				}
+			}
+			return who
+		}
+		if left, right := starts("left"), starts("right"); !slices.Equal(left, []string{"1 on host 1"}) || !slices.Equal(right, []string{"1 on host 2"}) {
+			t.Fatalf("the gates run as %v and %v", left, right)
+		}
+
+		write(t, filepath.Join(fl.stage, "open-left"), "")
+		a.until("the first gate has passed", func() bool { return a.results("sto_1") == 1 })
+		b.cutOff()
+		s.memory.LeasesEnd(2)
+		a.until("the second gate starts anew", ran("right-2"))
+		it, err := a.item("sto_1")
+		must(t, err)
+		if it.Step != "second" {
+			t.Errorf("the item went on to %s before all gates had passed", it.Step)
+		}
+		for _, name := range []string{"left-1", "right-1", "right-2"} {
+			if got := strings.TrimSpace(read(t, fl.stage, name)); got == "" || got != it.Revision.ID {
+				t.Errorf("%s judged %q, and the ledger names %q", name, got, it.Revision.ID)
 			}
 		}
-		return who
-	}
-	if left, right := starts("left"), starts("right"); !slices.Equal(left, []string{"1 on host 1"}) || !slices.Equal(right, []string{"1 on host 2"}) {
-		t.Fatalf("the gates run as %v and %v", left, right)
-	}
-
-	write(t, filepath.Join(fl.stage, "open-left"), "")
-	a.until("the first gate has passed", func() bool { return a.results("sto_1") == 1 })
-	b.cutOff()
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
-	a.until("the second gate starts anew", ran("right-2"))
-	it, err := a.item("sto_1")
-	must(t, err)
-	if it.Step != "second" {
-		t.Errorf("the item went on to %s before all gates had passed", it.Step)
-	}
-	for _, name := range []string{"left-1", "right-1", "right-2"} {
-		if got := strings.TrimSpace(read(t, fl.stage, name)); got == "" || got != it.Revision.ID {
-			t.Errorf("%s judged %q, and the ledger names %q", name, got, it.Revision.ID)
+		write(t, filepath.Join(fl.stage, "open-right"), "")
+		a.until("the item ends", func() bool { return a.ended("sto_1") })
+		if left, right := starts("left"), starts("right"); !slices.Equal(left, []string{"1 on host 1"}) || !slices.Equal(right, []string{"1 on host 2", "2 on host 1"}) {
+			t.Errorf("the gates ran as %v and %v", left, right)
 		}
-	}
-	write(t, filepath.Join(fl.stage, "open-right"), "")
-	a.until("the item ends", func() bool { return a.ended("sto_1") })
-	if left, right := starts("left"), starts("right"); !slices.Equal(left, []string{"1 on host 1"}) || !slices.Equal(right, []string{"1 on host 2", "2 on host 1"}) {
-		t.Errorf("the gates ran as %v and %v", left, right)
-	}
+	})
 }
 
 func TestAMarkedGateGoesToAMachineWithoutOneWhileOneHasAFreePlace(t *testing.T) {
@@ -194,20 +195,22 @@ func TestAMarkedGateWaitsForItsCommitOnlyWhileAMachineWithoutOneHasAFreePlace(t 
 
 func TestMarkedGatesRunOneAfterAnotherOnTheOnlyMachineWithOnePlace(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	const logs = "echo %[1]s starts >> $stage/log\nwhile [ ! -e $stage/open-%[1]s ]; do sleep 0.1; done\necho %[1]s ends >> $stage/log\n"
-	fl := s.fleet(1, "", map[string]string{
-		"small.toml": apartFlow(`"left", "right"`)["workflows/small.toml"],
-		"rules.toml": apartGates + "[[workflows.rule]]\nworkflow = \"small\"\n",
-	}, map[string]string{"left": fmt.Sprintf(logs, "left") + "exit 1\n", "right": fmt.Sprintf(logs, "right"), "third": "", "usual": ""})
-	a := fl.hosts[0]
-	a.raise("sto_1")
-	a.until("the first gate runs", func() bool { return exists(filepath.Join(fl.stage, "log")) })
-	a.lists("sto_1", func(s Status) []Line { return s.Places }, "this machine works on 1 of 1 items")
-	write(t, filepath.Join(fl.stage, "open-left"), "")
-	write(t, filepath.Join(fl.stage, "open-right"), "")
-	a.until("both gates have a result", func() bool { return a.results("sto_1") == 2 })
-	if got, want := read(t, fl.stage, "log"), "left starts\nleft ends\nright starts\nright ends\n"; got != want {
-		t.Errorf("the gates ran as %q, and not %q", got, want)
-	}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		logs := "echo %[1]s starts >> $stage/log\n" + awaits("$stage/open-%[1]s") + "echo %[1]s ends >> $stage/log\n"
+		fl := s.fleet(1, "", map[string]string{
+			"small.toml": apartFlow(`"left", "right"`)["workflows/small.toml"],
+			"rules.toml": apartGates + "[[workflows.rule]]\nworkflow = \"small\"\n",
+		}, map[string]string{"left": fmt.Sprintf(logs, "left") + "exit 1\n", "right": fmt.Sprintf(logs, "right"), "third": "", "usual": ""})
+		a := fl.hosts[0]
+		a.raise("sto_1")
+		a.until("the first gate runs", func() bool { return exists(filepath.Join(fl.stage, "log")) })
+		a.lists("sto_1", func(s Status) []Line { return s.Places }, "this machine works on 1 of 1 items")
+		write(t, filepath.Join(fl.stage, "open-left"), "")
+		write(t, filepath.Join(fl.stage, "open-right"), "")
+		a.until("both gates have a result", func() bool { return a.results("sto_1") == 2 })
+		if got, want := read(t, fl.stage, "log"), "left starts\nleft ends\nright starts\nright ends\n"; got != want {
+			t.Errorf("the gates ran as %q, and not %q", got, want)
+		}
+	})
 }

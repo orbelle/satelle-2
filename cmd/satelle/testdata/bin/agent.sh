@@ -22,6 +22,15 @@ hooked() {
 	hook=$(printf '%s\n' "$arguments" | sed -n '/^--settings$/{n;s/.*"command":"\([^"]*\)".*/\1/p;}')
 	printf '{"tool_name":"Bash","tool_input":{"command":"%s"}}' "$1" | sh -c "${hook:-exit 2}"
 }
+waits() {
+	test -z "${TMPDIR-}" || { echo "$*" > "$TMPDIR/../waits"; } 2> /dev/null || true
+}
+paused() {
+	test -e "$1" || test -e "${2-$1}" || return 0
+	waits while "$@"
+	while test -e "$1" || test -e "${2-$1}"; do sleep 0.1; done
+	test -z "${TMPDIR-}" || rm -f "$TMPDIR/../waits"
+}
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
 	mv "$STAGE/kill/$1" "$STAGE/kill/took.$$" 2>/dev/null || return 0
@@ -47,7 +56,7 @@ if test -e "$HOME/.leaves"; then
 fi
 if test -n "$again"; then
 	note "again $program $item $id"
-	while test -e "$STAGE/pause-again-$item"; do sleep 0.1; done
+	paused "$STAGE/pause-again-$item"
 	set -- $(order again)
 	test $# != 0 || silent
 	verdict=$1
@@ -61,13 +70,13 @@ if test -n "$talk"; then
 	find . -type f | sort > "$STAGE/sessions/$id.sees"
 	note "talk $program $talk $id"
 	test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
-	while test -e "$STAGE/pause-talk"; do sleep 0.1; done
+	paused "$STAGE/pause-talk"
 	prompt=$(printf '%s\n' "$prompt" | sed -n '/^Word /h;/^Word /!H;${x;p;}' | sed 's/^> //')
 	say passed "$(order answer)"
 fi
 if test -z "$item"; then
 	echo "$program $model" >> "$STAGE/checks"
-	while test -e "$STAGE/hold/$model"; do sleep 0.1; done
+	paused "$STAGE/hold/$model"
 	if test -r "$STAGE/broken/$model"; then
 		cat "$STAGE/broken/$model" >&2
 		exit 1
@@ -90,7 +99,7 @@ note "begin $item $program $$"
 trap 'note "end $item $program $$"' EXIT
 test "$program" != claude || test -z "$(order uses)" || use "$(order uses)"
 sleep "$(order pause | grep . || echo 0)"
-while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do sleep 0.1; done
+paused "$STAGE/pause-$step$gate" "$STAGE/pause-$item"
 test ! -f "$STAGE/does-$step$gate" || . "$STAGE/does-$step$gate"
 if test -n "$gate"; then
 	point "gate-$gate"
@@ -134,17 +143,18 @@ if test -n "$writes"; then
 	done < "$STAGE/orders.$$"
 	rm "$STAGE/orders.$$"
 	point "agent-after"
-	while test -e "$STAGE/pause-after"; do sleep 0.1; done
+	paused "$STAGE/pause-after"
 	case $(order behave) in
 	ask) refuse; say cannot "the step needs it" ;;
 	carry-on) refuse ;;
 	hang)
 		test "$program" = agy || printf '{"type":"system","subtype":"init","session_id":"%s"}\n' "$id"
+		waits always
 		sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
 	leave)
 		leave "$STAGE/left-$item"
-		while test -e "$STAGE/pause-left-$item"; do sleep 0.1; done ;;
+		paused "$STAGE/pause-left-$item" ;;
 	leak) echo "$TRIAL_TOKEN" >&2; say passed "the token is $TRIAL_TOKEN" ;;
 	outside-ask) mkdir -p locked; echo x > locked/file; refuse; say cannot "the step needs it" ;;
 	outside) mkdir -p locked; echo x > locked/file ;;
@@ -162,7 +172,7 @@ if test -n "$writes"; then
 	raise)
 		"$SATELLE" raise limit --mends "$(order mends)" "$(order wrong)" > "$STAGE/raised.part" 2>&1 || true
 		mv "$STAGE/raised.part" "$STAGE/raised"
-		while test -e "$STAGE/pause-raised"; do sleep 0.1; done ;;
+		paused "$STAGE/pause-raised" ;;
 	meddle)
 		{
 			"$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true

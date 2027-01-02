@@ -18,6 +18,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -156,7 +157,7 @@ func (m *member) asks(id string) (it engine.Item, asked uint64) {
 }
 
 func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	d.a.raise("sto_1")
@@ -255,7 +256,7 @@ func TestThePrimeRecordsATalkAndAScheduleAsThePersonOnTheWeb(t *testing.T) {
 }
 
 func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.edit("workflows/letters.toml", "gates = [\"liked\"]\n", "person = \"reader\"\nquestion = \"Is {title} good?\"\nyes = \"It is posted.\"\nno = \"It is set aside.\"\n")
 	git(t, d.a.Root, "commit", "--quiet", "-am", "Ask at the step")
@@ -278,7 +279,7 @@ func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {
 }
 
 func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.edit("satelle.toml", people, "[roles]\nreader = []\neditor = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nuser = [\"ask\", \"follow\"]\n"+people)
 	git(t, d.a.Root, "commit", "--quiet", "-am", "Describe the roles")
@@ -344,7 +345,7 @@ func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 }
 
 func TestAContributorAddedOnTheWebIsRecordedAsAddedByThatPerson(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.edit("satelle.toml", people, "[roles]\nreader = []\neditor = [\"change\", \"see\", \"answer\", \"manage\"]\nwriter = [\"contribute\"]\n[people]\nann = [\"reader\", \"editor\"]\nbo = [\"writer\"]\ncy = [\"writer\"]\n")
 	git(t, d.a.Root, "commit", "--quiet", "-am", "Describe the roles")
@@ -384,7 +385,7 @@ func TestAContributorAddedOnTheWebIsRecordedAsAddedByThatPerson(t *testing.T) {
 }
 
 func TestAnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	d.a.raise("sto_1")
@@ -403,7 +404,7 @@ func TestAnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
 }
 
 func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	conceal("the-word-of-the-gate")
 	d := newDesk(t)
 	d.a.serve()
@@ -441,7 +442,7 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 }
 
 func TestThePrimeRecordsWhatCameWithTheAnswerToAGate(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	conceal("the-word-of-the-door")
 	d := newDesk(t)
 	d.a.serve()
@@ -457,7 +458,7 @@ func TestThePrimeRecordsWhatCameWithTheAnswerToAGate(t *testing.T) {
 }
 
 func TestAPersonTakesAnAttachmentAwayFromTheWeb(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	d.a.raise("sto_1")
@@ -486,7 +487,7 @@ func TestAPersonTakesAnAttachmentAwayFromTheWeb(t *testing.T) {
 }
 
 func TestAnAnswerIsTakenBackFromTheWeb(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	conceal("the-word-of-the-yard")
 	d := newDesk(t)
 	d.a.raise("sto_1")
@@ -565,7 +566,7 @@ func TestAnAnswerIsTakenBackFromTheWeb(t *testing.T) {
 }
 
 func TestAnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	d.a.raise("sto_1")
@@ -586,7 +587,7 @@ func TestAnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {
 }
 
 func TestTheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.raise("sto_1")
 	must(t, d.a.send(t.Context()))
@@ -643,7 +644,7 @@ func created(events []ledger.Event) (n int) {
 }
 
 func TestAStoryFromTheWebIsJudgedAsStoryNewDoes(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	conceal("the-word-of-the-door")
 	d := newDesk(t)
 	d.a.serve()
@@ -725,7 +726,7 @@ func TestAStoryAboveTheLimitOfTheBacklogIsRefusedWithTheReason(t *testing.T) {
 }
 
 func TestAStoryIsChangedFromTheWebWhenReviseAllowsIt(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	d.a.raise("sto_1")
@@ -834,7 +835,7 @@ func ofClient(t *testing.T, e ledger.Event, operation string) {
 }
 
 func TestAClientsActMeetsTheRulesOfThePages(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	send, takeBack := d.client()
 	d.a.edit("workflows/letters.toml", `start = "person"`, `start = "orchestrator"`)
@@ -909,7 +910,7 @@ func TestAnActOfAClientIsRecordedAsTheClientForThePerson(t *testing.T) {
 }
 
 func TestAHoldFromTheWebIsRecordedAsThePersonWithTheReason(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	d.a.raise("sto_1")
@@ -952,7 +953,7 @@ func TestAHoldFromTheWebIsRecordedAsThePersonWithTheReason(t *testing.T) {
 }
 
 func TestAMessageWrittenOnThePageIsRecordedAsThePersonOnce(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	must(t, d.a.Book.Create("sto_1", engine.Created{Title: "a wish", Origin: eve}, ann))
@@ -1121,7 +1122,7 @@ func TestThePrimeRecordsTheAlertOfAServiceInAFactoryWithoutRoles(t *testing.T) {
 }
 
 func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	d.a.serve()
 	must(t, d.a.Book.Create("sto_1", engine.Created{Title: "our own", Repository: "child"}, ann))
@@ -1387,7 +1388,7 @@ func TestAnAnswerFromTheWebThatCameSecondIsToldWhoWasFirst(t *testing.T) {
 }
 
 func TestThePageStatusHasTheSameNumbersOfItemsAsSatelleStatus(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres")
 	d := newDesk(t)
 	lead := engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {

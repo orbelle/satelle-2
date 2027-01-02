@@ -332,7 +332,7 @@ type missed struct {
 }
 
 type pendings struct {
-	mu    sync.Mutex
+	mu    doors
 	read  bool
 	last  uint64
 	list  []*pended

@@ -22,6 +22,10 @@ func TestTheRealClockOfAnotherRun(t *testing.T) {
 		OnTheRealClock(t, "")
 		return
 	}
+	t.Run("sets a variable", func(t *testing.T) {
+		t.Setenv(clocksRun, run)
+		OnTheRealClock(t, "it sets a variable", Alone)
+	})
 	const tests = 12
 	var mu sync.Mutex
 	in, most, settled := 0, 0, false

@@ -92,31 +92,33 @@ func TestAnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testing.T
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t, cloudtest.Migrated(t))
-			a, b := s.pair()
-			git(t, b.Root, "remote", "set-branches", "origin", "main")
-			a.serve()
-			a.says("this machine is prime under number")
-			var commit string
-			tells(b, func() {
-				git(t, a.Root, "checkout", "--quiet", "-b", "side")
-				commit = a.again()
-				git(t, a.Root, "commit", "--quiet", "--allow-empty", "-m", "Later")
-				a.until("it is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
-			})
-			b.until("the commit is there", func() bool { return b.tree().commit(t.Context(), commit) != "" })
-			b.until("and it takes work", func() bool {
-				i := slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })
-				if i < 0 {
-					return false
+			virtually(t, func(t *testing.T) {
+				s := memorySite(t)
+				a, b := s.pair()
+				git(t, b.Root, "remote", "set-branches", "origin", "main")
+				a.serve()
+				a.says("this machine is prime under number")
+				var commit string
+				tells(b, func() {
+					git(t, a.Root, "checkout", "--quiet", "-b", "side")
+					commit = a.again()
+					git(t, a.Root, "commit", "--quiet", "--allow-empty", "-m", "Later")
+					a.until("it is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+				})
+				b.until("the commit is there", func() bool { return b.tree().commit(t.Context(), commit) != "" })
+				b.until("and it takes work", func() bool {
+					i := slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })
+					if i < 0 {
+						return false
+					}
+					_, ok := offered(a.role.known()[i])
+					source, _ := b.source()
+					return ok && source == commit && a.role.known()[i].Serves
+				})
+				if said := b.said.String(); strings.Contains(said, "Not a valid object name") {
+					t.Errorf("AC1: it used the commit before it had it:\n%s", said)
 				}
-				_, ok := offered(a.role.known()[i])
-				source, _ := b.source()
-				return ok && source == commit && a.role.known()[i].Serves
 			})
-			if said := b.said.String(); strings.Contains(said, "Not a valid object name") {
-				t.Errorf("AC1: it used the commit before it had it:\n%s", said)
-			}
 		})
 	}
 }
@@ -219,7 +221,7 @@ func TestFetchingTheAppliedCommitChangesNothingInTheCheckout(t *testing.T) {
 }
 
 func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "a git process is held or stopped while it runs")
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
 	a, b := fl.hosts[0], fl.hosts[1]
@@ -281,53 +283,57 @@ func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T)
 
 func TestAHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	fl.frozen(b)
-	commit := a.again()
-	reason := "the applied commit " + commit + " is not in " + b.Root + ", and this machine cannot work until it is"
-	fl.knows(reason)
-	a.raise("sto_1")
-	a.raise("sto_2")
-	b.until("it has the ledger", func() bool { _, err := b.item("sto_2"); return err == nil })
-	shows := func() {
-		t.Helper()
-		now, err := b.Status(t.Context())
-		must(t, err)
-		me := this(t, now.Joined.Hosts)
-		if _, room := offered(me); room || !strings.Contains(me.Cannot(), reason) || now.Items != 0 || now.Name != "trial" || len(now.Person) != 0 {
-			t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, offertest.Text(me.Offer))
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		fl.frozen(b)
+		commit := a.again()
+		reason := "the applied commit " + commit + " is not in " + b.Root + ", and this machine cannot work until it is"
+		fl.knows(reason)
+		a.raise("sto_1")
+		a.raise("sto_2")
+		b.until("it has the ledger", func() bool { _, err := b.item("sto_2"); return err == nil })
+		shows := func() {
+			t.Helper()
+			now, err := b.Status(t.Context())
+			must(t, err)
+			me := this(t, now.Joined.Hosts)
+			if _, room := offered(me); room || !strings.Contains(me.Cannot(), reason) || now.Items != 0 || now.Name != "trial" || len(now.Person) != 0 {
+				t.Errorf("AC4: status shows %d items, %+v for a person, and of this host %s", now.Items, now.Person, offertest.Text(me.Offer))
+			}
 		}
-	}
-	shows()
-	with := cloud.Host{Offer: b.offerWith(t.Context(), &ofAside{File: "aside", Results: []outcome{{Item: "sto_1"}}})}
-	if !strings.Contains(with.Cannot(), reason) || len(resultsOf(with, "aside")) != 1 {
-		t.Errorf("AC3: a host that cannot work offers what was set aside as %s", offertest.Text(with.Offer))
-	}
-	b.stop()
-	cloudtest.Exec(t, s.Owner, `UPDATE cloud.hosts SET offer = '{"items":1}' WHERE host = 2`)
-	shows()
-	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
-	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+		shows()
+		with := cloud.Host{Offer: b.offerWith(t.Context(), &ofAside{File: "aside", Results: []outcome{{Item: "sto_1"}}})}
+		if !strings.Contains(with.Cannot(), reason) || len(resultsOf(with, "aside")) != 1 {
+			t.Errorf("AC3: a host that cannot work offers what was set aside as %s", offertest.Text(with.Offer))
+		}
+		b.stop()
+		s.memory.Offers(2, `{"items":1}`)
+		shows()
+		write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+		write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	})
 }
 
 func TestAnAppliedCommitThatIsLostIsMissedAtOnce(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.apply()
-	source := git(t, w.Root, "rev-parse", "HEAD")
-	testutil.Until(t, fileTick, "a commit that is there is not asked for again", func() bool {
-		started()
-		must(t, w.lacksAt(t.Context(), source))
-		return len(started()) == 0
-	}, func() string { return "git is asked each time" })
-	object := filepath.Join(w.Root, ".git", "objects", source[:2], source[2:])
-	must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
-	before := time.Now().Add(-time.Hour)
-	must(t, os.Chtimes(filepath.Dir(object), before, before))
-	holds(t, w.lacksAt(t.Context(), source), source)
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		w := newSmall(t)
+		w.apply()
+		source := git(t, w.Root, "rev-parse", "HEAD")
+		testutil.Until(t, fileTick, "a commit that is there is not asked for again", func() bool {
+			started()
+			must(t, w.lacksAt(t.Context(), source))
+			return len(started()) == 0
+		}, func() string { return "git is asked each time" })
+		object := filepath.Join(w.Root, ".git", "objects", source[:2], source[2:])
+		must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
+		before := time.Now().Add(-time.Hour)
+		must(t, os.Chtimes(filepath.Dir(object), before, before))
+		holds(t, w.lacksAt(t.Context(), source), source)
+	})
 }
 
 func TestACommitLinksOnlyWhereTheRepositoryHasAWebAddress(t *testing.T) {

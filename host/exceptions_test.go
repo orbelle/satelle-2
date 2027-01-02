@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -167,7 +166,7 @@ func TestAnExceptionThatCannotBeKeptIsNotOpened(t *testing.T) {
 
 func excepting(t *testing.T) (s *site, a, b *member) {
 	t.Helper()
-	s = newSite(t, cloudtest.Migrated(t))
+	s = memorySite(t)
 	w := newNotes(t)
 	w.put(map[string]string{ownsFile: mayBeExempt})
 	a, b = s.pairOf(w)
@@ -207,99 +206,105 @@ func (m *member) recordedOnce(x engine.Exception) {
 
 func TestAnExceptionOfAnOutageHoldsThereAndReachesTheLedgerOnce(t *testing.T) {
 	t.Parallel()
-	_, a, b := excepting(t)
-	a.cutOff()
-	b.cutOff()
-	for _, act := range []string{ExceptionBegin, ExceptionEnd} {
-		if err := b.MayChange(t.Context(), act); !errors.As(err, new(Away)) {
-			t.Fatalf("%s cannot be kept: %v", act, err)
+	virtually(t, func(t *testing.T) {
+		_, a, b := excepting(t)
+		a.cutOff()
+		b.cutOff()
+		for _, act := range []string{ExceptionBegin, ExceptionEnd} {
+			if err := b.MayChange(t.Context(), act); !errors.As(err, new(Away)) {
+				t.Fatalf("%s cannot be kept: %v", act, err)
+			}
 		}
-	}
-	o, err := b.KeepException(t.Context(), "child", "the press is down", time.Hour, "machine two", ann)
-	must(t, err)
-	_, err = b.KeepException(t.Context(), "child", "again", time.Hour, "", ann)
-	holds(t, err, "exception "+o.ID)
-	if !b.runsExcepted("press") || a.runsExcepted("press") {
-		t.Error("it does not hold on its machine, or holds on one that has not heard of it")
-	}
-	now, err := b.Status(t.Context())
-	must(t, err)
-	if len(now.Exceptions) != 1 || now.Exceptions[0].Reason != "the press is down" || !now.Exceptions[0].Until.Equal(o.Until) {
-		t.Errorf("status shows %+v", now.Exceptions)
-	}
-	if x, _ := b.recordedNow(o.ID); x.ID != "" {
-		t.Error("the ledger has it before the server answers")
-	}
-	a.cut.Store(false)
-	b.cut.Store(false)
-	b.soon(a, "the ledger has what ran, and the request waits", func() bool {
+		o, err := b.KeepException(t.Context(), "child", "the press is down", time.Hour, "machine two", ann)
+		must(t, err)
+		_, err = b.KeepException(t.Context(), "child", "again", time.Hour, "", ann)
+		holds(t, err, "exception "+o.ID)
+		if !b.runsExcepted("press") || a.runsExcepted("press") {
+			t.Error("it does not hold on its machine, or holds on one that has not heard of it")
+		}
+		now, err := b.Status(t.Context())
+		must(t, err)
+		if len(now.Exceptions) != 1 || now.Exceptions[0].Reason != "the press is down" || !now.Exceptions[0].Until.Equal(o.Until) {
+			t.Errorf("status shows %+v", now.Exceptions)
+		}
+		if x, _ := b.recordedNow(o.ID); x.ID != "" {
+			t.Error("the ledger has it before the server answers")
+		}
+		a.cut.Store(false)
+		b.cut.Store(false)
+		b.soon(a, "the ledger has what ran, and the request waits", func() bool {
+			x, request := b.recordedNow(o.ID)
+			return len(x.Ran) == 1 && request.Paused != nil
+		})
+		b.cutOff()
+		if !b.runsExcepted("tools/plates.sh go") {
+			t.Error("it does not hold in the next outage")
+		}
+		ended, err := b.KeepExceptionEnd("new plates", ann)
+		if err != nil || !slices.Equal(ended, []string{o.ID}) || b.runsExcepted("press") {
+			t.Errorf("it is ended as %v %v, and goes on", ended, err)
+		}
+		b.cut.Store(false)
+		b.soon(a, "the ledger has the end, and nothing is kept", func() bool {
+			x, _ := b.recordedNow(o.ID)
+			return x.Ended != nil && !exists(b.exceptionFile(o.ID))
+		})
 		x, request := b.recordedNow(o.ID)
-		return len(x.Ran) == 1 && request.Paused != nil
-	})
-	b.cutOff()
-	if !b.runsExcepted("tools/plates.sh go") {
-		t.Error("it does not hold in the next outage")
-	}
-	ended, err := b.KeepExceptionEnd("new plates", ann)
-	if err != nil || !slices.Equal(ended, []string{o.ID}) || b.runsExcepted("press") {
-		t.Errorf("it is ended as %v %v, and goes on", ended, err)
-	}
-	b.cut.Store(false)
-	b.soon(a, "the ledger has the end, and nothing is kept", func() bool {
-		x, _ := b.recordedNow(o.ID)
-		return x.Ended != nil && !exists(b.exceptionFile(o.ID))
-	})
-	x, request := b.recordedNow(o.ID)
-	if x.Reason != o.Reason || !x.At.Equal(o.At) || !x.Until.Equal(o.Until) || x.Machine != "machine two" || x.By == "" || len(x.Ran) != 2 || x.Ended.By == "" || x.Ended.What != "new plates" {
-		t.Errorf("the ledger says %+v %+v", x, x.Ended)
-	}
-	if request.Paused != nil {
-		t.Error("the request still waits")
-	}
-	for _, want := range []string{o.ID, "child", "the press is down", "Ran under it: press", "Ran under it: tools/plates.sh go", "new plates"} {
-		if !strings.Contains(request.Text, want) {
-			t.Errorf("the request lacks %q:\n%s", want, request.Text)
+		if x.Reason != o.Reason || !x.At.Equal(o.At) || !x.Until.Equal(o.Until) || x.Machine != "machine two" || x.By == "" || len(x.Ran) != 2 || x.Ended.By == "" || x.Ended.What != "new plates" {
+			t.Errorf("the ledger says %+v %+v", x, x.Ended)
 		}
-	}
-	b.recordedOnce(x)
+		if request.Paused != nil {
+			t.Error("the request still waits")
+		}
+		for _, want := range []string{o.ID, "child", "the press is down", "Ran under it: press", "Ran under it: tools/plates.sh go", "new plates"} {
+			if !strings.Contains(request.Text, want) {
+				t.Errorf("the request lacks %q:\n%s", want, request.Text)
+			}
+		}
+		b.recordedOnce(x)
+	})
 }
 
 func TestTheEndOfAnExceptionThatThePrimeRefusesIsShownWithItsWords(t *testing.T) {
 	t.Parallel()
-	_, a, b := excepting(t)
-	o, err := a.BeginException(t.Context(), "child", "the ink is dry", time.Hour, "", ann)
-	must(t, err)
-	b.soon(a, "the other machine hears of it", func() bool { return b.exceptionNow(o.ID).ID != "" })
-	b.cutOff()
-	_, err = b.KeepExceptionEnd("said too late", ann)
-	must(t, err)
-	_, err = a.EndException("new ink", ann)
-	must(t, err)
-	b.cut.Store(false)
-	a.soon(b, "status shows what was not taken", func() bool {
-		list, err := a.missed()
-		return err == nil && slices.ContainsFunc(list, func(m missed) bool { return m.Item == o.Request && strings.Contains(m.Reason, "said too late") })
+	virtually(t, func(t *testing.T) {
+		_, a, b := excepting(t)
+		o, err := a.BeginException(t.Context(), "child", "the ink is dry", time.Hour, "", ann)
+		must(t, err)
+		b.soon(a, "the other machine hears of it", func() bool { return b.exceptionNow(o.ID).ID != "" })
+		b.cutOff()
+		_, err = b.KeepExceptionEnd("said too late", ann)
+		must(t, err)
+		_, err = a.EndException("new ink", ann)
+		must(t, err)
+		b.cut.Store(false)
+		a.soon(b, "status shows what was not taken", func() bool {
+			list, err := a.missed()
+			return err == nil && slices.ContainsFunc(list, func(m missed) bool { return m.Item == o.Request && strings.Contains(m.Reason, "said too late") })
+		})
+		b.soon(a, "it is kept no longer", func() bool { return !exists(b.exceptionFile(o.ID)) })
+		if x, _ := a.recordedNow(o.ID); x.Ended.What != "new ink" {
+			t.Errorf("it was ended with %+v", x.Ended)
+		}
 	})
-	b.soon(a, "it is kept no longer", func() bool { return !exists(b.exceptionFile(o.ID)) })
-	if x, _ := a.recordedNow(o.ID); x.Ended.What != "new ink" {
-		t.Errorf("it was ended with %+v", x.Ended)
-	}
 }
 
 func TestAnExceptionOfAPrimeThatWasReplacedReachesTheNextPrime(t *testing.T) {
 	t.Parallel()
-	s, a, b := excepting(t)
-	a.cutOff()
-	o, err := a.BeginException(t.Context(), "child", "nobody heard of it", 3*time.Hour, "", ann)
-	must(t, err)
-	if !a.runsExcepted("press") {
-		t.Error("it does not hold")
-	}
-	s.passes(time.Hour, a, b)
-	b.soon(a, "the other machine is prime", func() bool { return strings.Contains(b.said.String(), "this machine is prime under number") })
-	a.cut.Store(false)
-	b.soon(a, "the next prime has what was set aside", func() bool { x, _ := b.recordedNow(o.ID); return len(x.Ran) == 1 })
-	x, _ := b.recordedNow(o.ID)
-	b.recordedOnce(x)
-	a.soon(b, "nothing is kept", func() bool { return !exists(a.exceptionFile(o.ID)) && a.asideCount() == 1 })
+	virtually(t, func(t *testing.T) {
+		s, a, b := excepting(t)
+		a.cutOff()
+		o, err := a.BeginException(t.Context(), "child", "nobody heard of it", 3*time.Hour, "", ann)
+		must(t, err)
+		if !a.runsExcepted("press") {
+			t.Error("it does not hold")
+		}
+		s.passes(time.Hour, a, b)
+		b.soon(a, "the other machine is prime", func() bool { return strings.Contains(b.said.String(), "this machine is prime under number") })
+		a.cut.Store(false)
+		b.soon(a, "the next prime has what was set aside", func() bool { x, _ := b.recordedNow(o.ID); return len(x.Ran) == 1 })
+		x, _ := b.recordedNow(o.ID)
+		b.recordedOnce(x)
+		a.soon(b, "nothing is kept", func() bool { return !exists(a.exceptionFile(o.ID)) && a.asideCount() == 1 })
+	})
 }

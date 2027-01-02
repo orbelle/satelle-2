@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -32,102 +31,106 @@ func (m *member) asidesOf() (found []setAside) {
 
 func TestAResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = noGrace
-	fl := outageOf(s, "")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	fl.works(a, "sto_1")
-	fl.works(b, "sto_2")
-	a.sentAll()
-	s.cutsOffPrime(a)
-	a.opens("sto_1")
-	s.endsCutOff(a, "sto_1")
-	s.namesAnother(b)
-	b.until("the new prime has no place for it", func() bool {
-		now, err := b.Status(t.Context())
-		must(t, err)
-		return slices.ContainsFunc(now.Places, func(l Line) bool { return l.Item == "sto_1" })
-	})
-	a.cut.Store(false)
-	b.until("its results are taken", func() bool { return b.ended("sto_1") })
-	if b.runs("sto_2") == "" {
-		t.Error("AC3: the new prime had a place in this test")
-	}
-	fl.begins("sto_1", 1)
-	taken := 0
-	for _, step := range []string{"first", "second"} {
-		for _, r := range b.finished("sto_1", step) {
-			if r.Verdict != engine.Passed || r.From == "" {
-				t.Errorf("AC3: at %s it holds %+v", step, r)
-			}
-			taken++
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = noGrace
+		fl := outageOf(s, "")
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		fl.works(a, "sto_1")
+		fl.works(b, "sto_2")
+		a.sentAll()
+		s.cutsOffPrime(a)
+		a.opens("sto_1")
+		s.endsCutOff(a, "sto_1")
+		s.namesAnother(b)
+		b.until("the new prime has no place for it", func() bool {
+			now, err := b.Status(t.Context())
+			must(t, err)
+			return slices.ContainsFunc(now.Places, func(l Line) bool { return l.Item == "sto_1" })
+		})
+		a.cut.Store(false)
+		b.until("its results are taken", func() bool { return b.ended("sto_1") })
+		if b.runs("sto_2") == "" {
+			t.Error("AC3: the new prime had a place in this test")
 		}
-	}
-	it, err := b.item("sto_1")
-	must(t, err)
-	if got := git(t, b.child, "show", it.Revision.ID+":made-sto_1"); taken != 3 || got != "sto_1" {
-		t.Errorf("AC3: %d results were taken and not 3, and the commit holds %q", taken, got)
-	}
-	if list, err := b.missed(); err != nil || len(list) != 0 {
-		t.Errorf("AC3: what was taken is named as not taken: %+v %v", list, err)
-	}
-	b.opens("sto_2")
-	b.until("its own work ends", func() bool { return b.ended("sto_2") })
+		fl.begins("sto_1", 1)
+		taken := 0
+		for _, step := range []string{"first", "second"} {
+			for _, r := range b.finished("sto_1", step) {
+				if r.Verdict != engine.Passed || r.From == "" {
+					t.Errorf("AC3: at %s it holds %+v", step, r)
+				}
+				taken++
+			}
+		}
+		it, err := b.item("sto_1")
+		must(t, err)
+		if got := git(t, b.child, "show", it.Revision.ID+":made-sto_1"); taken != 3 || got != "sto_1" {
+			t.Errorf("AC3: %d results were taken and not 3, and the commit holds %q", taken, got)
+		}
+		if list, err := b.missed(); err != nil || len(list) != 0 {
+			t.Errorf("AC3: what was taken is named as not taken: %+v %v", list, err)
+		}
+		b.opens("sto_2")
+		b.until("its own work ends", func() bool { return b.ended("sto_2") })
+	})
 }
 
 func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := outageOf(s, "")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	fl.works(a, "sto_1")
-	a.sentAll()
-	var mu sync.Mutex
-	alone, named := 0, 0
-	asked := func(r *http.Request) {
-		if r.URL.Path != cloud.PrimePath {
-			return
-		}
-		data, _ := io.ReadAll(r.Body)
-		r.Body = io.NopCloser(bytes.NewReader(data))
-		var said cloud.Beat
-		json.Unmarshal(data, &said)
-		mu.Lock()
-		defer mu.Unlock()
-		for _, file := range said.Aside {
-			if named++; len(resultsOf(cloud.Host{Offer: said.Offer}, file.File)) == 0 {
-				alone++
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := outageOf(s, "")
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		fl.works(a, "sto_1")
+		a.sentAll()
+		var mu sync.Mutex
+		alone, named := 0, 0
+		asked := func(r *http.Request) {
+			if r.URL.Path != cloud.PrimePath {
+				return
+			}
+			data, _ := io.ReadAll(r.Body)
+			r.Body = io.NopCloser(bytes.NewReader(data))
+			var said cloud.Beat
+			json.Unmarshal(data, &said)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, file := range said.Aside {
+				if named++; len(resultsOf(cloud.Host{Offer: said.Offer}, file.File)) == 0 {
+					alone++
+				}
 			}
 		}
-	}
-	a.asked.Store(&asked)
-	s.cutsOffPrime(a)
-	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
-	a.opens("sto_1")
-	s.endsCutOff(a, "sto_1")
-	s.namesAnother(b)
-	a.cut.Store(false)
-	a.until("its events are set aside", func() bool { return a.asideCount() == 1 && slices.Equal(a.events0(), b.events0()) })
-	time.Sleep(2*again + every)
-	mu.Lock()
-	early := named
-	mu.Unlock()
-	if early != 0 || len(b.asidesOf()) != 0 {
-		t.Fatalf("AC3: a file is named %d times before its commit is at the git remote, and the ledger holds %+v", early, b.asidesOf())
-	}
-	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
-	b.until("its results are taken", func() bool { return b.ended("sto_1") })
-	said := b.asidesOf()
-	mu.Lock()
-	defer mu.Unlock()
-	if len(said) != 1 || len(said[0].Results) != 3 || named == 0 || alone != 0 {
-		t.Errorf("AC3: of %d beats that name the file %d have no result, and the ledger holds %+v", named, alone, said)
-	}
-	if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From != said[0].Results[0].Event {
-		t.Errorf("AC3: the result is recorded as %+v", got)
-	}
+		a.asked.Store(&asked)
+		s.cutsOffPrime(a)
+		git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
+		a.opens("sto_1")
+		s.endsCutOff(a, "sto_1")
+		s.namesAnother(b)
+		a.cut.Store(false)
+		a.until("its events are set aside", func() bool { return a.asideCount() == 1 && slices.Equal(a.events0(), b.events0()) })
+		time.Sleep(2*again + every)
+		mu.Lock()
+		early := named
+		mu.Unlock()
+		if early != 0 || len(b.asidesOf()) != 0 {
+			t.Fatalf("AC3: a file is named %d times before its commit is at the git remote, and the ledger holds %+v", early, b.asidesOf())
+		}
+		git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
+		b.until("its results are taken", func() bool { return b.ended("sto_1") })
+		said := b.asidesOf()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(said) != 1 || len(said[0].Results) != 3 || named == 0 || alone != 0 {
+			t.Errorf("AC3: of %d beats that name the file %d have no result, and the ledger holds %+v", named, alone, said)
+		}
+		if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From != said[0].Results[0].Event {
+			t.Errorf("AC3: the result is recorded as %+v", got)
+		}
+	})
 }
 
 func (w *trial) finish(id string, kind engine.Kind, revision string) {
@@ -327,28 +330,30 @@ func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *tes
 	for name, keeps := range map[string]bool{"it is offered already": false, "its commit is still on its way": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t, cloudtest.Migrated(t))
-			fl := outageOf(s, "")
-			fl.ready()
-			fl.hosts[0].sets(fl.hosts[0].fullName(), "machine_tags=machine:container")
-			a, _ := fl.endsAside(keeps)
-			cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
-			a.until("it is prime again", func() bool { _, may := a.role.may(); return may })
-			if keeps {
-				time.Sleep(again + 4*every)
-				fl.begins("sto_1", 1)
-				git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
-			}
-			a.until("the result is taken", func() bool { return a.ended("sto_1") })
-			fl.begins("sto_1", 1)
-			if got := a.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" {
-				t.Errorf("AC3: the result is recorded as %+v", got)
-			}
-			for _, e := range a.events0() {
-				if e.Subject == "sto_1" && e.Station == "first" && (e.Operation == engine.OpStarted || e.Operation == engine.OpFinished) && !strings.Contains(e.Evidence, `"MachineTags":["machine:container"]`) {
-					t.Errorf("%s is recorded without the tags of the machine that did the work: %s", e.Operation, e.Evidence)
+			virtually(t, func(t *testing.T) {
+				s := memorySite(t)
+				fl := outageOf(s, "")
+				fl.ready()
+				fl.hosts[0].sets(fl.hosts[0].fullName(), "machine_tags=machine:container")
+				a, _ := fl.endsAside(keeps)
+				s.memory.LeadEnds(func(now, _ time.Time) time.Time { return now.Add(-time.Minute) })
+				a.until("it is prime again", func() bool { _, may := a.role.may(); return may })
+				if keeps {
+					time.Sleep(again + 4*every)
+					fl.begins("sto_1", 1)
+					git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
 				}
-			}
+				a.until("the result is taken", func() bool { return a.ended("sto_1") })
+				fl.begins("sto_1", 1)
+				if got := a.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" {
+					t.Errorf("AC3: the result is recorded as %+v", got)
+				}
+				for _, e := range a.events0() {
+					if e.Subject == "sto_1" && e.Station == "first" && (e.Operation == engine.OpStarted || e.Operation == engine.OpFinished) && !strings.Contains(e.Evidence, `"MachineTags":["machine:container"]`) {
+						t.Errorf("%s is recorded without the tags of the machine that did the work: %s", e.Operation, e.Evidence)
+					}
+				}
+			})
 		})
 	}
 }

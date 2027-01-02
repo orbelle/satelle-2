@@ -6,9 +6,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestAProfileThatPrintsOrHangsDoesNoHarm(t *testing.T) {
+	testutil.OnTheRealClock(t, "it kills, starts or times real processes", testutil.Alone)
+
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", os.Getenv("PATH"))

@@ -74,52 +74,54 @@ func TestEachAdapterKnowsTheLimitOfItsProgram(t *testing.T) {
 }
 
 func TestOnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
-	w := newTrial(t)
-	path := os.Getenv("PATH")
-	hour, minute := engine.Duration(time.Hour), engine.Duration(time.Minute)
-	const text = "You've hit your 5-hour limit"
-	for _, c := range []struct {
-		name, script string
-		again        engine.Duration
-		wait         time.Duration
-	}{
-		{"no time is named", `echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
-		{"no time is named or set", `echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, 0, time.Minute},
-		{"a time is named", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":` + strconv.FormatInt(time.Now().Add(2*time.Hour).Unix(), 10) + `}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, 2 * time.Hour},
-		{"the time is over", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795595400}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
-		{"it is only printed to the error output", "echo \"" + text + "\" >&2; exit 1", hour, time.Hour},
-		{"a verdict of failed", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"failed","reason":"` + text + `"}}'`, hour, 0},
-		{"a verdict of cannot", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"cannot","reason":"` + text + `"}}'`, hour, 0},
-		{"another fault", `echo '{"type":"result","is_error":true,"result":"API Error: 500"}'; exit 1`, hour, 0},
-		{"no verdict", `echo '{"type":"result","is_error":false,"result":"` + text + `"}'`, hour, 0},
-	} {
-		bin := t.TempDir()
-		write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+strings.ReplaceAll(c.script, "You've", `You'"'"'ve`)+"\n")
-		if strings.Contains(c.script, ">&2") {
-			write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+c.script+"\n")
-		}
-		must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-		t.Setenv("PATH", bin+":"+path)
-		before := time.Now()
-		r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Limit: minute, Again: c.again}, session{id: newUUID(), dir: bin}, nil)
-		if r.Unread != (c.name == "no verdict") {
-			t.Errorf("%s: %+v", c.name, r)
-		}
-		if c.wait == 0 {
-			if r.Limit != nil || strings.HasPrefix(c.name, "a verdict") && r.Reason != text {
-				t.Errorf("%s: %+v", c.name, r.Limit)
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		path := os.Getenv("PATH")
+		hour, minute := engine.Duration(time.Hour), engine.Duration(time.Minute)
+		const text = "You've hit your 5-hour limit"
+		for _, c := range []struct {
+			name, script string
+			again        engine.Duration
+			wait         time.Duration
+		}{
+			{"no time is named", `echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
+			{"no time is named or set", `echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, 0, time.Minute},
+			{"a time is named", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":` + strconv.FormatInt(time.Now().Add(2*time.Hour).Unix(), 10) + `}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, 2 * time.Hour},
+			{"the time is over", `echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1795595400}}'; echo '{"type":"result","is_error":true,"result":"` + text + `"}'; exit 1`, hour, time.Hour},
+			{"it is only printed to the error output", "echo \"" + text + "\" >&2; exit 1", hour, time.Hour},
+			{"a verdict of failed", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"failed","reason":"` + text + `"}}'`, hour, 0},
+			{"a verdict of cannot", `echo '{"type":"result","is_error":false,"structured_output":{"verdict":"cannot","reason":"` + text + `"}}'`, hour, 0},
+			{"another fault", `echo '{"type":"result","is_error":true,"result":"API Error: 500"}'; exit 1`, hour, 0},
+			{"no verdict", `echo '{"type":"result","is_error":false,"result":"` + text + `"}'`, hour, 0},
+		} {
+			bin := t.TempDir()
+			write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+strings.ReplaceAll(c.script, "You've", `You'"'"'ve`)+"\n")
+			if strings.Contains(c.script, ">&2") {
+				write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+c.script+"\n")
 			}
-			continue
+			must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+			t.Setenv("PATH", bin+":"+path)
+			before := time.Now()
+			r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Limit: minute, Again: c.again}, session{id: newUUID(), dir: bin}, nil)
+			if r.Unread != (c.name == "no verdict") {
+				t.Errorf("%s: %+v", c.name, r)
+			}
+			if c.wait == 0 {
+				if r.Limit != nil || strings.HasPrefix(c.name, "a verdict") && r.Reason != text {
+					t.Errorf("%s: %+v", c.name, r.Limit)
+				}
+				continue
+			}
+			if r.Limit == nil || r.Limit.Named != (c.name == "a time is named") {
+				t.Errorf("%s: %+v", c.name, r.Limit)
+				continue
+			}
+			if r.Limit.Named {
+				before = before.Add(-time.Minute)
+			}
+			if r.Limit.Until.Before(before.Add(c.wait)) || r.Limit.Until.After(time.Now().Add(c.wait)) || r.Limit.Model != "m" || r.Verdict != engine.Cannot {
+				t.Errorf("%s: %+v %+v", c.name, r, r.Limit)
+			}
 		}
-		if r.Limit == nil || r.Limit.Named != (c.name == "a time is named") {
-			t.Errorf("%s: %+v", c.name, r.Limit)
-			continue
-		}
-		if r.Limit.Named {
-			before = before.Add(-time.Minute)
-		}
-		if r.Limit.Until.Before(before.Add(c.wait)) || r.Limit.Until.After(time.Now().Add(c.wait)) || r.Limit.Model != "m" || r.Verdict != engine.Cannot {
-			t.Errorf("%s: %+v %+v", c.name, r, r.Limit)
-		}
-	}
+	})
 }

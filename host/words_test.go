@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -231,50 +230,52 @@ func (m *member) blockedFor(name string, items ...string) {
 
 func TestAStoryWaitsWhereItIsUntilAMachineOffersItsWord(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "offers.toml": wordTable},
-		map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n", "has-kiln": strings.TrimPrefix(hasKiln, "#!/bin/sh\n"), "has-scanner": "echo no scanner here\nexit 1\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	tag := func(add, remove []string) {
-		t.Helper()
-		_, err := a.Tag([]string{"sto_2"}, add, remove, "", engine.Client("ann", "ann"))
-		must(t, err)
-	}
-	must(t, a.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Tags: []string{"needs:kiln"}}, ann))
-	a.raise("sto_2")
-	a.until("the second story is worked on", a.started("sto_2"))
-	tag([]string{"needs:scanner"}, nil)
-	for _, id := range []string{"sto_1", "sto_2"} {
-		write(t, filepath.Join(fl.stage, "open-"+id), "")
-	}
-	a.blockedFor("kiln", "sto_1")
-	a.waits("sto_1", "no machine can do it: sto_1 needs the word kiln: ", "m1: it has not got it: ", "m2: it has not got it: ", "no kiln here")
-	a.blockedFor("scanner", "sto_2")
-	if starts := a.did("sto_1", engine.OpStarted); len(starts) != 0 || len(a.openTroubles()) != 2 {
-		t.Errorf("without a machine for it %+v began, and the open ones are %+v", starts, a.openTroubles())
-	}
-	it, err := a.item("sto_2")
-	if must(t, err); it.Step != "second" || len(a.did("sto_2", engine.OpStarted)) != 1 {
-		t.Errorf("the story is at %s, and this began: %+v", it.Step, a.did("sto_2", engine.OpStarted))
-	}
-
-	b.hasKiln(true)
-	tag(nil, []string{"needs:scanner"})
-	a.until("status names the word at the second machine", func() bool {
-		now, err := a.Status(t.Context())
-		must(t, err)
-		return len(now.Joined.Offers) == 1 && slices.Equal(now.Joined.Offers[2], []string{"kiln"})
-	})
-	a.until("both stories end and no blocker is left", func() bool { return a.ended("sto_1") && a.ended("sto_2") && len(a.openTroubles()) == 0 })
-	for _, start := range a.did("sto_1", engine.OpStarted) {
-		if start.Worker != "host 2" {
-			t.Errorf("%s %s ran at %s, which does not offer the word", start.Step, start.Gate, start.Worker)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "offers.toml": wordTable},
+			map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n", "has-kiln": strings.TrimPrefix(hasKiln, "#!/bin/sh\n"), "has-scanner": "echo no scanner here\nexit 1\n"})
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		tag := func(add, remove []string) {
+			t.Helper()
+			_, err := a.Tag([]string{"sto_2"}, add, remove, "", engine.Client("ann", "ann"))
+			must(t, err)
 		}
-	}
-	if moved := a.did("sto_2", engine.OpMoved); len(moved) != 2 {
-		t.Errorf("without the tag it did not go on from where it was: %+v", moved)
-	}
+		must(t, a.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Tags: []string{"needs:kiln"}}, ann))
+		a.raise("sto_2")
+		a.until("the second story is worked on", a.started("sto_2"))
+		tag([]string{"needs:scanner"}, nil)
+		for _, id := range []string{"sto_1", "sto_2"} {
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
+		}
+		a.blockedFor("kiln", "sto_1")
+		a.waits("sto_1", "no machine can do it: sto_1 needs the word kiln: ", "m1: it has not got it: ", "m2: it has not got it: ", "no kiln here")
+		a.blockedFor("scanner", "sto_2")
+		if starts := a.did("sto_1", engine.OpStarted); len(starts) != 0 || len(a.openTroubles()) != 2 {
+			t.Errorf("without a machine for it %+v began, and the open ones are %+v", starts, a.openTroubles())
+		}
+		it, err := a.item("sto_2")
+		if must(t, err); it.Step != "second" || len(a.did("sto_2", engine.OpStarted)) != 1 {
+			t.Errorf("the story is at %s, and this began: %+v", it.Step, a.did("sto_2", engine.OpStarted))
+		}
+
+		b.hasKiln(true)
+		tag(nil, []string{"needs:scanner"})
+		a.until("status names the word at the second machine", func() bool {
+			now, err := a.Status(t.Context())
+			must(t, err)
+			return len(now.Joined.Offers) == 1 && slices.Equal(now.Joined.Offers[2], []string{"kiln"})
+		})
+		a.until("both stories end and no blocker is left", func() bool { return a.ended("sto_1") && a.ended("sto_2") && len(a.openTroubles()) == 0 })
+		for _, start := range a.did("sto_1", engine.OpStarted) {
+			if start.Worker != "host 2" {
+				t.Errorf("%s %s ran at %s, which does not offer the word", start.Step, start.Gate, start.Worker)
+			}
+		}
+		if moved := a.did("sto_2", engine.OpMoved); len(moved) != 2 {
+			t.Errorf("without the tag it did not go on from where it was: %+v", moved)
+		}
+	})
 }
 
 func askedForWords(t *testing.T, name string) (m *member, id string, items []string, looks func() []engine.Trouble) {
@@ -313,22 +314,24 @@ func TestAGateThatAskedIsHeldAsSoonAsItsWordIsGone(t *testing.T) {
 	for _, name := range []string{"a story", "a task that carries a story"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			m, id, items, looks := askedForWords(t, name)
-			m.joinedBy(map[string]offer{"attic": wordsOffered(kiln)})
-			look := m.comesTo(id, engine.KindCheck, "asked")
-			m.goes("while a machine offers it a look", look, "host 2", "")
-			if open := looks(); len(open) != 0 {
-				t.Fatalf("while a machine offers it the open ones are %+v", open)
-			}
-			m.joinedBy(map[string]offer{"attic": wordsOffered()})
-			must(t, m.setJoined(func(*joined) *joined {
-				return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: m.role.known()}
-			}))
-			if open := looks(); len(open) != 1 || open[0].Kind != engine.KindBlocker || !slices.Equal(open[0].Items, items) || !strings.Contains(open[0].Title, "the word kiln") || !m.rest(items) {
-				t.Errorf("once the word is gone the open ones are %+v", open)
-			}
-			m.goes("once the word is gone a look", look, "", nobody+"sto_1 needs the word kiln: ")
-			m.waits(id, "nobody looks for it: "+nobody+"sto_1 needs the word kiln: ")
+			virtually(t, func(t *testing.T) {
+				m, id, items, looks := askedForWords(t, name)
+				m.joinedBy(map[string]offer{"attic": wordsOffered(kiln)})
+				look := m.comesTo(id, engine.KindCheck, "asked")
+				m.goes("while a machine offers it a look", look, "host 2", "")
+				if open := looks(); len(open) != 0 {
+					t.Fatalf("while a machine offers it the open ones are %+v", open)
+				}
+				m.joinedBy(map[string]offer{"attic": wordsOffered()})
+				must(t, m.setJoined(func(*joined) *joined {
+					return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: m.role.known()}
+				}))
+				if open := looks(); len(open) != 1 || open[0].Kind != engine.KindBlocker || !slices.Equal(open[0].Items, items) || !strings.Contains(open[0].Title, "the word kiln") || !m.rest(items) {
+					t.Errorf("once the word is gone the open ones are %+v", open)
+				}
+				m.goes("once the word is gone a look", look, "", nobody+"sto_1 needs the word kiln: ")
+				m.waits(id, "nobody looks for it: "+nobody+"sto_1 needs the word kiln: ")
+			})
 		})
 	}
 }
@@ -360,68 +363,72 @@ func TestABlockerOfAWordStaysWhileANewMachineHasNotSaidWhatItOffers(t *testing.T
 
 func TestAStoryWhoseWordNoMachineOffersWaitsForNoAgent(t *testing.T) {
 	t.Parallel()
-	runsAs(t, "tired-for-words", `cat > /dev/null
+	virtually(t, func(t *testing.T) {
+		runsAs(t, "tired-for-words", `cat > /dev/null
 echo '{"type":"result","is_error":true,"result":"You'"'"'ve hit your 5-hour limit"}'
 exit 1
 `)
-	m := alone(t, withWords(map[string]string{"workflows/small.toml": strings.Replace(works, "skill", "agent_wait = \"1h\"\nskill", 1), "skills/do.md": "Do it.\n",
-		agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"tired-for-words\"", 1) + "again = \"1h\"\n"}))
-	m.serve()
-	m.raise("sto_plain")
-	m.waits("sto_plain", "agent coder is at its limit until ")
-	must(t, m.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Tags: []string{"needs:kiln"}}, ann))
-	must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Tags: []string{"needs:lamp"}}, ann))
-	m.waits("sto_1", "no machine can do it: sto_1 needs the word kiln: this machine: it has not got it: no kiln here")
-	m.waits("sto_2", "no machine can do it: sto_2 needs the word lamp, and offers.scripts names no script for it")
-	m.blockedFor("kiln", "sto_1")
-	m.blockedFor("lamp", "sto_2")
-	if it, err := m.item("sto_1"); err != nil || len(it.Waiting) != 0 {
-		t.Errorf("it waits for an agent: %+v, %v", it.Waiting, err)
-	}
-	m.hasKiln(true)
-	m.waits("sto_1", "agent coder is at its limit until ")
+		m := alone(t, withWords(map[string]string{"workflows/small.toml": strings.Replace(works, "skill", "agent_wait = \"1h\"\nskill", 1), "skills/do.md": "Do it.\n",
+			agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"tired-for-words\"", 1) + "again = \"1h\"\n"}))
+		m.serve()
+		m.raise("sto_plain")
+		m.waits("sto_plain", "agent coder is at its limit until ")
+		must(t, m.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Tags: []string{"needs:kiln"}}, ann))
+		must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Tags: []string{"needs:lamp"}}, ann))
+		m.waits("sto_1", "no machine can do it: sto_1 needs the word kiln: this machine: it has not got it: no kiln here")
+		m.waits("sto_2", "no machine can do it: sto_2 needs the word lamp, and offers.scripts names no script for it")
+		m.blockedFor("kiln", "sto_1")
+		m.blockedFor("lamp", "sto_2")
+		if it, err := m.item("sto_1"); err != nil || len(it.Waiting) != 0 {
+			t.Errorf("it waits for an agent: %+v, %v", it.Waiting, err)
+		}
+		m.hasKiln(true)
+		m.waits("sto_1", "agent coder is at its limit until ")
+	})
 }
 
 func TestAWordThatCannotBeHadIsNamedAtOnce(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.edit(configFile, "[machine]\n", "[parallel]\nlimit = 1\n[machine]\n")
-	w.put(withWords(map[string]string{machinesFile: "max_stories = 9\n", "workflows/roles.toml": "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\n"}))
-	w.tagged("sto_1", "needs:kiln")
-	w.tagged("sto_lamp", "needs:lamp")
-	w.lacksWords(kiln, scanner)
-	step := func(id string) engine.Action { return w.comesTo(id, engine.KindCommand, "") }
-	with := func(o offer, roles ...string) map[string]offer {
-		o.CanRun = roles
-		return map[string]offer{"attic": o}
-	}
-	w.joinedBy(with(offer{Items: 9}))
-	if _, why, _ := w.assign(t.Context(), step("sto_1")); strings.HasPrefix(why, nobody) || !strings.Contains(why, "it has not said that it has the word kiln") {
-		t.Errorf("before the other machine has said what it offers: %s", why)
-	}
-	const lacks = nobody + "sto_1 needs the word kiln: m1: it has not got it: it is not here; m2: it has not got it: it is not there"
-	const unknown = nobody + "sto_lamp needs the word lamp, and offers.scripts names no script for it"
-	named := func(when string) {
-		t.Helper()
-		w.goes(when, step("sto_1"), "", lacks)
-		w.goes(when+" one without a script", step("sto_lamp"), "", unknown)
-		must(t, w.setJoined(func(*joined) *joined {
-			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
-		}))
-		m := &member{trial: w}
-		m.waits("sto_1", nobody+"sto_1 needs the word kiln: ", "m2: it has not got it: it is not there")
-		m.waits("sto_lamp", unknown)
-	}
-	w.joinedBy(with(wordsOffered()))
-	named("beside a machine that lacks it")
-	w.begun.CanRun = []string{"orchestrator"}
-	w.joinedBy(with(wordsOffered(), "orchestrator"))
-	named("where no machine can run the workflow")
-	w.begun.CanRun = nil
-	w.joinedBy(with(wordsOffered()))
-	w.tagged("sto_busy")
-	w.begin("sto_busy", worker)
-	named("while the factory runs as many as it may")
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.edit(configFile, "[machine]\n", "[parallel]\nlimit = 1\n[machine]\n")
+		w.put(withWords(map[string]string{machinesFile: "max_stories = 9\n", "workflows/roles.toml": "[can_run.roles]\norchestrator = []\nsmith = [\"small\"]\n"}))
+		w.tagged("sto_1", "needs:kiln")
+		w.tagged("sto_lamp", "needs:lamp")
+		w.lacksWords(kiln, scanner)
+		step := func(id string) engine.Action { return w.comesTo(id, engine.KindCommand, "") }
+		with := func(o offer, roles ...string) map[string]offer {
+			o.CanRun = roles
+			return map[string]offer{"attic": o}
+		}
+		w.joinedBy(with(offer{Items: 9}))
+		if _, why, _ := w.assign(t.Context(), step("sto_1")); strings.HasPrefix(why, nobody) || !strings.Contains(why, "it has not said that it has the word kiln") {
+			t.Errorf("before the other machine has said what it offers: %s", why)
+		}
+		const lacks = nobody + "sto_1 needs the word kiln: m1: it has not got it: it is not here; m2: it has not got it: it is not there"
+		const unknown = nobody + "sto_lamp needs the word lamp, and offers.scripts names no script for it"
+		named := func(when string) {
+			t.Helper()
+			w.goes(when, step("sto_1"), "", lacks)
+			w.goes(when+" one without a script", step("sto_lamp"), "", unknown)
+			must(t, w.setJoined(func(*joined) *joined {
+				return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: w.role.known()}
+			}))
+			m := &member{trial: w}
+			m.waits("sto_1", nobody+"sto_1 needs the word kiln: ", "m2: it has not got it: it is not there")
+			m.waits("sto_lamp", unknown)
+		}
+		w.joinedBy(with(wordsOffered()))
+		named("beside a machine that lacks it")
+		w.begun.CanRun = []string{"orchestrator"}
+		w.joinedBy(with(wordsOffered(), "orchestrator"))
+		named("where no machine can run the workflow")
+		w.begun.CanRun = nil
+		w.joinedBy(with(wordsOffered()))
+		w.tagged("sto_busy")
+		w.begin("sto_busy", worker)
+		named("while the factory runs as many as it may")
+	})
 }
 
 func TestAWordWhoseScriptIsNotThereIsRefused(t *testing.T) {
@@ -511,74 +518,78 @@ func TestAStepOfThePrimeWaitsUntilThePrimeOffersItsWords(t *testing.T) {
 
 func TestAnAgentOfThePrimeStartsOnceItsMachineOffersTheWords(t *testing.T) {
 	t.Parallel()
-	runsAs(t, "at-the-kiln", `cat > /dev/null
+	virtually(t, func(t *testing.T) {
+		runsAs(t, "at-the-kiln", `cat > /dev/null
 echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
 `)
-	m := alone(t, withWords(map[string]string{
-		"workflows/small.toml": strings.Replace(works, "skill", "prime = true\nprime_offers = [\"kiln\"]\nskill", 1),
-		"workflows/plain.toml": plainOnPrime,
-		"skills/do.md":         "Do it.\n",
-		agentsFile:             strings.Replace(coder, "model = \"coder\"", "model = \"at-the-kiln\"", 1),
-	}))
-	m.serve()
-	m.raise("sto_1")
-	m.waits("sto_1", nobody+"sto_1 needs the word kiln on the prime: this machine: it has not got the word kiln: no kiln here")
-	m.blockedFor("kiln", "sto_1")
-	m.raiseAs("sto_plain", "child", "plain")
-	m.until("a story without the word ends", func() bool { return m.ended("sto_plain") })
-	if began := m.did("sto_1", engine.OpStarted); len(began) != 0 || m.stands("sto_1") != "first" {
-		t.Errorf("without the word it is at %s, and this began: %+v", m.stands("sto_1"), began)
-	}
-	m.hasKiln(true)
-	m.until("the story ends and no blocker is left", func() bool { return m.ended("sto_1") && len(m.openTroubles()) == 0 })
+		m := alone(t, withWords(map[string]string{
+			"workflows/small.toml": strings.Replace(works, "skill", "prime = true\nprime_offers = [\"kiln\"]\nskill", 1),
+			"workflows/plain.toml": plainOnPrime,
+			"skills/do.md":         "Do it.\n",
+			agentsFile:             strings.Replace(coder, "model = \"coder\"", "model = \"at-the-kiln\"", 1),
+		}))
+		m.serve()
+		m.raise("sto_1")
+		m.waits("sto_1", nobody+"sto_1 needs the word kiln on the prime: this machine: it has not got the word kiln: no kiln here")
+		m.blockedFor("kiln", "sto_1")
+		m.raiseAs("sto_plain", "child", "plain")
+		m.until("a story without the word ends", func() bool { return m.ended("sto_plain") })
+		if began := m.did("sto_1", engine.OpStarted); len(began) != 0 || m.stands("sto_1") != "first" {
+			t.Errorf("without the word it is at %s, and this began: %+v", m.stands("sto_1"), began)
+		}
+		m.hasKiln(true)
+		m.until("the story ends and no blocker is left", func() bool { return m.ended("sto_1") && len(m.openTroubles()) == 0 })
+	})
 }
 
 func TestAStepWaitsWhileAPrimeWithoutItsWordLeadsAndGoesOnWithTheNext(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{
-		"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"small\"\nprime = true\nprime_offers = [\"kiln\"]\npass = \"last\"\n[steps.last]\nend = true\n",
-		"plain.toml": plainOnPrime, "rules.toml": onlyRule, "offers.toml": wordTable,
-	}, map[string]string{"has-kiln": strings.TrimPrefix(hasKiln, "#!/bin/sh\n"), "has-scanner": "exit 1\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	a.hasKiln(true)
-	a.sentAll()
-	a.stop()
-	leads := func() bool {
-		prime, found := cloud.PrimeOf(b.role.known())
-		return found && prime.This
-	}
-	b.says("this machine is prime under number")
-	b.raise("sto_1")
-	const lacks = nobody + "sto_1 needs the word kiln on the prime: m2: it has not got the word kiln: no kiln here"
-	b.waits("sto_1", lacks)
-	b.blockedFor("kiln", "sto_1")
-	b.raiseAs("sto_2", "child", "plain")
-	b.until("a story without the word ends", func() bool { return b.ended("sto_2") })
-	if b.starts("sto_1", "second") != 0 || b.stands("sto_1") != "second" || !leads() {
-		t.Errorf("without the word it is at %s, and this began: %+v", b.stands("sto_1"), b.did("sto_1", engine.OpStarted))
-	}
-	b.sentAll()
-	a.serve()
-	b.until("the first machine is back and offers the word", func() bool {
-		return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool {
-			o, _ := offered(h)
-			return !h.This && h.Serves && slices.Contains(o.Has, kiln)
-		})
-	})
-	a.waits("sto_1", lacks)
-	if b.starts("sto_1", "second") != 0 {
-		t.Error("the step began on a machine that does not lead")
-	}
-	must(t, b.moves("machine 1", time.Minute))
-	a.until("the story ends and no blocker is left", func() bool { return a.ended("sto_1") && len(a.openTroubles()) == 0 })
-	for _, start := range a.did("sto_1", engine.OpStarted) {
-		if start.Step == "second" && start.Worker != "host 1" {
-			t.Errorf("the step ran at %s", start.Worker)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(2, "", map[string]string{
+			"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"small\"\nprime = true\nprime_offers = [\"kiln\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+			"plain.toml": plainOnPrime, "rules.toml": onlyRule, "offers.toml": wordTable,
+		}, map[string]string{"has-kiln": strings.TrimPrefix(hasKiln, "#!/bin/sh\n"), "has-scanner": "exit 1\n"})
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		a.hasKiln(true)
+		a.sentAll()
+		a.stop()
+		leads := func() bool {
+			prime, found := cloud.PrimeOf(b.role.known())
+			return found && prime.This
 		}
-	}
-	if n := a.starts("sto_1", "second"); n != 1 {
-		t.Errorf("the step was started %d times", n)
-	}
+		b.says("this machine is prime under number")
+		b.raise("sto_1")
+		const lacks = nobody + "sto_1 needs the word kiln on the prime: m2: it has not got the word kiln: no kiln here"
+		b.waits("sto_1", lacks)
+		b.blockedFor("kiln", "sto_1")
+		b.raiseAs("sto_2", "child", "plain")
+		b.until("a story without the word ends", func() bool { return b.ended("sto_2") })
+		if b.starts("sto_1", "second") != 0 || b.stands("sto_1") != "second" || !leads() {
+			t.Errorf("without the word it is at %s, and this began: %+v", b.stands("sto_1"), b.did("sto_1", engine.OpStarted))
+		}
+		b.sentAll()
+		a.serve()
+		b.until("the first machine is back and offers the word", func() bool {
+			return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool {
+				o, _ := offered(h)
+				return !h.This && h.Serves && slices.Contains(o.Has, kiln)
+			})
+		})
+		a.waits("sto_1", lacks)
+		if b.starts("sto_1", "second") != 0 {
+			t.Error("the step began on a machine that does not lead")
+		}
+		must(t, b.moves("machine 1", time.Minute))
+		a.until("the story ends and no blocker is left", func() bool { return a.ended("sto_1") && len(a.openTroubles()) == 0 })
+		for _, start := range a.did("sto_1", engine.OpStarted) {
+			if start.Step == "second" && start.Worker != "host 1" {
+				t.Errorf("the step ran at %s", start.Worker)
+			}
+		}
+		if n := a.starts("sto_1", "second"); n != 1 {
+			t.Errorf("the step was started %d times", n)
+		}
+	})
 }

@@ -17,118 +17,124 @@ import (
 var toldToAnswer = session{lacks: true}.inWords()
 
 func TestAReviewAndAScriptAreToldWhyAMoveIsAskedForAndHoldNoSecret(t *testing.T) {
-	w := newTrial(t)
-	seen := filepath.Join(t.TempDir(), "seen")
-	w.edit("workflows/delivery.toml", `gates = ["story-shape"]`, `gates = [["plan-review", "vet"]]`)
-	w.edit("workflows/delivery.toml", `gates = ["cancel-review"]`, `gates = [["cancel-review", "vet"]]`)
-	w.edit("scripts/vet", "set -eu", "set -eu\nenv | grep ^SATELLE_MOVE_ > '"+seen+"' || true")
-	git(t, w.Root, "commit", "--quiet", "-am", "Judge with a review and a script")
-	w.apply()
-	w.story("sto_1", "child")
-	at := w.revision("sto_1")
-	must(t, w.Book.Revise("sto_1", at, satelle))
-	judge := func(session string) string {
-		t.Helper()
-		due, err := w.Book.Due()
-		must(t, err)
-		var kinds []engine.Kind
-		for _, a := range due {
-			kinds = append(kinds, a.Kind)
-			do := w.command
-			if a.Kind == engine.KindCold {
-				a.Session, do = session, w.cold
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		seen := filepath.Join(t.TempDir(), "seen")
+		w.edit("workflows/delivery.toml", `gates = ["story-shape"]`, `gates = [["plan-review", "vet"]]`)
+		w.edit("workflows/delivery.toml", `gates = ["cancel-review"]`, `gates = [["cancel-review", "vet"]]`)
+		w.edit("scripts/vet", "set -eu", "set -eu\nenv | grep ^SATELLE_MOVE_ > '"+seen+"' || true")
+		git(t, w.Root, "commit", "--quiet", "-am", "Judge with a review and a script")
+		w.apply()
+		w.story("sto_1", "child")
+		at := w.revision("sto_1")
+		must(t, w.Book.Revise("sto_1", at, satelle))
+		judge := func(session string) string {
+			t.Helper()
+			due, err := w.Book.Due()
+			must(t, err)
+			var kinds []engine.Kind
+			for _, a := range due {
+				kinds = append(kinds, a.Kind)
+				do := w.command
+				if a.Kind == engine.KindCold {
+					a.Session, do = session, w.cold
+				}
+				if r := w.runner(do).Run(t.Context(), a); r.Verdict != engine.Passed {
+					t.Fatalf("%s: %+v", a.Gate, r)
+				}
 			}
-			if r := w.runner(do).Run(t.Context(), a); r.Verdict != engine.Passed {
-				t.Fatalf("%s: %+v", a.Gate, r)
+			if !slices.Equal(kinds, []engine.Kind{engine.KindCold, engine.KindCommand}) {
+				t.Fatalf("these are due: %v", kinds)
 			}
+			return read(t, w.sessionDir(session), "prompt.md")
 		}
-		if !slices.Equal(kinds, []engine.Kind{engine.KindCold, engine.KindCommand}) {
-			t.Fatalf("these are due: %v", kinds)
+		told := func(skill, gate, more string) string {
+			return skill + "\n\n# a story\n\na text\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: backlog\n- gate: " + gate +
+				"\n- attempt: 1\n- revision: " + at.ID + "\n" + more
 		}
-		return read(t, w.sessionDir(session), "prompt.md")
-	}
-	told := func(skill, gate, more string) string {
-		return skill + "\n\n# a story\n\na text\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: backlog\n- gate: " + gate +
-			"\n- attempt: 1\n- revision: " + at.ID + "\n" + more
-	}
-	change := func(session string) string {
-		return "- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n" + w.toldOthers(session)
-	}
+		change := func(session string) string {
+			return "- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n" + w.toldOthers(session)
+		}
 
-	got := judge("step")
-	if want := told("Judge whether the plan answers the story.", "plan-review", change("step")) + w.toldToFind("step") + toldToAnswer; got != want {
-		t.Errorf("the review of a step was told\n%s\nand not\n%s", got, want)
-	}
-	if env := read(t, filepath.Dir(seen), "seen"); env != "" {
-		t.Errorf("the script of a step's gate has %q", env)
-	}
+		got := judge("step")
+		if want := told("Judge whether the plan answers the story.", "plan-review", change("step")) + w.toldToFind("step") + toldToAnswer; got != want {
+			t.Errorf("the review of a step was told\n%s\nand not\n%s", got, want)
+		}
+		if env := read(t, filepath.Dir(seen), "seen"); env != "" {
+			t.Errorf("the script of a step's gate has %q", env)
+		}
 
-	must(t, w.Move("sto_1", "cancelled", "", "sto_2 does it\nwith s3cret-value-1234", ann))
-	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
-	got = judge("route")
-	if want := told("Judge whether the story should be dropped.", "cancel-review",
-		"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_2 does it\n  with [hidden]\n"+change("route")) + w.toldToFind("route") + toldToAnswer; got != want {
-		t.Errorf("the review of a route was told\n%s\nand not\n%s", got, want)
-	}
-	lines := strings.Split(strings.TrimSpace(read(t, filepath.Dir(seen), "seen")), "\n")
-	slices.Sort(lines)
-	if want := []string{"SATELLE_MOVE_BY=ann", "SATELLE_MOVE_REASON=sto_2 does it", "SATELLE_MOVE_TO=cancelled"}; !slices.Equal(lines, want) {
-		t.Errorf("the script of a route's gate has %q and not %q", lines, want)
-	}
+		must(t, w.Move("sto_1", "cancelled", "", "sto_2 does it\nwith s3cret-value-1234", ann))
+		t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
+		got = judge("route")
+		if want := told("Judge whether the story should be dropped.", "cancel-review",
+			"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_2 does it\n  with [hidden]\n"+change("route")) + w.toldToFind("route") + toldToAnswer; got != want {
+			t.Errorf("the review of a route was told\n%s\nand not\n%s", got, want)
+		}
+		lines := strings.Split(strings.TrimSpace(read(t, filepath.Dir(seen), "seen")), "\n")
+		slices.Sort(lines)
+		if want := []string{"SATELLE_MOVE_BY=ann", "SATELLE_MOVE_REASON=sto_2 does it", "SATELLE_MOVE_TO=cancelled"}; !slices.Equal(lines, want) {
+			t.Errorf("the script of a route's gate has %q and not %q", lines, want)
+		}
+	})
 }
 
 func TestTheReasonOfAMoveReachesAScriptWithItsSecretHidden(t *testing.T) {
-	w := newTrial(t)
-	seen := filepath.Join(t.TempDir(), "seen")
-	w.edit("scripts/vet", "set -eu", "set -eu\nprintf %s \"$SATELLE_MOVE_REASON\" > '"+seen+"'")
-	git(t, w.Root, "commit", "--quiet", "-am", "Keep the reason")
-	w.apply()
-	w.story("sto_1", "child")
-	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
-	r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Source: git(t, w.Root, "rev-parse", "HEAD"),
-		Request: &engine.Action{Reason: "one\nuse s3cret-value-1234"}})
-	if got := read(t, filepath.Dir(seen), "seen"); r.Verdict != engine.Passed || got != "one\nuse [hidden]" {
-		t.Fatalf("%+v, and the script was given %q", r, got)
-	}
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		seen := filepath.Join(t.TempDir(), "seen")
+		w.edit("scripts/vet", "set -eu", "set -eu\nprintf %s \"$SATELLE_MOVE_REASON\" > '"+seen+"'")
+		git(t, w.Root, "commit", "--quiet", "-am", "Keep the reason")
+		w.apply()
+		w.story("sto_1", "child")
+		t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
+		r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Source: git(t, w.Root, "rev-parse", "HEAD"),
+			Request: &engine.Action{Reason: "one\nuse s3cret-value-1234"}})
+		if got := read(t, filepath.Dir(seen), "seen"); r.Verdict != engine.Passed || got != "one\nuse [hidden]" {
+			t.Fatalf("%+v, and the script was given %q", r, got)
+		}
+	})
 }
 
 func TestAReviewIsToldOfTheItemsThatTheReasonNames(t *testing.T) {
-	w := newTrial(t)
-	w.apply()
-	w.story("sto_2", "child")
-	w.story("sto_3", "child")
-	must(t, w.Book.Move("sto_2", "blocked", "", "it waits\nfor a part", ann))
-	w.edit("workflows/delivery.toml", "from = [\"*\"]\nto = \"blocked\"", "from = [\"*\"]\nto = \"blocked\"\ngates = [\"cancel-review\"]")
-	git(t, w.Root, "commit", "--quiet", "-am", "Judge what is set aside")
-	w.apply()
-	for id, to := range map[string]string{"sto_1": "cancelled", "sto_4": "blocked"} {
-		w.story(id, "child")
-		must(t, w.Book.Revise(id, w.revision(id), satelle))
-		must(t, w.Book.Move(id, to, "", "sto_2 does it, as do sto_3, sto_99 and sto_2", ann))
-	}
-	due, err := w.Book.Due()
-	must(t, err)
-	judged := 0
-	for _, a := range due {
-		if a.Request == nil {
-			continue
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		w.apply()
+		w.story("sto_2", "child")
+		w.story("sto_3", "child")
+		must(t, w.Book.Move("sto_2", "blocked", "", "it waits\nfor a part", ann))
+		w.edit("workflows/delivery.toml", "from = [\"*\"]\nto = \"blocked\"", "from = [\"*\"]\nto = \"blocked\"\ngates = [\"cancel-review\"]")
+		git(t, w.Root, "commit", "--quiet", "-am", "Judge what is set aside")
+		w.apply()
+		for id, to := range map[string]string{"sto_1": "cancelled", "sto_4": "blocked"} {
+			w.story(id, "child")
+			must(t, w.Book.Revise(id, w.revision(id), satelle))
+			must(t, w.Book.Move(id, to, "", "sto_2 does it, as do sto_3, sto_99 and sto_2", ann))
 		}
-		judged++
-		a.Session = newUUID()
-		if r := w.runner(w.cold).Run(t.Context(), a); r.Verdict != engine.Passed {
-			t.Fatalf("%+v", r)
+		due, err := w.Book.Due()
+		must(t, err)
+		judged := 0
+		for _, a := range due {
+			if a.Request == nil {
+				continue
+			}
+			judged++
+			a.Session = newUUID()
+			if r := w.runner(w.cold).Run(t.Context(), a); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			got := read(t, w.sessionDir(a.Session), "prompt.md")
+			want := "- reason for the move: sto_2 does it, as do sto_3, sto_99 and sto_2\n" +
+				"- named in the reason: sto_2, a story; at step blocked; carried by no task; last moved from backlog to blocked: it waits\n  for a part\n" +
+				"- named in the reason: sto_3, a story; at step backlog; carried by no task; not moved yet\n- the change: "
+			if !strings.Contains(got, want) {
+				t.Errorf("the review of %s was told\n%s\nwithout\n%s", a.Item, got, want)
+			}
 		}
-		got := read(t, w.sessionDir(a.Session), "prompt.md")
-		want := "- reason for the move: sto_2 does it, as do sto_3, sto_99 and sto_2\n" +
-			"- named in the reason: sto_2, a story; at step blocked; carried by no task; last moved from backlog to blocked: it waits\n  for a part\n" +
-			"- named in the reason: sto_3, a story; at step backlog; carried by no task; not moved yet\n- the change: "
-		if !strings.Contains(got, want) {
-			t.Errorf("the review of %s was told\n%s\nwithout\n%s", a.Item, got, want)
+		if judged != 2 {
+			t.Errorf("%d moves were judged: %+v", judged, due)
 		}
-	}
-	if judged != 2 {
-		t.Errorf("%d moves were judged: %+v", judged, due)
-	}
+	})
 }
 
 func TestTheTaskThatCarriedAnItemIsNamedAfterItLetTheItemGo(t *testing.T) {
@@ -180,59 +186,61 @@ func TestAReviewIsGivenOnlyTheResultsThatItsGateNames(t *testing.T) {
 		{"no key", "", "", move + shape + plan + review, move + shape + plan + again, itself + last},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			w := newTrial(t)
-			w.edit("workflows/factory.toml", "[gates.plan-review]\n", "[gates.plan-review]\n"+c.key)
-			w.edit("workflows/factory.toml", "[gates.cancel-review]\n", "[gates.cancel-review]\n"+c.cancel)
-			git(t, w.Root, "commit", "--quiet", "--allow-empty", "-am", "Name what a review is given")
-			w.apply()
-			w.commit(w.story("sto_1", "child"), "change.txt")
-			for _, r := range []struct {
-				at, reason string
-				verdict    engine.Verdict
-			}{
-				{"backlog/story-shape", "well formed", engine.Passed},
-				{"plan/", "first plan", engine.Passed},
-				{"plan/plan-review", "too thin", engine.Failed},
-				{"plan/", "second plan", engine.Passed},
-			} {
-				a := w.does("sto_1", func(context.Context, engine.Action) (engine.Report, error) {
-					return engine.Report{Verdict: r.verdict, Reason: r.reason, Session: newUUID()}, nil
-				})
-				if got := a.Step + "/" + a.Gate; got != r.at {
-					t.Fatalf("%s is due and not %s", got, r.at)
+			virtually(t, func(t *testing.T) {
+				w := newTrial(t)
+				w.edit("workflows/factory.toml", "[gates.plan-review]\n", "[gates.plan-review]\n"+c.key)
+				w.edit("workflows/factory.toml", "[gates.cancel-review]\n", "[gates.cancel-review]\n"+c.cancel)
+				git(t, w.Root, "commit", "--quiet", "--allow-empty", "-am", "Name what a review is given")
+				w.apply()
+				w.commit(w.story("sto_1", "child"), "change.txt")
+				for _, r := range []struct {
+					at, reason string
+					verdict    engine.Verdict
+				}{
+					{"backlog/story-shape", "well formed", engine.Passed},
+					{"plan/", "first plan", engine.Passed},
+					{"plan/plan-review", "too thin", engine.Failed},
+					{"plan/", "second plan", engine.Passed},
+				} {
+					a := w.does("sto_1", func(context.Context, engine.Action) (engine.Report, error) {
+						return engine.Report{Verdict: r.verdict, Reason: r.reason, Session: newUUID()}, nil
+					})
+					if got := a.Step + "/" + a.Gate; got != r.at {
+						t.Fatalf("%s is due and not %s", got, r.at)
+					}
 				}
-			}
-			judged := func(skill, gate, evidence, more string) {
-				t.Helper()
-				session := newUUID()
-				a := w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
-					a.Session = session
-					return w.cold(ctx, a)
-				})
-				if a.Gate != gate {
-					t.Fatalf("%s is due and not %s", a.Gate, gate)
+				judged := func(skill, gate, evidence, more string) {
+					t.Helper()
+					session := newUUID()
+					a := w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+						a.Session = session
+						return w.cold(ctx, a)
+					})
+					if a.Gate != gate {
+						t.Fatalf("%s is due and not %s", a.Gate, gate)
+					}
+					if evidence != "" {
+						evidence = "# Evidence\n\n" + strings.ReplaceAll(evidence, "REVISION", a.Revision.ID) + "\n"
+					}
+					change := filepath.Join(w.sessionDir(session), "change")
+					want := skill + "\n\n# a story\n\na text\n\n" + evidence + "# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: " + gate +
+						fmt.Sprintf("\n- attempt: %d\n- revision: %s\n- changed files: change.txt\n", a.Attempt, a.Revision.ID) + more +
+						"- the change: " + filepath.Join(change, "change.diff") + "\n" + w.toldOthers(session) + w.toldToFind(session) + toldToAnswer
+					if got := read(t, w.sessionDir(session), "prompt.md"); got != want {
+						t.Errorf("%s was told\n%s\nand not\n%s", gate, got, want)
+					}
+					if diff := read(t, change, "change.diff"); !strings.Contains(diff, "+++ b/change.txt") {
+						t.Errorf("%s was given the change %q", gate, diff)
+					}
+					if ran := session + " " + filepath.Join(w.sessionDir(session), "start") + "\n"; !strings.Contains(read(t, os.Getenv("STAGE"), "notes"), ran) {
+						t.Errorf("%s did not run in the empty folder of its run", gate)
+					}
 				}
-				if evidence != "" {
-					evidence = "# Evidence\n\n" + strings.ReplaceAll(evidence, "REVISION", a.Revision.ID) + "\n"
-				}
-				change := filepath.Join(w.sessionDir(session), "change")
-				want := skill + "\n\n# a story\n\na text\n\n" + evidence + "# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: " + gate +
-					fmt.Sprintf("\n- attempt: %d\n- revision: %s\n- changed files: change.txt\n", a.Attempt, a.Revision.ID) + more +
-					"- the change: " + filepath.Join(change, "change.diff") + "\n" + w.toldOthers(session) + w.toldToFind(session) + toldToAnswer
-				if got := read(t, w.sessionDir(session), "prompt.md"); got != want {
-					t.Errorf("%s was told\n%s\nand not\n%s", gate, got, want)
-				}
-				if diff := read(t, change, "change.diff"); !strings.Contains(diff, "+++ b/change.txt") {
-					t.Errorf("%s was given the change %q", gate, diff)
-				}
-				if ran := session + " " + filepath.Join(w.sessionDir(session), "start") + "\n"; !strings.Contains(read(t, os.Getenv("STAGE"), "notes"), ran) {
-					t.Errorf("%s did not run in the empty folder of its run", gate)
-				}
-			}
-			judged("Judge whether the plan answers the story.", "plan-review", c.evidence, "")
-			must(t, w.Move("sto_1", "cancelled", "", "sto_1 is not wanted", ann))
-			judged("Judge whether the story should be dropped.", "cancel-review", c.asked,
-				"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_1 is not wanted\n"+c.named+"\n")
+				judged("Judge whether the plan answers the story.", "plan-review", c.evidence, "")
+				must(t, w.Move("sto_1", "cancelled", "", "sto_1 is not wanted", ann))
+				judged("Judge whether the story should be dropped.", "cancel-review", c.asked,
+					"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_1 is not wanted\n"+c.named+"\n")
+			})
 		})
 	}
 }

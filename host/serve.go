@@ -40,7 +40,11 @@ var errServing = errors.New("serve already runs for this factory")
 var errHeld = errors.New("another satelle holds the lock")
 
 func (f *Factory) lock() (*os.File, error) {
-	file, err := f.locks("serve.lock", unheld)
+	file, err := f.locks("serve.lock", 0)
+	for tries := unheld / between; tries > 0 && errors.Is(err, errHeld); tries-- {
+		pauses(nil)
+		file, err = f.locks("serve.lock", 0)
+	}
 	if errors.Is(err, errHeld) {
 		return nil, errServing
 	}

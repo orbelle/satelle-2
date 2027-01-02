@@ -29,6 +29,7 @@ import (
 
 const (
 	quietFor  = 5 * time.Minute
+	forgotten = 10 * time.Minute
 	unheard   = time.Minute
 	keptFor   = 30 * 24 * time.Hour
 	looksEach = 250 * time.Millisecond
@@ -59,6 +60,7 @@ type Memory struct {
 	served   time.Time
 	running  engine.Running
 	events   []ledger.Event
+	wrote    []int64
 	leases   []*lent
 	given    int64
 	orders   []*asked
@@ -67,6 +69,7 @@ type Memory struct {
 type signing struct {
 	token, machine, as string
 	account            int64
+	works              bool
 }
 
 type seat struct {
@@ -122,7 +125,7 @@ func (m *Memory) SignIn(principal, machine, as string) (token string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	token = store.Secret()
-	m.signed = append(m.signed, signing{token, machine, as, m.account(principal)})
+	m.signed = append(m.signed, signing{token: token, machine: machine, as: as, account: m.account(principal)})
 	return token
 }
 
@@ -171,6 +174,143 @@ func (m *Memory) Silent(d time.Duration, hosts ...int) {
 			l.until = l.until.Add(-d)
 		}
 	}
+}
+
+func (m *Memory) Prime() (host int64, number uint64, until time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.prime, m.term, m.until
+}
+
+func (m *Memory) LeadEndsBut(host int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if over := m.Now().Add(-time.Minute); m.prime != host && m.until.After(over) {
+		m.until = over
+	}
+}
+
+func (m *Memory) Passes(d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.until = m.until.Add(-d)
+	for _, h := range m.hosts {
+		h.seen, h.serves = h.seen.Add(-d), h.serves.Add(-d)
+		if !h.grace.IsZero() {
+			h.grace = h.grace.Add(-d)
+		}
+	}
+	for _, l := range m.leases {
+		l.until = l.until.Add(-d)
+	}
+}
+
+func (m *Memory) Leases(host int64) (all []cloud.Lease) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.Now()
+	for _, l := range m.leases {
+		if l.Host == host {
+			lease := l.Lease
+			lease.Milliseconds = l.until.Sub(now).Milliseconds()
+			all = append(all, lease)
+		}
+	}
+	return all
+}
+
+func (m *Memory) LeasesEnd(hosts ...int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	now := m.Now()
+	for _, id := range hosts {
+		m.hosts[id].serves = now
+	}
+	for _, l := range m.leases {
+		if slices.Contains(hosts, l.Host) {
+			l.until = now
+		}
+	}
+}
+
+func (m *Memory) Lends(host int64, event uint64, turn int, until time.Time, result string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.given++
+	m.leases = append(m.leases, &lent{Lease: cloud.Lease{ID: m.given, Event: event, Turn: turn, Host: host, Result: result}, until: until})
+}
+
+func (m *Memory) Seen(host int64, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hosts[host].seen = at
+}
+
+func (m *Memory) Serves(host int64, until time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hosts[host].serves = until
+}
+
+func (m *Memory) Spares(host int64, d time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if h := m.hosts[host]; !h.grace.IsZero() {
+		h.grace = h.grace.Add(d)
+	}
+}
+
+func (m *Memory) Renamed(host int64, machine, as string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.signed[host-1].machine, m.signed[host-1].as = machine, as
+}
+
+func (m *Memory) OnlyWorks(host int64, machine string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	by := &m.signed[host-1]
+	by.machine, by.as, by.works = machine, cloud.ByDevice, true
+}
+
+func (m *Memory) Revoked(host int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.signed[host-1].token = store.Secret()
+	delete(m.hosts, host)
+	m.leases = slices.DeleteFunc(m.leases, func(l *lent) bool { return l.Host == host })
+	if m.prime == host {
+		m.prime = 0
+	}
+}
+
+func (m *Memory) Offer(host int64) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return offertest.Text(m.hosts[host].beat.Offer)
+}
+
+func (m *Memory) Offers(host int64, text string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.hosts[host].beat.Offer = offertest.Of(text)
+}
+
+func (m *Memory) Wrote(word string) (hosts []int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, e := range m.events {
+		if text, _ := json.Marshal(e); strings.Contains(string(text), word) && !slices.Contains(hosts, m.wrote[i]) {
+			hosts = append(hosts, m.wrote[i])
+		}
+	}
+	return hosts
+}
+
+func (m *Memory) Alters(sequence uint64, operation string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.events[sequence-1].Operation = operation
 }
 
 func (m *Memory) Answered() bool {
@@ -273,7 +413,11 @@ func (m *Memory) Who(_ context.Context, token string) (store.Machine, error) {
 	if i < 0 {
 		return store.Machine{}, cloud.ErrNotFound
 	}
-	return store.Machine{Host: int64(i + 1), Account: m.signed[i].account, Makes: true}, nil
+	who := store.Machine{Host: int64(i + 1), Account: m.signed[i].account, Makes: true, Works: m.signed[i].works}
+	if who.Works {
+		who.Only = m.name
+	}
+	return who, nil
 }
 
 func (m *Memory) Check(context.Context, string) (string, cloud.Head, error) {
@@ -328,7 +472,7 @@ func (m *Memory) Join(_ context.Context, who store.Machine, name string, first l
 	h.seen, h.chosen, h.handed, h.does = now, h.chosen && !h.handed, false, cmp.Or(does, h.does)
 	if len(fresh) != 0 {
 		m.names(now, h, false)
-		m.add(fresh)
+		m.add(who.Host, fresh)
 		m.prime, m.until = 0, now
 	}
 	return m.head(), nil
@@ -359,9 +503,10 @@ func (m *Memory) fresh(events []ledger.Event) ([]ledger.Event, error) {
 	return events[known:], nil
 }
 
-func (m *Memory) add(fresh []ledger.Event) {
+func (m *Memory) add(host int64, fresh []ledger.Event) {
 	m.events = append(m.events, fresh...)
 	for _, e := range fresh {
+		m.wrote = append(m.wrote, host)
 		var said struct {
 			Set struct{ Roles, People map[string][]string }
 		}
@@ -415,22 +560,22 @@ func (m *Memory) Add(_ context.Context, who store.Machine, name string, term uin
 	if err != nil {
 		return cloud.Head{}, err
 	}
-	m.add(fresh)
+	m.add(who.Host, fresh)
 	return m.head(), nil
 }
 
 type serving struct {
 	cloud.Host
 	*seat
-	last, silent, held bool
-	rank               int
+	last, silent, held, left bool
+	rank                     int
 }
 
 func (m *Memory) serving(now time.Time, this int64) (all []*serving) {
 	for _, id := range slices.Sorted(maps.Keys(m.hosts)) {
 		h, by := m.hosts[id], m.signed[id-1]
 		rights := m.rightsOf(by.account)
-		s := &serving{seat: h, Host: cloud.Host{ID: id, Machine: by.machine, Signed: by.as, Seen: h.seen, Prime: m.valid(now) && m.prime == id, This: id == this, HandedBack: h.handed,
+		s := &serving{seat: h, left: by.works && id != this && h.seen.Before(now.Add(-forgotten)), Host: cloud.Host{ID: id, Machine: by.machine, Signed: by.as, ForWork: by.works, Seen: h.seen, Prime: m.valid(now) && m.prime == id, This: id == this, HandedBack: h.handed,
 			Aside: h.beat.Aside, Version: h.beat.Version, Agents: h.beat.Agents, Principal: m.accounts[by.account-1], Gone: h.seen.Before(now.Add(-store.Lease)), Serves: h.serves.After(now),
 			Does: staff.Fits(h.does, rights), Manages: slices.Contains(rights, staff.Manage), Attachments: h.beat.AnswerAttachments, Offer: h.beat.Offer}}
 		if s.Offer.IsZero() {
@@ -443,6 +588,25 @@ func (m *Memory) serving(now time.Time, this int64) (all []*serving) {
 		all = append(all, s)
 	}
 	return all
+}
+
+func lastHeard(all []*serving) (heard *serving) {
+	for _, s := range all {
+		if at := s.SessionHeard(); !at.IsZero() && (heard == nil || at.After(heard.SessionHeard())) {
+			heard = s
+		}
+	}
+	return heard
+}
+
+func (m *Memory) present(now time.Time, all []*serving) []*serving {
+	heard := lastHeard(slices.DeleteFunc(slices.Clone(all), func(s *serving) bool { return !s.left }))
+	return slices.DeleteFunc(slices.Clone(all), func(s *serving) bool {
+		return s.left && s != heard && !slices.ContainsFunc(m.leases, func(l *lent) bool { return l.Host == s.ID }) &&
+			!slices.ContainsFunc(m.orders, func(o *asked) bool {
+				return o.command == nil && o.answer == nil && o.until.After(now) && o.order.Host == s.ID
+			})
+	})
 }
 
 func (s *serving) before(o *serving) bool {
@@ -572,6 +736,8 @@ func (m *Memory) beat(who store.Machine, b cloud.Beat) (n cloud.Naming) {
 	all := m.serving(now, who.Host)
 	mine := m.valid(now) && m.prime == who.Host
 	m.choice(now, all)
+	n.Others = slices.ContainsFunc(all, func(s *serving) bool { return s.left })
+	all = m.present(now, all)
 	m.weigh(now, all)
 	me := all[slices.IndexFunc(all, func(s *serving) bool { return s.This })]
 	for _, s := range all {
@@ -581,7 +747,7 @@ func (m *Memory) beat(who store.Machine, b cloud.Beat) (n cloud.Naming) {
 	passed := slices.ContainsFunc(all, func(s *serving) bool {
 		return s.ID == m.prime && (s.rank == 2 && !m.missed(now, all) || s.last && slices.ContainsFunc(all, func(s *serving) bool { return can(s) && !s.last }))
 	})
-	better := slices.ContainsFunc(all, func(s *serving) bool { return can(s) && s.before(me) })
+	better := slices.ContainsFunc(all, func(s *serving) bool { return !s.left && can(s) && s.before(me) })
 	if mine && me.held && !me.last && !me.handed && !me.otherAble(all) {
 		better = false
 	}
@@ -616,6 +782,9 @@ func (m *Memory) beat(who store.Machine, b cloud.Beat) (n cloud.Naming) {
 	n.Hosts = []cloud.Host{}
 	takes := map[int64]bool{}
 	for _, s := range all {
+		if s.left {
+			continue
+		}
 		if s.Prime = m.valid(now) && s.ID == m.prime; b.Duties || s.This || s.TakesAny() && s.Manages {
 			n.Hosts, takes[s.ID] = append(n.Hosts, s.Host), !s.TakesNone()
 		}
@@ -626,6 +795,14 @@ func (m *Memory) beat(who store.Machine, b cloud.Beat) (n cloud.Naming) {
 		n.Orders = m.answers(now, b.Answers)
 		if b.Commands {
 			n.Commands = m.hands(now)
+		}
+	}
+	heard := lastHeard(slices.DeleteFunc(slices.Clone(all), func(s *serving) bool {
+		return !s.left && !slices.ContainsFunc(n.Hosts, func(h cloud.Host) bool { return h.ID == s.ID })
+	}))
+	for _, s := range all {
+		if s.left && (s == heard || slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == s.ID }) || slices.ContainsFunc(n.Orders, func(o cloud.Order) bool { return o.Host == s.ID })) {
+			n.Left = append(n.Left, s.Host)
 		}
 	}
 	return n
@@ -678,7 +855,9 @@ func (m *Memory) Hosts(_ context.Context, who store.Machine, name string) ([]clo
 func (m *Memory) listed(this int64) []cloud.Host {
 	found := []cloud.Host{}
 	for _, s := range m.serving(m.Now(), this) {
-		found = append(found, s.Host)
+		if !s.left {
+			found = append(found, s.Host)
+		}
 	}
 	return found
 }
@@ -794,6 +973,9 @@ func (m *Memory) Command(_ context.Context, who store.Machine, name string, c cl
 	rights, err := m.in(who, name)
 	if err != nil {
 		return cloud.Answer{}, err
+	}
+	if who.Works {
+		return cloud.Answer{}, cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for work, and gives no command")
 	}
 	if m.dutyOf(who, rights) == staff.Watch {
 		return cloud.Answer{}, cloud.Refuse(http.StatusForbidden, "this machine only watches the factory, and gives no command")

@@ -126,34 +126,36 @@ func TestAnAgentCallsTheScriptsOfItsStepByTheirShortNames(t *testing.T) {
 	const tells = "#!/bin/sh\nprintf '%s ' \"$(cat \"${0%/*}/beside\")\" \"${0##*/}\"\nfor given; do printf '[%s]' \"$given\"; done\necho\n"
 	for program := range adapters {
 		t.Run(program, func(t *testing.T) {
-			w, out := newSmall(t), t.TempDir()
-			w.put(agentWork(agentsFile, strings.Replace(coder, `"claude"`, `"`+program+`"`, 1),
-				"workflows/small.toml", strings.Replace(works, "skill = \"do\"", "skill = \"do\"\ncommands = [\"test\", \"notes\"]", 1),
-				"scripts/test", tells, "scripts/notes", tells, "scripts/other", tells, "scripts/beside", "first"))
-			w.story("sto_1", "child")
-			w.recorded("sto_1")
-			begun := w.begin("sto_1", w.me())
-			begun.Family = "one"
-			w.put(map[string]string{"scripts/test": "#!/bin/sh\necho later\n", "scripts/beside": "later"})
-			login := ""
-			if program == "grok" {
-				login = "[ \"$GROK_LOGIN_ENV\" = false ] || PATH=/usr/local/bin:/usr/bin:/bin\n"
-			}
-			standIns(t, map[string]string{program: login + "cd '" + out + "'\nsed -n 's/^- commands that may be run: //p' '" + w.runtime("sessions") + "'/$SATELLE_SESSION/prompt.md > named\n" +
-				"for name in $(tr -d , < named); do\n\tbash -c \"$name\"\n\tbash -c \"$name one 'two words'\"\ndone > ran 2>&1\n" +
-				"bash -c step-other > /dev/null 2>&1\necho $? > unlisted\n" + saysPassed[program]})
-			if r := w.runner(w.perform).Run(t.Context(), begun); r.Verdict != engine.Passed {
-				t.Fatalf("%+v", r)
-			}
-			for file, want := range map[string]string{
-				"named":    "step-test, step-notes\n",
-				"ran":      "first test \nfirst test [one][two words]\nfirst notes \nfirst notes [one][two words]\n",
-				"unlisted": "127\n",
-			} {
-				if got := read(t, out, file); got != want {
-					t.Errorf("%s: %q and not %q", file, got, want)
+			virtually(t, func(t *testing.T) {
+				w, out := newSmall(t), t.TempDir()
+				w.put(agentWork(agentsFile, strings.Replace(coder, `"claude"`, `"`+program+`"`, 1),
+					"workflows/small.toml", strings.Replace(works, "skill = \"do\"", "skill = \"do\"\ncommands = [\"test\", \"notes\"]", 1),
+					"scripts/test", tells, "scripts/notes", tells, "scripts/other", tells, "scripts/beside", "first"))
+				w.story("sto_1", "child")
+				w.recorded("sto_1")
+				begun := w.begin("sto_1", w.me())
+				begun.Family = "one"
+				w.put(map[string]string{"scripts/test": "#!/bin/sh\necho later\n", "scripts/beside": "later"})
+				login := ""
+				if program == "grok" {
+					login = "[ \"$GROK_LOGIN_ENV\" = false ] || PATH=/usr/local/bin:/usr/bin:/bin\n"
 				}
-			}
+				standIns(t, map[string]string{program: login + "cd '" + out + "'\nsed -n 's/^- commands that may be run: //p' '" + w.runtime("sessions") + "'/$SATELLE_SESSION/prompt.md > named\n" +
+					"for name in $(tr -d , < named); do\n\tbash -c \"$name\"\n\tbash -c \"$name one 'two words'\"\ndone > ran 2>&1\n" +
+					"bash -c step-other > /dev/null 2>&1\necho $? > unlisted\n" + saysPassed[program]})
+				if r := w.runner(w.perform).Run(t.Context(), begun); r.Verdict != engine.Passed {
+					t.Fatalf("%+v", r)
+				}
+				for file, want := range map[string]string{
+					"named":    "step-test, step-notes\n",
+					"ran":      "first test \nfirst test [one][two words]\nfirst notes \nfirst notes [one][two words]\n",
+					"unlisted": "127\n",
+				} {
+					if got := read(t, out, file); got != want {
+						t.Errorf("%s: %q and not %q", file, got, want)
+					}
+				}
+			})
 		})
 	}
 }
@@ -183,307 +185,316 @@ func withoutShellRules(t *testing.T, program string, args []string) (rest []stri
 }
 
 func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
-	w := newTrial(t)
-	for _, c := range []struct{ program, how, want string }{
-		{"claude", "", ""}, {"grok", "", ""}, {"agy", "", ""},
-		{"claude", "carry-on", ""}, {"grok", "carry-on", ""}, {"agy", "carry-on", ""},
-		{"claude", "ask", "claude refused what the agent asked to do: Bash curl example.com (the step needs it)"},
-		{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
-		{"agy", "ask", "agy refused what the agent asked to do: command curl example.com (the step needs it)"},
-		{"claude", "fail", "a test fails; claude refused what the agent asked to do: Bash curl example.com"},
-		{"claude", "hang", "claude was stopped: the limit of LIMIT for one session ran out"},
-		{"grok", "hang", "grok was stopped: the limit of LIMIT for one session ran out"},
-		{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of LIMIT for one session ran out)"},
-		{"claude", "silent", "claude ended with no verdict that can be read"},
-		{"grok", "silent", "grok ended with no verdict that can be read"},
-		{"agy", "silent", "agy refused what the agent asked to do: read_url example.com (agy ended with no verdict that can be read)"},
-	} {
-		t.Run(c.program+" "+c.how, func(t *testing.T) {
-			t.Parallel()
-			asked := session{prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
-			limit := 3 * time.Second
-			if c.how != "hang" {
-				limit = time.Minute
-			}
-			ctx, stop := context.WithTimeout(t.Context(), testutil.Patience)
-			defer stop()
-			ask := func() engine.Report {
-				s := asked
-				s.id, s.dir = newUUID(), t.TempDir()
-				return w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
-			}
-			r := ask()
-			for c.program == "agy" && c.how == "hang" && limit < 48*time.Second && r.Reason == fmt.Sprintf("agy was stopped: the limit of %s for one session ran out", limit) {
-				limit *= 2
-				r = ask()
-			}
-			if c.want == "" {
-				if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" || r.Unread {
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		for _, c := range []struct{ program, how, want string }{
+			{"claude", "", ""}, {"grok", "", ""}, {"agy", "", ""},
+			{"claude", "carry-on", ""}, {"grok", "carry-on", ""}, {"agy", "carry-on", ""},
+			{"claude", "ask", "claude refused what the agent asked to do: Bash curl example.com (the step needs it)"},
+			{"grok", "ask", "grok refused what the agent asked to do: run_terminal_cmd curl example.com (the step needs it)"},
+			{"agy", "ask", "agy refused what the agent asked to do: command curl example.com (the step needs it)"},
+			{"claude", "fail", "a test fails; claude refused what the agent asked to do: Bash curl example.com"},
+			{"claude", "hang", "claude was stopped: the limit of LIMIT for one session ran out"},
+			{"grok", "hang", "grok was stopped: the limit of LIMIT for one session ran out"},
+			{"agy", "hang", "agy refused what the agent asked to do: read_url example.com (agy was stopped: the limit of LIMIT for one session ran out)"},
+			{"claude", "silent", "claude ended with no verdict that can be read"},
+			{"grok", "silent", "grok ended with no verdict that can be read"},
+			{"agy", "silent", "agy refused what the agent asked to do: read_url example.com (agy ended with no verdict that can be read)"},
+		} {
+			asPart(t, c.program+" "+c.how, func(t *testing.T) {
+				asked := session{prompt: "behave " + c.how + "\n- item: x\n- step: s\n- files that may be written: **\n"}
+				limit := 3 * time.Second
+				if c.how != "hang" {
+					limit = time.Minute
+				}
+				ctx, stop := context.WithTimeout(t.Context(), testutil.Patience)
+				defer stop()
+				ask := func() engine.Report {
+					s := asked
+					s.id, s.dir = newUUID(), t.TempDir()
+					return w.ask(ctx, Agent{Program: c.program, Family: "f", Limit: engine.Duration(limit)}, s, nil)
+				}
+				r := ask()
+				for c.program == "agy" && c.how == "hang" && limit < 48*time.Second && r.Reason == fmt.Sprintf("agy was stopped: the limit of %s for one session ran out", limit) {
+					limit *= 2
+					r = ask()
+				}
+				if c.want == "" {
+					if r.Verdict != engine.Passed || r.Reason != "s is done" || r.Family != "f" || r.Session == "" || r.Unread {
+						t.Fatalf("%+v", r)
+					}
+					return
+				}
+				verdict := engine.Cannot
+				if c.how == "fail" {
+					verdict = engine.Failed
+				}
+				if r.Verdict != verdict || r.Reason != strings.Replace(c.want, "LIMIT", limit.String(), 1) || r.Unread != (c.how == "silent" && c.program != "agy") {
 					t.Fatalf("%+v", r)
 				}
-				return
-			}
-			verdict := engine.Cannot
-			if c.how == "fail" {
-				verdict = engine.Failed
-			}
-			if r.Verdict != verdict || r.Reason != strings.Replace(c.want, "LIMIT", limit.String(), 1) || r.Unread != (c.how == "silent" && c.program != "agy") {
-				t.Fatalf("%+v", r)
-			}
-			if ctx.Err() != nil {
-				t.Fatal("the session was not ended")
-			}
-		})
-	}
+				if ctx.Err() != nil {
+					t.Fatal("the session was not ended")
+				}
+			})
+		}
+	})
 }
 
 const notHandedOver = "Couldn't create session: could not hand over the login: the update_daemon_auth request to Grok's background service timed out after 30s"
 
 func TestEachProgramTellsWhetherItsSessionStarted(t *testing.T) {
-	w := newTrial(t)
-	const init = `{"type":"system","subtype":"init","session_id":"%s"}`
-	const opened = `{"event":"start","conversation_id":"%s"}`
-	says := func(lines ...string) string {
-		return "cat <<'END'\n" + strings.Join(lines, "\n") + "\nEND\n"
-	}
-	failed := func(fault string) string {
-		text, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "session_id": "", "errors": []string{fault}})
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		const init = `{"type":"system","subtype":"init","session_id":"%s"}`
+		const opened = `{"event":"start","conversation_id":"%s"}`
+		says := func(lines ...string) string {
+			return "cat <<'END'\n" + strings.Join(lines, "\n") + "\nEND\n"
+		}
+		failed := func(fault string) string {
+			text, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "session_id": "", "errors": []string{fault}})
+			must(t, err)
+			return string(text)
+		}
+		quoted, err := json.Marshal(map[string]any{"type": "result", "session_id": "S", "result": "It ended with: " + notHandedOver})
 		must(t, err)
-		return string(text)
-	}
-	quoted, err := json.Marshal(map[string]any{"type": "result", "session_id": "S", "result": "It ended with: " + notHandedOver})
-	must(t, err)
-	for name, c := range map[string]struct {
-		program, does string
-		unstarted     bool
-	}{
-		"grok names no session and its fault":    {"grok", says(fmt.Sprintf(init, ""), failed(notHandedOver)) + "exit 1", true},
-		"grok says its fault in plain text":      {"grok", "echo \"" + notHandedOver + "\" >&2\nexit 1", true},
-		"claude says nothing and ends well":      {"claude", "exit 0", true},
-		"grok says nothing and ends well":        {"grok", "exit 0", true},
-		"agy says nothing and ends well":         {"agy", "exit 0", true},
-		"claude says nothing and fails":          {"claude", "exit 1", true},
-		"agy says nothing and fails":             {"agy", "exit 1", true},
-		"agy names no conversation and an error": {"agy", says(`{"event":"result","result":{"status":"ERROR","error":"no connection"}}`), true},
-		"claude hangs before its session":        {"claude", "exec sleep 300", true},
-		"grok fails in its session":              {"grok", says(fmt.Sprintf(init, "S"), failed(notHandedOver)) + "exit 1", false},
-		"claude ends in its session":             {"claude", says(fmt.Sprintf(init, "S")) + "exit 1", false},
-		"agy ends in its conversation":           {"agy", says(fmt.Sprintf(opened, "C")) + "exit 1", false},
-		"claude hangs in its session":            {"claude", says(fmt.Sprintf(init, "S")) + "exec sleep 300", false},
-		"an agent writes the words of the fault": {"grok", says(string(quoted)), false},
-		"claude is at its limit":                 {"claude", says(failed("You've hit your 5-hour limit")) + "exit 1", false},
-		"claude is not signed in":                {"claude", says(failed("Not logged in")) + "exit 1", false},
-	} {
-		t.Run(name, func(t *testing.T) {
-			standIns(t, map[string]string{c.program: c.does})
-			limit := time.Minute
-			if strings.Contains(c.does, "sleep") {
-				limit = 2 * time.Second
-			}
-			r := w.ask(t.Context(), Agent{Program: c.program, Model: "m", Effort: "low", Limit: engine.Duration(limit)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
-			if r.Verdict != engine.Cannot || r.Unstarted != c.unstarted || r.Unstarted && r.Unread {
+		for name, c := range map[string]struct {
+			program, does string
+			unstarted     bool
+		}{
+			"grok names no session and its fault":    {"grok", says(fmt.Sprintf(init, ""), failed(notHandedOver)) + "exit 1", true},
+			"grok says its fault in plain text":      {"grok", "echo \"" + notHandedOver + "\" >&2\nexit 1", true},
+			"claude says nothing and ends well":      {"claude", "exit 0", true},
+			"grok says nothing and ends well":        {"grok", "exit 0", true},
+			"agy says nothing and ends well":         {"agy", "exit 0", true},
+			"claude says nothing and fails":          {"claude", "exit 1", true},
+			"agy says nothing and fails":             {"agy", "exit 1", true},
+			"agy names no conversation and an error": {"agy", says(`{"event":"result","result":{"status":"ERROR","error":"no connection"}}`), true},
+			"claude hangs before its session":        {"claude", hangs, true},
+			"grok fails in its session":              {"grok", says(fmt.Sprintf(init, "S"), failed(notHandedOver)) + "exit 1", false},
+			"claude ends in its session":             {"claude", says(fmt.Sprintf(init, "S")) + "exit 1", false},
+			"agy ends in its conversation":           {"agy", says(fmt.Sprintf(opened, "C")) + "exit 1", false},
+			"claude hangs in its session":            {"claude", says(fmt.Sprintf(init, "S")) + hangs, false},
+			"an agent writes the words of the fault": {"grok", says(string(quoted)), false},
+			"claude is at its limit":                 {"claude", says(failed("You've hit your 5-hour limit")) + "exit 1", false},
+			"claude is not signed in":                {"claude", says(failed("Not logged in")) + "exit 1", false},
+		} {
+			asPart(t, name, func(t *testing.T) {
+				standIns(t, map[string]string{c.program: c.does})
+				limit := time.Minute
+				if strings.Contains(c.does, "sleep") {
+					limit = 2 * time.Second
+				}
+				r := w.ask(t.Context(), Agent{Program: c.program, Model: "m", Effort: "low", Limit: engine.Duration(limit)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+				if r.Verdict != engine.Cannot || r.Unstarted != c.unstarted || r.Unstarted && r.Unread {
+					t.Errorf("%+v", r)
+				}
+			})
+		}
+		asPart(t, "a program that is not installed", func(t *testing.T) {
+			t.Setenv("PATH", t.TempDir())
+			r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Effort: "low", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+			if r.Verdict != engine.Cannot || r.Unstarted {
 				t.Errorf("%+v", r)
 			}
 		})
-	}
-	t.Run("a program that is not installed", func(t *testing.T) {
-		t.Setenv("PATH", t.TempDir())
-		r := w.ask(t.Context(), Agent{Program: "claude", Model: "m", Effort: "low", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
-		if r.Verdict != engine.Cannot || r.Unstarted {
-			t.Errorf("%+v", r)
-		}
 	})
 }
 
 func TestAGatePassesInItsSecondTryWhenGrokDidNotStart(t *testing.T) {
-	standIns(t, map[string]string{"grok": "if grep -q '^- item: ' \"$0.asked\" && [ ! -e \"$0.failed\" ]; then\n\ttouch \"$0.failed\"\n\techo \"" + notHandedOver + "\" >&2\n\texit 1\nfi\n" + saysPassed["grok"]})
-	grok, err := exec.LookPath("grok")
-	must(t, err)
-	write(t, grok, strings.Replace(read(t, filepath.Dir(grok), "grok"), "cat > /dev/null", "while [ $# != 0 ]; do [ \"$1\" != --prompt-file ] || cat \"$2\" > \"$0.asked\"; shift; done", 1))
-	m := alone(t, map[string]string{
-		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"seen\"]\npass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n",
-		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"judge\"]\n" + onlyRule,
-		"skills/do.md":         "Do it.\n",
-		agentsFile:             agentText("judge", "grok", "m", ""),
+	virtually(t, func(t *testing.T) {
+		standIns(t, map[string]string{"grok": "if grep -q '^- item: ' \"$0.asked\" && [ ! -e \"$0.failed\" ]; then\n\ttouch \"$0.failed\"\n\techo \"" + notHandedOver + "\" >&2\n\texit 1\nfi\n" + saysPassed["grok"]})
+		grok, err := exec.LookPath("grok")
+		must(t, err)
+		write(t, grok, strings.Replace(read(t, filepath.Dir(grok), "grok"), "cat > /dev/null", "while [ $# != 0 ]; do [ \"$1\" != --prompt-file ] || cat \"$2\" > \"$0.asked\"; shift; done", 1))
+		m := alone(t, map[string]string{
+			"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"seen\"]\npass = \"last\"\nstuck = \"held\"\n[steps.held]\npark = true\n[steps.last]\nend = true\n",
+			"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"judge\"]\n" + onlyRule,
+			"skills/do.md":         "Do it.\n",
+			agentsFile:             agentText("judge", "grok", "m", ""),
+		})
+		m.serve()
+		m.raise("sto_1")
+		m.until("the item leaves its step", func() bool { return m.itemNow("sto_1").Step != "first" })
+		it := m.itemNow("sto_1")
+		ends := slices.DeleteFunc(resultsIn(t, m.events0(), "sto_1"), func(r engine.Result) bool { return r.Gate != "seen" })
+		if it.Step != "last" || len(ends) != 2 || !ends[0].Again || !ends[0].Unstarted || !strings.Contains(ends[0].Reason, notHandedOver) || ends[1].Verdict != engine.Passed || ends[0].Revision != ends[1].Revision {
+			t.Errorf("it is at %s: %s; its gate ended with %+v", it.Step, it.Last.Reason, ends)
+		}
+		if len(it.Lacks) != 0 {
+			t.Errorf("it is kept from %+v", it.Lacks)
+		}
 	})
-	m.serve()
-	m.raise("sto_1")
-	m.until("the item leaves its step", func() bool { return m.itemNow("sto_1").Step != "first" })
-	it := m.itemNow("sto_1")
-	ends := slices.DeleteFunc(resultsIn(t, m.events0(), "sto_1"), func(r engine.Result) bool { return r.Gate != "seen" })
-	if it.Step != "last" || len(ends) != 2 || !ends[0].Again || !ends[0].Unstarted || !strings.Contains(ends[0].Reason, notHandedOver) || ends[1].Verdict != engine.Passed || ends[0].Revision != ends[1].Revision {
-		t.Errorf("it is at %s: %s; its gate ended with %+v", it.Step, it.Last.Reason, ends)
-	}
-	if len(it.Lacks) != 0 {
-		t.Errorf("it is kept from %+v", it.Lacks)
-	}
 }
 
 func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
-	w := newTrial(t)
-	for _, c := range []struct {
-		name  string
-		asked session
-		right func(engine.Report) bool
-		told  []string
-		other session
-	}{
-		{"an answer", session{answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"},
-			func(r engine.Report) bool { return r.Answer == "stale" && slices.Equal(r.Because, []string{"sto_2"}) },
-			[]string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"},
-			session{answers: []string{`a "b"`}}},
-		{"a branch", session{branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"},
-			func(r engine.Report) bool {
-				return r.Branch != nil && *r.Branch == engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}
-			},
-			[]string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf},
-			session{branches: true}},
-	} {
-		for _, program := range []string{"claude", "grok", "agy"} {
-			t.Run(c.name+" of "+program, func(t *testing.T) {
-				t.Parallel()
-				s := c.asked
-				s.id, s.dir = newUUID(), t.TempDir()
-				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-				if r.Verdict != engine.Passed || !c.right(r) {
-					t.Errorf("%+v", r)
-				}
-				told := strings.Join(adapters[program].args(s), " ")
-				if program == "grok" {
-					told = read(t, w.sessionDir(s.id), "prompt.md")
-				}
-				for _, want := range c.told {
-					if !strings.Contains(told, want) {
-						t.Errorf("it is not told %s: %s", want, told)
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		for _, c := range []struct {
+			name  string
+			asked session
+			right func(engine.Report) bool
+			told  []string
+			other session
+		}{
+			{"an answer", session{answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"},
+				func(r engine.Report) bool { return r.Answer == "stale" && slices.Equal(r.Because, []string{"sto_2"}) },
+				[]string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"},
+				session{answers: []string{`a "b"`}}},
+			{"a branch", session{branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"},
+				func(r engine.Report) bool {
+					return r.Branch != nil && *r.Branch == engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}
+				},
+				[]string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf},
+				session{branches: true}},
+		} {
+			for _, program := range []string{"claude", "grok", "agy"} {
+				asPart(t, c.name+" of "+program, func(t *testing.T) {
+					s := c.asked
+					s.id, s.dir = newUUID(), t.TempDir()
+					r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+					if r.Verdict != engine.Passed || !c.right(r) {
+						t.Errorf("%+v", r)
 					}
-				}
-			})
+					told := strings.Join(adapters[program].args(s), " ")
+					if program == "grok" {
+						told = read(t, w.sessionDir(s.id), "prompt.md")
+					}
+					for _, want := range c.told {
+						if !strings.Contains(told, want) {
+							t.Errorf("it is not told %s: %s", want, told)
+						}
+					}
+				})
+			}
+			var schema struct {
+				Properties map[string]any
+				Required   []string
+			}
+			must(t, json.Unmarshal([]byte(c.other.schema()), &schema))
+			if len(schema.Properties) != 4 || len(schema.Required) != 4 {
+				t.Errorf("%s: %+v", c.name, schema)
+			}
 		}
-		var schema struct {
-			Properties map[string]any
-			Required   []string
-		}
-		must(t, json.Unmarshal([]byte(c.other.schema()), &schema))
-		if len(schema.Properties) != 4 || len(schema.Required) != 4 {
-			t.Errorf("%s: %+v", c.name, schema)
-		}
-	}
+	})
 }
 
 func TestAnAnswerThatAStepIsAskedForCountsWithoutAVerdict(t *testing.T) {
-	w := newTrial(t)
-	const action = `"action":{"kind":"do","title":"Approve it","reason":"only a person may","steps":["Open it"]}`
-	const unread = "ended with no verdict that can be read"
-	step := session{actions: true, answers: []string{engine.FoundWork, engine.FoundNothing}}
-	for name, c := range map[string]struct {
-		asked   session
-		more    string
-		verdict engine.Verdict
-		answer  string
-		reason  string
-	}{
-		"done":                    {step, `"answer":"done"`, engine.Passed, "done", "I looked"},
-		"nothing":                 {step, `"answer":"nothing"`, engine.Passed, "nothing", "I looked"},
-		"no answer":               {step, `"because":[]`, engine.Cannot, "", unread},
-		"another word":            {step, `"answer":"perhaps"`, engine.Cannot, "", unread},
-		"an unknown verdict":      {step, `"verdict":"maybe","answer":"done"`, engine.Cannot, "", unread},
-		"beside failed":           {step, `"verdict":"failed","answer":"nothing"`, engine.Failed, "nothing", "I looked"},
-		"beside cannot":           {step, `"verdict":"cannot","answer":"done"`, engine.Cannot, "done", "I looked"},
-		"beside an action":        {step, action + `,"answer":"done"`, "", "", "I looked"},
-		"where none is asked for": {session{actions: true}, `"answer":"done"`, engine.Cannot, "", unread},
-		"of a gate":               {session{answers: []string{"keep", "stale"}}, `"answer":"stale"`, engine.Cannot, "", unread},
-	} {
-		t.Run(name, func(t *testing.T) {
-			output := `{"reason":"I looked",` + c.more + `}`
-			quoted, err := json.Marshal(output)
-			must(t, err)
-			standIns(t, map[string]string{
-				"claude": `printf '%s\n' '{"type":"result","structured_output":` + output + `}'`,
-				"grok":   `printf '%s\n' '{"type":"result","result":` + string(quoted) + `}'`,
-				"agy":    `printf '%s\n' '{"event":"result","result":{"structured_output":` + output + `}}'`,
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		const action = `"action":{"kind":"do","title":"Approve it","reason":"only a person may","steps":["Open it"]}`
+		const unread = "ended with no verdict that can be read"
+		step := session{actions: true, answers: []string{engine.FoundWork, engine.FoundNothing}}
+		for name, c := range map[string]struct {
+			asked   session
+			more    string
+			verdict engine.Verdict
+			answer  string
+			reason  string
+		}{
+			"done":                    {step, `"answer":"done"`, engine.Passed, "done", "I looked"},
+			"nothing":                 {step, `"answer":"nothing"`, engine.Passed, "nothing", "I looked"},
+			"no answer":               {step, `"because":[]`, engine.Cannot, "", unread},
+			"another word":            {step, `"answer":"perhaps"`, engine.Cannot, "", unread},
+			"an unknown verdict":      {step, `"verdict":"maybe","answer":"done"`, engine.Cannot, "", unread},
+			"beside failed":           {step, `"verdict":"failed","answer":"nothing"`, engine.Failed, "nothing", "I looked"},
+			"beside cannot":           {step, `"verdict":"cannot","answer":"done"`, engine.Cannot, "done", "I looked"},
+			"beside an action":        {step, action + `,"answer":"done"`, "", "", "I looked"},
+			"where none is asked for": {session{actions: true}, `"answer":"done"`, engine.Cannot, "", unread},
+			"of a gate":               {session{answers: []string{"keep", "stale"}}, `"answer":"stale"`, engine.Cannot, "", unread},
+		} {
+			asPart(t, name, func(t *testing.T) {
+				output := `{"reason":"I looked",` + c.more + `}`
+				quoted, err := json.Marshal(output)
+				must(t, err)
+				standIns(t, map[string]string{
+					"claude": `printf '%s\n' '{"type":"result","structured_output":` + output + `}'`,
+					"grok":   `printf '%s\n' '{"type":"result","result":` + string(quoted) + `}'`,
+					"agy":    `printf '%s\n' '{"event":"result","result":{"structured_output":` + output + `}}'`,
+				})
+				for program := range adapters {
+					s := c.asked
+					s.id, s.dir, s.prompt = newUUID(), t.TempDir(), question
+					r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+					reason := c.reason
+					if reason == unread {
+						reason = program + " " + unread
+					}
+					if r.Verdict != c.verdict || r.Answer != c.answer || r.Reason != reason || r.Unread != (c.reason == unread) || (r.Call != nil) != (c.verdict == "") {
+						t.Errorf("%s: %+v", program, r)
+					}
+				}
 			})
-			for program := range adapters {
-				s := c.asked
-				s.id, s.dir, s.prompt = newUUID(), t.TempDir(), question
-				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-				reason := c.reason
-				if reason == unread {
-					reason = program + " " + unread
-				}
-				if r.Verdict != c.verdict || r.Answer != c.answer || r.Reason != reason || r.Unread != (c.reason == unread) || (r.Call != nil) != (c.verdict == "") {
-					t.Errorf("%s: %+v", program, r)
-				}
-			}
-		})
-	}
+		}
+	})
 }
 
 func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
-	w := newTrial(t)
-	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"]}`
-	const permission = `{"kind":"allow","title":"Approve it","reason":"it cannot be undone","act":"Delete it","target":"the bucket","command":"rm it","refused":"it stays"}`
-	allow := engine.Call{Kind: "allow", Title: "Approve it", Reason: "it cannot be undone", Act: "Delete it", Target: "the bucket", Command: "rm it", Refused: "it stays"}
-	const moving = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"],"moves":[{"answer":"done","to":"backlog"}]}`
-	for _, program := range []string{"claude", "grok", "agy"} {
-		for name, c := range map[string]struct {
-			action  string
-			offered bool
-			first   bool
-			verdict engine.Verdict
-			reason  string
-		}{
-			"beside a verdict":    {sound, true, false, "", "s is done"},
-			"for a permission":    {permission, true, false, "", "s is done"},
-			"with a move":         {moving, true, false, "", "s is done"},
-			"with a proposal":     {sound, true, true, "", "s is done"},
-			"with an unknown key": {`{"kind":"do","urgent":true}`, true, false, engine.Failed, "the action cannot be read"},
-			"when it is no field": {sound, false, false, engine.Passed, "s is done"},
-			"with nothing to ask": {"null", true, false, engine.Passed, "s is done"},
-		} {
-			t.Run(program+" "+name, func(t *testing.T) {
-				t.Parallel()
-				s := session{id: newUUID(), dir: t.TempDir(), actions: c.offered, proposes: c.first, prompt: "asks-s " + c.action + "\n- item: x\n- step: s\n"}
-				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-				if r.Verdict != c.verdict || !strings.Contains(r.Reason, c.reason) || (r.Call != nil) != (c.verdict == "") || r.Limit != nil {
-					t.Fatalf("%+v", r)
-				}
-				if c.action == permission {
-					if !reflect.DeepEqual(*r.Call, allow) {
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"]}`
+		const permission = `{"kind":"allow","title":"Approve it","reason":"it cannot be undone","act":"Delete it","target":"the bucket","command":"rm it","refused":"it stays"}`
+		allow := engine.Call{Kind: "allow", Title: "Approve it", Reason: "it cannot be undone", Act: "Delete it", Target: "the bucket", Command: "rm it", Refused: "it stays"}
+		const moving = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"],"moves":[{"answer":"done","to":"backlog"}]}`
+		for _, program := range []string{"claude", "grok", "agy"} {
+			for name, c := range map[string]struct {
+				action  string
+				offered bool
+				first   bool
+				verdict engine.Verdict
+				reason  string
+			}{
+				"beside a verdict":    {sound, true, false, "", "s is done"},
+				"for a permission":    {permission, true, false, "", "s is done"},
+				"with a move":         {moving, true, false, "", "s is done"},
+				"with a proposal":     {sound, true, true, "", "s is done"},
+				"with an unknown key": {`{"kind":"do","urgent":true}`, true, false, engine.Failed, "the action cannot be read"},
+				"when it is no field": {sound, false, false, engine.Passed, "s is done"},
+				"with nothing to ask": {"null", true, false, engine.Passed, "s is done"},
+			} {
+				asPart(t, program+" "+name, func(t *testing.T) {
+					s := session{id: newUUID(), dir: t.TempDir(), actions: c.offered, proposes: c.first, prompt: "asks-s " + c.action + "\n- item: x\n- step: s\n"}
+					r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+					if r.Verdict != c.verdict || !strings.Contains(r.Reason, c.reason) || (r.Call != nil) != (c.verdict == "") || r.Limit != nil {
+						t.Fatalf("%+v", r)
+					}
+					if c.action == permission {
+						if !reflect.DeepEqual(*r.Call, allow) {
+							t.Errorf("%+v", r.Call)
+						}
+					} else if r.Call != nil && (r.Call.Title != "Approve it" || r.Call.Only != "the account at the bank" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
 						t.Errorf("%+v", r.Call)
 					}
-				} else if r.Call != nil && (r.Call.Title != "Approve it" || r.Call.Only != "the account at the bank" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
-					t.Errorf("%+v", r.Call)
-				}
-				if r.Call != nil && (r.Call.MoveOf("done") == "backlog") != (c.action == moving) {
-					t.Errorf("it moves %+v", r.Call.Moves)
-				}
-				told := strings.Join(adapters[program].args(s), " ")
-				if program == "grok" {
-					told = read(t, w.sessionDir(s.id), "prompt.md")
-				}
-				if strings.Contains(told, s.actionSchema()) != c.offered || strings.Contains(told, "it is a proposal") != c.first {
-					t.Errorf("offered %v, it is told %s", c.offered, told)
-				}
-			})
+					if r.Call != nil && (r.Call.MoveOf("done") == "backlog") != (c.action == moving) {
+						t.Errorf("it moves %+v", r.Call.Moves)
+					}
+					told := strings.Join(adapters[program].args(s), " ")
+					if program == "grok" {
+						told = read(t, w.sessionDir(s.id), "prompt.md")
+					}
+					if strings.Contains(told, s.actionSchema()) != c.offered || strings.Contains(told, "it is a proposal") != c.first {
+						t.Errorf("offered %v, it is told %s", c.offered, told)
+					}
+				})
+			}
 		}
-	}
-	for text, asks := range map[string]bool{`{"reason":"I need it","action":` + sound + `}`: true, `{"action":null}`: false} {
-		a := answer{}
-		a.judged(json.RawMessage(text))
-		if (a.action != nil) != asks || a.verdict != "" || asks && a.reason != "I need it" {
-			t.Errorf("%s is read as %+v", text, a)
+		for text, asks := range map[string]bool{`{"reason":"I need it","action":` + sound + `}`: true, `{"action":null}`: false} {
+			a := answer{}
+			a.judged(json.RawMessage(text))
+			if (a.action != nil) != asks || a.verdict != "" || asks && a.reason != "I need it" {
+				t.Errorf("%s is read as %+v", text, a)
+			}
 		}
-	}
-	for _, s := range []session{{actions: true}, {actions: true, branches: true}, {actions: true, proposes: true}} {
-		var schema struct {
-			Properties map[string]any
-			Required   []string
+		for _, s := range []session{{actions: true}, {actions: true, branches: true}, {actions: true, proposes: true}} {
+			var schema struct {
+				Properties map[string]any
+				Required   []string
+			}
+			must(t, json.Unmarshal([]byte(s.schema()), &schema))
+			if schema.Properties["action"] == nil || slices.Contains(schema.Required, "verdict") || slices.Contains(schema.Required, "action") {
+				t.Errorf("%+v", schema)
+			}
 		}
-		must(t, json.Unmarshal([]byte(s.schema()), &schema))
-		if schema.Properties["action"] == nil || slices.Contains(schema.Required, "verdict") || slices.Contains(schema.Required, "action") {
-			t.Errorf("%+v", schema)
-		}
-	}
+	})
 }
 
 func TestAgyMayWriteInTheFolderThatAPatternBeginsWith(t *testing.T) {
@@ -496,100 +507,104 @@ func TestAgyMayWriteInTheFolderThatAPatternBeginsWith(t *testing.T) {
 }
 
 func TestAResultNamesAllThatWasRefusedAndASessionIsStartedOnce(t *testing.T) {
-	w := newTrial(t)
-	asked := map[string][]string{"claude": {"Bash curl example.com"}, "grok": {"run_terminal_cmd curl example.com"}, "agy": {"read_url example.com", "command curl example.com"}}
-	for program, refused := range asked {
-		stopped := refused
-		if program == "agy" {
-			stopped = []string{"read_url example.com", "read_file /etc/.hidden"}
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		asked := map[string][]string{"claude": {"Bash curl example.com"}, "grok": {"run_terminal_cmd curl example.com"}, "agy": {"read_url example.com", "command curl example.com"}}
+		for program, refused := range asked {
+			stopped := refused
+			if program == "agy" {
+				stopped = []string{"read_url example.com", "read_file /etc/.hidden"}
+			}
+			ended := program + " refused what the agent asked to do: " + stopped[len(stopped)-1] + " (" + program + " ended with no verdict that can be read)"
+			for _, c := range []struct {
+				how     string
+				verdict engine.Verdict
+				reason  string
+				refused []string
+			}{
+				{"carry-on", engine.Passed, "s is done", refused},
+				{"fail", engine.Failed, "a test fails; " + program + " refused what the agent asked to do: " + refused[len(refused)-1], refused},
+				{"stop", engine.Cannot, ended, stopped},
+			} {
+				asPart(t, program+" "+c.how, func(t *testing.T) {
+					item := "once_" + newUUID()
+					s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
+					r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+					if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, c.refused) || r.Unread {
+						t.Errorf("%+v", r)
+					}
+					if n := strings.Count(read(t, os.Getenv("STAGE"), "notes"), "session "+program+" "+item+" "); n != 1 {
+						t.Errorf("it was started %d times", n)
+					}
+				})
+			}
 		}
-		ended := program + " refused what the agent asked to do: " + stopped[len(stopped)-1] + " (" + program + " ended with no verdict that can be read)"
-		for _, c := range []struct {
-			how     string
-			verdict engine.Verdict
-			reason  string
-			refused []string
-		}{
-			{"carry-on", engine.Passed, "s is done", refused},
-			{"fail", engine.Failed, "a test fails; " + program + " refused what the agent asked to do: " + refused[len(refused)-1], refused},
-			{"stop", engine.Cannot, ended, stopped},
-		} {
-			t.Run(program+" "+c.how, func(t *testing.T) {
-				t.Parallel()
-				item := "once_" + newUUID()
-				s := session{id: newUUID(), dir: t.TempDir(), prompt: "behave " + c.how + "\n- item: " + item + "\n- step: s\n- files that may be written: **\n"}
-				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-				if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, c.refused) || r.Unread {
-					t.Errorf("%+v", r)
-				}
-				if n := strings.Count(read(t, os.Getenv("STAGE"), "notes"), "session "+program+" "+item+" "); n != 1 {
-					t.Errorf("it was started %d times", n)
-				}
-			})
-		}
-	}
+	})
 }
 
 func TestASessionOnGrokReadsIgnoredFilesWhateverThePersonHasSet(t *testing.T) {
-	const name, settings = "GROK_RESPECT_GITIGNORE", "[tools]\nrespect_gitignore = true\n"
-	w := newTrial(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	write(t, filepath.Join(home, ".grok", "config.toml"), settings)
-	standIns(t, map[string]string{"grok": `respect=$GROK_RESPECT_GITIGNORE
+	virtually(t, func(t *testing.T) {
+		const name, settings = "GROK_RESPECT_GITIGNORE", "[tools]\nrespect_gitignore = true\n"
+		w := newTrial(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		write(t, filepath.Join(home, ".grok", "config.toml"), settings)
+		standIns(t, map[string]string{"grok": `respect=$GROK_RESPECT_GITIGNORE
 if [ -z "$respect" ] && grep -q 'respect_gitignore = true' "$HOME/.grok/config.toml"; then respect=1; fi
 if [ "$respect" = 1 ]; then
 	echo '{"type":"result","result":"{\"verdict\":\"cannot\",\"reason\":\"change.diff is ignored\"}"}'
 else
 	echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"change.diff was read\"}"}'
 fi`})
-	for _, c := range []struct {
-		how     string
-		service string
-		given   []string
-	}{
-		{"set nowhere", "", nil},
-		{"set for the service", "1", nil},
-		{"given to the session", "", []string{name + "=1"}},
-		{"set in both", "1", []string{name + "=1"}},
-	} {
-		t.Run(c.how, func(t *testing.T) {
-			t.Setenv(name, c.service)
-			if c.service == "" {
-				must(t, os.Unsetenv(name))
-			}
-			r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, c.given)
-			if r.Verdict != engine.Passed || len(r.Refused) != 0 {
-				t.Errorf("%+v", r)
-			}
-			out, err := exec.Command("grok").Output()
-			must(t, err)
-			if !strings.Contains(string(out), "change.diff is ignored") {
-				t.Errorf("grok started by the person says %s", out)
-			}
-		})
-	}
-	files, err := os.ReadDir(filepath.Join(home, ".grok"))
-	must(t, err)
-	if len(files) != 1 || read(t, home, ".grok/config.toml") != settings {
-		t.Errorf("the settings of the person were changed: %v", files)
-	}
+		for _, c := range []struct {
+			how     string
+			service string
+			given   []string
+		}{
+			{"set nowhere", "", nil},
+			{"set for the service", "1", nil},
+			{"given to the session", "", []string{name + "=1"}},
+			{"set in both", "1", []string{name + "=1"}},
+		} {
+			asPart(t, c.how, func(t *testing.T) {
+				t.Setenv(name, c.service)
+				if c.service == "" {
+					must(t, os.Unsetenv(name))
+				}
+				r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, c.given)
+				if r.Verdict != engine.Passed || len(r.Refused) != 0 {
+					t.Errorf("%+v", r)
+				}
+				out, err := exec.Command("grok").Output()
+				must(t, err)
+				if !strings.Contains(string(out), "change.diff is ignored") {
+					t.Errorf("grok started by the person says %s", out)
+				}
+			})
+		}
+		files, err := os.ReadDir(filepath.Join(home, ".grok"))
+		must(t, err)
+		if len(files) != 1 || read(t, home, ".grok/config.toml") != settings {
+			t.Errorf("the settings of the person were changed: %v", files)
+		}
+	})
 }
 
 func TestASessionOnGrokCallsNoToolOfAnMCPServerWhateverThePersonHasAllowed(t *testing.T) {
-	w := newTrial(t)
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	const ofPerson, ofRepository, ofStandard = "of-the-person", "of-the-repository", "of-the-standard-file"
-	settings := map[string]string{
-		filepath.Join(home, ".grok", "config.toml"):   "[permission]\nallow = [\"MCPTool\"]\n\n[mcp_servers." + ofPerson + "]\ncommand = \"serve\"\n",
-		filepath.Join(w.Root, ".grok", "config.toml"): "[mcp_servers." + ofRepository + "]\ncommand = \"serve\"\n",
-		filepath.Join(w.Root, ".mcp.json"):            `{"mcpServers":{"` + ofStandard + `":{"command":"serve"}}}`,
-	}
-	for path, text := range settings {
-		write(t, path, text)
-	}
-	standIns(t, map[string]string{"grok": `called=
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		const ofPerson, ofRepository, ofStandard = "of-the-person", "of-the-repository", "of-the-standard-file"
+		settings := map[string]string{
+			filepath.Join(home, ".grok", "config.toml"):   "[permission]\nallow = [\"MCPTool\"]\n\n[mcp_servers." + ofPerson + "]\ncommand = \"serve\"\n",
+			filepath.Join(w.Root, ".grok", "config.toml"): "[mcp_servers." + ofRepository + "]\ncommand = \"serve\"\n",
+			filepath.Join(w.Root, ".mcp.json"):            `{"mcpServers":{"` + ofStandard + `":{"command":"serve"}}}`,
+		}
+		for path, text := range settings {
+			write(t, path, text)
+		}
+		standIns(t, map[string]string{"grok": `called=
 case " $* " in
 *" --deny MCPTool "*) ;;
 *)
@@ -602,58 +617,61 @@ if [ -n "$called" ]; then
 else
 	echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"no server was called\"}"}'
 fi`})
-	for how, writes := range map[string][]string{"a step that writes": {"src/**"}, "a step that only reads": nil} {
-		t.Run(how, func(t *testing.T) {
-			r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question, writes: writes}, nil)
-			if r.Verdict != engine.Passed || r.Reason != "no server was called" || len(r.Refused) != 0 {
-				t.Errorf("%+v", r)
-			}
-			person := exec.Command("grok")
-			person.Dir = w.Root
-			out, err := person.Output()
-			must(t, err)
-			for _, server := range []string{ofPerson, ofRepository, ofStandard} {
-				if !strings.Contains(string(out), server+" ") {
-					t.Errorf("grok started by the person does not call %s: %s", server, out)
+		for how, writes := range map[string][]string{"a step that writes": {"src/**"}, "a step that only reads": nil} {
+			asPart(t, how, func(t *testing.T) {
+				r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question, writes: writes}, nil)
+				if r.Verdict != engine.Passed || r.Reason != "no server was called" || len(r.Refused) != 0 {
+					t.Errorf("%+v", r)
 				}
-			}
-		})
-	}
-	files, err := os.ReadDir(filepath.Join(home, ".grok"))
-	must(t, err)
-	if len(files) != 1 {
-		t.Errorf("files were added to the settings of the person: %v", files)
-	}
-	for path, text := range settings {
-		if got := read(t, "", path); got != text {
-			t.Errorf("%s was changed to %s", path, got)
+				person := exec.Command("grok")
+				person.Dir = w.Root
+				out, err := person.Output()
+				must(t, err)
+				for _, server := range []string{ofPerson, ofRepository, ofStandard} {
+					if !strings.Contains(string(out), server+" ") {
+						t.Errorf("grok started by the person does not call %s: %s", server, out)
+					}
+				}
+			})
 		}
-	}
+		files, err := os.ReadDir(filepath.Join(home, ".grok"))
+		must(t, err)
+		if len(files) != 1 {
+			t.Errorf("files were added to the settings of the person: %v", files)
+		}
+		for path, text := range settings {
+			if got := read(t, "", path); got != text {
+				t.Errorf("%s was changed to %s", path, got)
+			}
+		}
+	})
 }
 
 func TestAReadThatGrokRefusesBecauseOfGitCountsAsRefused(t *testing.T) {
-	w := newTrial(t)
-	const path = "/factory/change/change.diff"
-	const refused = "grok refused what the agent asked to do: read_file " + path
-	for _, c := range []struct {
-		result  string
-		verdict engine.Verdict
-		reason  string
-	}{
-		{`{\"verdict\":\"passed\",\"reason\":\"it is fine\"}`, engine.Passed, "it is fine"},
-		{`{\"verdict\":\"failed\",\"reason\":\"a test fails\"}`, engine.Failed, "a test fails; " + refused},
-		{"no more to say", engine.Cannot, refused + " (grok ended with no verdict that can be read)"},
-	} {
-		standIns(t, map[string]string{"grok": `cat <<'END'
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		const path = "/factory/change/change.diff"
+		const refused = "grok refused what the agent asked to do: read_file " + path
+		for _, c := range []struct {
+			result  string
+			verdict engine.Verdict
+			reason  string
+		}{
+			{`{\"verdict\":\"passed\",\"reason\":\"it is fine\"}`, engine.Passed, "it is fine"},
+			{`{\"verdict\":\"failed\",\"reason\":\"a test fails\"}`, engine.Failed, "a test fails; " + refused},
+			{"no more to say", engine.Cannot, refused + " (grok ended with no verdict that can be read)"},
+		} {
+			standIns(t, map[string]string{"grok": `cat <<'END'
 {"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"read_file","input":{"target_file":"` + path + `"}}]}}
 {"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","is_error":true,"content":"Error: ` + path + ` is ignored by .gitignore and cannot be read."}]}}
 {"type":"result","result":"` + c.result + `"}
 END`})
-		r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
-		if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, []string{"read_file " + path}) {
-			t.Errorf("%s: %+v", c.verdict, r)
+			r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+			if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, []string{"read_file " + path}) {
+				t.Errorf("%s: %+v", c.verdict, r)
+			}
 		}
-	}
+	})
 }
 
 func TestAnAgentOnAgyMayReadTheGitDataOfTheRepositoryAndAReaderOnlyTheFoldersOfItsRun(t *testing.T) {
@@ -826,6 +844,8 @@ func startGroup(t *testing.T) started {
 }
 
 func TestOnlyAGroupThatSatelleStartedIsEnded(t *testing.T) {
+	testutil.OnTheRealClock(t, "it kills, starts or times real processes", testutil.Alone)
+
 	own := startGroup(t)
 	if left := end(own.file); left != 0 || own.lives() || exists(own.file) {
 		t.Error("a group of Satelle's own is still alive")
@@ -884,44 +904,46 @@ func TestAgyIsGivenItsPromptOnOneLineOfItsInput(t *testing.T) {
 }
 
 func TestAReviewerOnAgyIsToldWhereItsWholePromptIsWhenTheEndIsCutOff(t *testing.T) {
-	const passes = 191985
-	w := newTrial(t)
-	started := standIns(t, nil)
-	reads, notes, err := ledgerHere()
-	must(t, err)
-	given := func(prompt string) (content, file string) {
-		t.Helper()
-		s := session{id: newUUID(), dir: w.child, prompt: prompt, reads: reads, notes: notes}
-		w.ask(t.Context(), Agent{Program: "agy", Limit: engine.Duration(time.Minute)}, s, nil)
-		var m struct{ Message struct{ Content string } }
-		must(t, json.Unmarshal([]byte(read(t, w.sessionDir(s.id), "stdin")), &m))
-		return m.Message.Content, filepath.Join(w.sessionDir(s.id), "prompt.md")
-	}
-	short, _ := given("é\n")
-	fits := "é" + strings.Repeat("x", passes-len(short)) + "\n"
-
-	whole, file := given(fits)
-	if len(whole) != passes || !strings.HasPrefix(whole, fits+"- how to list") || strings.Contains(whole, "cut off") || strings.Contains(whole, file) {
-		t.Errorf("a prompt of %d bytes that agy passes on whole is given as %.300q", len(whole), whole)
-	}
-
-	long := "x" + fits
-	content, file := given(long)
-	reaches := content[:min(passes, len(content))]
-	for _, told := range []string{"The end of this prompt is cut off", " " + file + ":", "- how to list a folder: ", "- how to search all files", "named in that file"} {
-		if !strings.Contains(reaches, told) {
-			t.Errorf("what reaches the reviewer does not say %q: %.1500q", told, reaches)
+	virtually(t, func(t *testing.T) {
+		const passes = 191985
+		w := newTrial(t)
+		started := standIns(t, nil)
+		reads, notes, err := ledgerHere()
+		must(t, err)
+		given := func(prompt string) (content, file string) {
+			t.Helper()
+			s := session{id: newUUID(), dir: w.child, prompt: prompt, reads: reads, notes: notes}
+			w.ask(t.Context(), Agent{Program: "agy", Limit: engine.Duration(time.Minute)}, s, nil)
+			var m struct{ Message struct{ Content string } }
+			must(t, json.Unmarshal([]byte(read(t, w.sessionDir(s.id), "stdin")), &m))
+			return m.Message.Content, filepath.Join(w.sessionDir(s.id), "prompt.md")
 		}
-	}
-	if held := read(t, filepath.Dir(file), filepath.Base(file)); held != long {
-		t.Errorf("the file holds %d bytes of the %d of the prompt", len(held), len(long))
-	}
-	args := started("agy")
-	var settings struct{ Permissions struct{ Allow []string } }
-	must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
-	if !slices.Contains(settings.Permissions.Allow, "read_file("+filepath.Dir(file)+")") {
-		t.Errorf("the reviewer may not read %s: %q", file, settings.Permissions.Allow)
-	}
+		short, _ := given("é\n")
+		fits := "é" + strings.Repeat("x", passes-len(short)) + "\n"
+
+		whole, file := given(fits)
+		if len(whole) != passes || !strings.HasPrefix(whole, fits+"- how to list") || strings.Contains(whole, "cut off") || strings.Contains(whole, file) {
+			t.Errorf("a prompt of %d bytes that agy passes on whole is given as %.300q", len(whole), whole)
+		}
+
+		long := "x" + fits
+		content, file := given(long)
+		reaches := content[:min(passes, len(content))]
+		for _, told := range []string{"The end of this prompt is cut off", " " + file + ":", "- how to list a folder: ", "- how to search all files", "named in that file"} {
+			if !strings.Contains(reaches, told) {
+				t.Errorf("what reaches the reviewer does not say %q: %.1500q", told, reaches)
+			}
+		}
+		if held := read(t, filepath.Dir(file), filepath.Base(file)); held != long {
+			t.Errorf("the file holds %d bytes of the %d of the prompt", len(held), len(long))
+		}
+		args := started("agy")
+		var settings struct{ Permissions struct{ Allow []string } }
+		must(t, json.Unmarshal([]byte(args[slices.Index(args, "--settings")+1]), &settings))
+		if !slices.Contains(settings.Permissions.Allow, "read_file("+filepath.Dir(file)+")") {
+			t.Errorf("the reviewer may not read %s: %q", file, settings.Permissions.Allow)
+		}
+	})
 }
 
 func agyRules(t *testing.T, s session) (allows, denies func(action, line string) bool) {
@@ -1132,34 +1154,36 @@ func TestAReviewerRunsNothingButTheCommandsForTheLedger(t *testing.T) {
 }
 
 func TestAReaderThatCannotBeHeldToItsFoldersIsNotStarted(t *testing.T) {
-	before := ownProgram
-	t.Cleanup(func() { ownProgram = before })
-	for _, program := range []string{"agy", "grok"} {
-		w := newTrial(t)
-		w.edit(agentsFile, `program = "grok"`, `program = "`+program+`"`)
-		w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "plan"`)
-		git(t, w.Root, "commit", "--quiet", "-am", "Start at the plan")
-		w.apply()
-		w.story("sto_1", "child")
-		must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
-		w.reported("sto_1", engine.Report{Verdict: engine.Passed})
-		started := filepath.Join(t.TempDir(), "started")
-		standIns(t, map[string]string{program: "touch '" + started + "'\n" + saysPassed[program]})
-		id := newUUID()
-		judge := func() engine.Report {
-			review := w.nextOf("sto_1")
-			review.Session = id
-			return w.runner(w.cold).Run(t.Context(), review)
+	virtually(t, func(t *testing.T) {
+		before := ownProgram
+		t.Cleanup(func() { ownProgram = before })
+		for _, program := range []string{"agy", "grok"} {
+			w := newTrial(t)
+			w.edit(agentsFile, `program = "grok"`, `program = "`+program+`"`)
+			w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "plan"`)
+			git(t, w.Root, "commit", "--quiet", "-am", "Start at the plan")
+			w.apply()
+			w.story("sto_1", "child")
+			must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
+			w.reported("sto_1", engine.Report{Verdict: engine.Passed})
+			started := filepath.Join(t.TempDir(), "started")
+			standIns(t, map[string]string{program: "touch '" + started + "'\n" + saysPassed[program]})
+			id := newUUID()
+			judge := func() engine.Report {
+				review := w.nextOf("sto_1")
+				review.Session = id
+				return w.runner(w.cold).Run(t.Context(), review)
+			}
+			ownProgram = func() (string, error) { return "/the work/satelle", nil }
+			if r := judge(); r.Verdict != engine.Cannot || !strings.Contains(r.Reason, `a reader cannot be held to its folders: the path "/the work/satelle" of satelle`) || exists(started) {
+				t.Errorf("%s: %+v, and it was started: %v", program, r, exists(started))
+			}
+			ownProgram = before
+			if r := judge(); r.Verdict != engine.Passed || !exists(started) || exists(filepath.Join(w.sessionDir(id), "start")) {
+				t.Errorf("%s: %+v, or the folder it started in is still there", program, r)
+			}
 		}
-		ownProgram = func() (string, error) { return "/the work/satelle", nil }
-		if r := judge(); r.Verdict != engine.Cannot || !strings.Contains(r.Reason, `a reader cannot be held to its folders: the path "/the work/satelle" of satelle`) || exists(started) {
-			t.Errorf("%s: %+v, and it was started: %v", program, r, exists(started))
-		}
-		ownProgram = before
-		if r := judge(); r.Verdict != engine.Passed || !exists(started) || exists(filepath.Join(w.sessionDir(id), "start")) {
-			t.Errorf("%s: %+v, or the folder it started in is still there", program, r)
-		}
-	}
+	})
 }
 
 func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {
@@ -1194,15 +1218,17 @@ func TestAgyRunsNothingButOneListingOrSearchAlone(t *testing.T) {
 }
 
 func TestTheLastWordsOfAProgramAreReadWithoutANewline(t *testing.T) {
-	w := newTrial(t)
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho first >&2\nprintf 'please sign in' >&2\nexit 1\n")
-	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	r := w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: bin}, nil)
-	if r.Reason != "claude ended with exit status 1: please sign in" {
-		t.Fatal(r.Reason)
-	}
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		bin := t.TempDir()
+		write(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho first >&2\nprintf 'please sign in' >&2\nexit 1\n")
+		must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		r := w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: bin}, nil)
+		if r.Reason != "claude ended with exit status 1: please sign in" {
+			t.Fatal(r.Reason)
+		}
+	})
 }
 
 func TestTrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {

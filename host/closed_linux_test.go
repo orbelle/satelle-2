@@ -59,7 +59,7 @@ func init() {
 }
 
 func TestAProgramThatStartsLeavesTheHandoverOfAnotherClosed(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it kills, starts or times real processes")
 	if os.Getuid() == 0 {
 		t.Skip("root can read every process")
 	}

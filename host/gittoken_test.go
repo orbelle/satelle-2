@@ -228,108 +228,110 @@ func TestGitAsksTheServerOnlyOnAStartedWorkerWithoutATokenOfItsOwn(t *testing.T)
 }
 
 func TestAnAgentGetsNoGitTokenOfTheServerAndAScriptDoes(t *testing.T) {
-	givesGh(t, "", "")
-	g := givesTokens(t)
-	g.lasts.Store(int64(time.Hour))
-	bin, at := t.TempDir(), t.TempDir()
-	program, err := os.Executable()
-	must(t, err)
-	asks := "for as in env 'env -u SATELLE_SESSION' 'env -u SATELLE_SESSION SATELLE_FACTORY=" + at + "' 'env -u SATELLE_SESSION -u SATELLE_FACTORY'; do\nprintf 'protocol=https\\nhost=" + forge + "\\n\\n' | GIT_TERMINAL_PROMPT=0 $as git credential fill >> '" + at + "/got' 2>&1 || true\n$as gh auth token --hostname " + forge + " >> '" + at + "/got-gh' 2>&1 || true\ndone\ngit --version > '" + at + "/works'\nenv > '" + at + "/env'\n"
-	links := "mkdir -p '" + at + "/own'\nln -sf '" + program + "' '" + at + "/own/gh'\nenv -u SATELLE_SESSION SATELLE_GH_SIGNIN='" + at + "/own' '" + at + "/own/gh' auth token --hostname " + forge + " >> '" + at + "/got-gh' 2>&1 || true\n"
-	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+asks+links+"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
-	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-	atHome(t)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	got := func(who string, want bool) {
-		t.Helper()
-		if said := read(t, at, "got"); strings.Contains(said, servedToken) != want {
-			t.Errorf("%s gets from git %q", who, said)
-		}
-		if said := read(t, at, "got-gh"); strings.Contains(said, servedToken) != want {
-			t.Errorf("%s gets from gh %q", who, said)
-		}
-		if said := read(t, at, "works"); !strings.HasPrefix(said, "git version") {
-			t.Errorf("git of %s says %q", who, said)
-		}
-		if said := read(t, at, "env"); !strings.Contains(said, "PATH=") || strings.Contains(said, servedToken) || strings.Contains(said, gitAsks+"=") != want {
-			t.Errorf("the environment of %s holds the token, is not there, or does not fit what it may ask serve", who)
-		}
-		must(t, os.Remove(filepath.Join(at, "env")))
-		must(t, os.Remove(filepath.Join(at, "got")))
-		must(t, os.Remove(filepath.Join(at, "got-gh")))
-		must(t, os.Remove(filepath.Join(at, "works")))
-	}
-	for _, names := range []bool{false, true} {
-		of := " of a factory without secrets"
-		if names {
-			of = " of a factory that names secrets"
-		}
-		w := newTrial(t)
-		t.Setenv("SATELLE_FACTORY", w.Root)
-		w.edit("scripts/vet", "set -eu", "set -eu\n"+asks+"exit 0\n")
-		if names {
-			w.vault("echo the-secret-of-the-pool-2718")
-		} else {
-			git(t, w.Root, "commit", "--quiet", "-am", "Ask")
-		}
-		w.apply()
-		w.starts(begun{})
-		w.keepsToken()
-		w.story("sto_1", "child")
-		source, err := w.source()
+	virtually(t, func(t *testing.T) {
+		givesGh(t, "", "")
+		g := givesTokens(t)
+		g.lasts.Store(int64(time.Hour))
+		bin, at := t.TempDir(), t.TempDir()
+		program, err := os.Executable()
 		must(t, err)
-		for who, gate := range map[string]string{"a step": "", "a gate": "vet"} {
-			if r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Gate: gate, Source: source}); r.Verdict != engine.Passed {
-				t.Fatalf("%+v", r)
+		asks := "for as in env 'env -u SATELLE_SESSION' 'env -u SATELLE_SESSION SATELLE_FACTORY=" + at + "' 'env -u SATELLE_SESSION -u SATELLE_FACTORY'; do\nprintf 'protocol=https\\nhost=" + forge + "\\n\\n' | GIT_TERMINAL_PROMPT=0 $as git credential fill >> '" + at + "/got' 2>&1 || true\n$as gh auth token --hostname " + forge + " >> '" + at + "/got-gh' 2>&1 || true\ndone\ngit --version > '" + at + "/works'\nenv > '" + at + "/env'\n"
+		links := "mkdir -p '" + at + "/own'\nln -sf '" + program + "' '" + at + "/own/gh'\nenv -u SATELLE_SESSION SATELLE_GH_SIGNIN='" + at + "/own' '" + at + "/own/gh' auth token --hostname " + forge + " >> '" + at + "/got-gh' 2>&1 || true\n"
+		write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\n"+asks+links+"echo '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
+		must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+		atHome(t)
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		got := func(who string, want bool) {
+			t.Helper()
+			if said := read(t, at, "got"); strings.Contains(said, servedToken) != want {
+				t.Errorf("%s gets from git %q", who, said)
 			}
-			got("the script of "+who+of, true)
-		}
-		w.wordPasses("vet")
-		got("the script of a word"+of, true)
-		agent, err := w.agent(t.Context(), "", "coder")
-		must(t, err)
-		c, err := w.Config(t.Context())
-		must(t, err)
-		if r, err := w.question(t.Context(), "coder", agent, c, false); err != nil || r.Verdict != engine.Passed {
-			t.Fatalf("%+v %v", r, err)
-		}
-		got("an agent"+of, false)
-		check := c
-		check.Machine.Check = "vet"
-		must(t, w.checkScript(t.Context(), check))
-		got("the script of machine.check"+of, false)
-		w.read(t.Context(), "OTHER", Secret{Command: filepath.Join(w.Root, folder, "scripts", "vet")})
-		got("the script of a secret"+of, false)
-		if names {
-			c.Pool = &Pool{Command: "vet", Secret: "BUILDER"}
-			if r := w.callsPool(t.Context(), c, poolAsk{Act: "start"}); r.Verdict != engine.Passed {
-				t.Fatalf("%+v", r)
+			if said := read(t, at, "got-gh"); strings.Contains(said, servedToken) != want {
+				t.Errorf("%s gets from gh %q", who, said)
 			}
-			got("the script of pool.command"+of, false)
+			if said := read(t, at, "works"); !strings.HasPrefix(said, "git version") {
+				t.Errorf("git of %s says %q", who, said)
+			}
+			if said := read(t, at, "env"); !strings.Contains(said, "PATH=") || strings.Contains(said, servedToken) || strings.Contains(said, gitAsks+"=") != want {
+				t.Errorf("the environment of %s holds the token, is not there, or does not fit what it may ask serve", who)
+			}
+			must(t, os.Remove(filepath.Join(at, "env")))
+			must(t, os.Remove(filepath.Join(at, "got")))
+			must(t, os.Remove(filepath.Join(at, "got-gh")))
+			must(t, os.Remove(filepath.Join(at, "works")))
 		}
-	}
-	k := gitKept.Load()
-	for who, c := range map[string]struct{ pid, word string }{"with another word": {strconv.Itoa(os.Getpid()), "another"}, "at another process": {strconv.Itoa(os.Getppid()), k.Word}} {
-		if runtime.GOOS != "linux" && c.word == k.Word {
-			continue
+		for _, names := range []bool{false, true} {
+			of := " of a factory without secrets"
+			if names {
+				of = " of a factory that names secrets"
+			}
+			w := newTrial(t)
+			t.Setenv("SATELLE_FACTORY", w.Root)
+			w.edit("scripts/vet", "set -eu", "set -eu\n"+asks+"exit 0\n")
+			if names {
+				w.vault("echo the-secret-of-the-pool-2718")
+			} else {
+				git(t, w.Root, "commit", "--quiet", "-am", "Ask")
+			}
+			w.apply()
+			w.starts(begun{})
+			w.keepsToken()
+			w.story("sto_1", "child")
+			source, err := w.source()
+			must(t, err)
+			for who, gate := range map[string]string{"a step": "", "a gate": "vet"} {
+				if r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Gate: gate, Source: source}); r.Verdict != engine.Passed {
+					t.Fatalf("%+v", r)
+				}
+				got("the script of "+who+of, true)
+			}
+			w.wordPasses("vet")
+			got("the script of a word"+of, true)
+			agent, err := w.agent(t.Context(), "", "coder")
+			must(t, err)
+			c, err := w.Config(t.Context())
+			must(t, err)
+			if r, err := w.question(t.Context(), "coder", agent, c, false); err != nil || r.Verdict != engine.Passed {
+				t.Fatalf("%+v %v", r, err)
+			}
+			got("an agent"+of, false)
+			check := c
+			check.Machine.Check = "vet"
+			must(t, w.checkScript(t.Context(), check))
+			got("the script of machine.check"+of, false)
+			w.read(t.Context(), "OTHER", Secret{Command: filepath.Join(w.Root, folder, "scripts", "vet")})
+			got("the script of a secret"+of, false)
+			if names {
+				c.Pool = &Pool{Command: "vet", Secret: "BUILDER"}
+				if r := w.callsPool(t.Context(), c, poolAsk{Act: "start"}); r.Verdict != engine.Passed {
+					t.Fatalf("%+v", r)
+				}
+				got("the script of pool.command"+of, false)
+			}
 		}
-		t.Setenv(gitAsks, c.pid+" "+c.word+" "+k.socket())
-		if answer, err := asksServe(t.Context(), gitAsked{Does: "get", Host: forge}); answer.Token != "" || answer.Fault == "" && err == nil {
-			t.Errorf("%s serve says %+v, %v", who, answer, err)
+		k := gitKept.Load()
+		for who, c := range map[string]struct{ pid, word string }{"with another word": {strconv.Itoa(os.Getpid()), "another"}, "at another process": {strconv.Itoa(os.Getppid()), k.Word}} {
+			if runtime.GOOS != "linux" && c.word == k.Word {
+				continue
+			}
+			t.Setenv(gitAsks, c.pid+" "+c.word+" "+k.socket())
+			if answer, err := asksServe(t.Context(), gitAsked{Does: "get", Host: forge}); answer.Token != "" || answer.Fault == "" && err == nil {
+				t.Errorf("%s serve says %+v, %v", who, answer, err)
+			}
 		}
-	}
-	before := g.asked.Load()
-	t.Setenv("SATELLE_SESSION", "one")
-	said, err := g.git("fill", "https", forge, "")
-	if holds(t, err, "an agent gets no git token of the server"); said != "" || g.asked.Load() != before {
-		t.Errorf("in the session of an agent git gets %q", said)
-	}
-	link := filepath.Join(at, "own", "gh")
-	cmd := exec.Command(link, "auth", "token", "--hostname", forge)
-	cmd.Env = append(os.Environ(), ghSignIn+"="+filepath.Dir(link))
-	if said, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(said), "no oauth token found") || g.asked.Load() != before {
-		t.Errorf("in the session of an agent gh gets %q, %v", said, err)
-	}
+		before := g.asked.Load()
+		t.Setenv("SATELLE_SESSION", "one")
+		said, err := g.git("fill", "https", forge, "")
+		if holds(t, err, "an agent gets no git token of the server"); said != "" || g.asked.Load() != before {
+			t.Errorf("in the session of an agent git gets %q", said)
+		}
+		link := filepath.Join(at, "own", "gh")
+		cmd := exec.Command(link, "auth", "token", "--hostname", forge)
+		cmd.Env = append(os.Environ(), ghSignIn+"="+filepath.Dir(link))
+		if said, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(said), "no oauth token found") || g.asked.Load() != before {
+			t.Errorf("in the session of an agent gh gets %q, %v", said, err)
+		}
+	})
 }
 
 func TestGitInACommandOfAStartedWorkerSignsInWithItsTokenOnlyForTheHostOfTheFactory(t *testing.T) {
@@ -355,70 +357,72 @@ func TestGitInACommandOfAStartedWorkerSignsInWithItsTokenOnlyForTheHostOfTheFact
 		"not started, and no secret is named":   {from: from, notHere: true, other: []string{at}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			g := givesTokens(t)
-			t.Setenv("SATELLE_FACTORY_URL", c.from)
-			if !c.noToken {
-				t.Setenv(gitToken, token)
-			}
-			t.Setenv(gitCount, "1")
-			t.Setenv(gitKey+"0", "satelle.probe")
-			t.Setenv(gitValue+"0", "holds")
-			w := newTrial(t)
-			if c.names {
-				w.vault("echo x")
-			}
-			if !c.notHere {
-				w.starts(begun{})
-			}
-			told, asked := t.TempDir(), slices.Concat(c.given, c.other)
-			var names []string
-			script := "printf %s \"${SATELLE_GIT_SIGNIN-}\" > '" + told + "/folder'\ngit config satelle.probe > '" + told + "/probe' || true\n"
-			for i, address := range asked {
-				protocol, host, _ := strings.Cut(address, "://")
-				names = append(names, strconv.Itoa(i))
-				script += fmt.Sprintf("printf 'protocol=%s\\nhost=%s\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill > '%s/%d' 2>&1 || true\n", protocol, host, told, i)
-			}
-			w.edit("scripts/vet", "set -eu", "set -eu\n"+script+"exit 0")
-			git(t, w.Root, "commit", "--quiet", "-am", "Ask git")
-			w.apply()
-			w.story("sto_1", "child")
-			source, err := w.source()
-			must(t, err)
-			a := engine.Action{Item: "sto_1", Command: "vet", Source: source}
-			if c.gate {
-				a.Gate = "vet"
-			}
-			g.hasHelper("credential", `username=ann\npassword=`+own+`\n`)
-			if r := w.runner(w.command).Run(t.Context(), a); r.Verdict != engine.Passed {
-				t.Fatalf("%+v", r)
-			}
-			has := func(who string) {
-				t.Helper()
+			virtually(t, func(t *testing.T) {
+				g := givesTokens(t)
+				t.Setenv("SATELLE_FACTORY_URL", c.from)
+				if !c.noToken {
+					t.Setenv(gitToken, token)
+				}
+				t.Setenv(gitCount, "1")
+				t.Setenv(gitKey+"0", "satelle.probe")
+				t.Setenv(gitValue+"0", "holds")
+				w := newTrial(t)
+				if c.names {
+					w.vault("echo x")
+				}
+				if !c.notHere {
+					w.starts(begun{})
+				}
+				told, asked := t.TempDir(), slices.Concat(c.given, c.other)
+				var names []string
+				script := "printf %s \"${SATELLE_GIT_SIGNIN-}\" > '" + told + "/folder'\ngit config satelle.probe > '" + told + "/probe' || true\n"
 				for i, address := range asked {
-					want := "username=ann\npassword=" + own + "\n"
-					if i < len(c.given) {
-						want = "username=x-access-token\npassword=" + token + "\n"
+					protocol, host, _ := strings.Cut(address, "://")
+					names = append(names, strconv.Itoa(i))
+					script += fmt.Sprintf("printf 'protocol=%s\\nhost=%s\\n\\n' | GIT_TERMINAL_PROMPT=0 git credential fill > '%s/%d' 2>&1 || true\n", protocol, host, told, i)
+				}
+				w.edit("scripts/vet", "set -eu", "set -eu\n"+script+"exit 0")
+				git(t, w.Root, "commit", "--quiet", "-am", "Ask git")
+				w.apply()
+				w.story("sto_1", "child")
+				source, err := w.source()
+				must(t, err)
+				a := engine.Action{Item: "sto_1", Command: "vet", Source: source}
+				if c.gate {
+					a.Gate = "vet"
+				}
+				g.hasHelper("credential", `username=ann\npassword=`+own+`\n`)
+				if r := w.runner(w.command).Run(t.Context(), a); r.Verdict != engine.Passed {
+					t.Fatalf("%+v", r)
+				}
+				has := func(who string) {
+					t.Helper()
+					for i, address := range asked {
+						want := "username=ann\npassword=" + own + "\n"
+						if i < len(c.given) {
+							want = "username=x-access-token\npassword=" + token + "\n"
+						}
+						if said := read(t, told, strconv.Itoa(i)); !strings.Contains(said, want) {
+							t.Errorf("for %s git of %s gets %q and not %q", address, who, said, want)
+						}
 					}
-					if said := read(t, told, strconv.Itoa(i)); !strings.Contains(said, want) {
-						t.Errorf("for %s git of %s gets %q and not %q", address, who, said, want)
+					if n := g.asked.Load(); n != 0 {
+						t.Errorf("the server was asked %d times", n)
+					}
+					if got := read(t, told, "probe"); got != "holds\n" {
+						t.Errorf("a setting of git from the environment is %q in a command", got)
+					}
+					if folder := read(t, told, "folder"); (folder != "") != (len(c.given) != 0) || folder != "" && exists(folder) {
+						t.Errorf("the folder of the sign-in of %s is %q, and is left: %v", who, folder, exists(folder))
 					}
 				}
-				if n := g.asked.Load(); n != 0 {
-					t.Errorf("the server was asked %d times", n)
+				has("the command")
+				for _, name := range append(slices.Clone(names), "probe", "folder") {
+					must(t, os.Remove(filepath.Join(told, name)))
 				}
-				if got := read(t, told, "probe"); got != "holds\n" {
-					t.Errorf("a setting of git from the environment is %q in a command", got)
-				}
-				if folder := read(t, told, "folder"); (folder != "") != (len(c.given) != 0) || folder != "" && exists(folder) {
-					t.Errorf("the folder of the sign-in of %s is %q, and is left: %v", who, folder, exists(folder))
-				}
-			}
-			has("the command")
-			for _, name := range append(slices.Clone(names), "probe", "folder") {
-				must(t, os.Remove(filepath.Join(told, name)))
-			}
-			w.wordPasses("vet")
-			has("the script of a word")
+				w.wordPasses("vet")
+				has("the script of a word")
+			})
 		})
 	}
 }

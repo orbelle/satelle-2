@@ -19,7 +19,6 @@ import (
 	"modernc.org/sqlite"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -191,199 +190,209 @@ func countsGit(t *testing.T) (started func() []string) {
 }
 
 func TestAPrimeStartsNoGitForFilesThatItHolds(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.apply()
-	p := w.story("sto_1", "")
-	write(t, filepath.Join(p.dir, "a.txt"), "x\n")
-	made := w.revision("sto_1")
-	past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
-	must(t, err)
-	must(t, past.Revise("sto_1", made, satelle))
-	must(t, w.Book.Follow())
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
-	offers := func() offer { return w.offerWith(t.Context(), nil).Said() }
-	testutil.Until(t, fileTick, "files that are there are not asked for again", func() bool {
-		started()
-		if o := offers(); len(o.Files) != 0 {
-			t.Fatalf("the prime lacks %v", o.Files)
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		w := newSmall(t)
+		w.apply()
+		p := w.story("sto_1", "")
+		write(t, filepath.Join(p.dir, "a.txt"), "x\n")
+		made := w.revision("sto_1")
+		past, err := engine.Open(w.store, "nut", func() time.Time { return time.Now().Add(-time.Hour) })
+		must(t, err)
+		must(t, past.Revise("sto_1", made, satelle))
+		must(t, w.Book.Follow())
+		w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true}})
+		offers := func() offer { return w.offerWith(t.Context(), nil).Said() }
+		testutil.Until(t, fileTick, "files that are there are not asked for again", func() bool {
+			started()
+			if o := offers(); len(o.Files) != 0 {
+				t.Fatalf("the prime lacks %v", o.Files)
+			}
+			return !slices.ContainsFunc(started(), func(did string) bool { return strings.Contains(did, made.ID) })
+		}, func() string { return "git is asked each time" })
+		object := filepath.Join(p.gitDir, "objects", made.ID[:2], made.ID[2:])
+		must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
+		before := time.Now().Add(-time.Hour)
+		must(t, os.Chtimes(filepath.Dir(object), before, before))
+		if o := offers(); !slices.Equal(o.Files, []string{"sto_1"}) {
+			t.Errorf("once they are gone the prime lacks %v", o.Files)
 		}
-		return !slices.ContainsFunc(started(), func(did string) bool { return strings.Contains(did, made.ID) })
-	}, func() string { return "git is asked each time" })
-	object := filepath.Join(p.gitDir, "objects", made.ID[:2], made.ID[2:])
-	must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
-	before := time.Now().Add(-time.Hour)
-	must(t, os.Chtimes(filepath.Dir(object), before, before))
-	if o := offers(); !slices.Equal(o.Files, []string{"sto_1"}) {
-		t.Errorf("once they are gone the prime lacks %v", o.Files)
-	}
+	})
 }
 
 func TestAnIdleTurnDoesTheSameWorkWithALongLedger(t *testing.T) {
-	started := countsGit(t)
-	type work struct {
-		events int64
-		git    int
-	}
-	cost := map[int][]work{}
-	for _, old := range []int{few, more} {
-		s := newSite(t, cloudtest.Migrated(t))
-		w := newSmall(t)
-		w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"one\"\n[machine]")
-		w.edit(configFile, "[repositories.child]\n", "[repositories.child]\nsecrets = [\"ONE\"]\n")
-		w.put(map[string]string{
-			"workflows/rests.toml": "name = \"rests\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n",
-			"workflows/lacks.toml": "name = \"lacks\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n",
-			"scripts/one":          "#!/bin/sh\nexit 1\n",
-		})
-		w.upstream("origin", "main")
-		w.hasFinished(old)
-		m, _ := s.pairOf(w)
-		j, err := m.joined()
-		must(t, err)
-		m.role.know(append(j.Hosts, cloud.Host{ID: j.Hosts[0].ID + 100, Machine: "another"}))
-		m.role.set(false, true, 1, time.Now().Add(time.Hour))
-		for _, workflow := range []string{"rests", "lacks"} {
-			id := "sto_" + workflow
-			must(t, m.Book.Create(id, engine.Created{Title: workflow, Repository: "child", Workflow: workflow}, ann))
-			p, err := m.made(t.Context(), id)
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		type work struct {
+			events int64
+			git    int
+		}
+		cost := map[int][]work{}
+		for _, old := range []int{few, more} {
+			s := memorySite(t)
+			w := newSmall(t)
+			w.edit(configFile, "[machine]", "[secrets.ONE]\ncommand = \"one\"\n[machine]")
+			w.edit(configFile, "[repositories.child]\n", "[repositories.child]\nsecrets = [\"ONE\"]\n")
+			w.put(map[string]string{
+				"workflows/rests.toml": "name = \"rests\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n",
+				"workflows/lacks.toml": "name = \"lacks\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+				"scripts/one":          "#!/bin/sh\nexit 1\n",
+			})
+			w.upstream("origin", "main")
+			w.hasFinished(old)
+			m, _ := s.pairOf(w)
+			j, err := m.joined()
 			must(t, err)
-			m.commit(p, workflow)
-		}
-		m.countsEvents()
-		tell := func(s string) { t.Logf("with %d old stories: %s", old, s) }
-		turn, err := m.shift(t.Context(), os.Args[0], m.line, tell)
-		must(t, err)
-		rounds := m.rounds(os.Args[0], tell, func(do func()) { do() })
-		parts := []func(){
-			func() { must(t, turn.loop.Settle(t.Context())) },
-			func() { must(t, m.take(t.Context(), nil)) },
-			func() {
-				must(t, (&watch{f: m.Factory, began: time.Now(), tell: tell, asking: map[string]bool{}}).look(t.Context()))
-			},
-		}
-		for _, r := range rounds {
-			parts = append(parts, func() { r.do(t.Context()) })
-		}
-		for range 3 {
-			for _, does := range parts {
-				does()
+			m.role.know(append(j.Hosts, cloud.Host{ID: j.Hosts[0].ID + 100, Machine: "another"}))
+			m.role.set(false, true, 1, time.Now().Add(time.Hour))
+			for _, workflow := range []string{"rests", "lacks"} {
+				id := "sto_" + workflow
+				must(t, m.Book.Create(id, engine.Created{Title: workflow, Repository: "child", Workflow: workflow}, ann))
+				p, err := m.made(t.Context(), id)
+				must(t, err)
+				m.commit(p, workflow)
 			}
-		}
-		m.Book.View(func(_ engine.Applied, state engine.State) {
-			for id, it := range state.Items {
-				if it.Ended {
-					state.Items[id] = nil
+			m.countsEvents()
+			tell := func(s string) { t.Logf("with %d old stories: %s", old, s) }
+			turn, err := m.shift(t.Context(), os.Args[0], m.line, tell)
+			must(t, err)
+			rounds := m.rounds(os.Args[0], tell, func(do func()) { do() })
+			parts := []func(){
+				func() { must(t, turn.loop.Settle(t.Context())) },
+				func() { must(t, m.take(t.Context(), nil)) },
+				func() {
+					must(t, (&watch{f: m.Factory, began: time.Now(), tell: tell, asking: map[string]bool{}}).look(t.Context()))
+				},
+			}
+			for _, r := range rounds {
+				parts = append(parts, func() { r.do(t.Context()) })
+			}
+			reachesRealTime()
+			for range 3 {
+				for _, does := range parts {
+					does()
 				}
 			}
-		})
-		m.compared, m.swept = time.Time{}, time.Time{}
-		started()
-		for _, does := range parts {
-			events := eventsBy(does)
-			cost[old] = append(cost[old], work{events, len(started())})
-		}
-		for _, id := range []string{"sto_rests", "sto_lacks"} {
-			if it, err := m.item(id); err != nil || it.Ended || it.Revision.ID == "" || it.Tries[""] != 0 {
-				t.Errorf("%s does not wait: %+v %v", id, it, err)
+			m.Book.View(func(_ engine.Applied, state engine.State) {
+				for id, it := range state.Items {
+					if it.Ended {
+						state.Items[id] = nil
+					}
+				}
+			})
+			m.compared, m.swept = time.Time{}, time.Time{}
+			started()
+			for _, does := range parts {
+				events := eventsBy(does)
+				cost[old] = append(cost[old], work{events, len(started())})
+			}
+			for _, id := range []string{"sto_rests", "sto_lacks"} {
+				if it, err := m.item(id); err != nil || it.Ended || it.Revision.ID == "" || it.Tries[""] != 0 {
+					t.Errorf("%s does not wait: %+v %v", id, it, err)
+				}
+			}
+			if n := cost[old][0].git; n != 0 {
+				t.Errorf("a look at two worktrees in which nothing changed starts git %d times", n)
 			}
 		}
-		if n := cost[old][0].git; n != 0 {
-			t.Errorf("a look at two worktrees in which nothing changed starts git %d times", n)
+		if !slices.Equal(cost[few], cost[more]) {
+			t.Errorf("the parts of an idle turn read these events and start git so often: %v after %d old stories, and %v after %d", cost[few], few, cost[more], more)
 		}
-	}
-	if !slices.Equal(cost[few], cost[more]) {
-		t.Errorf("the parts of an idle turn read these events and start git so often: %v after %d old stories, and %v after %d", cost[few], few, cost[more], more)
-	}
+	})
 }
 
 func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n"})
-	const items = 500
-	ids := make(chan string, items)
-	for i := range items {
-		id := fmt.Sprintf("sto_%d", i)
-		must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
-		write(t, filepath.Join(w.workDir(id), "paper"), id+"\n")
-		ids <- id
-	}
-	close(ids)
-	var all sync.WaitGroup
-	for range 8 {
-		all.Go(func() {
-			for id := range ids {
-				r, err := w.Revision(t.Context(), id)
-				if err == nil {
-					err = w.Book.Revise(id, r, satelle)
-				}
-				if err != nil {
-					t.Errorf("%s: %v", id, err)
-				}
-			}
-		})
-	}
-	all.Wait()
-	turn, err := w.shift(t.Context(), os.Args[0], "2.0.0", func(s string) { t.Log(s) })
-	must(t, err)
-	startsNone(t, started, func() { must(t, turn.loop.Settle(t.Context())) })
-	for i := range items {
-		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
-			t.Fatalf("it is not open with its revision: %+v %v", it, err)
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		w := newSmall(t)
+		w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n"})
+		const items = 500
+		ids := make(chan string, items)
+		for i := range items {
+			id := fmt.Sprintf("sto_%d", i)
+			must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
+			write(t, filepath.Join(w.workDir(id), "paper"), id+"\n")
+			ids <- id
 		}
-	}
+		close(ids)
+		var all sync.WaitGroup
+		for range 8 {
+			all.Go(func() {
+				for id := range ids {
+					r, err := w.Revision(t.Context(), id)
+					if err == nil {
+						err = w.Book.Revise(id, r, satelle)
+					}
+					if err != nil {
+						t.Errorf("%s: %v", id, err)
+					}
+				}
+			})
+		}
+		all.Wait()
+		turn, err := w.shift(t.Context(), os.Args[0], "2.0.0", func(s string) { t.Log(s) })
+		must(t, err)
+		reachesRealTime()
+		startsNone(t, started, func() { must(t, turn.loop.Settle(t.Context())) })
+		for i := range items {
+			if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
+				t.Fatalf("it is not open with its revision: %+v %v", it, err)
+			}
+		}
+	})
 }
 
 func TestAServeWithAStateThatFitsReadsOnlyTheLaterEventsUntilItsFirstStep(t *testing.T) {
-	for what, member := range map[string]func(*trial) *member{
-		"alone": func(w *trial) *member { return &member{trial: w, line: "satelle test", stop: func() {}} },
-		"as the lead that has joined": func(w *trial) *member {
-			m := newSite(t, cloudtest.Migrated(t)).member(w, false)
-			_, err := m.Join(t.Context(), m.server, "")
-			must(t, err)
-			m.serve()
-			m.says("this machine is prime under number")
-			m.sentAll()
-			m.stop()
-			return m
-		},
-	} {
-		t.Run(what, func(t *testing.T) {
-			w := newSmall(t)
-			w.apply()
-			w.hasFinished(more)
-			m := member(w)
-			f, err := Read(w.Root, &Opener{Form: "mine"})
-			must(t, errors.Join(err, f.Close()))
-			kept, err := w.keptAt()
-			must(t, err)
-			m.raise("sto_1")
-			must(t, m.Close())
-			f = newFactory(m.Root)
-			store, err := OpenStore(f.runtime("ledger.db"))
-			must(t, err)
-			f.store = store
-			m.Factory = f
-			m.countsEvents()
-			if all := sequencesBy(func() { store.newest(1) }); all[kept.sequence+1] == 0 {
-				t.Fatalf("what is read is not counted: %v", all)
-			}
-			read := sequencesBy(func() {
-				m.Factory, err = f.opened(store, goesOnOrReads(&Opener{Form: "mine"}))
+	virtually(t, func(t *testing.T) {
+		for what, member := range map[string]func(*trial) *member{
+			"alone": func(w *trial) *member { return &member{trial: w, line: "satelle test", stop: func() {}} },
+			"as the lead that has joined": func(w *trial) *member {
+				m := memorySite(t).member(w, false)
+				_, err := m.Join(t.Context(), m.server, "")
 				must(t, err)
 				m.serve()
-				m.until("it works", func() bool { return m.ended("sto_1") })
+				m.says("this machine is prime under number")
+				m.sentAll()
 				m.stop()
-			})
-			for sequence, times := range read {
-				if sequence < kept.sequence {
-					t.Errorf("event %d is read %d times, and the state is of event %d", sequence, times, kept.sequence)
+				return m
+			},
+		} {
+			asPart(t, what, func(t *testing.T) {
+				w := newSmall(t)
+				w.apply()
+				w.hasFinished(more)
+				m := member(w)
+				f, err := Read(w.Root, &Opener{Form: "mine"})
+				must(t, errors.Join(err, f.Close()))
+				kept, err := w.keptAt()
+				must(t, err)
+				m.raise("sto_1")
+				must(t, m.Close())
+				f = newFactory(m.Root)
+				store, err := OpenStore(f.runtime("ledger.db"))
+				must(t, err)
+				f.store = store
+				m.Factory = f
+				m.countsEvents()
+				if all := sequencesBy(func() { store.newest(1) }); all[kept.sequence+1] == 0 {
+					t.Fatalf("what is read is not counted: %v", all)
 				}
-			}
-			if read[kept.sequence+1] == 0 {
-				t.Errorf("no later event is read: %v", read)
-			}
-		})
-	}
+				read := sequencesBy(func() {
+					m.Factory, err = f.opened(store, goesOnOrReads(&Opener{Form: "mine"}))
+					must(t, err)
+					m.serve()
+					m.until("it works", func() bool { return m.ended("sto_1") })
+					m.stop()
+				})
+				for sequence, times := range read {
+					if sequence < kept.sequence {
+						t.Errorf("event %d is read %d times, and the state is of event %d", sequence, times, kept.sequence)
+					}
+				}
+				if read[kept.sequence+1] == 0 {
+					t.Errorf("no later event is read: %v", read)
+				}
+			})
+		}
+	})
 }

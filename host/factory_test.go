@@ -409,40 +409,42 @@ func TestAnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
 }
 
 func TestWhatRunsIsForItsOwnerAlone(t *testing.T) {
-	w := newTrial(t)
-	must(t, os.Chmod(w.runtime(), 0o755))
-	must(t, os.Chmod(w.runtime("ledger.db"), 0o644))
-	must(t, w.Close())
-	f, err := Open(w.Root)
-	must(t, err)
-	w.Factory = f
-	w.apply()
-	w.story("sto_1", "child")
-	w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Source: git(t, w.Root, "rev-parse", "HEAD")})
-	w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: "s", dir: w.child, prompt: "a prompt"}, nil)
-	held, err := w.lock()
-	must(t, err)
-	defer held.Close()
-	if info, _ := os.Stat(w.runtime()); info.Mode().Perm() != 0o700 {
-		t.Errorf("the folder is %o", info.Mode().Perm())
-	}
-	read := 0
-	must(t, filepath.WalkDir(w.runtime(), func(path string, d os.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			if d.Name() == "commits" || filepath.Dir(path) == w.runtime("work") {
-				return filepath.SkipDir
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		must(t, os.Chmod(w.runtime(), 0o755))
+		must(t, os.Chmod(w.runtime("ledger.db"), 0o644))
+		must(t, w.Close())
+		f, err := Open(w.Root)
+		must(t, err)
+		w.Factory = f
+		w.apply()
+		w.story("sto_1", "child")
+		w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Source: git(t, w.Root, "rev-parse", "HEAD")})
+		w.ask(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, session{id: "s", dir: w.child, prompt: "a prompt"}, nil)
+		held, err := w.lock()
+		must(t, err)
+		defer held.Close()
+		if info, _ := os.Stat(w.runtime()); info.Mode().Perm() != 0o700 {
+			t.Errorf("the folder is %o", info.Mode().Perm())
+		}
+		read := 0
+		must(t, filepath.WalkDir(w.runtime(), func(path string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				if d.Name() == "commits" || filepath.Dir(path) == w.runtime("work") {
+					return filepath.SkipDir
+				}
+				return err
 			}
-			return err
+			read++
+			if info, _ := d.Info(); info.Mode().Perm() != 0o600 {
+				t.Errorf("%s is %o", path, info.Mode().Perm())
+			}
+			return nil
+		}))
+		if read < 7 {
+			t.Fatalf("only %d files were looked at", read)
 		}
-		read++
-		if info, _ := d.Info(); info.Mode().Perm() != 0o600 {
-			t.Errorf("%s is %o", path, info.Mode().Perm())
-		}
-		return nil
-	}))
-	if read < 7 {
-		t.Fatalf("only %d files were looked at", read)
-	}
+	})
 }
 
 func TestAScriptIsReadFromTheCommitOfTheStory(t *testing.T) {

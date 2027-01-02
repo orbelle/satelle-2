@@ -173,7 +173,7 @@ func (h hirings) entries(operation string) (all []engine.PoolAnswer) {
 
 func (h hirings) isCalled(name string) {
 	h.t.Helper()
-	cloudtest.Exec(h.t, h.Owner, fmt.Sprintf("UPDATE cloud.credentials SET machine = '%s' WHERE id = 1", name))
+	h.memory.Renamed(1, name, cloud.ByPerson)
 	h.a.until("the prime is called "+name, func() bool { return cloud.NameOf(h.a.role.known(), 1) == name })
 }
 
@@ -200,7 +200,7 @@ func (h hirings) busy(id string) {
 }
 
 func TestAMachineIsStartedForWorkThatNoMachineHasRoomForUpToTheMost(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 	h := newSite(t, cloudtest.Migrated(t)).hires(1, "1h", "", "", "orchestrator", "builder")
 	h.a.keeps("a-value-of-one-4801")
 	h.busy("sto_1")
@@ -256,43 +256,47 @@ func TestAMachineIsStartedForWorkThatNoMachineHasRoomForUpToTheMost(t *testing.T
 
 func TestAMachineOnItsWayCountsForOneWaitingItem(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(2, "1h", "", "", "orchestrator", "builder")
-	s.onlyWorks(h.a, 2, "builder-new1")
-	h.hosts[1].stop()
-	h.a.until("the other machine has ended", func() bool {
-		return slices.ContainsFunc(h.a.role.known(), func(o cloud.Host) bool { said, _ := offered(o); return o.ID == 2 && said.Stops && !serves(o) })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(2, "1h", "", "", "orchestrator", "builder")
+		s.onlyWorks(h.a, 2, "builder-new1")
+		h.hosts[1].stop()
+		h.a.until("the other machine has ended", func() bool {
+			return slices.ContainsFunc(h.a.role.known(), func(o cloud.Host) bool { said, _ := offered(o); return o.ID == 2 && said.Stops && !serves(o) })
+		})
+		h.a.keeps("a-value-of-one-4802")
+		h.busy("sto_1")
+		h.a.raise("sto_2")
+		h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
+		h.staysSo("start builder")
+		h.a.raise("sto_3")
+		h.shows(PoolRole{Role: "builder", Waiting: 2, There: 2, Coming: 2, Wanted: 2, Most: 2})
+		h.staysSo("start builder", "start builder")
+		h.open("sto_1", "sto_2", "sto_3")
 	})
-	h.a.keeps("a-value-of-one-4802")
-	h.busy("sto_1")
-	h.a.raise("sto_2")
-	h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
-	h.staysSo("start builder")
-	h.a.raise("sto_3")
-	h.shows(PoolRole{Role: "builder", Waiting: 2, There: 2, Coming: 2, Wanted: 2, Most: 2})
-	h.staysSo("start builder", "start builder")
-	h.open("sto_1", "sto_2", "sto_3")
 }
 
 func TestNoMachineIsStartedForWorkThatWaitsForSomethingElse(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 5
-	h := s.hires(1, "1h", "secrets = [\"TWO\"]\n[parallel]\nlimit = 2\n", "[depends]\ntag = \"after\"\nmet_by = [\"last\"]\n", "orchestrator", "builder")
-	h.isCalled("builder-1")
-	h.has("machines", "builder-1 builder\n")
-	h.a.keeps("a-value-of-one-4803")
-	h.busy("sto_1")
-	h.a.raiseAs("sto_asks", "child", "asks")
-	h.a.raiseAs("sto_sealed", "child", "sealed")
-	h.a.waits("sto_sealed", "it has not got secret TWO")
-	must(t, h.a.Book.Create("sto_2", engine.Created{Title: "after another", Repository: "child", Tags: []string{"after:sto_1"}}, ann))
-	h.needsNoMachine()
-	h.busy("sto_3")
-	h.a.raise("sto_4")
-	h.a.lists("sto_4", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
-	h.needsNoMachine()
-	h.open("sto_1", "sto_2", "sto_3", "sto_4")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.items = 5
+		h := s.hires(1, "1h", "secrets = [\"TWO\"]\n[parallel]\nlimit = 2\n", "[depends]\ntag = \"after\"\nmet_by = [\"last\"]\n", "orchestrator", "builder")
+		h.isCalled("builder-1")
+		h.has("machines", "builder-1 builder\n")
+		h.a.keeps("a-value-of-one-4803")
+		h.busy("sto_1")
+		h.a.raiseAs("sto_asks", "child", "asks")
+		h.a.raiseAs("sto_sealed", "child", "sealed")
+		h.a.waits("sto_sealed", "it has not got secret TWO")
+		must(t, h.a.Book.Create("sto_2", engine.Created{Title: "after another", Repository: "child", Tags: []string{"after:sto_1"}}, ann))
+		h.needsNoMachine()
+		h.busy("sto_3")
+		h.a.raise("sto_4")
+		h.a.lists("sto_4", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
+		h.needsNoMachine()
+		h.open("sto_1", "sto_2", "sto_3", "sto_4")
+	})
 }
 
 func TestNoMachineIsStartedWhileOneWithTheRoleIsNotReadyYet(t *testing.T) {
@@ -366,20 +370,22 @@ func TestNoMachineIsStartedWhileOneWithTheRoleIsNotReadyYet(t *testing.T) {
 
 func TestWorkWhoseAgentIsAtItsLimitWaitsForNoMachine(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(1, "1h", "", "", "orchestrator", "builder")
-	h.a.put(map[string]string{agentsFile: coder, "skills/do.md": "Do it.\n", "workflows/asks.toml": fmt.Sprintf(onlyFirst, "asks", "agent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]")})
-	h.a.keeps("a-value-of-one-4811")
-	h.busy("sto_1")
-	h.a.raiseAs("sto_2", "child", "asks")
-	h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
-	account := engine.AtMachine{Account: engine.Account{Agent: "coder", Program: "claude", Model: "coder"}}
-	must(t, h.a.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: account, Until: time.Now().Add(time.Hour), Named: true}, satelle))
-	h.shows(PoolRole{Role: "builder", There: 1, Coming: 1, Wanted: 1, Most: 2})
-	h.a.raise("sto_3")
-	h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
-	h.staysSo("start builder")
-	h.open("sto_1", "sto_3")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(1, "1h", "", "", "orchestrator", "builder")
+		h.a.put(map[string]string{agentsFile: coder, "skills/do.md": "Do it.\n", "workflows/asks.toml": fmt.Sprintf(onlyFirst, "asks", "agent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]")})
+		h.a.keeps("a-value-of-one-4811")
+		h.busy("sto_1")
+		h.a.raiseAs("sto_2", "child", "asks")
+		h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
+		account := engine.AtMachine{Account: engine.Account{Agent: "coder", Program: "claude", Model: "coder"}}
+		must(t, h.a.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: account, Until: time.Now().Add(time.Hour), Named: true}, satelle))
+		h.shows(PoolRole{Role: "builder", There: 1, Coming: 1, Wanted: 1, Most: 2})
+		h.a.raise("sto_3")
+		h.shows(PoolRole{Role: "builder", Waiting: 1, There: 1, Coming: 1, Wanted: 1, Most: 2})
+		h.staysSo("start builder")
+		h.open("sto_1", "sto_3")
+	})
 }
 
 func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *testing.T) {
@@ -422,79 +428,81 @@ func TestAMachineWithoutWorkIsGivenNothingNewAndThenStoppedDownToTheFewest(t *te
 
 func TestAMachineWithWorkThePrimeAndOneThatTheListLacksAreNotStopped(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(3, "2s", "", "", "orchestrator")
-	s.onlyWorks(h.a, 2, "builder-1")
-	s.onlyWorks(h.a, 3, "of-a-person")
-	h.busy("sto_1")
-	h.busy("sto_2")
-	works, rests := "sto_1", "sto_2"
-	if h.a.runs("sto_1") != "host 2" {
-		works, rests = rests, works
-	}
-	h.open(rests)
-	h.has("machines", h.a.fullName()+" builder\nbuilder-1 builder\n")
-	h.a.keeps("a-value-of-one-4805")
-	h.shows(PoolRole{Role: "builder", There: 2, Wanted: 2, Most: 2})
-	h.idleFor("host 3", 2*time.Second)
-	h.idleFor("host 1", 2*time.Second)
-	h.staysSo()
-	h.open(works)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(3, "2s", "", "", "orchestrator")
+		s.onlyWorks(h.a, 2, "builder-1")
+		s.onlyWorks(h.a, 3, "of-a-person")
+		h.busy("sto_1")
+		h.busy("sto_2")
+		works, rests := "sto_1", "sto_2"
+		if h.a.runs("sto_1") != "host 2" {
+			works, rests = rests, works
+		}
+		h.open(rests)
+		h.has("machines", h.a.fullName()+" builder\nbuilder-1 builder\n")
+		h.a.keeps("a-value-of-one-4805")
+		h.shows(PoolRole{Role: "builder", There: 2, Wanted: 2, Most: 2})
+		h.idleFor("host 3", 2*time.Second)
+		h.idleFor("host 1", 2*time.Second)
+		h.staysSo()
+		h.open(works)
 
-	type heldBy struct {
-		does  func(*trial, *offer)
-		idle  bool
-		prime bool
-		says  string
-	}
-	cases := map[string]heldBy{
-		"a result that is not sent": {does: func(_ *trial, o *offer) { o.Drains = []string{"sto_7"} }, says: "it has work"},
-		"a record that is not sent": {does: func(_ *trial, o *offer) { o.Unsent = "story sto_7" }, says: "it has work"},
-		"a check":                   {does: func(w *trial, _ *offer) { w.share.leases = []cloud.Lease{{ID: 1, Host: 2}} }, says: "it has work"},
-		"the lead":                  {does: func(*trial, *offer) {}, idle: true, prime: true, says: "it is prime"},
-		"nothing":                   {does: func(*trial, *offer) {}, idle: true},
-	}
-	check := func(act, what string, c heldBy) {
-		w := newSmall(t)
-		w.apply()
-		var o offer
-		c.does(w, &o)
-		w.joinedBy(map[string]offer{"builder-1": o})
-		if c.prime {
-			hosts := slices.Clone(w.role.known())
-			hosts[1].Prime = true
-			w.role.know(hosts)
+		type heldBy struct {
+			does  func(*trial, *offer)
+			idle  bool
+			prime bool
+			says  string
 		}
-		config, err := w.Config(t.Context())
-		must(t, err)
-		w.hiring.begins(true, 1)
-		now := time.Now()
-		w.seesIdle(config, now)
-		if _, idle := w.hiring.idle["host 2"]; idle != c.idle {
-			t.Errorf("with %s the machine counts as idle: %v", what, idle)
+		cases := map[string]heldBy{
+			"a result that is not sent": {does: func(_ *trial, o *offer) { o.Drains = []string{"sto_7"} }, says: "it has work"},
+			"a record that is not sent": {does: func(_ *trial, o *offer) { o.Unsent = "story sto_7" }, says: "it has work"},
+			"a check":                   {does: func(w *trial, _ *offer) { w.share.leases = []cloud.Lease{{ID: 1, Host: 2}} }, says: "it has work"},
+			"the lead":                  {does: func(*trial, *offer) {}, idle: true, prime: true, says: "it is prime"},
+			"nothing":                   {does: func(*trial, *offer) {}, idle: true},
 		}
-		must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: act, Role: "builder", Machine: "builder-1", Worker: "host 2", Host: "host 1"}, satelle))
-		var open *engine.OpenPoolCall
-		w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
-		ask := w.callOpen(config, open, "", time.Hour, now)
-		w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
-		if handed := ask != nil; handed != (c.says == "") || handed != (open != nil) {
-			t.Errorf("with %s the %s is handed on: %v, and open: %v", what, act, handed, open != nil)
+		check := func(act, what string, c heldBy) {
+			w := newSmall(t)
+			w.apply()
+			var o offer
+			c.does(w, &o)
+			w.joinedBy(map[string]offer{"builder-1": o})
+			if c.prime {
+				hosts := slices.Clone(w.role.known())
+				hosts[1].Prime = true
+				w.role.know(hosts)
+			}
+			config, err := w.Config(t.Context())
+			must(t, err)
+			w.hiring.begins(true, 1)
+			now := time.Now()
+			w.seesIdle(config, now)
+			if _, idle := w.hiring.idle["host 2"]; idle != c.idle {
+				t.Errorf("with %s the machine counts as idle: %v", what, idle)
+			}
+			must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: act, Role: "builder", Machine: "builder-1", Worker: "host 2", Host: "host 1"}, satelle))
+			var open *engine.OpenPoolCall
+			w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
+			ask := w.callOpen(config, open, "", time.Hour, now)
+			w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
+			if handed := ask != nil; handed != (c.says == "") || handed != (open != nil) {
+				t.Errorf("with %s the %s is handed on: %v, and open: %v", what, act, handed, open != nil)
+			}
+			events, err := w.store.Read(0)
+			must(t, err)
+			if last := events[len(events)-1]; c.says != "" && !strings.Contains(last.Evidence, "not called: "+c.says) {
+				t.Errorf("with %s the %s ends in the ledger as %+v", what, act, last)
+			}
 		}
-		events, err := w.store.Read(0)
-		must(t, err)
-		if last := events[len(events)-1]; c.says != "" && !strings.Contains(last.Evidence, "not called: "+c.says) {
-			t.Errorf("with %s the %s ends in the ledger as %+v", what, act, last)
+		for what, c := range cases {
+			check(engine.PoolStop, what, c)
+			check(engine.PoolReplace, what, c)
 		}
-	}
-	for what, c := range cases {
-		check(engine.PoolStop, what, c)
-		check(engine.PoolReplace, what, c)
-	}
+	})
 }
 
 func TestTheCommandRunsOnceAtATimeWhereItsSecretCanBeRead(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the script of a secret, of the pool or of a check is held")
 	s := newSite(t, cloudtest.Migrated(t))
 	h := s.hires(2, "1h", "", "")
 	a, b := h.a, h.hosts[1]
@@ -610,122 +618,126 @@ func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 
 func TestARefusedStartIsShownAndTriedAgainAfterAPauseThatGrows(t *testing.T) {
 	t.Parallel()
-	h := newSite(t, cloudtest.Migrated(t)).hires(1, "1h", "", "", "orchestrator", "builder")
-	h.has("refuses-start", "the limit of the day is reached\n")
-	h.a.keeps("a-value-of-one-4807")
-	h.busy("sto_1")
-	h.a.raise("sto_2")
-	h.a.until("status shows the reason and the next try", func() bool {
-		f := h.pool(h.a).Failure
-		return f != nil && f.Call == "start builder" && strings.Contains(f.Why, "the limit of the day is reached") && f.Next.After(time.Now())
-	})
-	h.a.until("it was tried three times", func() bool { return len(h.changes()) >= 3 })
-	h.hasNot("refuses-start")
-	var at []time.Time
-	for _, e := range h.a.events0() {
-		if e.Operation == engine.OpPoolCalled {
-			when, err := time.Parse(time.RFC3339Nano, e.At)
-			must(t, err)
-			at = append(at, when)
+	virtually(t, func(t *testing.T) {
+		h := memorySite(t).hires(1, "1h", "", "", "orchestrator", "builder")
+		h.has("refuses-start", "the limit of the day is reached\n")
+		h.a.keeps("a-value-of-one-4807")
+		h.busy("sto_1")
+		h.a.raise("sto_2")
+		h.a.until("status shows the reason and the next try", func() bool {
+			f := h.pool(h.a).Failure
+			return f != nil && f.Call == "start builder" && strings.Contains(f.Why, "the limit of the day is reached") && f.Next.After(time.Now())
+		})
+		h.a.until("it was tried three times", func() bool { return len(h.changes()) >= 3 })
+		h.hasNot("refuses-start")
+		var at []time.Time
+		for _, e := range h.a.events0() {
+			if e.Operation == engine.OpPoolCalled {
+				when, err := time.Parse(time.RFC3339Nano, e.At)
+				must(t, err)
+				at = append(at, when)
+			}
 		}
-	}
-	if first, second := at[1].Sub(at[0]), at[2].Sub(at[1]); first < again || second < 2*again {
-		t.Errorf("the pauses were %s and %s", first, second)
-	}
-	h.a.until("it starts one once it can, and the failure is gone", func() bool {
-		return h.row("builder").There == 1 && h.pool(h.a).Failure == nil
+		if first, second := at[1].Sub(at[0]), at[2].Sub(at[1]); first < again || second < 2*again {
+			t.Errorf("the pauses were %s and %s", first, second)
+		}
+		h.a.until("it starts one once it can, and the failure is gone", func() bool {
+			return h.row("builder").There == 1 && h.pool(h.a).Failure == nil
+		})
+		h.open("sto_1", "sto_2")
 	})
-	h.open("sto_1", "sto_2")
 }
 
 func TestNothingIsStartedOrStoppedWhenWhatWaitsOrIsIdleIsNotKnown(t *testing.T) {
 	t.Parallel()
-	known := []string{"builder", "lead", "tester"}
-	for text, want := range map[string]string{
-		"started": "is not the JSON object",
-		`{"roles":{"lead":{"fewest":0,"most":1},"orchestrator":{"fewest":0,"most":1}},"machines":[],"used":""}`: "names role lead twice, as lead and as orchestrator",
-		`{"roles":{},"machines":[]}`:                                                                                                         "lacks roles, machines or used",
-		`{"roles":{"cook":{"fewest":0,"most":1}},"machines":[],"used":""}`:                                                                   `role "cook"`,
-		`{"roles":{"builder":{"most":1}},"machines":[],"used":""}`:                                                                           "does not say the fewest",
-		`{"roles":{"builder":{"fewest":2,"most":1}},"machines":[],"used":""}`:                                                                "not above the most",
-		`{"roles":{"builder":{"fewest":-1,"most":1}},"machines":[],"used":""}`:                                                               "at least 0",
-		`{"roles":{"builder":{"fewest":0,"most":1}},"machines":[{"name":"one","role":"tester"}],"used":""}`:                                  `role "tester"`,
-		`{"roles":{"builder":{"fewest":0,"most":1}},"machines":[{"role":"builder"}],"used":""}`:                                              "without a name",
-		`{"roles":{"builder":{"fewest":0,"most":1}},"machines":[{"name":"one","role":"builder"},{"name":"one","role":"builder"}],"used":""}`: "names machine one twice",
-	} {
-		if _, err := readList(text, known); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("the list %s is judged as %v, and not as %q", text, err, want)
+	virtually(t, func(t *testing.T) {
+		known := []string{"builder", "lead", "tester"}
+		for text, want := range map[string]string{
+			"started": "is not the JSON object",
+			`{"roles":{"lead":{"fewest":0,"most":1},"orchestrator":{"fewest":0,"most":1}},"machines":[],"used":""}`: "names role lead twice, as lead and as orchestrator",
+			`{"roles":{},"machines":[]}`:                                                                                                         "lacks roles, machines or used",
+			`{"roles":{"cook":{"fewest":0,"most":1}},"machines":[],"used":""}`:                                                                   `role "cook"`,
+			`{"roles":{"builder":{"most":1}},"machines":[],"used":""}`:                                                                           "does not say the fewest",
+			`{"roles":{"builder":{"fewest":2,"most":1}},"machines":[],"used":""}`:                                                                "not above the most",
+			`{"roles":{"builder":{"fewest":-1,"most":1}},"machines":[],"used":""}`:                                                               "at least 0",
+			`{"roles":{"builder":{"fewest":0,"most":1}},"machines":[{"name":"one","role":"tester"}],"used":""}`:                                  `role "tester"`,
+			`{"roles":{"builder":{"fewest":0,"most":1}},"machines":[{"role":"builder"}],"used":""}`:                                              "without a name",
+			`{"roles":{"builder":{"fewest":0,"most":1}},"machines":[{"name":"one","role":"builder"},{"name":"one","role":"builder"}],"used":""}`: "names machine one twice",
+		} {
+			if _, err := readList(text, known); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("the list %s is judged as %v, and not as %q", text, err, want)
+			}
 		}
-	}
 
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(3, "2s", "", "", "orchestrator")
-	a, b := h.a, h.hosts[1]
-	s.onlyWorks(a, 2, "builder-1")
-	s.onlyWorks(a, 3, "builder-2")
-	h.has("roles", `{"cook":{"fewest":0,"most":2}}`)
-	h.has("machines", "builder-1 builder\n")
-	h.busy("sto_1")
-	h.busy("sto_2")
-	a.raise("sto_3")
-	a.keeps("a-value-of-one-4808")
-	a.until("status says what is wrong with the list", func() bool { f := h.pool(a).Failure; return f != nil && strings.Contains(f.Why, `role "cook"`) })
-	h.staysSo()
+		s := memorySite(t)
+		h := s.hires(3, "2s", "", "", "orchestrator")
+		a, b := h.a, h.hosts[1]
+		s.onlyWorks(a, 2, "builder-1")
+		s.onlyWorks(a, 3, "builder-2")
+		h.has("roles", `{"cook":{"fewest":0,"most":2}}`)
+		h.has("machines", "builder-1 builder\n")
+		h.busy("sto_1")
+		h.busy("sto_2")
+		a.raise("sto_3")
+		a.keeps("a-value-of-one-4808")
+		a.until("status says what is wrong with the list", func() bool { f := h.pool(a).Failure; return f != nil && strings.Contains(f.Why, `role "cook"`) })
+		h.staysSo()
 
-	lost := b
-	if a.runs("sto_1") == "host 3" {
-		h.open("sto_1")
-	} else {
-		h.open("sto_2")
-	}
-	lost.cutOff()
-	s.silent(time.Minute, 2)
-	a.keepsWorkOf(2, time.Minute)
-	h.has("roles", `{"builder":{"fewest":0,"most":1}}`)
-	a.until("status names the machine that is lost", func() bool { return slices.Equal(h.pool(a).Lost, []string{"builder-1"}) })
-	h.staysSo()
-	lost.cut.Store(false)
-	a.until("it is heard again", func() bool { return len(h.pool(a).Lost) == 0 })
+		lost := b
+		if a.runs("sto_1") == "host 3" {
+			h.open("sto_1")
+		} else {
+			h.open("sto_2")
+		}
+		lost.cutOff()
+		s.silent(time.Minute, 2)
+		a.keepsWorkOf(2, time.Minute)
+		h.has("roles", `{"builder":{"fewest":0,"most":1}}`)
+		a.until("status names the machine that is lost", func() bool { return slices.Equal(h.pool(a).Lost, []string{"builder-1"}) })
+		h.staysSo()
+		lost.cut.Store(false)
+		a.until("it is heard again", func() bool { return len(h.pool(a).Lost) == 0 })
 
-	h.open("sto_1", "sto_2", "sto_3")
+		h.open("sto_1", "sto_2", "sto_3")
 
-	for want, silent := range map[string]bool{"not called: the server does not answer": false, "not called: it is not heard": true} {
+		for want, silent := range map[string]bool{"not called: the server does not answer": false, "not called: it is not heard": true} {
+			w := newSmall(t)
+			w.apply()
+			w.joinedBy(map[string]offer{"builder-1": {}})
+			cannot := "the server does not answer"
+			if silent {
+				cannot = ""
+				w.role.know(w.role.known()[:1])
+			}
+			c, err := w.Config(t.Context())
+			must(t, err)
+			w.hiring.begins(true, 1)
+			must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: engine.PoolStop, Role: "builder", Machine: "builder-1", Worker: "host 2", Host: "host 1"}, satelle))
+			var open *engine.OpenPoolCall
+			w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
+			if ask := w.callOpen(c, open, cannot, time.Hour, time.Now()); ask != nil {
+				t.Errorf("a stop is handed on as %+v, and not %s", ask, want)
+			}
+			events, err := w.store.Read(0)
+			must(t, err)
+			if last := events[len(events)-1]; last.Operation != engine.OpPoolAnswered || !strings.Contains(last.Evidence, want) {
+				t.Errorf("the ledger ends with %+v, and not with %q", last, want)
+			}
+		}
+
 		w := newSmall(t)
-		w.apply()
-		w.joinedBy(map[string]offer{"builder-1": {}})
-		cannot := "the server does not answer"
-		if silent {
-			cannot = ""
-			w.role.know(w.role.known()[:1])
-		}
-		c, err := w.Config(t.Context())
-		must(t, err)
+		w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, {ID: 2, Machine: "one", Serves: true}, {ID: 3, Machine: "one", Serves: true}})
 		w.hiring.begins(true, 1)
-		must(t, w.Book.CallsPool(engine.PoolCall{ID: "one", Act: engine.PoolStop, Role: "builder", Machine: "builder-1", Worker: "host 2", Host: "host 1"}, satelle))
-		var open *engine.OpenPoolCall
-		w.Book.View(func(_ engine.Applied, state engine.State) { open = state.Pool })
-		if ask := w.callOpen(c, open, cannot, time.Hour, time.Now()); ask != nil {
-			t.Errorf("a stop is handed on as %+v, and not %s", ask, want)
+		none, one := 0, 1
+		list := poolList{Roles: map[string]span{"builder": {&none, &one}}, Machines: []poolMachine{{Name: "one", Role: "builder"}}}
+		if _, _, why := w.hiredIn(list, 1, time.Now()); why != "two machines that serve are called one" {
+			t.Errorf("with one name twice it says %q", why)
 		}
-		events, err := w.store.Read(0)
-		must(t, err)
-		if last := events[len(events)-1]; last.Operation != engine.OpPoolAnswered || !strings.Contains(last.Evidence, want) {
-			t.Errorf("the ledger ends with %+v, and not with %q", last, want)
-		}
-	}
-
-	w := newSmall(t)
-	w.role.know([]cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}, {ID: 2, Machine: "one", Serves: true}, {ID: 3, Machine: "one", Serves: true}})
-	w.hiring.begins(true, 1)
-	none, one := 0, 1
-	list := poolList{Roles: map[string]span{"builder": {&none, &one}}, Machines: []poolMachine{{Name: "one", Role: "builder"}}}
-	if _, _, why := w.hiredIn(list, 1, time.Now()); why != "two machines that serve are called one" {
-		t.Errorf("with one name twice it says %q", why)
-	}
+	})
 }
 
 func TestNoMachineIsStartedWhileTheServerDoesNotAnswer(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the script of a secret, of the pool or of a check is held")
 	h := newSite(t, cloudtest.Migrated(t)).hires(1, "1h", "", "", "orchestrator", "builder")
 	h.has("holds-list", "")
 	h.a.keeps("a-value-of-one-4812")
@@ -746,32 +758,36 @@ func TestNoMachineIsStartedWhileTheServerDoesNotAnswer(t *testing.T) {
 
 func TestNothingIsAddedToTheLedgerWhileNothingIsDue(t *testing.T) {
 	t.Parallel()
-	h := newSite(t, cloudtest.Migrated(t)).hires(1, "1h", "", "")
-	h.has("refuses-list", "it cannot be reached\n")
-	h.a.keeps("a-value-of-one-4809")
-	h.a.until("the list failed twice", func() bool { return len(h.lines("calls")) >= 2 })
-	h.hasNot("refuses-list")
-	h.shows(PoolRole{Role: "builder", Most: 2})
-	h.staysSo()
-	if n := slices.IndexFunc(h.a.events0(), func(e ledger.Event) bool { return strings.HasPrefix(e.Operation, "pool.") }); n >= 0 {
-		t.Errorf("the ledger has %+v", h.a.events0()[n])
-	}
+	virtually(t, func(t *testing.T) {
+		h := memorySite(t).hires(1, "1h", "", "")
+		h.has("refuses-list", "it cannot be reached\n")
+		h.a.keeps("a-value-of-one-4809")
+		h.a.until("the list failed twice", func() bool { return len(h.lines("calls")) >= 2 })
+		h.hasNot("refuses-list")
+		h.shows(PoolRole{Role: "builder", Most: 2})
+		h.staysSo()
+		if n := slices.IndexFunc(h.a.events0(), func(e ledger.Event) bool { return strings.HasPrefix(e.Operation, "pool.") }); n >= 0 {
+			t.Errorf("the ledger has %+v", h.a.events0()[n])
+		}
+	})
 }
 
 func TestAMachineThatNeverJoinedIsStoppedAfterTheIdleTime(t *testing.T) {
 	t.Parallel()
-	h := newSite(t, cloudtest.Migrated(t)).hires(1, "5s", "", "", "orchestrator", "builder")
-	h.a.keeps("a-value-of-one-4810")
-	h.busy("sto_1")
-	h.a.raise("sto_2")
-	h.a.until("it is stopped and another is started", func() bool { return len(h.changes()) >= 3 })
-	if got, want := h.changes()[:3], []string{"start builder", "stop builder-new1", "start builder"}; !slices.Equal(got, want) {
-		t.Errorf("the command was asked to %q, and not %q", got, want)
-	}
-	if got := h.entries(engine.OpPoolAnswered)[1]; got.Reason != "it did not join in 5s" {
-		t.Errorf("the stop is in the ledger as %+v", got)
-	}
-	h.open("sto_1", "sto_2")
+	virtually(t, func(t *testing.T) {
+		h := memorySite(t).hires(1, "5s", "", "", "orchestrator", "builder")
+		h.a.keeps("a-value-of-one-4810")
+		h.busy("sto_1")
+		h.a.raise("sto_2")
+		h.a.until("it is stopped and another is started", func() bool { return len(h.changes()) >= 3 })
+		if got, want := h.changes()[:3], []string{"start builder", "stop builder-new1", "start builder"}; !slices.Equal(got, want) {
+			t.Errorf("the command was asked to %q, and not %q", got, want)
+		}
+		if got := h.entries(engine.OpPoolAnswered)[1]; got.Reason != "it did not join in 5s" {
+			t.Errorf("the stop is in the ledger as %+v", got)
+		}
+		h.open("sto_1", "sto_2")
+	})
 }
 
 func TestAMachineThatJoinsWhileItIsStoppedIsGivenNothing(t *testing.T) {
@@ -840,150 +856,160 @@ func (h hirings) limits() (found []engine.Trouble) {
 
 func TestMachinesOfAPoolAreReplacedOneAfterAnotherWhenThePrimeTakesANewerRelease(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 2
-	h := s.hires(4, "1h", "", "", "orchestrator")
-	for id, name := range map[int64]string{2: "builder-1", 3: "builder-2", 4: "of-a-person"} {
-		s.onlyWorks(h.a, id, name)
-	}
-	prime := h.a.fullName()
-	h.runsRelease("2.3.1")
-	h.has("roles", `{"builder":{"fewest":3,"most":3}}`)
-	h.has("machines", prime+" builder its image is old\nbuilder-1 builder\nbuilder-2 builder\n")
-	on, all := map[string][]string{}, []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_5", "sto_6"}
-	for _, id := range all {
-		h.busy(id)
-	}
-	h.a.until("each machine works on two stories", func() bool {
-		clear(on)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.items = 2
+		h := s.hires(4, "1h", "", "", "orchestrator")
+		for id, name := range map[int64]string{2: "builder-1", 3: "builder-2", 4: "of-a-person"} {
+			s.onlyWorks(h.a, id, name)
+		}
+		prime := h.a.fullName()
+		h.runsRelease("2.3.1")
+		h.has("roles", `{"builder":{"fewest":3,"most":3}}`)
+		h.has("machines", prime+" builder its image is old\nbuilder-1 builder\nbuilder-2 builder\n")
+		on, all := map[string][]string{}, []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_5", "sto_6"}
 		for _, id := range all {
-			who := h.a.runs(id)
-			on[who] = append(on[who], id)
+			h.busy(id)
 		}
-		return len(on["host 2"]) == 2 && len(on["host 3"]) == 2
-	})
-	first, second := on["host 2"], on["host 3"]
-	h.a.keeps("a-value-of-one-4813")
-	h.joinedAs(prime, "builder-1", "builder-2")
-	h.hearsAnew("builder-1", "builder-2")
-	h.runsRelease("2.3.2")
-	h.isAtItsTurn("builder-1", false, prime, "builder-2")
-	h.open(first[0])
-	h.a.raise("sto_7")
-	h.a.lists("sto_7", func(s Status) []Line { return s.Places }, nothingLast)
-	h.staysSo()
-	h.open(first[1])
-	h.calls("replace builder-1")
-	h.isAtItsTurn("builder-1", true, prime, "builder-2")
-	h.hosts[1].stop()
-	h.open(second[0])
-	h.a.until("the next one is given work as before", func() bool { return h.a.runs("sto_7") == "host 3" })
-	h.staysSo("replace builder-1")
+		h.a.until("each machine works on two stories", func() bool {
+			clear(on)
+			for _, id := range all {
+				who := h.a.runs(id)
+				on[who] = append(on[who], id)
+			}
+			return len(on["host 2"]) == 2 && len(on["host 3"]) == 2
+		})
+		first, second := on["host 2"], on["host 3"]
+		h.a.keeps("a-value-of-one-4813")
+		h.joinedAs(prime, "builder-1", "builder-2")
+		h.hearsAnew("builder-1", "builder-2")
+		h.runsRelease("2.3.2")
+		h.isAtItsTurn("builder-1", false, prime, "builder-2")
+		h.open(first[0])
+		h.a.raise("sto_7")
+		h.a.lists("sto_7", func(s Status) []Line { return s.Places }, nothingLast)
+		h.staysSo()
+		h.open(first[1])
+		h.calls("replace builder-1")
+		h.isAtItsTurn("builder-1", true, prime, "builder-2")
+		h.hosts[1].stop()
+		h.open(second[0])
+		h.a.until("the next one is given work as before", func() bool { return h.a.runs("sto_7") == "host 3" })
+		h.staysSo("replace builder-1")
 
-	h.joins()
-	s.onlyWorks(h.a, 5, "builder-1-next")
-	h.isAtItsTurn("builder-2", false, prime)
-	h.staysSo("replace builder-1")
-	h.open(second[1], "sto_7")
-	h.calls("replace builder-1", "replace builder-2")
-	h.isAtItsTurn("builder-2", true, prime)
-	h.staysSo("replace builder-1", "replace builder-2")
-	for i, a := range h.entries(engine.OpPoolAnswered) {
-		if name := fmt.Sprintf("builder-%d", i+1); a.Act != engine.PoolReplace || a.Machine != name || a.Verdict != engine.Passed || a.Reason != "the lead runs 2.3.2, and ran 2.3.1 when it joined" {
-			t.Errorf("the replacement of %s is in the ledger as %+v", name, a)
+		h.joins()
+		s.onlyWorks(h.a, 5, "builder-1-next")
+		h.isAtItsTurn("builder-2", false, prime)
+		h.staysSo("replace builder-1")
+		h.open(second[1], "sto_7")
+		h.calls("replace builder-1", "replace builder-2")
+		h.isAtItsTurn("builder-2", true, prime)
+		h.staysSo("replace builder-1", "replace builder-2")
+		for i, a := range h.entries(engine.OpPoolAnswered) {
+			if name := fmt.Sprintf("builder-%d", i+1); a.Act != engine.PoolReplace || a.Machine != name || a.Verdict != engine.Passed || a.Reason != "the lead runs 2.3.2, and ran 2.3.1 when it joined" {
+				t.Errorf("the replacement of %s is in the ledger as %+v", name, a)
+			}
 		}
-	}
-	h.open(all...)
+		h.open(all...)
+	})
 }
 
 func TestNoFurtherMachineIsReplacedWhileTheNewOneHasNotJoinedAndOneLimitSaysSo(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(3, "5s", "", "", "orchestrator")
-	s.onlyWorks(h.a, 2, "builder-1")
-	s.onlyWorks(h.a, 3, "builder-2")
-	h.has("roles", `{"builder":{"fewest":2,"most":2}}`)
-	h.has("machines", "builder-1 builder its image is old\nbuilder-2 builder its sign-in has ended\n")
-	h.a.keeps("a-value-of-one-4814")
-	h.calls("replace builder-1")
-	h.hosts[1].stop()
-	h.a.until("a limit names it", func() bool { return len(h.limits()) != 0 })
-	if got := h.limits(); len(got) != 1 || got[0].Kind != engine.KindLimit || got[0].Whose() != engine.ForOrchestrator || got[0].Title != "pool: builder-1-next has not joined" {
-		t.Errorf("the limits are %+v", got)
-	}
-	for _, e := range h.a.events0() {
-		if e.Operation == engine.OpTroubleRaised && strings.Contains(e.Evidence, "builder-1-next") {
-			at, err := time.Parse(time.RFC3339Nano, e.At)
-			must(t, err)
-			if early := at.Sub(h.limits()[0].Since); early < 5*time.Second {
-				t.Errorf("the limit is there %s after the replacement", early)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(3, "5s", "", "", "orchestrator")
+		s.onlyWorks(h.a, 2, "builder-1")
+		s.onlyWorks(h.a, 3, "builder-2")
+		h.has("roles", `{"builder":{"fewest":2,"most":2}}`)
+		h.has("machines", "builder-1 builder its image is old\nbuilder-2 builder its sign-in has ended\n")
+		h.a.keeps("a-value-of-one-4814")
+		h.calls("replace builder-1")
+		h.hosts[1].stop()
+		h.a.until("a limit names it", func() bool { return len(h.limits()) != 0 })
+		if got := h.limits(); len(got) != 1 || got[0].Kind != engine.KindLimit || got[0].Whose() != engine.ForOrchestrator || got[0].Title != "pool: builder-1-next has not joined" {
+			t.Errorf("the limits are %+v", got)
+		}
+		for _, e := range h.a.events0() {
+			if e.Operation == engine.OpTroubleRaised && strings.Contains(e.Evidence, "builder-1-next") {
+				at, err := time.Parse(time.RFC3339Nano, e.At)
+				must(t, err)
+				if early := at.Sub(h.limits()[0].Since); early < 5*time.Second {
+					t.Errorf("the limit is there %s after the replacement", early)
+				}
 			}
 		}
-	}
-	h.staysSo("replace builder-1")
-	h.joins()
-	s.onlyWorks(h.a, 4, "builder-1-next")
-	h.a.until("the limit has ended", func() bool { return len(h.limits()) == 0 })
-	h.calls("replace builder-1", "replace builder-2")
-	if got := h.entries(engine.OpPoolCalled)[1]; got.Reason != "its sign-in has ended" {
-		t.Errorf("the second replacement is in the ledger as %+v", got)
-	}
+		h.staysSo("replace builder-1")
+		h.joins()
+		s.onlyWorks(h.a, 4, "builder-1-next")
+		h.a.until("the limit has ended", func() bool { return len(h.limits()) == 0 })
+		h.calls("replace builder-1", "replace builder-2")
+		if got := h.entries(engine.OpPoolCalled)[1]; got.Reason != "its sign-in has ended" {
+			t.Errorf("the second replacement is in the ledger as %+v", got)
+		}
+	})
 }
 
 func TestAnIdleMachineThatIsDueIsStoppedAndNotReplaced(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(2, "4s", "", "", "orchestrator")
-	s.onlyWorks(h.a, 2, "builder-1")
-	h.has("machines", "builder-1 builder its image is old\n")
-	h.a.keeps("a-value-of-one-4815")
-	h.isAtItsTurn("builder-1", false)
-	h.calls("stop builder-1")
-	h.hosts[1].stop()
-	h.staysSo("stop builder-1")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(2, "4s", "", "", "orchestrator")
+		s.onlyWorks(h.a, 2, "builder-1")
+		h.has("machines", "builder-1 builder its image is old\n")
+		h.a.keeps("a-value-of-one-4815")
+		h.isAtItsTurn("builder-1", false)
+		h.calls("stop builder-1")
+		h.hosts[1].stop()
+		h.staysSo("stop builder-1")
+	})
 }
 
 func TestWithoutFollowingThePrimeOnlyMachinesThatTheListNamesAreReplaced(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(2, "1h", "", "", "orchestrator")
-	h.a.put(map[string]string{configFile: read(t, h.a.Root, filepath.Join(folder, configFile)) + "follow_prime = false\n"})
-	s.onlyWorks(h.a, 2, "builder-1")
-	h.runsRelease("2.3.1")
-	h.has("roles", `{"builder":{"fewest":1,"most":1}}`)
-	h.has("machines", "builder-1 builder\n")
-	h.a.keeps("a-value-of-one-4816")
-	h.joinedAs("builder-1")
-	h.runsRelease("2.3.2")
-	h.staysSo()
-	if p := h.pool(h.a); p.Replaces != nil || len(p.Due) != 0 {
-		t.Errorf("status shows %+v", p)
-	}
-	h.has("machines", "builder-1 builder its sign-in has ended\n")
-	h.calls("replace builder-1")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(2, "1h", "", "", "orchestrator")
+		h.a.put(map[string]string{configFile: read(t, h.a.Root, filepath.Join(folder, configFile)) + "follow_prime = false\n"})
+		s.onlyWorks(h.a, 2, "builder-1")
+		h.runsRelease("2.3.1")
+		h.has("roles", `{"builder":{"fewest":1,"most":1}}`)
+		h.has("machines", "builder-1 builder\n")
+		h.a.keeps("a-value-of-one-4816")
+		h.joinedAs("builder-1")
+		h.runsRelease("2.3.2")
+		h.staysSo()
+		if p := h.pool(h.a); p.Replaces != nil || len(p.Due) != 0 {
+			t.Errorf("status shows %+v", p)
+		}
+		h.has("machines", "builder-1 builder its sign-in has ended\n")
+		h.calls("replace builder-1")
+	})
 }
 
 func TestARefusedReplacementLeavesTheMachineAtWorkAndHoldsNoStartBack(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	h := s.hires(2, "1h", "", "", "orchestrator")
-	s.onlyWorks(h.a, 2, "builder-1")
-	h.has("roles", `{"builder":{"fewest":1,"most":2}}`)
-	h.has("machines", "builder-1 builder its image is old\n")
-	h.has("refuses-replace", "the limit of the day is reached\n")
-	h.a.keeps("a-value-of-one-4817")
-	h.a.until("status says why", func() bool {
-		f := h.pool(h.a).Failure
-		return f != nil && f.Call == "replace builder-1" && strings.Contains(f.Why, "the limit of the day is reached")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		h := s.hires(2, "1h", "", "", "orchestrator")
+		s.onlyWorks(h.a, 2, "builder-1")
+		h.has("roles", `{"builder":{"fewest":1,"most":2}}`)
+		h.has("machines", "builder-1 builder its image is old\n")
+		h.has("refuses-replace", "the limit of the day is reached\n")
+		h.a.keeps("a-value-of-one-4817")
+		h.a.until("status says why", func() bool {
+			f := h.pool(h.a).Failure
+			return f != nil && f.Call == "replace builder-1" && strings.Contains(f.Why, "the limit of the day is reached")
+		})
+		h.busy("sto_1")
+		if who := h.a.runs("sto_1"); who != "host 2" {
+			t.Errorf("the story was given to %s", who)
+		}
+		h.a.raise("sto_2")
+		h.a.until("another machine is started", func() bool { return slices.Contains(h.changes(), "start builder") })
+		h.has("machines", "builder-1 builder\n")
+		h.open("sto_1", "sto_2")
 	})
-	h.busy("sto_1")
-	if who := h.a.runs("sto_1"); who != "host 2" {
-		t.Errorf("the story was given to %s", who)
-	}
-	h.a.raise("sto_2")
-	h.a.until("another machine is started", func() bool { return slices.Contains(h.changes(), "start builder") })
-	h.has("machines", "builder-1 builder\n")
-	h.open("sto_1", "sto_2")
 }
 
 func TestAMachineSaysWhenItHoldsSomethingThatWasNotSent(t *testing.T) {

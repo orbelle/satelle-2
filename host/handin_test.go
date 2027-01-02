@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -170,253 +169,271 @@ func TestACommitOfAForkIsReadWithItsAuthorAndItsFiles(t *testing.T) {
 
 func TestTheCodeStepStartsFromTheDraftOnTheNewestCommitWithItsAuthor(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "child")
-	h.pushes("Bo", map[string]string{"shade.go": "shade\n"})
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
-	h.raises("make more.go more")
-	tip := lands(t, h.bare, "main", "landed")
-	given := h.does("sto_1", h.asCoder)
-	dir := h.workDir("sto_1")
-	if given.Revision.ID != tip || git(t, dir, "rev-parse", "HEAD~2") != tip {
-		t.Errorf("the step began at %s and not at the newest commit %s:\n%s", given.Revision.ID, tip, git(t, dir, "log", "--oneline"))
-	}
-	if got, want := git(t, dir, "log", "-1", "--date=iso-strict", "--format=%an %ae %ad %cn %(trailers:key=Co-authored-by,valueonly,separator=%x2C)", "HEAD~1"),
-		"Ann ann@example.com 2026-01-02T03:04:05"; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " Satelle Bo <bo@example.com>") {
-		t.Errorf("the draft is by %q", got)
-	}
-	for _, name := range []string{"lamp.go", "shade.go", "more.go", "landed"} {
-		read(t, dir, name)
-	}
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child")
+		h.pushes("Bo", map[string]string{"shade.go": "shade\n"})
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
+		h.raises("make more.go more")
+		tip := lands(t, h.bare, "main", "landed")
+		given := h.does("sto_1", h.asCoder)
+		dir := h.workDir("sto_1")
+		if given.Revision.ID != tip || git(t, dir, "rev-parse", "HEAD~2") != tip {
+			t.Errorf("the step began at %s and not at the newest commit %s:\n%s", given.Revision.ID, tip, git(t, dir, "log", "--oneline"))
+		}
+		if got, want := git(t, dir, "log", "-1", "--date=iso-strict", "--format=%an %ae %ad %cn %(trailers:key=Co-authored-by,valueonly,separator=%x2C)", "HEAD~1"),
+			"Ann ann@example.com 2026-01-02T03:04:05"; !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " Satelle Bo <bo@example.com>") {
+			t.Errorf("the draft is by %q", got)
+		}
+		for _, name := range []string{"lamp.go", "shade.go", "more.go", "landed"} {
+			read(t, dir, name)
+		}
+	})
 }
 
 func TestADraftThatClashesIsGivenToTheCoderWithItsFiles(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "child")
-	h.asks(h.pushes("Ann", map[string]string{"wire.go": "one\nhers\nthree\n", "lamp.go": "lamp\n"}))
-	h.raises("make wire.go both")
-	at := filepath.Join(t.TempDir(), "other")
-	git(t, filepath.Dir(at), "clone", "--quiet", "--branch", "main", h.bare, at)
-	write(t, filepath.Join(at, "wire.go"), "one\ntheirs\nthree\n")
-	git(t, at, "commit", "--quiet", "-am", "Theirs")
-	git(t, at, "push", "--quiet", "origin", "main")
-	h.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		if text := read(t, h.workDir("sto_1"), "wire.go"); !strings.Contains(text, "<<<<<<<") || !strings.Contains(text, "hers") || !strings.Contains(text, "theirs") {
-			t.Errorf("the file that conflicts holds %q", text)
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child")
+		h.asks(h.pushes("Ann", map[string]string{"wire.go": "one\nhers\nthree\n", "lamp.go": "lamp\n"}))
+		h.raises("make wire.go both")
+		at := filepath.Join(t.TempDir(), "other")
+		git(t, filepath.Dir(at), "clone", "--quiet", "--branch", "main", h.bare, at)
+		write(t, filepath.Join(at, "wire.go"), "one\ntheirs\nthree\n")
+		git(t, at, "commit", "--quiet", "-am", "Theirs")
+		git(t, at, "push", "--quiet", "origin", "main")
+		h.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			if text := read(t, h.workDir("sto_1"), "wire.go"); !strings.Contains(text, "<<<<<<<") || !strings.Contains(text, "hers") || !strings.Contains(text, "theirs") {
+				t.Errorf("the file that conflicts holds %q", text)
+			}
+			return h.asCoder(ctx, a)
+		})
+		take := h.take()
+		if !slices.Equal(take.Clashed, []string{"wire.go"}) || !slices.Equal(take.Changed, []string{"wire.go"}) || !slices.Equal(take.Kept, []string{"lamp.go"}) {
+			t.Errorf("it is recorded as %+v", take)
 		}
-		return h.asCoder(ctx, a)
+		prompt := h.prompted()
+		for _, line := range []string{
+			"- files where what was handed in conflicts with the branch it lands on: wire.go\n",
+			"- what was handed in: a first version, and it is in the files here\n",
+		} {
+			if !strings.Contains(prompt, line) {
+				t.Errorf("the agent is not told %q:\n%s", line, prompt)
+			}
+		}
 	})
-	take := h.take()
-	if !slices.Equal(take.Clashed, []string{"wire.go"}) || !slices.Equal(take.Changed, []string{"wire.go"}) || !slices.Equal(take.Kept, []string{"lamp.go"}) {
-		t.Errorf("it is recorded as %+v", take)
-	}
-	prompt := h.prompted()
-	for _, line := range []string{
-		"- files where what was handed in conflicts with the branch it lands on: wire.go\n",
-		"- what was handed in: a first version, and it is in the files here\n",
-	} {
-		if !strings.Contains(prompt, line) {
-			t.Errorf("the agent is not told %q:\n%s", line, prompt)
-		}
-	}
 }
 
 func TestAKilledCodeStepGoesOnFromItsWorkOnTheDraft(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "child")
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
-	h.raises("make more.go more")
-	h.recorded("sto_1")
-	a := h.begin("sto_1", h.me())
-	for a.Kind != engine.KindAgent {
-		a = h.begin("sto_1", h.me())
-	}
-	h.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		p, err := h.place(ctx, "sto_1")
-		must(t, err)
-		must(t, p.begin(ctx, p.start(a.Visit), a.Revision.ID))
-		write(t, filepath.Join(p.dir, "left"), "half\n")
-		return engine.Report{Verdict: engine.Cannot}, nil
-	}).Run(t.Context(), a)
-	made := git(t, h.workDir("sto_1"), "rev-parse", "HEAD")
-	must(t, h.Book.Lapse("sto_1", h.me(), "killed", satelle))
-	h.does("sto_1", h.asCoder)
-	if take := h.take(); take.Commit != made || read(t, h.workDir("sto_1"), "left") != "half\n" {
-		t.Errorf("the next attempt went on from %s and not from %s", take.Commit, made)
-	}
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child")
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
+		h.raises("make more.go more")
+		h.recorded("sto_1")
+		a := h.begin("sto_1", h.me())
+		for a.Kind != engine.KindAgent {
+			a = h.begin("sto_1", h.me())
+		}
+		h.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			p, err := h.place(ctx, "sto_1")
+			must(t, err)
+			must(t, p.begin(ctx, p.start(a.Visit), a.Revision.ID))
+			write(t, filepath.Join(p.dir, "left"), "half\n")
+			return engine.Report{Verdict: engine.Cannot}, nil
+		}).Run(t.Context(), a)
+		made := git(t, h.workDir("sto_1"), "rev-parse", "HEAD")
+		must(t, h.Book.Lapse("sto_1", h.me(), "killed", satelle))
+		h.does("sto_1", h.asCoder)
+		if take := h.take(); take.Commit != made || read(t, h.workDir("sto_1"), "left") != "half\n" {
+			t.Errorf("the next attempt went on from %s and not from %s", take.Commit, made)
+		}
+	})
 }
 
 func TestAnotherMachineTakesTheDraftFromTheRemote(t *testing.T) {
 	t.Parallel()
-	forks, err := filepath.EvalSymlinks(t.TempDir())
-	must(t, err)
-	fl := newSite(t, cloudtest.Migrated(t)).fleet(2, "", map[string]string{"small.toml": strings.ReplaceAll(forging, "forge", "far-forge"), "ask.toml": asking,
-		"rules.toml": strings.Split(handingRules(forks), "factory = ")[0], "../skills/do.md": "Do it.\n", "../agents.toml": coder},
-		map[string]string{"small": "test -z \"${SATELLE_RAISE:-}\" || printf 'title = \"A lamp\"\\nrepository = \"%s\"\\n' \"$SATELLE_DRAFT_REPOSITORY\" > \"$SATELLE_RAISE/one.toml\"\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	h := &handing{trial: a.trial, name: "child", fork: filepath.Join(forks, "ann", "child.git"), desk: filepath.Join(forks, "desk")}
-	must(t, os.MkdirAll(filepath.Dir(h.fork), 0o755))
-	git(t, forks, "clone", "--quiet", "--bare", fl.bare, h.fork)
-	git(t, forks, "clone", "--quiet", h.fork, h.desk)
-	git(t, h.desk, "checkout", "--quiet", "-b", "lamp")
-	code := h.code(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
-	fl.able("coder")
-	pause := filepath.Join(os.Getenv("STAGE"), "pause-far-forge")
-	write(t, pause, "")
-	t.Cleanup(func() { os.Remove(pause) })
-	requests := []string{"req_far1", "req_far2"}
-	for _, id := range requests {
-		_, _, err := a.Book.Request(id, engine.Created{Title: "a lamp", Text: "a lamp", Code: &code}, ann)
+	virtually(t, func(t *testing.T) {
+		forks, err := filepath.EvalSymlinks(t.TempDir())
 		must(t, err)
-	}
-	works := map[string]bool{}
-	a.until("each machine works on a draft", func() bool {
-		for _, step := range a.Book.Begun(engine.Action.Codes) {
-			works[step.Worker] = true
+		fl := memorySite(t).fleet(2, "", map[string]string{"small.toml": strings.ReplaceAll(forging, "forge", "far-forge"), "ask.toml": asking,
+			"rules.toml": strings.Split(handingRules(forks), "factory = ")[0], "../skills/do.md": "Do it.\n", "../agents.toml": coder},
+			map[string]string{"small": "test -z \"${SATELLE_RAISE:-}\" || printf 'title = \"A lamp\"\\nrepository = \"%s\"\\n' \"$SATELLE_DRAFT_REPOSITORY\" > \"$SATELLE_RAISE/one.toml\"\n"})
+		a, b := fl.hosts[0], fl.hosts[1]
+		h := &handing{trial: a.trial, name: "child", fork: filepath.Join(forks, "ann", "child.git"), desk: filepath.Join(forks, "desk")}
+		must(t, os.MkdirAll(filepath.Dir(h.fork), 0o755))
+		git(t, forks, "clone", "--quiet", "--bare", fl.bare, h.fork)
+		git(t, forks, "clone", "--quiet", h.fork, h.desk)
+		git(t, h.desk, "checkout", "--quiet", "-b", "lamp")
+		code := h.code(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
+		fl.able("coder")
+		pause := filepath.Join(os.Getenv("STAGE"), "pause-far-forge")
+		write(t, pause, "")
+		t.Cleanup(func() { os.Remove(pause) })
+		requests := []string{"req_far1", "req_far2"}
+		for _, id := range requests {
+			_, _, err := a.Book.Request(id, engine.Created{Title: "a lamp", Text: "a lamp", Code: &code}, ann)
+			must(t, err)
 		}
-		return len(works) == 2
+		works := map[string]bool{}
+		a.until("each machine works on a draft", func() bool {
+			for _, step := range a.Book.Begun(engine.Action.Codes) {
+				works[step.Worker] = true
+			}
+			return len(works) == 2
+		})
+		must(t, os.Remove(pause))
+		for _, id := range requests {
+			a.until(id+" is answered", func() bool { return a.ended(id) })
+			it := h.found(h.found(id).Stories[0])
+			take, taken := it.Draft.Taken()
+			if !taken || !slices.Equal(take.Kept, []string{"lamp.go"}) || !slices.Contains(it.Revision.Paths, "lamp.go") {
+				t.Errorf("%s of %s ended with %+v at %+v", it.ID, id, it.Draft, it.Revision)
+			}
+		}
+		if b.child == a.child || git(t, b.child, "remote", "get-url", "origin") != fl.bare {
+			t.Error("the other machine has no repository of its own")
+		}
 	})
-	must(t, os.Remove(pause))
-	for _, id := range requests {
-		a.until(id+" is answered", func() bool { return a.ended(id) })
-		it := h.found(h.found(id).Stories[0])
-		take, taken := it.Draft.Taken()
-		if !taken || !slices.Equal(take.Kept, []string{"lamp.go"}) || !slices.Contains(it.Revision.Paths, "lamp.go") {
-			t.Errorf("%s of %s ended with %+v at %+v", it.ID, id, it.Draft, it.Revision)
-		}
-	}
-	if b.child == a.child || git(t, b.child, "remote", "get-url", "origin") != fl.bare {
-		t.Error("the other machine has no repository of its own")
-	}
 }
 
 func TestADraftIsOnlyTextUntilTheCodeStep(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "child", "workflows/small.toml", strings.Replace(forging, "pass = \"forge\"", "pass = \"plan\"\n[steps.plan]\nagent = \"coder\"\nskill = \"do\"\npass = \"forge\"", 1))
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
-	tip := git(t, h.bare, "rev-parse", "main")
-	h.does("req_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		if text := read(t, "/", h.env(ctx, a, "SATELLE_DRAFT")); !strings.Contains(text, "+lamp") || h.env(ctx, a, "SATELLE_DRAFT_REPOSITORY") != "child" {
-			t.Errorf("the script that sorts the request is given %q", text)
-		}
-		return engine.Report{Verdict: engine.Passed, Stories: &engine.Given{New: []engine.NewStory{{ID: "sto_1", Created: engine.Created{Title: "The lamp", Repository: "child"}}}}}, nil
-	})
-	untouched := func(do runner) runner {
-		return func(ctx context.Context, a engine.Action) (engine.Report, error) {
-			dir := h.workDir("sto_1")
-			if at := git(t, dir, "rev-parse", "HEAD"); at != tip || exists(filepath.Join(dir, "lamp.go")) || git(t, dir, "status", "--porcelain") != "" {
-				t.Errorf("before %s the files of the story are at %s and not at %s", a.Step, at, tip)
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child", "workflows/small.toml", strings.Replace(forging, "pass = \"forge\"", "pass = \"plan\"\n[steps.plan]\nagent = \"coder\"\nskill = \"do\"\npass = \"forge\"", 1))
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
+		tip := git(t, h.bare, "rev-parse", "main")
+		h.does("req_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			if text := read(t, "/", h.env(ctx, a, "SATELLE_DRAFT")); !strings.Contains(text, "+lamp") || h.env(ctx, a, "SATELLE_DRAFT_REPOSITORY") != "child" {
+				t.Errorf("the script that sorts the request is given %q", text)
 			}
-			return do(ctx, a)
+			return engine.Report{Verdict: engine.Passed, Stories: &engine.Given{New: []engine.NewStory{{ID: "sto_1", Created: engine.Created{Title: "The lamp", Repository: "child"}}}}}, nil
+		})
+		untouched := func(do runner) runner {
+			return func(ctx context.Context, a engine.Action) (engine.Report, error) {
+				dir := h.workDir("sto_1")
+				if at := git(t, dir, "rev-parse", "HEAD"); at != tip || exists(filepath.Join(dir, "lamp.go")) || git(t, dir, "status", "--porcelain") != "" {
+					t.Errorf("before %s the files of the story are at %s and not at %s", a.Step, at, tip)
+				}
+				return do(ctx, a)
+			}
 		}
-	}
-	h.does("sto_1", untouched(h.command))
-	plan := h.does("sto_1", untouched(h.asCoder))
-	if plan.Step != "plan" {
-		t.Fatalf("%+v", plan)
-	}
-	prompts, err := filepath.Glob(h.runtime("sessions", "*", "change", "handed.diff"))
-	must(t, err)
-	if len(prompts) != 1 || !strings.Contains(read(t, "/", prompts[0]), "+lamp") {
-		t.Fatalf("the agent before the approval is given %v", prompts)
-	}
-	h.does("sto_1", h.asCoder)
-	read(t, h.workDir("sto_1"), "lamp.go")
-	h.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		if file := h.env(ctx, a, "SATELLE_DRAFT"); a.Gate == "" || file != "" {
-			t.Errorf("gate %q after the step is given the draft %q beside the change", a.Gate, file)
+		h.does("sto_1", untouched(h.command))
+		plan := h.does("sto_1", untouched(h.asCoder))
+		if plan.Step != "plan" {
+			t.Fatalf("%+v", plan)
 		}
-		return h.command(ctx, a)
+		prompts, err := filepath.Glob(h.runtime("sessions", "*", "change", "handed.diff"))
+		must(t, err)
+		if len(prompts) != 1 || !strings.Contains(read(t, "/", prompts[0]), "+lamp") {
+			t.Fatalf("the agent before the approval is given %v", prompts)
+		}
+		h.does("sto_1", h.asCoder)
+		read(t, h.workDir("sto_1"), "lamp.go")
+		h.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			if file := h.env(ctx, a, "SATELLE_DRAFT"); a.Gate == "" || file != "" {
+				t.Errorf("gate %q after the step is given the draft %q beside the change", a.Gate, file)
+			}
+			return h.command(ctx, a)
+		})
 	})
 }
 
 func TestADraftLeavesTheSubstrateAndWhatTheStepMayNotWriteAsTheyWere(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "factory", "workflows/small.toml", strings.Replace(forging, `["**"]`, `["lamp*", ".satelle/scripts"]`, 1))
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n", "wire.go": "hers\n", ".satelle/scripts/small": "#!/bin/sh\nexit 0\n", ".Satelle/new": "x\n"}))
-	if r := h.found("req_1").Code; !slices.Equal(r.Substrate, []string{".Satelle/new", ".satelle/scripts/small"}) {
-		t.Errorf("the request says that %v is not taken", r.Substrate)
-	}
-	h.raises("")
-	h.does("sto_1", h.asCoder)
-	dir := h.workDir("sto_1")
-	if changed := git(t, dir, "diff", "--name-only", "refs/satelle/tip/sto_1", "HEAD"); changed != "lamp.go" {
-		t.Errorf("the story changes %q", changed)
-	}
-	if take := h.take(); !slices.Equal(take.Left, []string{".Satelle/new", ".satelle/scripts/small", "wire.go"}) || !slices.Equal(take.Kept, []string{"lamp.go"}) || len(take.Changed) != 0 {
-		t.Errorf("it is recorded as %+v", take)
-	}
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "factory", "workflows/small.toml", strings.Replace(forging, `["**"]`, `["lamp*", ".satelle/scripts"]`, 1))
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n", "wire.go": "hers\n", ".satelle/scripts/small": "#!/bin/sh\nexit 0\n", ".Satelle/new": "x\n"}))
+		if r := h.found("req_1").Code; !slices.Equal(r.Substrate, []string{".Satelle/new", ".satelle/scripts/small"}) {
+			t.Errorf("the request says that %v is not taken", r.Substrate)
+		}
+		h.raises("")
+		h.does("sto_1", h.asCoder)
+		dir := h.workDir("sto_1")
+		if changed := git(t, dir, "diff", "--name-only", "refs/satelle/tip/sto_1", "HEAD"); changed != "lamp.go" {
+			t.Errorf("the story changes %q", changed)
+		}
+		if take := h.take(); !slices.Equal(take.Left, []string{".Satelle/new", ".satelle/scripts/small", "wire.go"}) || !slices.Equal(take.Kept, []string{"lamp.go"}) || len(take.Changed) != 0 {
+			t.Errorf("it is recorded as %+v", take)
+		}
+	})
 }
 
 func TestWhatTheCoderKeptAndChangedOfADraftIsRecordedWithTheReason(t *testing.T) {
-	h := newHanding(t, "child")
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n", "wire.go": "hers\n"}))
-	h.raises("")
-	runsAs(t, "coder", "cat > /dev/null\nwhile test $# != 0; do test \"$1\" != --session-id || id=$2; shift; done\n"+
-		"case $(cat $STAGE/turn-draft 2>/dev/null) in\n1) echo ours > wire.go; reason='wire.go: it was too long' ;;\n*) echo 1 > $STAGE/turn-draft; git reset --quiet --hard HEAD~1; reason=done ;;\nesac\n"+
-		`printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","structured_output":{"verdict":"passed","reason":"%s"}}\n' "$id" "$reason"`+"\n")
-	t.Cleanup(func() { os.Remove(filepath.Join(os.Getenv("STAGE"), "turn-draft")) })
-	h.does("sto_1", h.asCoder)
-	it := h.found("sto_1")
-	if _, taken := it.Draft.Taken(); taken || it.Work.Verdict != engine.Failed || !strings.Contains(it.Work.Reason, "the branch no longer held commit") {
-		t.Errorf("an agent that dropped the draft from the history is recorded as %+v", it.Work)
-	}
-	h.does("sto_1", h.asCoder)
-	take := h.take()
-	if take.Step != "forge" || take.Verdict != engine.Passed || take.Reason != "wire.go: it was too long" || !slices.Equal(take.Kept, []string{"lamp.go"}) || !slices.Equal(take.Changed, []string{"wire.go"}) {
-		t.Errorf("it is recorded as %+v", take)
-	}
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child")
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n", "wire.go": "hers\n"}))
+		h.raises("")
+		runsAs(t, "coder", "cat > /dev/null\nwhile test $# != 0; do test \"$1\" != --session-id || id=$2; shift; done\n"+
+			"case $(cat $STAGE/turn-draft 2>/dev/null) in\n1) echo ours > wire.go; reason='wire.go: it was too long' ;;\n*) echo 1 > $STAGE/turn-draft; git reset --quiet --hard HEAD~1; reason=done ;;\nesac\n"+
+			`printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","structured_output":{"verdict":"passed","reason":"%s"}}\n' "$id" "$reason"`+"\n")
+		t.Cleanup(func() { os.Remove(filepath.Join(os.Getenv("STAGE"), "turn-draft")) })
+		h.does("sto_1", h.asCoder)
+		it := h.found("sto_1")
+		if _, taken := it.Draft.Taken(); taken || it.Work.Verdict != engine.Failed || !strings.Contains(it.Work.Reason, "the branch no longer held commit") {
+			t.Errorf("an agent that dropped the draft from the history is recorded as %+v", it.Work)
+		}
+		h.does("sto_1", h.asCoder)
+		take := h.take()
+		if take.Step != "forge" || take.Verdict != engine.Passed || take.Reason != "wire.go: it was too long" || !slices.Equal(take.Kept, []string{"lamp.go"}) || !slices.Equal(take.Changed, []string{"wire.go"}) {
+			t.Errorf("it is recorded as %+v", take)
+		}
+	})
 }
 
 func TestACommitPushedLaterIsNotTakenUntilItIsHandedIn(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "child")
-	h.put(map[string]string{configFile: read(t, h.Root, filepath.Join(folder, configFile)) + people})
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
-	h.raises("")
-	later := h.pushes("Ann", map[string]string{"lamp.go": "a better lamp\n"})
-	h.hears()
-	h.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		r, err := h.asCoder(ctx, a)
-		r.Verdict, r.Reason = engine.Failed, "not finished"
-		return r, err
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child")
+		h.put(map[string]string{configFile: read(t, h.Root, filepath.Join(folder, configFile)) + people})
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
+		h.raises("")
+		later := h.pushes("Ann", map[string]string{"lamp.go": "a better lamp\n"})
+		h.hears()
+		h.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			r, err := h.asCoder(ctx, a)
+			r.Verdict, r.Reason = engine.Failed, "not finished"
+			return r, err
+		})
+		if text := read(t, h.workDir("sto_1"), "lamp.go"); text != "lamp\n" {
+			t.Errorf("the story holds %q, which was pushed after the hand-in", text)
+		}
+		code := cloud.Code(h.code(later))
+		must(t, h.obey(t.Context(), []cloud.Act{{ID: "act_again", By: "ann", What: cloud.ActHandIn, About: "req_1", Code: &code}}))
+		if e := h.carried("act_again"); e.Operation != engine.OpHanded || e.Subject != "req_1" || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web {
+			t.Errorf("the act is in the ledger as %+v", e)
+		}
+		h.hears()
+		h.does("sto_1", h.asCoder)
+		dir := h.workDir("sto_1")
+		if text := read(t, dir, "lamp.go"); text != "a better lamp\n" || git(t, dir, "rev-list", "--count", "refs/satelle/tip/sto_1..HEAD") != "1" {
+			t.Errorf("after it was handed in again the story holds %q:\n%s", text, git(t, dir, "log", "--oneline"))
+		}
 	})
-	if text := read(t, h.workDir("sto_1"), "lamp.go"); text != "lamp\n" {
-		t.Errorf("the story holds %q, which was pushed after the hand-in", text)
-	}
-	code := cloud.Code(h.code(later))
-	must(t, h.obey(t.Context(), []cloud.Act{{ID: "act_again", By: "ann", What: cloud.ActHandIn, About: "req_1", Code: &code}}))
-	if e := h.carried("act_again"); e.Operation != engine.OpHanded || e.Subject != "req_1" || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web {
-		t.Errorf("the act is in the ledger as %+v", e)
-	}
-	h.hears()
-	h.does("sto_1", h.asCoder)
-	dir := h.workDir("sto_1")
-	if text := read(t, dir, "lamp.go"); text != "a better lamp\n" || git(t, dir, "rev-list", "--count", "refs/satelle/tip/sto_1..HEAD") != "1" {
-		t.Errorf("after it was handed in again the story holds %q:\n%s", text, git(t, dir, "log", "--oneline"))
-	}
 }
 
 func TestWhatWasHandedInIsDroppedWhenTheRequestAndItsStoryHaveEnded(t *testing.T) {
 	t.Parallel()
-	h := newHanding(t, "child")
-	h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
-	h.raises("")
-	drops := func(want int) {
-		t.Helper()
-		h.dropHanded(t.Context(), func(s string) { t.Error(s) })
-		for _, dir := range []string{h.child, h.bare} {
-			if left := strings.Fields(git(t, dir, "for-each-ref", "--format=%(refname)", handedRefs)); len(left) != want {
-				t.Errorf("%s holds %v, want %d", dir, left, want)
+	virtually(t, func(t *testing.T) {
+		h := newHanding(t, "child")
+		h.asks(h.pushes("Ann", map[string]string{"lamp.go": "lamp\n"}))
+		h.raises("")
+		drops := func(want int) {
+			t.Helper()
+			h.dropHanded(t.Context(), func(s string) { t.Error(s) })
+			for _, dir := range []string{h.child, h.bare} {
+				if left := strings.Fields(git(t, dir, "for-each-ref", "--format=%(refname)", handedRefs)); len(left) != want {
+					t.Errorf("%s holds %v, want %d", dir, left, want)
+				}
 			}
 		}
-	}
-	drops(1)
-	h.does("sto_1", h.asCoder)
-	h.does("sto_1", h.command)
-	for _, id := range []string{"sto_1", "req_1"} {
-		for !h.found(id).Ended {
-			h.begin(id, h.me())
+		drops(1)
+		h.does("sto_1", h.asCoder)
+		h.does("sto_1", h.command)
+		for _, id := range []string{"sto_1", "req_1"} {
+			for !h.found(id).Ended {
+				h.begin(id, h.me())
+			}
 		}
-	}
-	drops(0)
+		drops(0)
+	})
 }

@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -91,56 +90,58 @@ func TestAHeavyGateThatIsStillBeingStoppedCounts(t *testing.T) {
 
 func TestAHeavyGateStartsWhenAnotherEndsOrTheNumberIsRaised(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 9
-	fl := s.fleet(1, "", map[string]string{"small.toml": gatedBy(`"whole"`), "rules.toml": heavyRules},
-		map[string]string{"whole": holdsGate("whole"), "other": "", "light": ""})
-	fl.ready()
-	a := fl.hosts[0]
-	a.sets("", "heavy_gates=1")
-	a.raise("sto_1")
-	a.until("the first gate runs", fl.begun("whole-sto_1"))
-	for _, id := range []string{"sto_2", "sto_3", "sto_4"} {
-		a.raise(id)
-	}
-	must(t, a.Book.Order([]string{"sto_4"}, lead))
-	started := func(id string) int { return len(a.did(id, engine.OpStarted)) }
-	const turn = "it waits for its turn: 1 of 1 heavy gates run there, of "
-	for _, id := range []string{"sto_2", "sto_3", "sto_4"} {
-		a.waits(id, turn+"sto_1")
-		if n := started(id); n != 0 {
-			t.Errorf("%s waits for its turn and was started %d times", id, n)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.items = 9
+		fl := s.fleet(1, "", map[string]string{"small.toml": gatedBy(`"whole"`), "rules.toml": heavyRules},
+			map[string]string{"whole": holdsGate("whole"), "other": "", "light": ""})
+		fl.ready()
+		a := fl.hosts[0]
+		a.sets("", "heavy_gates=1")
+		a.raise("sto_1")
+		a.until("the first gate runs", fl.begun("whole-sto_1"))
+		for _, id := range []string{"sto_2", "sto_3", "sto_4"} {
+			a.raise(id)
 		}
-	}
-
-	write(t, filepath.Join(fl.stage, "open-whole-sto_1"), "")
-	a.until("the first in the order runs", fl.begun("whole-sto_4"))
-	a.waits("sto_2", turn+"sto_4")
-	a.waits("sto_3", turn+"sto_4")
-	var order []string
-	for _, e := range a.events0() {
-		if (e.Subject == "sto_1" || e.Subject == "sto_4") && (e.Operation == engine.OpStarted || e.Operation == engine.OpFinished) {
-			order = append(order, e.Subject+" "+e.Operation)
+		must(t, a.Book.Order([]string{"sto_4"}, lead))
+		started := func(id string) int { return len(a.did(id, engine.OpStarted)) }
+		const turn = "it waits for its turn: 1 of 1 heavy gates run there, of "
+		for _, id := range []string{"sto_2", "sto_3", "sto_4"} {
+			a.waits(id, turn+"sto_1")
+			if n := started(id); n != 0 {
+				t.Errorf("%s waits for its turn and was started %d times", id, n)
+			}
 		}
-	}
-	if want := []string{"sto_1 " + engine.OpStarted, "sto_1 " + engine.OpFinished, "sto_4 " + engine.OpStarted}; !slices.Equal(order, want) {
-		t.Errorf("the ledger has %q, and not %q", order, want)
-	}
 
-	a.sets("", "heavy_gates=2")
-	a.until("the next one runs beside it", fl.begun("whole-sto_2"))
-	a.sets("", "heavy_gates=1")
-	a.waits("sto_3", "it waits for its turn: 2 of 1 heavy gates run there, of sto_2, sto_4")
-	write(t, filepath.Join(fl.stage, "open-whole-sto_4"), "")
-	a.until("one of the two has ended", func() bool { return a.ended("sto_4") })
-	a.waits("sto_3", turn+"sto_2")
-	if n := started("sto_3"); n != 0 || a.runs("sto_2") == "" {
-		t.Errorf("under the lower number sto_3 was started %d times, and sto_2 runs on %q", n, a.runs("sto_2"))
-	}
-	for _, id := range []string{"sto_2", "sto_3"} {
-		write(t, filepath.Join(fl.stage, "open-whole-"+id), "")
-		a.until(id+" ends", func() bool { return a.ended(id) })
-	}
+		write(t, filepath.Join(fl.stage, "open-whole-sto_1"), "")
+		a.until("the first in the order runs", fl.begun("whole-sto_4"))
+		a.waits("sto_2", turn+"sto_4")
+		a.waits("sto_3", turn+"sto_4")
+		var order []string
+		for _, e := range a.events0() {
+			if (e.Subject == "sto_1" || e.Subject == "sto_4") && (e.Operation == engine.OpStarted || e.Operation == engine.OpFinished) {
+				order = append(order, e.Subject+" "+e.Operation)
+			}
+		}
+		if want := []string{"sto_1 " + engine.OpStarted, "sto_1 " + engine.OpFinished, "sto_4 " + engine.OpStarted}; !slices.Equal(order, want) {
+			t.Errorf("the ledger has %q, and not %q", order, want)
+		}
+
+		a.sets("", "heavy_gates=2")
+		a.until("the next one runs beside it", fl.begun("whole-sto_2"))
+		a.sets("", "heavy_gates=1")
+		a.waits("sto_3", "it waits for its turn: 2 of 1 heavy gates run there, of sto_2, sto_4")
+		write(t, filepath.Join(fl.stage, "open-whole-sto_4"), "")
+		a.until("one of the two has ended", func() bool { return a.ended("sto_4") })
+		a.waits("sto_3", turn+"sto_2")
+		if n := started("sto_3"); n != 0 || a.runs("sto_2") == "" {
+			t.Errorf("under the lower number sto_3 was started %d times, and sto_2 runs on %q", n, a.runs("sto_2"))
+		}
+		for _, id := range []string{"sto_2", "sto_3"} {
+			write(t, filepath.Join(fl.stage, "open-whole-"+id), "")
+			a.until(id+" ends", func() bool { return a.ended(id) })
+		}
+	})
 }
 
 func TestAGateThatWaitsForItsTurnHoldsNothingBack(t *testing.T) {
@@ -204,47 +205,51 @@ func TestStatusNamesTheMachinesAndStoriesThatAHeavyGateWaitsFor(t *testing.T) {
 	}
 	t.Run("two machines", func(t *testing.T) {
 		t.Parallel()
-		s := newSite(t, cloudtest.Migrated(t))
-		s.items = 2
-		fl := s.fleet(2, "", map[string]string{"small.toml": gatedBy(`"whole", "light"`), "rules.toml": heavyRules,
-			"../machines.toml": "max_stories = 2\nheavy_gates = 1\n"},
-			map[string]string{"whole": holdsGate("whole"), "other": "", "light": "[ $SATELLE_ITEM != sto_3 ] || {\n" + holdsGate("light") + "}\n"})
-		fl.ready()
-		a := fl.hosts[0]
-		for _, id := range []string{"sto_1", "sto_2"} {
-			a.raise(id)
-			a.until("the gate of "+id+" runs", fl.begun("whole-"+id))
-		}
-		a.raise("sto_3")
-		a.until("the other gate of the third runs", fl.begun("light-sto_3"))
-		of := map[string]string{a.runs("sto_1"): "sto_1", a.runs("sto_2"): "sto_2"}
-		a.waits("sto_3", "m1: "+turn(of["host 1"]), "m2: "+turn(of["host 2"]))
-		for _, name := range []string{"whole-sto_1", "whole-sto_2", "whole-sto_3", "light-sto_3"} {
-			write(t, filepath.Join(fl.stage, "open-"+name), "")
-		}
-		for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-			a.until(id+" ends", func() bool { return a.ended(id) })
-		}
+		virtually(t, func(t *testing.T) {
+			s := memorySite(t)
+			s.items = 2
+			fl := s.fleet(2, "", map[string]string{"small.toml": gatedBy(`"whole", "light"`), "rules.toml": heavyRules,
+				"../machines.toml": "max_stories = 2\nheavy_gates = 1\n"},
+				map[string]string{"whole": holdsGate("whole"), "other": "", "light": "[ $SATELLE_ITEM != sto_3 ] || {\n" + holdsGate("light") + "}\n"})
+			fl.ready()
+			a := fl.hosts[0]
+			for _, id := range []string{"sto_1", "sto_2"} {
+				a.raise(id)
+				a.until("the gate of "+id+" runs", fl.begun("whole-"+id))
+			}
+			a.raise("sto_3")
+			a.until("the other gate of the third runs", fl.begun("light-sto_3"))
+			of := map[string]string{a.runs("sto_1"): "sto_1", a.runs("sto_2"): "sto_2"}
+			a.waits("sto_3", "m1: "+turn(of["host 1"]), "m2: "+turn(of["host 2"]))
+			for _, name := range []string{"whole-sto_1", "whole-sto_2", "whole-sto_3", "light-sto_3"} {
+				write(t, filepath.Join(fl.stage, "open-"+name), "")
+			}
+			for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+				a.until(id+" ends", func() bool { return a.ended(id) })
+			}
+		})
 	})
 	t.Run("a machine alone", func(t *testing.T) {
 		t.Parallel()
-		w := newSmall(t)
-		w.put(withHeavy(`"whole"`, fmt.Sprintf("[machines.%q]\nheavy_gates = 1\n", hostname())))
-		w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 1\n")
-		w.sentStories("sto_1", "sto_2")
-		w.begin("sto_1", worker)
-		s, err := w.Status(t.Context())
-		must(t, err)
-		if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_2" && l.What == turn("sto_1") }) || len(s.Places) != 0 {
-			t.Errorf("sto_2 waits as %+v, and for a place %+v", s.Waits, s.Places)
-		}
-		must(t, (&member{trial: w}).turnsShort(&cloud.Shortage{Measure: freeMemory, Why: "it is so", Since: time.Now()}))
-		s, err = w.Status(t.Context())
-		must(t, err)
-		if !slices.ContainsFunc(s.Waits, func(l Line) bool {
-			return l.Item == "sto_2" && l.What == turn("sto_1")+", and it is short of memory: it is so"
-		}) {
-			t.Errorf("short of memory, sto_2 waits as %+v, and for a place %+v", s.Waits, s.Places)
-		}
+		virtually(t, func(t *testing.T) {
+			w := newSmall(t)
+			w.put(withHeavy(`"whole"`, fmt.Sprintf("[machines.%q]\nheavy_gates = 1\n", hostname())))
+			w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 1\n")
+			w.sentStories("sto_1", "sto_2")
+			w.begin("sto_1", worker)
+			s, err := w.Status(t.Context())
+			must(t, err)
+			if !slices.ContainsFunc(s.Waits, func(l Line) bool { return l.Item == "sto_2" && l.What == turn("sto_1") }) || len(s.Places) != 0 {
+				t.Errorf("sto_2 waits as %+v, and for a place %+v", s.Waits, s.Places)
+			}
+			must(t, (&member{trial: w}).turnsShort(&cloud.Shortage{Measure: freeMemory, Why: "it is so", Since: time.Now()}))
+			s, err = w.Status(t.Context())
+			must(t, err)
+			if !slices.ContainsFunc(s.Waits, func(l Line) bool {
+				return l.Item == "sto_2" && l.What == turn("sto_1")+", and it is short of memory: it is so"
+			}) {
+				t.Errorf("short of memory, sto_2 waits as %+v, and for a place %+v", s.Waits, s.Places)
+			}
+		})
 	})
 }

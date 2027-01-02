@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -151,32 +150,34 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 
 func TestThePrimeTellsTheOtherMachinesThatWorkWaitsForAPlaceUntilItHasOne(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = "room_after = \"1s\"\n"
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	told := func() *cloud.Room {
-		prime, _ := cloud.PrimeOf(b.role.known())
-		return prime.Room()
-	}
-	for _, id := range []string{"sto_1", "sto_2"} {
-		a.raise(id)
-		a.until(id+" is at work", func() bool { return exists(filepath.Join(fl.stage, id)) })
-	}
-	b.until("the other machine hears of no work that waits", func() bool { return told() == nil })
-	a.raise("sto_3")
-	b.until("the other machine hears that work waits and that both are full", func() bool {
-		room := told()
-		return room != nil && room.Items == 1 && slices.Equal(room.Full, []int64{1, 2})
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = "room_after = \"1s\"\n"
+		fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		told := func() *cloud.Room {
+			prime, _ := cloud.PrimeOf(b.role.known())
+			return prime.Room()
+		}
+		for _, id := range []string{"sto_1", "sto_2"} {
+			a.raise(id)
+			a.until(id+" is at work", func() bool { return exists(filepath.Join(fl.stage, id)) })
+		}
+		b.until("the other machine hears of no work that waits", func() bool { return told() == nil })
+		a.raise("sto_3")
+		b.until("the other machine hears that work waits and that both are full", func() bool {
+			room := told()
+			return room != nil && room.Items == 1 && slices.Equal(room.Full, []int64{1, 2})
+		})
+		write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+		b.until("the other machine hears that no work waits", func() bool { return told() == nil })
+		a.until("the third is at work", func() bool { return exists(filepath.Join(fl.stage, "sto_3")) })
+		for _, id := range []string{"sto_2", "sto_3"} {
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
+		}
+		a.until("all have ended", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
 	})
-	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
-	b.until("the other machine hears that no work waits", func() bool { return told() == nil })
-	a.until("the third is at work", func() bool { return exists(filepath.Join(fl.stage, "sto_3")) })
-	for _, id := range []string{"sto_2", "sto_3"} {
-		write(t, filepath.Join(fl.stage, "open-"+id), "")
-	}
-	a.until("all have ended", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
 }
 
 func TestAMachineThatTakesNothingForItsLoadIsNamedWhileItemsWait(t *testing.T) {

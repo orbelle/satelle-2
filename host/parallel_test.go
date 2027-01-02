@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -71,72 +70,76 @@ func (w *trial) paces() (found []engine.Pace) {
 
 func TestTheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "[parallel]\nlimit = 2\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	fl.bothWork()
-	a, b := fl.hosts[0], fl.hosts[1]
-	a.raise("sto_3")
-	a.raise("sto_4")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(2, "[parallel]\nlimit = 2\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+		fl.bothWork()
+		a, b := fl.hosts[0], fl.hosts[1]
+		a.raise("sto_3")
+		a.raise("sto_4")
 
-	of := a.clone()
-	git(t, of.child, "remote", "set-url", "origin", fl.bare)
-	c := s.member(of, false)
-	_, err := c.Join(t.Context(), c.server, "")
-	must(t, err)
-	c.serve()
-	fl.hosts = append(fl.hosts, c)
-	fl.ready()
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
-	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+		of := a.clone()
+		git(t, of.child, "remote", "set-url", "origin", fl.bare)
+		c := s.member(of, false)
+		_, err := c.Join(t.Context(), c.server, "")
+		must(t, err)
+		c.serve()
+		fl.hosts = append(fl.hosts, c)
+		fl.ready()
+		a.lists("sto_3", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
+		a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
 
-	a.stop()
-	var prime *member
-	b.until("another is prime", func() bool {
-		for _, m := range []*member{b, c} {
-			if term, may := m.role.may(); may && term != 0 {
-				prime = m
+		a.stop()
+		var prime *member
+		b.until("another is prime", func() bool {
+			for _, m := range []*member{b, c} {
+				if term, may := m.role.may(); may && term != 0 {
+					prime = m
+				}
 			}
+			return prime != nil
+		})
+		ids := []string{"sto_1", "sto_2", "sto_3", "sto_4"}
+		working := func() (n int) {
+			for _, id := range ids {
+				if prime.runs(id) != "" {
+					n++
+				}
+			}
+			return n
 		}
-		return prime != nil
-	})
-	ids := []string{"sto_1", "sto_2", "sto_3", "sto_4"}
-	working := func() (n int) {
+		prime.until("the next prime fills the place", func() bool { return working() == 2 })
+		a.serve()
+		a.until("the first comes back", func() bool {
+			return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool { return h.ID == 1 && h.Serves })
+		})
+		time.Sleep(again + every)
 		for _, id := range ids {
-			if prime.runs(id) != "" {
-				n++
-			}
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
 		}
-		return n
-	}
-	prime.until("the next prime fills the place", func() bool { return working() == 2 })
-	a.serve()
-	a.until("the first comes back", func() bool {
-		return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool { return h.ID == 1 && h.Serves })
+		for _, id := range ids {
+			b.until(id+" ends", func() bool { return b.ended(id) })
+		}
+		if most := mostAtWork(t, b.events0()); most != 2 {
+			t.Errorf("AC1: %d were at work at once", most)
+		}
 	})
-	time.Sleep(again + every)
-	for _, id := range ids {
-		write(t, filepath.Join(fl.stage, "open-"+id), "")
-	}
-	for _, id := range ids {
-		b.until(id+" ends", func() bool { return b.ended(id) })
-	}
-	if most := mostAtWork(t, b.events0()); most != 2 {
-		t.Errorf("AC1: %d were at work at once", most)
-	}
 }
 
 func TestWithoutTheSettingNothingChanges(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.held()
-	fl.bothWork()
-	a := fl.hosts[0]
-	now, err := a.Status(t.Context())
-	must(t, err)
-	if now.Parallel != nil || len(a.paces()) != 0 {
-		t.Errorf("AC1: %+v %+v", now.Parallel, a.paces())
-	}
-	fl.open("sto_1", "sto_2")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.held()
+		fl.bothWork()
+		a := fl.hosts[0]
+		now, err := a.Status(t.Context())
+		must(t, err)
+		if now.Parallel != nil || len(a.paces()) != 0 {
+			t.Errorf("AC1: %+v %+v", now.Parallel, a.paces())
+		}
+		fl.open("sto_1", "sto_2")
+	})
 }
 
 func (w *trial) parallel(from, to string) {
@@ -328,45 +331,47 @@ func TestAMachineAtMinusOneAddsThePlacesThatItsLoadAllows(t *testing.T) {
 
 func TestAMachineThatJoinsAddsItsPlacesUntilItLeaves(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "[parallel]\nhistory = \"2d\"\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	fl.bothWork()
-	a := fl.hosts[0]
-	number := func(want int) {
-		t.Helper()
-		a.until(fmt.Sprintf("the number is %d", want), func() bool {
-			now, err := a.Status(t.Context())
-			must(t, err)
-			return now.Parallel.Number == want && now.Parallel.Limit == want && now.Parallel.By == engine.ByMachines
-		})
-	}
-	places := func(s Status) []Line { return s.Places }
-	number(2)
-	a.raise("sto_3")
-	a.lists("sto_3", places, "the factory works on 2 of 2 items")
-
-	of := a.clone()
-	git(t, of.child, "remote", "set-url", "origin", fl.bare)
-	c := s.member(of, false)
-	_, err := c.Join(t.Context(), c.server, "")
-	must(t, err)
-	c.serve()
-	a.until("the third story is at work on the machine that joined", func() bool { return a.runs("sto_3") == "host 3" })
-	number(3)
-	fl.open("sto_3")
-	c.stop()
-	number(2)
-	a.raise("sto_4")
-	a.lists("sto_4", places, "the factory works on 2 of 2 items")
-	fl.open("sto_1", "sto_2", "sto_4")
-	if most := mostAtWork(t, a.events0()); most != 3 {
-		t.Errorf("%d were at work at once", most)
-	}
-	for _, e := range a.events0() {
-		if e.Operation == engine.OpRunningSet {
-			t.Errorf("a setting was changed: %s", e.Evidence)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		fl := s.fleet(2, "[parallel]\nhistory = \"2d\"\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+		fl.bothWork()
+		a := fl.hosts[0]
+		number := func(want int) {
+			t.Helper()
+			a.until(fmt.Sprintf("the number is %d", want), func() bool {
+				now, err := a.Status(t.Context())
+				must(t, err)
+				return now.Parallel.Number == want && now.Parallel.Limit == want && now.Parallel.By == engine.ByMachines
+			})
 		}
-	}
+		places := func(s Status) []Line { return s.Places }
+		number(2)
+		a.raise("sto_3")
+		a.lists("sto_3", places, "the factory works on 2 of 2 items")
+
+		of := a.clone()
+		git(t, of.child, "remote", "set-url", "origin", fl.bare)
+		c := s.member(of, false)
+		_, err := c.Join(t.Context(), c.server, "")
+		must(t, err)
+		c.serve()
+		a.until("the third story is at work on the machine that joined", func() bool { return a.runs("sto_3") == "host 3" })
+		number(3)
+		fl.open("sto_3")
+		c.stop()
+		number(2)
+		a.raise("sto_4")
+		a.lists("sto_4", places, "the factory works on 2 of 2 items")
+		fl.open("sto_1", "sto_2", "sto_4")
+		if most := mostAtWork(t, a.events0()); most != 3 {
+			t.Errorf("%d were at work at once", most)
+		}
+		for _, e := range a.events0() {
+			if e.Operation == engine.OpRunningSet {
+				t.Errorf("a setting was changed: %s", e.Evidence)
+			}
+		}
+	})
 }
 
 func (w *trial) threeMachines(this int, work, home offer) {
@@ -485,51 +490,53 @@ func TestAMachineThatStillFinishesAnItemGetsNoNewOneInItsPlace(t *testing.T) {
 }
 
 func TestAStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
-	proc(t)
-	stage := t.TempDir()
-	m := alone(t, map[string]string{"workflows/small.toml": twoSteps, "workflows/rules.toml": seen,
-		"scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold, "scripts/look": "#!/bin/sh\ntest -e made-$SATELLE_ITEM\n"})
-	m.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 2\n")
-	m.edit("workflows/small.toml", "command = \"hold\"", "command = \"hold\"\ngates = [\"seen\"]")
-	m.put(nil)
-	m.left(2, time.Now())
-	m.serve()
-	for _, id := range []string{"sto_1", "sto_2"} {
-		m.raise(id)
-		m.until(id+" is begun", func() bool { return exists(filepath.Join(stage, id)) })
-	}
-	m.raise("sto_3")
-	m.sets("", "parallel.limit=1")
-	m.until("the number is 1", func() bool {
-		all := m.paces()
-		return len(all) != 0 && all[len(all)-1].Number == 1
-	})
-	write(t, filepath.Join(stage, "open-sto_1"), "")
-	m.lists("sto_1", func(s Status) []Line { return s.Places }, "the factory works on 1 of 1 items")
-	if it, err := m.item("sto_1"); err != nil || it.Step != "second" || len(m.did("sto_2", engine.OpLapsed)) != 0 {
-		t.Errorf("AC4: the first is parked at %s, %v", it.Step, err)
-	}
-	now, err := m.Status(t.Context())
-	must(t, err)
-	if p := now.Parallel; p == nil || p.Runs != 1 || p.Parked != 1 || p.Number != 1 || p.Limit != 1 {
-		t.Errorf("AC5: %+v", p)
-	}
-	for _, id := range []string{"sto_2", "sto_3"} {
-		write(t, filepath.Join(stage, "open-"+id), "")
-	}
-	m.until("all end", func() bool { return m.ended("sto_1") && m.ended("sto_2") && m.ended("sto_3") })
-	var went []string
-	for _, e := range m.events0() {
-		if e.Operation == engine.OpStarted {
-			var a engine.Action
-			must(t, json.Unmarshal([]byte(e.Evidence), &a))
-			went = append(went, strings.TrimSpace(e.Subject+" "+e.Station+" "+a.Gate))
+	virtually(t, func(t *testing.T) {
+		proc(t)
+		stage := t.TempDir()
+		m := alone(t, map[string]string{"workflows/small.toml": twoSteps, "workflows/rules.toml": seen,
+			"scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold, "scripts/look": "#!/bin/sh\ntest -e made-$SATELLE_ITEM\n"})
+		m.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 2\n")
+		m.edit("workflows/small.toml", "command = \"hold\"", "command = \"hold\"\ngates = [\"seen\"]")
+		m.put(nil)
+		m.left(2, time.Now())
+		m.serve()
+		for _, id := range []string{"sto_1", "sto_2"} {
+			m.raise(id)
+			m.until(id+" is begun", func() bool { return exists(filepath.Join(stage, id)) })
 		}
-	}
-	want := []string{"sto_1 first", "sto_2 first", "sto_1 first seen", "sto_2 first seen"}
-	if !slices.Equal(went[:4], want) || slices.Index(went, "sto_3 first") < slices.Index(went, "sto_1 second") || slices.Index(went, "sto_3 first") < slices.Index(went, "sto_2 second") {
-		t.Errorf("AC4: the order is %q", went)
-	}
+		m.raise("sto_3")
+		m.sets("", "parallel.limit=1")
+		m.until("the number is 1", func() bool {
+			all := m.paces()
+			return len(all) != 0 && all[len(all)-1].Number == 1
+		})
+		write(t, filepath.Join(stage, "open-sto_1"), "")
+		m.lists("sto_1", func(s Status) []Line { return s.Places }, "the factory works on 1 of 1 items")
+		if it, err := m.item("sto_1"); err != nil || it.Step != "second" || len(m.did("sto_2", engine.OpLapsed)) != 0 {
+			t.Errorf("AC4: the first is parked at %s, %v", it.Step, err)
+		}
+		now, err := m.Status(t.Context())
+		must(t, err)
+		if p := now.Parallel; p == nil || p.Runs != 1 || p.Parked != 1 || p.Number != 1 || p.Limit != 1 {
+			t.Errorf("AC5: %+v", p)
+		}
+		for _, id := range []string{"sto_2", "sto_3"} {
+			write(t, filepath.Join(stage, "open-"+id), "")
+		}
+		m.until("all end", func() bool { return m.ended("sto_1") && m.ended("sto_2") && m.ended("sto_3") })
+		var went []string
+		for _, e := range m.events0() {
+			if e.Operation == engine.OpStarted {
+				var a engine.Action
+				must(t, json.Unmarshal([]byte(e.Evidence), &a))
+				went = append(went, strings.TrimSpace(e.Subject+" "+e.Station+" "+a.Gate))
+			}
+		}
+		want := []string{"sto_1 first", "sto_2 first", "sto_1 first seen", "sto_2 first seen"}
+		if !slices.Equal(went[:4], want) || slices.Index(went, "sto_3 first") < slices.Index(went, "sto_1 second") || slices.Index(went, "sto_3 first") < slices.Index(went, "sto_2 second") {
+			t.Errorf("AC4: the order is %q", went)
+		}
+	})
 }
 
 func TestFewerNewStoriesStartWhileManyWait(t *testing.T) {
@@ -740,66 +747,68 @@ func TestAnItemThatLostItsPlaceTakesNoOtherOnTop(t *testing.T) {
 
 func TestAMachineWhoseItemsAreLoweredTakesNoNewOneUntilItIsBelowWhileTheOtherGoesOn(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.items = 2
-	fl := s.fleet(2, "", map[string]string{"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n"}, map[string]string{"hold": hold})
-	fl.ready()
-	a := fl.hosts[0]
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET machine = 'attic' WHERE id = 2")
-	second := func() (o offer) {
-		for _, h := range a.role.known() {
-			if h.ID == 2 && h.Machine == "attic" {
-				o, _ = offered(h)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.items = 2
+		fl := s.fleet(2, "", map[string]string{"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n"}, map[string]string{"hold": hold})
+		fl.ready()
+		a := fl.hosts[0]
+		s.memory.Renamed(2, "attic", cloud.ByPerson)
+		second := func() (o offer) {
+			for _, h := range a.role.known() {
+				if h.ID == 2 && h.Machine == "attic" {
+					o, _ = offered(h)
+				}
 			}
+			return o
 		}
-		return o
-	}
-	a.until("the second machine has its own name and takes two", func() bool { return second().Items == 2 })
-	at := func(who string) (ids []string) {
-		for i := range 8 {
-			if id := fmt.Sprintf("sto_%d", i+1); a.runs(id) == who {
-				ids = append(ids, id)
+		a.until("the second machine has its own name and takes two", func() bool { return second().Items == 2 })
+		at := func(who string) (ids []string) {
+			for i := range 8 {
+				if id := fmt.Sprintf("sto_%d", i+1); a.runs(id) == who {
+					ids = append(ids, id)
+				}
 			}
+			return ids
 		}
-		return ids
-	}
-	is := func(first, other int) func() bool {
-		return func() bool { return len(at("host 1")) == first && len(at("host 2")) == other }
-	}
-	for i := range 4 {
-		a.raise(fmt.Sprintf("sto_%d", i+1))
-	}
-	a.until("both work on two", is(2, 2))
-	theirs := at("host 2")
+		is := func(first, other int) func() bool {
+			return func() bool { return len(at("host 1")) == first && len(at("host 2")) == other }
+		}
+		for i := range 4 {
+			a.raise(fmt.Sprintf("sto_%d", i+1))
+		}
+		a.until("both work on two", is(2, 2))
+		theirs := at("host 2")
 
-	a.sets("attic", "max_stories=1")
-	a.until("the prime knows that it takes one", func() bool { return second().Items == 1 })
-	if !slices.Equal(at("host 2"), theirs) {
-		t.Errorf("it works on %v, and no longer on %v", at("host 2"), theirs)
-	}
-	next := 5
-	goesToTheFirst := func(when string, other int) {
-		t.Helper()
-		id := fmt.Sprintf("sto_%d", next)
-		next++
-		a.raise(id)
-		fl.open(at("host 1")[0])
-		a.until("a new one goes to the first machine "+when, func() bool { return a.runs(id) == "host 1" })
-		if got := at("host 2"); len(got) != other {
-			t.Errorf("%s it works on %v", when, got)
+		a.sets("attic", "max_stories=1")
+		a.until("the prime knows that it takes one", func() bool { return second().Items == 1 })
+		if !slices.Equal(at("host 2"), theirs) {
+			t.Errorf("it works on %v, and no longer on %v", at("host 2"), theirs)
 		}
-	}
-	goesToTheFirst("while the second has two", 2)
-	fl.open(theirs[0])
-	goesToTheFirst("while the second has one", 1)
-	a.raise("sto_7")
-	fl.open(theirs[1])
-	a.until("the second takes one again when it has none", func() bool { return a.runs("sto_7") == "host 2" })
-	fl.open(append(at("host 1"), "sto_7")...)
-	for i := range 7 {
-		id := fmt.Sprintf("sto_%d", i+1)
-		if n := len(a.did(id, engine.OpStarted)); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
-			t.Errorf("the step of %s was begun %d times", id, n)
+		next := 5
+		goesToTheFirst := func(when string, other int) {
+			t.Helper()
+			id := fmt.Sprintf("sto_%d", next)
+			next++
+			a.raise(id)
+			fl.open(at("host 1")[0])
+			a.until("a new one goes to the first machine "+when, func() bool { return a.runs(id) == "host 1" })
+			if got := at("host 2"); len(got) != other {
+				t.Errorf("%s it works on %v", when, got)
+			}
 		}
-	}
+		goesToTheFirst("while the second has two", 2)
+		fl.open(theirs[0])
+		goesToTheFirst("while the second has one", 1)
+		a.raise("sto_7")
+		fl.open(theirs[1])
+		a.until("the second takes one again when it has none", func() bool { return a.runs("sto_7") == "host 2" })
+		fl.open(append(at("host 1"), "sto_7")...)
+		for i := range 7 {
+			id := fmt.Sprintf("sto_%d", i+1)
+			if n := len(a.did(id, engine.OpStarted)); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
+				t.Errorf("the step of %s was begun %d times", id, n)
+			}
+		}
+	})
 }

@@ -53,51 +53,53 @@ func (w *trial) goesTo(id string) (who, why string) {
 
 func TestAStepThatTheGitServerRefusedGoesToAnotherMachineAndNotBack(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.apply()
-	bare := w.remote("")
-	refusesPushes(t, bare, "the token may not write a workflow")
-	p := w.story("sto_1", "child")
-	w.recorded("sto_1")
-	w.story("sto_2", "child")
-	has := []string{repositoryOf("child"), remoteOf("child")}
-	text, err := offerText(offer{Items: 1, Has: has})
-	must(t, err)
-	nut, mac := cloud.Host{ID: 1, Machine: "nut", Serves: true, Offer: text}, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: text}
-	leads := func(prime, other cloud.Host) {
-		t.Helper()
-		prime.This, prime.Prime = true, true
-		w.role.know([]cloud.Host{prime, other})
-		w.able.items = 1
-		w.holdsAll(has...)
-	}
-	leads(nut, mac)
-	w.triesOnce("sto_1", "host 1", func(ctx context.Context, a engine.Action) engine.Report {
-		w.commit(p, "made")
-		return w.safe(ctx, a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-pushesOn))
-	})
-	goes := func(when string) {
-		t.Helper()
-		if who, why := w.goesTo("sto_1"); who != "host 2" {
-			t.Errorf("%s the step goes to %q: %s", when, who, why)
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.apply()
+		bare := w.remote("")
+		refusesPushes(t, bare, "the token may not write a workflow")
+		p := w.story("sto_1", "child")
+		w.recorded("sto_1")
+		w.story("sto_2", "child")
+		has := []string{repositoryOf("child"), remoteOf("child")}
+		text, err := offerText(offer{Items: 1, Has: has})
+		must(t, err)
+		nut, mac := cloud.Host{ID: 1, Machine: "nut", Serves: true, Offer: text}, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: text}
+		leads := func(prime, other cloud.Host) {
+			t.Helper()
+			prime.This, prime.Prime = true, true
+			w.role.know([]cloud.Host{prime, other})
+			w.able.items = 1
+			w.holdsAll(has...)
 		}
-	}
-	goes("at stoodIn")
-	if who, why := w.goesTo("sto_2"); who != "host 1" {
-		t.Errorf("another story goes to %q: %s", who, why)
-	}
-	leads(mac, nut)
-	goes("with the other as prime")
-	must(t, w.Close())
-	w.Factory, err = Open(w.Root)
-	must(t, err)
-	leads(nut, mac)
-	goes("after a new start")
-	mac.Serves = false
-	leads(nut, mac)
-	if who, why := w.goesTo("sto_1"); who != "" || !strings.HasPrefix(why, nobody) || !strings.Contains(why, "the token may not write a workflow") {
-		t.Errorf("with no other machine it goes to %q: %s", who, why)
-	}
+		leads(nut, mac)
+		w.triesOnce("sto_1", "host 1", func(ctx context.Context, a engine.Action) engine.Report {
+			w.commit(p, "made")
+			return w.safe(ctx, a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-pushesOn))
+		})
+		goes := func(when string) {
+			t.Helper()
+			if who, why := w.goesTo("sto_1"); who != "host 2" {
+				t.Errorf("%s the step goes to %q: %s", when, who, why)
+			}
+		}
+		goes("at stoodIn")
+		if who, why := w.goesTo("sto_2"); who != "host 1" {
+			t.Errorf("another story goes to %q: %s", who, why)
+		}
+		leads(mac, nut)
+		goes("with the other as prime")
+		must(t, w.Close())
+		w.Factory, err = Open(w.Root)
+		must(t, err)
+		leads(nut, mac)
+		goes("after a new start")
+		mac.Serves = false
+		leads(nut, mac)
+		if who, why := w.goesTo("sto_1"); who != "" || !strings.HasPrefix(why, nobody) || !strings.Contains(why, "the token may not write a workflow") {
+			t.Errorf("with no other machine it goes to %q: %s", who, why)
+		}
+	})
 }
 
 func TestAResultThatAnotherMachineCannotPushSaysWhatTheGitServerSaid(t *testing.T) {
@@ -183,94 +185,100 @@ func TestOnlyAnAnswerOfTheGitServerThatRefusesKeepsAMachineAway(t *testing.T) {
 
 func TestWhatAMachineLackedBeforeItJoinedStaysWithThatMachine(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.apply()
-	w.checkPasses()
-	w.story("sto_1", "child")
-	w.triesOnce("sto_1", worker, func(context.Context, engine.Action) engine.Report {
-		return givesBack(engine.Report{Verdict: engine.Cannot, Lacks: "a scanner"})
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.apply()
+		w.checkPasses()
+		w.story("sto_1", "child")
+		w.triesOnce("sto_1", worker, func(context.Context, engine.Action) engine.Report {
+			return givesBack(engine.Report{Verdict: engine.Cannot, Lacks: "a scanner"})
+		})
+		a := engine.Action{Item: "sto_1", Step: "first"}
+		if why := w.keptAway(a, w.here()); !strings.Contains(why, "a scanner") {
+			t.Errorf("before it joined it is kept away because %q", why)
+		}
+		if who, why := w.goesTo("sto_1"); who != "" || !strings.HasPrefix(why, nobody) {
+			t.Errorf("before it joined the step goes to %q: %s", who, why)
+		}
+		other, was := cloud.Host{ID: 1, This: true, Prime: true, Machine: "mac"}, cloud.Host{ID: 2, Machine: hostname()}
+		w.role.know([]cloud.Host{other, was})
+		if why := w.keptAway(a, was); !strings.Contains(why, "a scanner") {
+			t.Errorf("after it joined it is kept away because %q", why)
+		}
+		if why := w.keptAway(a, other); why != "" {
+			t.Errorf("another prime is kept away because %q", why)
+		}
 	})
-	a := engine.Action{Item: "sto_1", Step: "first"}
-	if why := w.keptAway(a, w.here()); !strings.Contains(why, "a scanner") {
-		t.Errorf("before it joined it is kept away because %q", why)
-	}
-	if who, why := w.goesTo("sto_1"); who != "" || !strings.HasPrefix(why, nobody) {
-		t.Errorf("before it joined the step goes to %q: %s", who, why)
-	}
-	other, was := cloud.Host{ID: 1, This: true, Prime: true, Machine: "mac"}, cloud.Host{ID: 2, Machine: hostname()}
-	w.role.know([]cloud.Host{other, was})
-	if why := w.keptAway(a, was); !strings.Contains(why, "a scanner") {
-		t.Errorf("after it joined it is kept away because %q", why)
-	}
-	if why := w.keptAway(a, other); why != "" {
-		t.Errorf("another prime is kept away because %q", why)
-	}
 }
 
 func TestAStepWhoseMachineLacksWhatAGateBeforeThePushNeedsBeginsAgainElsewhere(t *testing.T) {
 	t.Parallel()
-	w := newStepped(t, guarded, "workflows/rules.toml", cleanly, "scripts/make", sameMade,
-		"scripts/clean", "#!/bin/sh\necho a scanner > \"$SATELLE_LACKS\"\necho nothing was judged\nexit 75\n")
-	bare := w.upstream("origin", "main")
-	p := w.story("sto_1", "child")
-	was := w.recorded("sto_1")
-	var made string
-	w.triesOnce("sto_1", w.me(), spread{w.Factory, w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		r, err := w.command(ctx, a)
-		made = git(t, p.dir, "rev-parse", "HEAD")
-		return r, err
-	})}.Run)
-	if it := w.itemNow("sto_1"); it.Step != "first" || it.Revision.ID != was.ID || made == was.ID || has(t, bare, made) {
-		t.Errorf("the story is at %s with %s, and the step made %s of %s", it.Step, it.Revision.ID, made, was.ID)
-	}
-	if at := git(t, p.dir, "rev-parse", "HEAD"); at != was.ID {
-		t.Errorf("the worktree is at %s and not at %s", at, was.ID)
-	}
-	if why := w.keptAway(engine.Action{Item: "sto_1", Step: "first"}, w.here()); !strings.Contains(why, "gate clean: a scanner") {
-		t.Errorf("the step is kept away because %q", why)
-	}
+	virtually(t, func(t *testing.T) {
+		w := newStepped(t, guarded, "workflows/rules.toml", cleanly, "scripts/make", sameMade,
+			"scripts/clean", "#!/bin/sh\necho a scanner > \"$SATELLE_LACKS\"\necho nothing was judged\nexit 75\n")
+		bare := w.upstream("origin", "main")
+		p := w.story("sto_1", "child")
+		was := w.recorded("sto_1")
+		var made string
+		w.triesOnce("sto_1", w.me(), spread{w.Factory, w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			r, err := w.command(ctx, a)
+			made = git(t, p.dir, "rev-parse", "HEAD")
+			return r, err
+		})}.Run)
+		if it := w.itemNow("sto_1"); it.Step != "first" || it.Revision.ID != was.ID || made == was.ID || has(t, bare, made) {
+			t.Errorf("the story is at %s with %s, and the step made %s of %s", it.Step, it.Revision.ID, made, was.ID)
+		}
+		if at := git(t, p.dir, "rev-parse", "HEAD"); at != was.ID {
+			t.Errorf("the worktree is at %s and not at %s", at, was.ID)
+		}
+		if why := w.keptAway(engine.Action{Item: "sto_1", Step: "first"}, w.here()); !strings.Contains(why, "gate clean: a scanner") {
+			t.Errorf("the step is kept away because %q", why)
+		}
+	})
 }
 
 func TestEachProgramCanSayWhatItsMachineLacks(t *testing.T) {
-	w := newTrial(t)
-	for _, c := range []struct{ verdict, want string }{{"cannot", "a pen"}, {"passed", ""}} {
-		t.Run(c.verdict, func(t *testing.T) {
-			output := `{"verdict":"` + c.verdict + `","reason":"I looked","lacks":" a pen "}`
-			quoted, err := json.Marshal(output)
-			must(t, err)
-			standIns(t, map[string]string{
-				"claude": `printf '%s\n' '{"type":"result","structured_output":` + output + `}'`,
-				"grok":   `printf '%s\n' '{"type":"result","result":` + string(quoted) + `}'`,
-				"agy":    `printf '%s\n' '{"event":"result","result":{"structured_output":` + output + `}}'`,
-			})
-			for program := range adapters {
-				for _, offered := range []bool{true, false} {
-					s := session{id: newUUID(), dir: t.TempDir(), prompt: question, lacks: offered}
-					r := w.runner(func(ctx context.Context, _ engine.Action) (engine.Report, error) {
-						return w.ask(ctx, Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil), nil
-					}).Run(t.Context(), engine.Action{Kind: engine.KindCold, Item: "sto_1", Gate: "g", Revision: engine.Revision{ID: "a"}})
-					if string(r.Verdict) != c.verdict || r.Lacks != c.want {
-						t.Errorf("%s: %+v", program, r)
-					}
-					told := strings.Join(adapters[program].args(s), " ")
-					if program == "grok" {
-						told = read(t, w.sessionDir(s.id), "prompt.md")
-					}
-					if strings.Contains(told, `"lacks"`) != offered || strings.Contains(told, lacksOf) != offered {
-						t.Errorf("%s: offered %t, it is told %s", program, offered, told)
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		for _, c := range []struct{ verdict, want string }{{"cannot", "a pen"}, {"passed", ""}} {
+			asPart(t, c.verdict, func(t *testing.T) {
+				output := `{"verdict":"` + c.verdict + `","reason":"I looked","lacks":" a pen "}`
+				quoted, err := json.Marshal(output)
+				must(t, err)
+				standIns(t, map[string]string{
+					"claude": `printf '%s\n' '{"type":"result","structured_output":` + output + `}'`,
+					"grok":   `printf '%s\n' '{"type":"result","result":` + string(quoted) + `}'`,
+					"agy":    `printf '%s\n' '{"event":"result","result":{"structured_output":` + output + `}}'`,
+				})
+				for program := range adapters {
+					for _, offered := range []bool{true, false} {
+						s := session{id: newUUID(), dir: t.TempDir(), prompt: question, lacks: offered}
+						r := w.runner(func(ctx context.Context, _ engine.Action) (engine.Report, error) {
+							return w.ask(ctx, Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil), nil
+						}).Run(t.Context(), engine.Action{Kind: engine.KindCold, Item: "sto_1", Gate: "g", Revision: engine.Revision{ID: "a"}})
+						if string(r.Verdict) != c.verdict || r.Lacks != c.want {
+							t.Errorf("%s: %+v", program, r)
+						}
+						told := strings.Join(adapters[program].args(s), " ")
+						if program == "grok" {
+							told = read(t, w.sessionDir(s.id), "prompt.md")
+						}
+						if strings.Contains(told, `"lacks"`) != offered || strings.Contains(told, lacksOf) != offered {
+							t.Errorf("%s: offered %t, it is told %s", program, offered, told)
+						}
 					}
 				}
+			})
+		}
+		for _, s := range []session{{lacks: true}, {lacks: true, actions: true, criteria: []string{"AC1"}}, {lacks: true, answers: []string{"keep"}}} {
+			var schema struct {
+				Properties map[string]any
+				Required   []string
 			}
-		})
-	}
-	for _, s := range []session{{lacks: true}, {lacks: true, actions: true, criteria: []string{"AC1"}}, {lacks: true, answers: []string{"keep"}}} {
-		var schema struct {
-			Properties map[string]any
-			Required   []string
+			must(t, json.Unmarshal([]byte(s.schema()), &schema))
+			if schema.Properties["lacks"] == nil || slices.Contains(schema.Required, "lacks") {
+				t.Errorf("%+v", schema)
+			}
 		}
-		must(t, json.Unmarshal([]byte(s.schema()), &schema))
-		if schema.Properties["lacks"] == nil || slices.Contains(schema.Required, "lacks") {
-			t.Errorf("%+v", schema)
-		}
-	}
+	})
 }

@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -70,47 +69,49 @@ func (m *member) ledBySatelle() (all []engine.Led) {
 
 func TestALeadThatStartsNothingSaysSoAndEachMachineGetsTheLeadOnce(t *testing.T) {
 	t.Parallel()
-	const after = 4 * time.Second
-	fl := newSite(t, cloudtest.Migrated(t)).standing(3, "4s")
-	a, b, c := fl.hosts[0], fl.hosts[1], fl.hosts[2]
-	hosts := a.role.known()
-	title := func(id int64) string { return "nothing starts: " + cloud.NameOf(hosts, id) + " leads" }
-	raised := time.Now()
-	a.raise("sto_1")
-	a.until("the lead says that nothing starts", func() bool { return a.nothingStarts().ID != 0 })
-	first := a.nothingStarts()
-	if first.Kind != engine.KindBlocker || first.For != engine.ForOrchestrator || first.Title != title(1) || first.Since.Before(raised) || !slices.Equal(first.Items, []string{"sto_1"}) || !slices.Equal(first.Machines, []string{a.name()}) {
-		t.Errorf("the action is %+v", first)
-	}
-	for _, says := range []string{first.Since.UTC().Format("15:04:05"), "1 item", "the press is jammed", cloud.NameOf(hosts, 1), cloud.NameOf(hosts, 2), cloud.NameOf(hosts, 3)} {
-		holdsText(t, first.Reason, says)
-	}
-	if late := a.when(engine.OpTroubleRaised, `"`+query.TroubleStandstill+`"`)[0].Sub(first.Since); late < after || late > after+15*time.Second {
-		t.Errorf("the action came %s after the last start", late)
-	}
-	c.until("the last machine leads and nobody is left", func() bool {
-		return c.mayAct() && c.nothingStarts().Title == title(3)+", and no other machine is left to lead"
-	})
-	time.Sleep(2 * after)
-	last := c.nothingStarts()
-	if last.ID != first.ID || !last.Since.Equal(first.Since) || !slices.Equal(last.Machines, []string{a.name(), b.name(), c.name()}) {
-		t.Errorf("after the moves the action is %+v, and it was %+v", last, first)
-	}
-	way := []int64{1, 2, 3}
-	moved := c.ledBySatelle()
-	if len(moved) != 2 {
-		t.Fatalf("the lead was moved by %+v", moved)
-	}
-	for i, l := range moved {
-		if l.From != cloud.NameOf(hosts, way[i]) || l.To != cloud.NameOf(hosts, way[i+1]) || !strings.Contains(l.Reason, "nothing was started since "+first.Since.UTC().Format("2006-01-02 15:04:05")) {
-			t.Errorf("move %d is %+v", i+1, l)
+	virtually(t, func(t *testing.T) {
+		const after = 4 * time.Second
+		fl := memorySite(t).standing(3, "4s")
+		a, b, c := fl.hosts[0], fl.hosts[1], fl.hosts[2]
+		hosts := a.role.known()
+		title := func(id int64) string { return "nothing starts: " + cloud.NameOf(hosts, id) + " leads" }
+		raised := time.Now()
+		a.raise("sto_1")
+		a.until("the lead says that nothing starts", func() bool { return a.nothingStarts().ID != 0 })
+		first := a.nothingStarts()
+		if first.Kind != engine.KindBlocker || first.For != engine.ForOrchestrator || first.Title != title(1) || first.Since.Before(raised) || !slices.Equal(first.Items, []string{"sto_1"}) || !slices.Equal(first.Machines, []string{a.name()}) {
+			t.Errorf("the action is %+v", first)
 		}
-	}
-	c.gaveBack.Clear()
-	c.until("the story ends and the action is over", func() bool { return c.ended("sto_1") && c.nothingStarts().ID == 0 })
-	if !c.mayAct() || len(c.ledTo()) != 2 {
-		t.Errorf("once work starts the lead moves on: %+v", c.ledTo())
-	}
+		for _, says := range []string{first.Since.UTC().Format("15:04:05"), "1 item", "the press is jammed", cloud.NameOf(hosts, 1), cloud.NameOf(hosts, 2), cloud.NameOf(hosts, 3)} {
+			holdsText(t, first.Reason, says)
+		}
+		if late := a.when(engine.OpTroubleRaised, `"`+query.TroubleStandstill+`"`)[0].Sub(first.Since); late < after || late > after+15*time.Second {
+			t.Errorf("the action came %s after the last start", late)
+		}
+		c.until("the last machine leads and nobody is left", func() bool {
+			return c.mayAct() && c.nothingStarts().Title == title(3)+", and no other machine is left to lead"
+		})
+		time.Sleep(2 * after)
+		last := c.nothingStarts()
+		if last.ID != first.ID || !last.Since.Equal(first.Since) || !slices.Equal(last.Machines, []string{a.name(), b.name(), c.name()}) {
+			t.Errorf("after the moves the action is %+v, and it was %+v", last, first)
+		}
+		way := []int64{1, 2, 3}
+		moved := c.ledBySatelle()
+		if len(moved) != 2 {
+			t.Fatalf("the lead was moved by %+v", moved)
+		}
+		for i, l := range moved {
+			if l.From != cloud.NameOf(hosts, way[i]) || l.To != cloud.NameOf(hosts, way[i+1]) || !strings.Contains(l.Reason, "nothing was started since "+first.Since.UTC().Format("2006-01-02 15:04:05")) {
+				t.Errorf("move %d is %+v", i+1, l)
+			}
+		}
+		c.gaveBack.Clear()
+		c.until("the story ends and the action is over", func() bool { return c.ended("sto_1") && c.nothingStarts().ID == 0 })
+		if !c.mayAct() || len(c.ledTo()) != 2 {
+			t.Errorf("once work starts the lead moves on: %+v", c.ledTo())
+		}
+	})
 }
 
 func holdsText(t *testing.T, text, want string) {
@@ -122,64 +123,68 @@ func holdsText(t *testing.T, text, want string) {
 
 func TestAStandstillIsSeenWhileTheLoopHangsAndTheLeaseIsRenewed(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.grace = "standstill_after = \"4s\"\n"
-	fl := s.fleet(2, "", nil, nil)
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	a.crowd.mu.Lock()
-	defer a.crowd.mu.Unlock()
-	a.raise("sto_1")
-	a.until("the action is there", func() bool { return a.nothingStarts().ID != 0 })
-	b.until("the other machine leads and does the work", func() bool { return b.mayAct() && b.ended("sto_1") })
-	b.until("the action is over", func() bool {
-		return b.nothingStarts().ID == 0 && len(b.when(engine.OpTroubleEnded, query.TroubleStandstill)) == 1
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		s.grace = "standstill_after = \"4s\"\n"
+		fl := s.fleet(2, "", nil, nil)
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		a.crowd.mu.Lock()
+		defer a.crowd.mu.Unlock()
+		a.raise("sto_1")
+		a.until("the action is there", func() bool { return a.nothingStarts().ID != 0 })
+		b.until("the other machine leads and does the work", func() bool { return b.mayAct() && b.ended("sto_1") })
+		b.until("the action is over", func() bool {
+			return b.nothingStarts().ID == 0 && len(b.when(engine.OpTroubleEnded, query.TroubleStandstill)) == 1
+		})
+		if moved := b.ledBySatelle(); len(moved) != 1 {
+			t.Errorf("the lead was moved by %+v", moved)
+		}
 	})
-	if moved := b.ledBySatelle(); len(moved) != 1 {
-		t.Errorf("the lead was moved by %+v", moved)
-	}
 }
 
 func TestAnotherLeadGoesOnWithTheTimeOfTheStandstill(t *testing.T) {
 	t.Parallel()
-	const after = time.Hour
-	fl := newSite(t, cloudtest.Migrated(t)).standing(2, "1h")
-	a, b := fl.hosts[0], fl.hosts[1]
-	a.raise("sto_1")
-	said := func(m *member) (since time.Time) {
-		prime, _ := cloud.PrimeOf(m.role.known())
-		if o, _ := offered(prime); o.Still != nil {
-			since = o.Still.Since
+	virtually(t, func(t *testing.T) {
+		const after = time.Hour
+		fl := memorySite(t).standing(2, "1h")
+		a, b := fl.hosts[0], fl.hosts[1]
+		a.raise("sto_1")
+		said := func(m *member) (since time.Time) {
+			prime, _ := cloud.PrimeOf(m.role.known())
+			if o, _ := offered(prime); o.Still != nil {
+				since = o.Still.Since
+			}
+			return since
 		}
-		return since
-	}
-	b.until("the other machine hears since when nothing starts", func() bool { return !said(b).IsZero() })
-	since := said(b)
-	b.reopens()
-	fl.startsNothing(b)
-	b.serve()
-	b.until("it follows again", func() bool { return b.role.current() })
-	a.stop()
-	b.until("it leads", b.mayAct)
-	raised := func(at time.Time) (all []ledger.Event) {
-		t.Helper()
-		must(t, b.noteStandstill(t.Context(), at, func(do func()) { go do() }))
-		return slices.DeleteFunc(b.events0(), func(e ledger.Event) bool {
-			return e.Operation != engine.OpTroubleRaised || !strings.Contains(e.Evidence, `"`+query.TroubleStandstill+`"`)
-		})
-	}
-	if early := raised(since.Add(after - time.Second)); len(early) != 0 {
-		t.Errorf("before the time the log has %+v", early)
-	}
-	found := raised(since.Add(after))
-	if len(found) != 1 {
-		t.Fatalf("at the time the log has %+v", found)
-	}
-	var action engine.Trouble
-	must(t, json.Unmarshal([]byte(found[0].Evidence), &action))
-	if !action.Since.Equal(since) || !slices.Equal(action.Machines, []string{a.name(), b.name()}) {
-		t.Errorf("nothing starts since %s, and the action is %+v", since, action)
-	}
+		b.until("the other machine hears since when nothing starts", func() bool { return !said(b).IsZero() })
+		since := said(b)
+		b.reopens()
+		fl.startsNothing(b)
+		b.serve()
+		b.until("it follows again", func() bool { return b.role.current() })
+		a.stop()
+		b.until("it leads", b.mayAct)
+		raised := func(at time.Time) (all []ledger.Event) {
+			t.Helper()
+			must(t, b.noteStandstill(t.Context(), at, func(do func()) { go do() }))
+			return slices.DeleteFunc(b.events0(), func(e ledger.Event) bool {
+				return e.Operation != engine.OpTroubleRaised || !strings.Contains(e.Evidence, `"`+query.TroubleStandstill+`"`)
+			})
+		}
+		if early := raised(since.Add(after - time.Second)); len(early) != 0 {
+			t.Errorf("before the time the log has %+v", early)
+		}
+		found := raised(since.Add(after))
+		if len(found) != 1 {
+			t.Fatalf("at the time the log has %+v", found)
+		}
+		var action engine.Trouble
+		must(t, json.Unmarshal([]byte(found[0].Evidence), &action))
+		if !action.Since.Equal(since) || !slices.Equal(action.Machines, []string{a.name(), b.name()}) {
+			t.Errorf("nothing starts since %s, and the action is %+v", since, action)
+		}
+	})
 }
 
 func TestWorkThatWaitsForAPlaceALimitOrAHoldIsNoStandstill(t *testing.T) {
@@ -339,25 +344,27 @@ func TestOnlyTimeInWhichAMachineLeadsAndTheServerAnswersCountsForPassingTheLeadO
 
 func TestALeadThatWasCutOffFromTheServerPassesTheLeadOnLater(t *testing.T) {
 	t.Parallel()
-	const after, away = 6 * time.Second, 15 * time.Second
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.standing(2, "6s")
-	a, b := fl.hosts[0], fl.hosts[1]
-	a.role.mu.Lock()
-	a.role.until = a.role.until.Add(time.Hour)
-	a.role.mu.Unlock()
-	a.raise("sto_1")
-	s.cutsOffPrime(a)
-	time.Sleep(away)
-	if a.nothingStarts().ID == 0 || len(a.ledTo()) != 0 {
-		t.Errorf("while the server is away the action is %+v, and the lead was moved by %+v", a.nothingStarts(), a.ledTo())
-	}
-	a.cut.Store(false)
-	b.until("the other machine leads", b.mayAct)
-	b.until("the log has the move", func() bool { return len(b.ledTo()) != 0 })
-	if waited := b.when(engine.OpLed, "")[0].Sub(a.nothingStarts().Since); waited < after+10*time.Second {
-		t.Errorf("the lead was passed on %s after the last start, and the server was away for %s of it", waited, away)
-	}
+	virtually(t, func(t *testing.T) {
+		const after, away = 6 * time.Second, 15 * time.Second
+		s := memorySite(t)
+		fl := s.standing(2, "6s")
+		a, b := fl.hosts[0], fl.hosts[1]
+		a.role.mu.Lock()
+		a.role.until = a.role.until.Add(time.Hour)
+		a.role.mu.Unlock()
+		a.raise("sto_1")
+		s.cutsOffPrime(a)
+		time.Sleep(away)
+		if a.nothingStarts().ID == 0 || len(a.ledTo()) != 0 {
+			t.Errorf("while the server is away the action is %+v, and the lead was moved by %+v", a.nothingStarts(), a.ledTo())
+		}
+		a.cut.Store(false)
+		b.until("the other machine leads", b.mayAct)
+		b.until("the log has the move", func() bool { return len(b.ledTo()) != 0 })
+		if waited := b.when(engine.OpLed, "")[0].Sub(a.nothingStarts().Since); waited < after+10*time.Second {
+			t.Errorf("the lead was passed on %s after the last start, and the server was away for %s of it", waited, away)
+		}
+	})
 }
 
 func TestTheLeadIsPassedOnlyToAMachineThatCanLeadAndTakeWork(t *testing.T) {
@@ -407,17 +414,21 @@ func TestAFactoryOfOneMachineSaysThatNothingStartsAndKeepsItsLead(t *testing.T) 
 	}
 	t.Run("without a server", func(t *testing.T) {
 		t.Parallel()
-		m := alone(t, nil)
-		m.parallel("[machine]\n", "[machine]\nstandstill_after = \"3s\"\n")
-		m.gaveBack.Store(refusal{worker: worker}, back{time.Now().Add(time.Hour), "the press is jammed"})
-		m.serve()
-		m.raise("sto_1")
-		says(m)
+		virtually(t, func(t *testing.T) {
+			m := alone(t, nil)
+			m.parallel("[machine]\n", "[machine]\nstandstill_after = \"3s\"\n")
+			m.gaveBack.Store(refusal{worker: worker}, back{time.Now().Add(time.Hour), "the press is jammed"})
+			m.serve()
+			m.raise("sto_1")
+			says(m)
+		})
 	})
 	t.Run("with one", func(t *testing.T) {
 		t.Parallel()
-		m := newSite(t, cloudtest.Migrated(t)).standing(1, "3s").hosts[0]
-		m.raise("sto_1")
-		says(m)
+		virtually(t, func(t *testing.T) {
+			m := memorySite(t).standing(1, "3s").hosts[0]
+			m.raise("sto_1")
+			says(m)
+		})
 	})
 }

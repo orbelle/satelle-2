@@ -303,9 +303,9 @@ func (w *watch) asks(ctx context.Context, name string, a Agent, c Config, agents
 }
 
 func (f *Factory) onlyAsker(name string) (done func()) {
-	found, _ := f.questions.LoadOrStore(name, &sync.Mutex{})
-	found.(*sync.Mutex).Lock()
-	return found.(*sync.Mutex).Unlock
+	found, _ := f.questions.LoadOrStore(name, &doors{})
+	found.(*doors).Lock()
+	return found.(*doors).Unlock
 }
 
 func (f *Factory) asksInTime(ctx context.Context, a Agent, s session, env []string) (r engine.Report, late bool) {

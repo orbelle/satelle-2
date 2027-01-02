@@ -13,7 +13,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -209,117 +208,123 @@ func (s *site) alone() *member {
 
 func TestANoticeMakesAMachineCallAtOnce(t *testing.T) {
 	t.Parallel()
-	m := newSite(t, cloudtest.Migrated(t)).alone()
-	calls := m.calls()
-	settles(t, calls)
-	follows := func(what string) {
-		t.Helper()
-		select {
-		case <-calls:
-		case <-time.After(time.Minute):
-			t.Fatal("no call follows " + what)
+	virtually(t, func(t *testing.T) {
+		m := memorySite(t).alone()
+		calls := m.calls()
+		settles(t, calls)
+		follows := func(what string) {
+			t.Helper()
+			select {
+			case <-calls:
+			case <-time.After(time.Minute):
+				t.Fatal("no call follows " + what)
+			}
 		}
-	}
-	follows("the last one by itself")
-	const tries = 20
-	atOnce := 0
-	for range tries {
-		m.until("no call is under way", func() bool { return m.under.Load() == 0 })
-		for len(calls) != 0 {
-			<-calls
+		follows("the last one by itself")
+		const tries = 20
+		atOnce := 0
+		for range tries {
+			m.until("no call is under way", func() bool { return m.under.Load() == 0 })
+			for len(calls) != 0 {
+				<-calls
+			}
+			m.notifies(1)
+			select {
+			case <-calls:
+				atOnce++
+			case <-time.After(again / 2):
+				follows("a notice")
+			}
 		}
-		m.notifies(1)
-		select {
-		case <-calls:
-			atOnce++
-		case <-time.After(again / 2):
-			follows("a notice")
+		if atOnce < tries*9/10 {
+			t.Errorf("only %d of %d notices led to a call well before the slow call", atOnce, tries)
 		}
-	}
-	if atOnce < tries*9/10 {
-		t.Errorf("only %d of %d notices led to a call well before the slow call", atOnce, tries)
-	}
-	m.listens()
+		m.listens()
+	})
 }
 
 func TestAMachineThatListensCallsAtMostEveryFiveSeconds(t *testing.T) {
 	t.Parallel()
-	fl := outageOf(newSite(t, cloudtest.Migrated(t)), "")
-	idle := fl.joins()
-	fl.hosts = append(fl.hosts, idle)
-	fl.ready()
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.works(a, "sto_1")
-	id := "sto_2"
-	a.raise(id)
-	a.until("another machine has a step", func() bool { who := a.runs(id); return who != "" && who != "host 1" })
-	if a.runs(id) != "host 2" {
-		b, idle = idle, b
-	}
-	b.until("it holds the step", b.share.holds)
-	all := map[string]*member{"with work": b, "without work": idle}
-	calls := map[string]<-chan struct{}{}
-	for name, m := range all {
-		m.wire.goes(standsIn)
-		m.listens()
-		calls[name] = m.calls()
-	}
-	for _, of := range calls {
-		settles(t, of)
-	}
-	before := map[string]int{}
-	for name, of := range calls {
-		before[name] = len(of)
-	}
-	<-time.After(30 * time.Second)
-	for name, m := range all {
-		if n := len(calls[name]) - before[name]; n < 2 || n > 7 {
-			t.Errorf("a machine %s made %d calls in 30 seconds", name, n)
+	virtually(t, func(t *testing.T) {
+		fl := outageOf(memorySite(t), "")
+		idle := fl.joins()
+		fl.hosts = append(fl.hosts, idle)
+		fl.ready()
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.works(a, "sto_1")
+		id := "sto_2"
+		a.raise(id)
+		a.until("another machine has a step", func() bool { who := a.runs(id); return who != "" && who != "host 1" })
+		if a.runs(id) != "host 2" {
+			b, idle = idle, b
 		}
-		m.listens()
-	}
-	if !b.share.holds() || idle.share.holds() {
-		t.Error("the step did not stay where it was")
-	}
-	for _, m := range fl.hosts {
-		m.opens("sto_1")
-		m.opens(id)
-	}
-	a.until("both end", func() bool { return a.ended("sto_1") && a.ended(id) })
+		b.until("it holds the step", b.share.holds)
+		all := map[string]*member{"with work": b, "without work": idle}
+		calls := map[string]<-chan struct{}{}
+		for name, m := range all {
+			m.wire.goes(standsIn)
+			m.listens()
+			calls[name] = m.calls()
+		}
+		for _, of := range calls {
+			settles(t, of)
+		}
+		before := map[string]int{}
+		for name, of := range calls {
+			before[name] = len(of)
+		}
+		<-time.After(30 * time.Second)
+		for name, m := range all {
+			if n := len(calls[name]) - before[name]; n < 2 || n > 7 {
+				t.Errorf("a machine %s made %d calls in 30 seconds", name, n)
+			}
+			m.listens()
+		}
+		if !b.share.holds() || idle.share.holds() {
+			t.Error("the step did not stay where it was")
+		}
+		for _, m := range fl.hosts {
+			m.opens("sto_1")
+			m.opens(id)
+		}
+		a.until("both end", func() bool { return a.ended("sto_1") && a.ended(id) })
+	})
 }
 
 func TestNoticesDuringACallLeadToOneCallAfterIt(t *testing.T) {
 	t.Parallel()
-	m := newSite(t, cloudtest.Migrated(t)).alone()
-	calls, release := make(chan struct{}, 100), make(chan struct{})
-	var held atomic.Bool
-	m.whenAsking(func(r *http.Request) {
-		if r.URL.Path != cloud.PrimePath {
-			return
+	virtually(t, func(t *testing.T) {
+		m := memorySite(t).alone()
+		calls, release := make(chan struct{}, 100), make(chan struct{})
+		var held atomic.Bool
+		m.whenAsking(func(r *http.Request) {
+			if r.URL.Path != cloud.PrimePath {
+				return
+			}
+			calls <- struct{}{}
+			if held.CompareAndSwap(true, false) {
+				<-release
+			}
+		})
+		settles(t, calls)
+		held.Store(true)
+		m.notifies(1)
+		m.until("a call is under way", func() bool { return !held.Load() })
+		<-calls
+		m.notifies(5)
+		m.readsToTheEnd()
+		close(release)
+		select {
+		case <-calls:
+		case <-time.After(3 * time.Second):
+			t.Fatal("no call followed the one that was under way")
 		}
-		calls <- struct{}{}
-		if held.CompareAndSwap(true, false) {
-			<-release
+		select {
+		case <-calls:
+			t.Error("the notices led to more than one call")
+		case <-time.After(2 * time.Second):
 		}
 	})
-	settles(t, calls)
-	held.Store(true)
-	m.notifies(1)
-	m.until("a call is under way", func() bool { return !held.Load() })
-	<-calls
-	m.notifies(5)
-	m.readsToTheEnd()
-	close(release)
-	select {
-	case <-calls:
-	case <-time.After(3 * time.Second):
-		t.Fatal("no call followed the one that was under way")
-	}
-	select {
-	case <-calls:
-		t.Error("the notices led to more than one call")
-	case <-time.After(2 * time.Second):
-	}
 }
 
 func TestAStepIsDoneOnceWhenTheConnectionForNoticesIsLost(t *testing.T) {
@@ -490,28 +495,30 @@ func TestTheTriesForALostConnectionGrowToAMinuteAndComeApart(t *testing.T) {
 
 func TestAMachineWorksWithAServerThatDoesNotKnowTheConnection(t *testing.T) {
 	t.Parallel()
-	const id = "sto_2"
-	fl := outageOf(newSite(t, cloudtest.Migrated(t)), "")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	for _, m := range fl.hosts {
-		m.wire.goes(unknown404)
-		m.hearsNothing()
-	}
-	fl.works(a, "sto_1")
-	fl.works(b, id)
-	b.until("it has asked for the connection twice", func() bool { asked, _ := b.wire.now(); return asked >= 2 })
-	calls := b.calls()
-	<-time.After(30 * time.Second)
-	if n := len(calls); n < 10 {
-		t.Errorf("with work it made %d calls in 30 seconds", n)
-	}
-	b.hearsNothing()
-	b.opens(id)
-	a.opens("sto_1")
-	a.until("both end", func() bool { return a.ended("sto_1") && a.ended(id) })
-	fl.begins(id, 1)
-	if done := a.finished(id, "first"); len(done) != 1 {
-		t.Errorf("the step was finished as %+v", done)
-	}
+	virtually(t, func(t *testing.T) {
+		const id = "sto_2"
+		fl := outageOf(memorySite(t), "")
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		for _, m := range fl.hosts {
+			m.wire.goes(unknown404)
+			m.hearsNothing()
+		}
+		fl.works(a, "sto_1")
+		fl.works(b, id)
+		b.until("it has asked for the connection twice", func() bool { asked, _ := b.wire.now(); return asked >= 2 })
+		calls := b.calls()
+		<-time.After(30 * time.Second)
+		if n := len(calls); n < 10 {
+			t.Errorf("with work it made %d calls in 30 seconds", n)
+		}
+		b.hearsNothing()
+		b.opens(id)
+		a.opens("sto_1")
+		a.until("both end", func() bool { return a.ended("sto_1") && a.ended(id) })
+		fl.begins(id, 1)
+		if done := a.finished(id, "first"); len(done) != 1 {
+			t.Errorf("the step was finished as %+v", done)
+		}
+	})
 }

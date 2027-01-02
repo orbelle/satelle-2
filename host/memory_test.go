@@ -133,46 +133,48 @@ func (w *trial) withOwnMemory(amount string) map[string]engine.Action {
 }
 
 func TestAScriptGoesByTheLowerOfItsOwnMemoryAndThatOfItsMachine(t *testing.T) {
-	file := filepath.Join(ownFolder(t), ownFile)
-	for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
-		t.Setenv(name, "")
-	}
-	w := newTrial(t)
-	w.put(map[string]string{"scripts/vet": "#!/bin/sh\nps -ww -o args= -p $PPID\n"})
-	w.story("sto_1", "child")
-	const megs = int64(1) << 20
-	for _, c := range []struct {
-		own, factory, user string
-		want               int64
-	}{
-		{"64M", "128M", "", 64 * megs},
-		{"64M", "", "128M", 64 * megs},
-		{"1G", "128M", "", 128 * megs},
-		{"1G", "", "128M", 128 * megs},
-		{"1G", "512M", "128M", 128 * megs},
-		{"64M", "", "", 64 * megs},
-		{"", "128M", "", 128 * megs},
-		{"", "", "128M", 128 * megs},
-		{"", "", "", 0},
-	} {
-		set := func(amount string) string {
-			if amount == "" {
-				return ""
-			}
-			return memoryKey + " = \"" + amount + "\"\n"
+	virtually(t, func(t *testing.T) {
+		file := filepath.Join(ownFolder(t), ownFile)
+		for _, name := range []string{"XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"} {
+			t.Setenv(name, "")
 		}
-		write(t, filepath.Join(w.Root, folder, machinesFile), "max_stories = 2\n"+set(c.factory))
-		write(t, file, set(c.user))
-		for name, a := range w.withOwnMemory(c.own) {
-			a.Item, a.Source = "sto_1", git(t, w.Root, "rev-parse", "HEAD")
-			r, err := w.command(t.Context(), a)
-			must(t, err)
-			_, keeper, kept := strings.Cut(r.Reason, " "+Keeping+" ")
-			text, is := strings.CutPrefix(keeper, ofMemory)
-			text, _, _ = strings.Cut(text, " ")
-			if !kept || is != (c.want != 0) || is && text != strconv.FormatInt(c.want, 10) {
-				t.Errorf("%s with %+v is started by %q", name, c, r.Reason)
+		w := newTrial(t)
+		w.put(map[string]string{"scripts/vet": "#!/bin/sh\nps -ww -o args= -p $PPID\n"})
+		w.story("sto_1", "child")
+		const megs = int64(1) << 20
+		for _, c := range []struct {
+			own, factory, user string
+			want               int64
+		}{
+			{"64M", "128M", "", 64 * megs},
+			{"64M", "", "128M", 64 * megs},
+			{"1G", "128M", "", 128 * megs},
+			{"1G", "", "128M", 128 * megs},
+			{"1G", "512M", "128M", 128 * megs},
+			{"64M", "", "", 64 * megs},
+			{"", "128M", "", 128 * megs},
+			{"", "", "128M", 128 * megs},
+			{"", "", "", 0},
+		} {
+			set := func(amount string) string {
+				if amount == "" {
+					return ""
+				}
+				return memoryKey + " = \"" + amount + "\"\n"
+			}
+			write(t, filepath.Join(w.Root, folder, machinesFile), "max_stories = 2\n"+set(c.factory))
+			write(t, file, set(c.user))
+			for name, a := range w.withOwnMemory(c.own) {
+				a.Item, a.Source = "sto_1", git(t, w.Root, "rev-parse", "HEAD")
+				r, err := w.command(t.Context(), a)
+				must(t, err)
+				_, keeper, kept := strings.Cut(r.Reason, " "+Keeping+" ")
+				text, is := strings.CutPrefix(keeper, ofMemory)
+				text, _, _ = strings.Cut(text, " ")
+				if !kept || is != (c.want != 0) || is && text != strconv.FormatInt(c.want, 10) {
+					t.Errorf("%s with %+v is started by %q", name, c, r.Reason)
+				}
 			}
 		}
-	}
+	})
 }

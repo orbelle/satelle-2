@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func (w *trial) fetchesAs(kind, item string, args ...string) (said string, err error) {
@@ -47,6 +49,8 @@ func bareOf(t *testing.T, from, bare string) string {
 }
 
 func TestAFetchForAnAgentGoesOnlyToTheAddressOfItsStoryOrTheFactory(t *testing.T) {
+	testutil.OnTheRealClock(t, "git reads from a server over a real connection", testutil.Alone)
+
 	g, at := givesTokens(t), t.TempDir()
 	var mu sync.Mutex
 	var seen []string
@@ -121,6 +125,8 @@ func TestAFetchForAnAgentGoesOnlyToTheAddressOfItsStoryOrTheFactory(t *testing.T
 }
 
 func TestAFetchWithoutATokenFailsWithTheReasonOfTheServer(t *testing.T) {
+	testutil.OnTheRealClock(t, "git reads from a server over a real connection", testutil.Alone)
+
 	g, at := givesTokens(t), t.TempDir()
 	host := g.serves(at, func(string, *http.Request) {})
 	w := newTrial(t)

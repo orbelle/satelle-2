@@ -286,50 +286,53 @@ func (s *site) pairOf(w *trial) (a, b *member) {
 
 func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	w.events(1100)
-	a := s.member(w, false)
-	_, err := a.Join(t.Context(), a.server, "")
-	must(t, err)
-	must(t, a.send(t.Context()))
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		w := newSmall(t)
+		w.apply()
+		w.events(1100)
+		a := s.member(w, false)
+		_, err := a.Join(t.Context(), a.server, "")
+		must(t, err)
+		must(t, a.send(t.Context()))
 
-	b := s.member(w.clone(), false)
-	j, err := b.Join(t.Context(), b.server, "")
-	if err != nil || j.Unsent != 0 || len(j.Hosts) != 2 || !slices.Equal(b.events0(), a.events0()) {
-		t.Fatalf("AC1: %+v %v, and %d events of %d", j, err, len(b.events0()), len(a.events0()))
-	}
-	if now, err := b.Status(t.Context()); err != nil || now.Name != "trial" {
-		t.Errorf("AC1: the ledger that was fetched is not used: %+v %v", now, err)
-	}
+		b := s.member(w.clone(), false)
+		j, err := b.Join(t.Context(), b.server, "")
+		if err != nil || j.Unsent != 0 || len(j.Hosts) != 2 || !slices.Equal(b.events0(), a.events0()) {
+			t.Fatalf("AC1: %+v %v, and %d events of %d", j, err, len(b.events0()), len(a.events0()))
+		}
+		if now, err := b.Status(t.Context()); err != nil || now.Name != "trial" {
+			t.Errorf("AC1: the ledger that was fetched is not used: %+v %v", now, err)
+		}
 
-	other := s.member(w.clone(), false)
-	other.apply()
-	other.events(3)
-	short := s.member(w.clone(), false)
-	must(t, short.store.Append(a.events0()[:700]))
-	altered := s.member(w.clone(), false)
-	must(t, short.Book.Follow())
-	refused := func(m *member, want string) {
-		t.Helper()
-		before := m.events0()
-		_, err := m.Join(t.Context(), m.server, "")
-		holds(t, err, want)
-		if j, err := m.Joined(); j != nil || err != nil || !slices.Equal(m.events0(), before) {
-			t.Errorf("AC1: a host that was refused was changed: %+v %v", j, err)
+		time.Sleep(time.Millisecond)
+		other := s.member(w.clone(), false)
+		other.apply()
+		other.events(3)
+		short := s.member(w.clone(), false)
+		must(t, short.store.Append(a.events0()[:700]))
+		altered := s.member(w.clone(), false)
+		must(t, short.Book.Follow())
+		refused := func(m *member, want string) {
+			t.Helper()
+			before := m.events0()
+			_, err := m.Join(t.Context(), m.server, "")
+			holds(t, err, want)
+			if j, err := m.Joined(); j != nil || err != nil || !slices.Equal(m.events0(), before) {
+				t.Errorf("AC1: a host that was refused was changed: %+v %v", j, err)
+			}
+			if hosts, err := a.askHosts(t.Context(), a.server, "trial"); err != nil || len(hosts) > 3 {
+				t.Errorf("AC1: a host that was refused is one of the factory's: %+v %v", hosts, err)
+			}
 		}
-		if hosts, err := a.askHosts(t.Context(), a.server, "trial"); err != nil || len(hosts) > 3 {
-			t.Errorf("AC1: a host that was refused is one of the factory's: %+v %v", hosts, err)
+		refused(other, "another factory has joined as trial")
+		_, err = short.Join(t.Context(), short.server, "")
+		if err != nil || !slices.Equal(short.events0(), a.events0()) {
+			t.Errorf("AC1: a host with the first events of the ledger: %v", err)
 		}
-	}
-	refused(other, "another factory has joined as trial")
-	_, err = short.Join(t.Context(), short.server, "")
-	if err != nil || !slices.Equal(short.events0(), a.events0()) {
-		t.Errorf("AC1: a host with the first events of the ledger: %v", err)
-	}
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.events SET event = replace(event, '\"noted\"', '\"altered\"') WHERE sequence = 900")
-	refused(altered, "hash does not match its content")
+		s.memory.Alters(900, "altered")
+		refused(altered, "hash does not match its content")
+	})
 }
 
 func (s *site) lacking() (a, b *member) {
@@ -353,64 +356,68 @@ func (s *site) lacking() (a, b *member) {
 
 func TestAMachineWithoutServeListsWhatThePrimeLacks(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.lacking()
-	a.serve()
-	a.says("this machine is prime under number")
-	const why = "waits for its files at revision aaaaaaaaaaaa, which the lead does not hold: nut did the last work on them"
-	a.until("status lists it on the other machine", func() bool {
-		_, _, lines := b.listedAs("sto_1")
-		return len(lines["orchestrator"]) == 1 && lines["orchestrator"][0].What == why && len(lines["waits"]) == 0
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.lacking()
+		a.serve()
+		a.says("this machine is prime under number")
+		const why = "waits for its files at revision aaaaaaaaaaaa, which the lead does not hold: nut did the last work on them"
+		a.until("status lists it on the other machine", func() bool {
+			_, _, lines := b.listedAs("sto_1")
+			return len(lines["orchestrator"]) == 1 && lines["orchestrator"][0].What == why && len(lines["waits"]) == 0
+		})
+		if offers := b.offeredOf("sto_1"); len(offers) != 1 || offers[0].Title != why {
+			t.Errorf("what waits for the orchestrator there is %+v", offers)
+		}
+		j, err := b.joined()
+		must(t, err)
+		if o, _ := waits(j.Hosts); len(o.Files) != 0 {
+			t.Errorf("what it kept of the prime says already that it lacks %v", o.Files)
+		}
 	})
-	if offers := b.offeredOf("sto_1"); len(offers) != 1 || offers[0].Title != why {
-		t.Errorf("what waits for the orchestrator there is %+v", offers)
-	}
-	j, err := b.joined()
-	must(t, err)
-	if o, _ := waits(j.Hosts); len(o.Files) != 0 {
-		t.Errorf("what it kept of the prime says already that it lacks %v", o.Files)
-	}
 }
 
 func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("(machine 1) is prime under number")
-	a.raise("sto_1")
-	a.until("the prime does the work", func() bool { return a.ended("sto_1") })
-	b.until("the other host has the ledger", func() bool { return b.ended("sto_1") })
-	holds(t, b.MayChange(t.Context(), "story new"), "(machine 1) is prime for this factory")
-	must(t, a.MayChange(t.Context(), "story new"))
-	now, err := b.Status(t.Context())
-	if err != nil || !slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.Prime && !h.This && h.Signed == cloud.ByPerson }) || len(now.Joined.Hosts) != 2 {
-		t.Errorf("AC6: %+v %v", now.Joined, err)
-	}
-	a.stop()
-	b.says("this machine is prime under number")
-	now, err = b.Status(t.Context())
-	must(t, err)
-	seen := map[bool]time.Time{}
-	for _, h := range now.Joined.Hosts {
-		seen[h.Prime && h.This] = h.Seen
-	}
-	if took := seen[true].Sub(seen[false]); len(seen) != 2 || took > 10*time.Second {
-		t.Errorf("AC4: by the clock of the hub a prime that left was followed after %s: %+v", took, now.Joined.Hosts)
-	}
-	b.raise("sto_2")
-	b.until("the next prime does the work", func() bool { return b.ended("sto_2") })
-	if n := strings.Count(strings.Join(operations(b.events0(), "sto_1"), " "), engine.OpStarted); n != 1 {
-		t.Errorf("AC4: a finished step was done %d times", n)
-	}
-	holds(t, a.MayChange(t.Context(), "apply"), "(machine 2) is prime for this factory")
-	must(t, b.HandBack(t.Context()))
-	a.serve()
-	b.says("it hands over to a machine that comes first")
-	holds(t, b.MayChange(t.Context(), "story new"), "story new is refused here")
-	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("(machine 1) is prime under number")
+		a.raise("sto_1")
+		a.until("the prime does the work", func() bool { return a.ended("sto_1") })
+		b.until("the other host has the ledger", func() bool { return b.ended("sto_1") })
+		holds(t, b.MayChange(t.Context(), "story new"), "(machine 1) is prime for this factory")
+		must(t, a.MayChange(t.Context(), "story new"))
+		now, err := b.Status(t.Context())
+		if err != nil || !slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.Prime && !h.This && h.Signed == cloud.ByPerson }) || len(now.Joined.Hosts) != 2 {
+			t.Errorf("AC6: %+v %v", now.Joined, err)
+		}
+		a.stop()
+		b.says("this machine is prime under number")
+		now, err = b.Status(t.Context())
+		must(t, err)
+		seen := map[bool]time.Time{}
+		for _, h := range now.Joined.Hosts {
+			seen[h.Prime && h.This] = h.Seen
+		}
+		if took := seen[true].Sub(seen[false]); len(seen) != 2 || took > 10*time.Second {
+			t.Errorf("AC4: by the clock of the hub a prime that left was followed after %s: %+v", took, now.Joined.Hosts)
+		}
+		b.raise("sto_2")
+		b.until("the next prime does the work", func() bool { return b.ended("sto_2") })
+		if n := strings.Count(strings.Join(operations(b.events0(), "sto_1"), " "), engine.OpStarted); n != 1 {
+			t.Errorf("AC4: a finished step was done %d times", n)
+		}
+		holds(t, a.MayChange(t.Context(), "apply"), "(machine 2) is prime for this factory")
+		must(t, b.HandBack(t.Context()))
+		a.serve()
+		b.says("it hands over to a machine that comes first")
+		holds(t, b.MayChange(t.Context(), "story new"), "story new is refused here")
+		a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
+	})
 }
 
 func (s *site) movable(w *trial, named string) (m *member, deploy func(hub string) (pages string)) {
@@ -475,7 +482,7 @@ func neverBothLead(t *testing.T, a, b *member) {
 }
 
 func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "two servers answer from one Postgres, or from the tables of an earlier release")
 	stage := cloudtest.On(t, cloudtest.Migrated(t))
 	hub := stage.StartHub()
 	s := &site{Stage: stage, t: t, hub: hub.URL, line: "satelle test"}
@@ -520,7 +527,7 @@ func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.
 }
 
 func TestMachinesThatServeMoveToAHubAndBackWhileAStepRuns(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "two servers answer from one Postgres, or from the tables of an earlier release")
 	stage := cloudtest.On(t, cloudtest.Migrated(t))
 	hub := stage.StartHub()
 	s := &site{Stage: stage, t: t, hub: hub.URL, line: "satelle test", moves: true}
@@ -606,7 +613,7 @@ func TestMachinesThatServeMoveToAHubAndBackWhileAStepRuns(t *testing.T) {
 }
 
 func TestAMachineThatServesSaysThatAnAddressIsNotSafeAndWorksOn(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "two servers answer from one Postgres, or from the tables of an earlier release")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	w.apply()
@@ -624,7 +631,7 @@ func TestAMachineThatServesSaysThatAnAddressIsNotSafeAndWorksOn(t *testing.T) {
 }
 
 func TestAMachineThatWasOffSinceBeforeTheHubWorksThereAndSendsWhatItHolds(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "two servers answer from one Postgres, or from the tables of an earlier release")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	w.apply()
@@ -670,73 +677,75 @@ func operations(events []ledger.Event, id string) (found []string) {
 
 func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("and this machine stands by")
-	a.until("both hold every event", func() bool {
-		j, _ := a.Joined()
-		return j.Unsent == 0 && slices.Contains(operations(a.events0(), ""), engine.OpRunningTaken) && slices.Equal(a.events0(), b.events0())
-	})
-	s.cutsOffPrime(a)
-	a.raise("sto_1")
-	s.endsCutOff(a, "sto_1")
-	a.role.set(false, true, 1, time.Now())
-	a.raise("sto_2")
-	time.Sleep(4 * every)
-	if did := operations(a.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
-		t.Fatalf("AC5: something new was started after its time: %v", did)
-	}
-	lost := a.events0()[len(b.events0()):]
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() - interval '1 minute'")
-	b.says("this machine is prime under number")
-	b.raise("sto_3")
-	b.until("the next prime works", func() bool { return b.ended("sto_3") })
-	a.cut.Store(false)
-	a.says("(machine 2) is prime under number")
-	var said []setAside
-	b.until("the ledger names what was set aside", func() bool {
-		said = nil
-		for _, e := range b.events0() {
-			if e.Operation == OpAside {
-				var one setAside
-				must(t, json.Unmarshal([]byte(e.Evidence), &one))
-				said = append(said, one)
-			}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("and this machine stands by")
+		a.until("both hold every event", func() bool {
+			j, _ := a.Joined()
+			return j.Unsent == 0 && slices.Contains(operations(a.events0(), ""), engine.OpRunningTaken) && slices.Equal(a.events0(), b.events0())
+		})
+		s.cutsOffPrime(a)
+		a.raise("sto_1")
+		s.endsCutOff(a, "sto_1")
+		a.role.set(false, true, 1, time.Now())
+		a.raise("sto_2")
+		time.Sleep(4 * every)
+		if did := operations(a.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
+			t.Fatalf("AC5: something new was started after its time: %v", did)
 		}
-		return len(said) != 0
+		lost := a.events0()[len(b.events0()):]
+		s.memory.LeadEnds(func(now, _ time.Time) time.Time { return now.Add(-time.Minute) })
+		b.says("this machine is prime under number")
+		b.raise("sto_3")
+		b.until("the next prime works", func() bool { return b.ended("sto_3") })
+		a.cut.Store(false)
+		a.says("(machine 2) is prime under number")
+		var said []setAside
+		b.until("the ledger names what was set aside", func() bool {
+			said = nil
+			for _, e := range b.events0() {
+				if e.Operation == OpAside {
+					var one setAside
+					must(t, json.Unmarshal([]byte(e.Evidence), &one))
+					said = append(said, one)
+				}
+			}
+			return len(said) != 0
+		})
+		a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
+		time.Sleep(6 * time.Second)
+		files, _ := filepath.Glob(a.runtime(asideFile + "*"))
+		if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") || !strings.Contains(said[0].Reason, "events of m1 never reached") {
+			t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
+		}
+		if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {
+			t.Errorf("AC5: %d events name one file", n)
+		}
+		data, err := os.ReadFile(files[0])
+		must(t, err)
+		var kept []ledger.Event
+		for line := range strings.Lines(string(data)) {
+			var e ledger.Event
+			must(t, json.Unmarshal([]byte(line), &e))
+			kept = append(kept, e)
+		}
+		if !slices.Equal(kept, lost) {
+			t.Errorf("AC5: the file holds %d events of %d", len(kept), len(lost))
+		}
+		if _, err := a.item("sto_1"); err == nil {
+			t.Error("AC5: what was set aside is still in the ledger")
+		}
+		_, err = a.store.db.Exec("DELETE FROM events")
+		holds(t, err, "append only")
 	})
-	a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
-	time.Sleep(6 * time.Second)
-	files, _ := filepath.Glob(a.runtime(asideFile + "*"))
-	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") || !strings.Contains(said[0].Reason, "events of m1 never reached") {
-		t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
-	}
-	if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {
-		t.Errorf("AC5: %d events name one file", n)
-	}
-	data, err := os.ReadFile(files[0])
-	must(t, err)
-	var kept []ledger.Event
-	for line := range strings.Lines(string(data)) {
-		var e ledger.Event
-		must(t, json.Unmarshal([]byte(line), &e))
-		kept = append(kept, e)
-	}
-	if !slices.Equal(kept, lost) {
-		t.Errorf("AC5: the file holds %d events of %d", len(kept), len(lost))
-	}
-	if _, err := a.item("sto_1"); err == nil {
-		t.Error("AC5: what was set aside is still in the ledger")
-	}
-	_, err = a.store.db.Exec("DELETE FROM events")
-	holds(t, err, "append only")
 }
 
 func TestAHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "two servers answer from one Postgres, or from the tables of an earlier release")
 	d := cloudtest.Before(t)
 	w := newSmall(t)
 	w.apply()
@@ -800,111 +809,117 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 
 func TestAHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	url := strings.TrimSpace(git(t, b.Root, "remote", "get-url", "origin"))
-	git(t, b.Root, "remote", "remove", "origin")
-	write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
-	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
-	a.apply()
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("(machine 1) is prime under number")
-	b.until("the other host has the ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
-	a.stop()
-	b.says("no machine is prime now")
-	b.says("this machine cannot work until it is")
-	time.Sleep(2 * again)
-	if strings.Contains(b.said.String(), "this machine is prime under number") {
-		t.Fatalf("AC4: a host that cannot work is prime:\n%s", b.said.String())
-	}
-	holds(t, b.MayChange(t.Context(), "story new"), "no machine is prime now")
-	git(t, b.Root, "remote", "add", "origin", url)
-	b.hasten()
-	b.says("this machine is prime under number")
-	b.raise("sto_1")
-	b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		url := strings.TrimSpace(git(t, b.Root, "remote", "get-url", "origin"))
+		git(t, b.Root, "remote", "remove", "origin")
+		write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
+		git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
+		a.apply()
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("(machine 1) is prime under number")
+		b.until("the other host has the ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+		a.stop()
+		b.says("no machine is prime now")
+		b.says("this machine cannot work until it is")
+		time.Sleep(2 * again)
+		if strings.Contains(b.said.String(), "this machine is prime under number") {
+			t.Fatalf("AC4: a host that cannot work is prime:\n%s", b.said.String())
+		}
+		holds(t, b.MayChange(t.Context(), "story new"), "no machine is prime now")
+		git(t, b.Root, "remote", "add", "origin", url)
+		b.hasten()
+		b.says("this machine is prime under number")
+		b.raise("sto_1")
+		b.until("it works once it has the commit", func() bool { return b.ended("sto_1") })
 
-	must(t, b.setJoined(func(j *joined) *joined { j.Until = time.Time{}; return j }))
-	holds(t, b.MayChange(t.Context(), "story new"), "has not taken the factory over yet")
+		must(t, b.setJoined(func(j *joined) *joined { j.Until = time.Time{}; return j }))
+		holds(t, b.MayChange(t.Context(), "story new"), "has not taken the factory over yet")
+	})
 }
 
 func TestAHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	a.serve()
-	a.says("this machine is prime under number")
-	git(t, b.Root, "remote", "remove", "origin")
-	write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
-	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
-	a.apply()
-	a.stop()
-	var fetches, early atomic.Int32
-	asked := func(r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == cloud.EventsPath {
-			fetches.Add(1)
-			if _, may := b.role.may(); may {
-				early.Add(1)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		git(t, b.Root, "remote", "remove", "origin")
+		write(t, filepath.Join(a.Root, folder, "scripts", "small"), "#!/bin/sh\necho it is still so\n")
+		git(t, a.Root, "commit", "--quiet", "--all", "-m", "Again")
+		a.apply()
+		a.stop()
+		var fetches, early atomic.Int32
+		asked := func(r *http.Request) {
+			if r.Method == http.MethodGet && r.URL.Path == cloud.EventsPath {
+				fetches.Add(1)
+				if _, may := b.role.may(); may {
+					early.Add(1)
+				}
 			}
 		}
-	}
-	b.asked.Store(&asked)
-	b.serve()
-	b.says("this machine cannot work until it is")
-	b.until("a host that cannot work gives the role back", func() bool {
-		hosts, err := a.askHosts(t.Context(), a.server, "trial")
-		must(t, err)
-		return !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+		b.asked.Store(&asked)
+		b.serve()
+		b.says("this machine cannot work until it is")
+		b.until("a host that cannot work gives the role back", func() bool {
+			hosts, err := a.askHosts(t.Context(), a.server, "trial")
+			must(t, err)
+			return !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Prime })
+		})
+		if _, may := b.role.may(); may || fetches.Load() == 0 || early.Load() != 0 {
+			t.Errorf("AC2: it may act: %t, and it might %d times of %d before it had the ledger", may, early.Load(), fetches.Load())
+		}
 	})
-	if _, may := b.role.may(); may || fetches.Load() == 0 || early.Load() != 0 {
-		t.Errorf("AC2: it may act: %t, and it might %d times of %d before it had the ledger", may, early.Load(), fetches.Load())
-	}
 }
 
 func TestWhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	a.serve()
-	a.says("this machine is prime under number")
-	a.raise("sto_1")
-	a.until("it is done and sent", func() bool { j, err := a.Joined(); return err == nil && a.ended("sto_1") && j.Unsent == 0 })
-	a.stop()
-	at, err := client.SignedIn(b.server)
-	must(t, err)
-	head, err := at.Head(t.Context(), "trial")
-	must(t, err)
-	follow := func() error {
-		j, err := b.joined()
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		a.serve()
+		a.says("this machine is prime under number")
+		a.raise("sto_1")
+		a.until("it is done and sent", func() bool { j, err := a.Joined(); return err == nil && a.ended("sto_1") && j.Unsent == 0 })
+		a.stop()
+		at, err := client.SignedIn(b.server)
 		must(t, err)
-		return b.follow(t.Context(), at, j, head, false, func() bool { return false })
-	}
-	part := b.runtime("joined.part")
-	must(t, os.MkdirAll(part, 0o700))
-	if err := follow(); err == nil {
-		t.Fatal("what was fetched is noted though it cannot be written")
-	}
-	must(t, os.Remove(part))
-	must(t, follow())
-	if j, err := b.joined(); err != nil || j.Sent != head.Sequence {
-		t.Errorf("the host does not note what the hub holds: %+v %v", j, err)
-	}
+		head, err := at.Head(t.Context(), "trial")
+		must(t, err)
+		follow := func() error {
+			j, err := b.joined()
+			must(t, err)
+			return b.follow(t.Context(), at, j, head, false, func() bool { return false })
+		}
+		part := b.runtime("joined.part")
+		must(t, os.MkdirAll(part, 0o700))
+		if err := follow(); err == nil {
+			t.Fatal("what was fetched is noted though it cannot be written")
+		}
+		must(t, os.Remove(part))
+		must(t, follow())
+		if j, err := b.joined(); err != nil || j.Sent != head.Sequence {
+			t.Errorf("the host does not note what the hub holds: %+v %v", j, err)
+		}
 
-	late := s.member(a.clone(), false)
-	_, err = late.Join(t.Context(), late.server, "")
-	must(t, err)
-	a.raise("sto_2")
-	must(t, late.store.Append(a.events0()[len(late.events0()):]))
-	events := late.events0()
-	last := events[len(events)-1]
-	j, err := late.joined()
-	must(t, err)
-	must(t, late.follow(t.Context(), at, j, cloud.Head{Sequence: last.Sequence, Hash: last.Hash}, true, func() bool { return false }))
-	if _, err := late.item("sto_2"); err != nil {
-		t.Errorf("the book does not follow the ledger that is there: %v", err)
-	}
+		late := s.member(a.clone(), false)
+		_, err = late.Join(t.Context(), late.server, "")
+		must(t, err)
+		a.raise("sto_2")
+		must(t, late.store.Append(a.events0()[len(late.events0()):]))
+		events := late.events0()
+		last := events[len(events)-1]
+		j, err := late.joined()
+		must(t, err)
+		must(t, late.follow(t.Context(), at, j, cloud.Head{Sequence: last.Sequence, Hash: last.Hash}, true, func() bool { return false }))
+		if _, err := late.item("sto_2"); err != nil {
+			t.Errorf("the book does not follow the ledger that is there: %v", err)
+		}
+	})
 }
 
 func withAgents(t *testing.T) *trial {
@@ -957,79 +972,87 @@ func (m *member) counts(id int64, n int) {
 
 func TestAnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pairOf(withAgents(t))
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	a.counts(1, 4)
-	a.counts(2, 4)
-	a.stop()
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour' WHERE host = 1")
-	b.says("this machine is prime under number")
-	b.raise("sto_1")
-	b.until("the next prime works", func() bool { return b.ended("sto_1") })
-	time.Sleep(2 * every)
-	b.tells(1, cloud.Working)
-	b.tells(2, cloud.Working)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pairOf(withAgents(t))
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		a.counts(1, 4)
+		a.counts(2, 4)
+		a.stop()
+		s.memory.Seen(1, time.Now().Add(time.Hour))
+		b.says("this machine is prime under number")
+		b.raise("sto_1")
+		b.until("the next prime works", func() bool { return b.ended("sto_1") })
+		time.Sleep(2 * every)
+		b.tells(1, cloud.Working)
+		b.tells(2, cloud.Working)
+	})
 }
 
 func TestAFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	w := withAgents(t)
-	w.apply()
-	m := s.member(w, false)
-	m.serve()
-	m.counts(0, 4)
-	m.stop()
-	_, err := m.Join(t.Context(), m.server, "")
-	must(t, err)
-	m.serve()
-	m.counts(0, 8)
-	m.counts(1, 4)
-	time.Sleep(again + 2*every)
-	m.tells(0, cloud.Working, cloud.Unchecked)
-	m.tells(1, cloud.Working)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		w := withAgents(t)
+		w.apply()
+		m := s.member(w, false)
+		m.serve()
+		m.counts(0, 4)
+		m.stop()
+		_, err := m.Join(t.Context(), m.server, "")
+		must(t, err)
+		m.serve()
+		m.counts(0, 8)
+		m.counts(1, 4)
+		time.Sleep(again + 2*every)
+		m.tells(0, cloud.Working, cloud.Unchecked)
+		m.tells(1, cloud.Working)
+	})
 }
 
 func TestThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pairOf(withAgents(t))
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	a.counts(1, 4)
-	a.counts(2, 4)
-	b.stop()
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = clock_timestamp() - interval '1 minute' WHERE host = 2")
-	a.counts(2, 8)
-	time.Sleep(again + 2*every)
-	a.tells(1, cloud.Working)
-	a.tells(2, cloud.Working, cloud.Unchecked)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pairOf(withAgents(t))
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		a.counts(1, 4)
+		a.counts(2, 4)
+		b.stop()
+		s.memory.Seen(2, time.Now().Add(-time.Minute))
+		a.counts(2, 8)
+		time.Sleep(again + 2*every)
+		a.tells(1, cloud.Working)
+		a.tells(2, cloud.Working, cloud.Unchecked)
+	})
 }
 
 func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	w := newSmall(t)
-	w.apply()
-	m := s.member(w, false)
-	_, err := m.Join(t.Context(), m.server, "")
-	must(t, err)
-	m.serve()
-	m.until("the hub has the load", func() bool {
-		hosts, err := m.askHosts(t.Context(), m.server, "trial")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		w := newSmall(t)
+		w.apply()
+		m := s.member(w, false)
+		_, err := m.Join(t.Context(), m.server, "")
 		must(t, err)
-		l := hosts[0].Load()
-		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 8 && l.Measures[0].Name == cpuUse
-	})
-	for _, e := range m.events0() {
-		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "within the limits") {
-			t.Errorf("the ledger holds the load: %+v", e)
+		m.serve()
+		m.until("the hub has the load", func() bool {
+			hosts, err := m.askHosts(t.Context(), m.server, "trial")
+			must(t, err)
+			l := hosts[0].Load()
+			return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 8 && l.Measures[0].Name == cpuUse
+		})
+		for _, e := range m.events0() {
+			if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "within the limits") {
+				t.Errorf("the ledger holds the load: %+v", e)
+			}
 		}
-	}
+	})
 }
 
 func (s *site) attendedPair() (a, b *member) {
@@ -1052,73 +1075,79 @@ func (m *member) attended() Orchestrates {
 
 func TestThePrimeKnowsOfASessionOnAMachineThatStandsBy(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.attendedPair()
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("(machine 1) is prime under number")
-	if now := a.attended(); now.There || now.Heard != nil {
-		t.Fatalf("before a session was heard the prime says %+v", now)
-	}
-	at := time.Now()
-	must(t, b.hearSession(at))
-	a.until("the prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.attendedPair()
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("(machine 1) is prime under number")
+		if now := a.attended(); now.There || now.Heard != nil {
+			t.Fatalf("before a session was heard the prime says %+v", now)
+		}
+		at := time.Now()
+		must(t, b.hearSession(at))
+		a.until("the prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
+	})
 }
 
 func TestTheNextPrimeGoesByWhatWasLastHeardOfASession(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.attendedPair()
-	at := time.Now().Add(-30 * time.Minute)
-	must(t, a.hearSession(at))
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("(machine 1) is prime under number")
-	b.until("the other machine keeps when the session was heard", func() bool {
-		heard, err := b.sessionHeard()
-		must(t, err)
-		return heard.Equal(at)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.attendedPair()
+		at := time.Now().Add(-30 * time.Minute)
+		must(t, a.hearSession(at))
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("(machine 1) is prime under number")
+		b.until("the other machine keeps when the session was heard", func() bool {
+			heard, err := b.sessionHeard()
+			must(t, err)
+			return heard.Equal(at)
+		})
+		a.stop()
+		s.memory.Revoked(1)
+		b.says("this machine is prime under number")
+		b.until("the machine before is gone at the hub", func() bool {
+			hosts, err := b.askHosts(t.Context(), b.server, "trial")
+			must(t, err)
+			return len(hosts) == 1
+		})
+		if now := b.attended(); !now.There || !now.Heard.Equal(at) {
+			t.Errorf("of a session heard at %s the next prime says %+v", at, now)
+		}
 	})
-	a.stop()
-	cloudtest.Exec(t, s.Owner, "DELETE FROM cloud.credentials WHERE id = 1")
-	b.says("this machine is prime under number")
-	b.until("the machine before is gone at the hub", func() bool {
-		hosts, err := b.askHosts(t.Context(), b.server, "trial")
-		must(t, err)
-		return len(hosts) == 1
-	})
-	if now := b.attended(); !now.There || !now.Heard.Equal(at) {
-		t.Errorf("of a session heard at %s the next prime says %+v", at, now)
-	}
 }
 
 func TestTheNextPrimeGoesByASessionHeardOnAMachineThatHasLeftTheList(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.attendedPair()
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("(machine 1) is prime under number")
-	s.onlyWorks(a, 2, "attic")
-	a.stop()
-	b.says("this machine is prime under number")
-	at := time.Now().Add(-30 * time.Minute)
-	must(t, b.hearSession(at))
-	b.until("the hub has when the session was heard", func() bool {
-		hosts, err := a.askHosts(t.Context(), a.server, "trial")
-		must(t, err)
-		return slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == 2 && h.SessionHeard().Equal(at) })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.attendedPair()
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("(machine 1) is prime under number")
+		s.onlyWorks(a, 2, "attic")
+		a.stop()
+		b.says("this machine is prime under number")
+		at := time.Now().Add(-30 * time.Minute)
+		must(t, b.hearSession(at))
+		b.until("the hub has when the session was heard", func() bool {
+			hosts, err := a.askHosts(t.Context(), a.server, "trial")
+			must(t, err)
+			return slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == 2 && h.SessionHeard().Equal(at) })
+		})
+		b.stop()
+		s.silent(11*time.Minute, 2)
+		if a.listsMachine(2) {
+			t.Fatal("the machine is still listed")
+		}
+		a.serve()
+		a.until("the next prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
 	})
-	b.stop()
-	s.silent(11*time.Minute, 2)
-	if a.listsMachine(2) {
-		t.Fatal("the machine is still listed")
-	}
-	a.serve()
-	a.until("the next prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
 }
 
 func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
@@ -1194,7 +1223,7 @@ func (m *member) newKey(b *browsertest.Browser, name, factory string, work bool)
 }
 
 func TestAMachineForWorkActsAsTheOrchestratorOnlyWhileItIsPrime(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	w.apply()
@@ -1252,7 +1281,7 @@ func TestAMachineForWorkActsAsTheOrchestratorOnlyWhileItIsPrime(t *testing.T) {
 }
 
 func TestAMachineForWorkDoesNothingThatIsLeftToAPerson(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	user, err := Username()
@@ -1304,7 +1333,7 @@ func TestAMachineForWorkDoesNothingThatIsLeftToAPerson(t *testing.T) {
 }
 
 func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	w.apply()
@@ -1347,7 +1376,7 @@ func TestAMachineWhoseKeyIsRevokedTakesNoWorkWhileTheServerDoesNotAnswer(t *test
 		starts bool
 	}{{"serve goes on", false}, {"serve starts again", true}} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
+			testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 			s := newSite(t, cloudtest.Migrated(t))
 			w := newSmall(t)
 			w.apply()
@@ -1442,7 +1471,7 @@ func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {
 	t.Parallel()
 	const removed = "this machine was removed from this factory, and satelle join brings it back"
 	t.Run("one that works", func(t *testing.T) {
-		t.Parallel()
+		testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 		s := newSite(t, cloudtest.Migrated(t))
 		fl, left := s.leaving()
 		a, b := fl.hosts[0], fl.hosts[1]
@@ -1475,7 +1504,7 @@ func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {
 		})
 	})
 	t.Run("one that was alone", func(t *testing.T) {
-		t.Parallel()
+		testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 		s := newSite(t, cloudtest.Migrated(t))
 		w := newSmall(t)
 		w.apply()
@@ -1497,7 +1526,7 @@ func TestARemovedMachineWithEventsThatWereNeverSentJoinsAgainAndSetsThemAside(t 
 	t.Parallel()
 	for does, unsent := range map[string]int{staff.Lead: 1, staff.Work: 200} {
 		t.Run(does, func(t *testing.T) {
-			t.Parallel()
+			testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 			s := newSite(t, cloudtest.Migrated(t))
 			a, b := s.pair()
 			a.serve()
@@ -1553,60 +1582,65 @@ func (m *member) leadsNotFor(d time.Duration) {
 
 func (s *site) termNow() string {
 	s.t.Helper()
-	return strings.Join(column(s.t, s.Owner, "SELECT term::text FROM cloud.primes"), " ")
+	_, number, _ := s.memory.Prime()
+	return fmt.Sprint(number)
 }
 
 func TestAMachineWithoutItsStateDoesNotTakeTheLead(t *testing.T) {
 	t.Parallel()
 	t.Run("after a start", func(t *testing.T) {
 		t.Parallel()
-		s := newSite(t, cloudtest.Migrated(t))
-		a, b := s.pair()
-		a.serve()
-		a.says("this machine is prime under number")
-		must(t, a.HandBack(t.Context()))
-		lead := s.lead()
-		letGo := b.holdsState("satelle 2.9.2")
-		b.reopens()
-		b.serve()
-		b.says("(machine 1) is prime under number")
-		b.leadsNotFor(2*again + 2*time.Second)
-		s.stillLeads(lead, a)
-		letGo()
-		b.says("this machine is prime under number")
-		b.keepsItsState()
+		virtually(t, func(t *testing.T) {
+			s := memorySite(t)
+			a, b := s.pair()
+			a.serve()
+			a.says("this machine is prime under number")
+			must(t, a.HandBack(t.Context()))
+			lead := s.lead()
+			letGo := b.holdsState("satelle 2.9.2")
+			b.reopens()
+			b.serve()
+			b.says("(machine 1) is prime under number")
+			b.leadsNotFor(2*again + 2*time.Second)
+			s.stillLeads(lead, a)
+			letGo()
+			b.says("this machine is prime under number")
+			b.keepsItsState()
+		})
 	})
 	t.Run("after an update, when it led before", func(t *testing.T) {
 		t.Parallel()
-		s := newSite(t, cloudtest.Migrated(t))
-		a, b := s.pair()
-		b.serveNext(takes)
-		b.says("this machine is prime under number")
-		a.serve()
-		a.says("(machine 2) is prime under number")
-		must(t, a.HandBack(t.Context()))
-		b.sentAll()
-		b.handsOver()
-		letGo := b.holdsState("satelle 2.9.2")
-		s.passes(cloud.LeaseLife, b)
-		must(t, b.callsWhile(&Opener{Runs: "satelle 2.9.2"}, func() error {
-			a.says("this machine is prime under number")
-			a.until("the prime knows that the other one makes its state", func() bool {
+		virtually(t, func(t *testing.T) {
+			s := memorySite(t)
+			a, b := s.pair()
+			b.serveNext(takes)
+			b.says("this machine is prime under number")
+			a.serve()
+			a.says("(machine 2) is prime under number")
+			must(t, a.HandBack(t.Context()))
+			b.sentAll()
+			b.handsOver()
+			letGo := b.holdsState("satelle 2.9.2")
+			s.passes(cloud.LeaseLife, b)
+			must(t, b.callsWhile(&Opener{Runs: "satelle 2.9.2"}, func() error {
+				a.says("this machine is prime under number")
+				a.until("the prime knows that the other one makes its state", func() bool {
+					h, _ := hostIn(a.role.known(), 2)
+					return h.Making() && !h.Serves && h.Runs().Version == "2.9.2"
+				})
+				return nil
+			}))
+			lead := s.lead()
+			b.serveNext(takes)
+			b.says("(machine 1) is prime under number")
+			b.leadsNotFor(2*again + 2*time.Second)
+			s.stillLeads(lead, a)
+			letGo()
+			b.keepsItsState()
+			a.until("the other one can be given work again", func() bool {
 				h, _ := hostIn(a.role.known(), 2)
-				return h.Making() && !h.Serves && h.Runs().Version == "2.9.2"
+				return !h.Making() && h.Serves
 			})
-			return nil
-		}))
-		lead := s.lead()
-		b.serveNext(takes)
-		b.says("(machine 1) is prime under number")
-		b.leadsNotFor(2*again + 2*time.Second)
-		s.stillLeads(lead, a)
-		letGo()
-		b.keepsItsState()
-		a.until("the other one can be given work again", func() bool {
-			h, _ := hostIn(a.role.known(), 2)
-			return !h.Making() && h.Serves
 		})
 	})
 }
@@ -1615,109 +1649,117 @@ func TestTheFirstMachineWithItsStateLeads(t *testing.T) {
 	t.Parallel()
 	t.Run("of two", func(t *testing.T) {
 		t.Parallel()
-		s := newSite(t, cloudtest.Migrated(t))
-		a, b := s.pair()
-		first, second := a.holdsState("satelle 2.9.2"), b.holdsState("satelle 2.9.2")
-		for _, m := range []*member{a, b} {
-			m.reopens()
-			m.serve()
-			m.says("no machine is prime now")
-		}
-		a.leadsNotFor(again + 2*time.Second)
-		b.leadsNotFor(again + 2*time.Second)
-		second()
-		b.says("this machine is prime under number")
-		b.raise("sto_1")
-		b.until("it leads the work", func() bool { return b.ended("sto_1") })
-		first()
-		a.keepsItsState()
-		a.says("(machine 2) is prime under number")
+		virtually(t, func(t *testing.T) {
+			s := memorySite(t)
+			a, b := s.pair()
+			first, second := a.holdsState("satelle 2.9.2"), b.holdsState("satelle 2.9.2")
+			for _, m := range []*member{a, b} {
+				m.reopens()
+				m.serve()
+				m.says("no machine is prime now")
+			}
+			a.leadsNotFor(again + 2*time.Second)
+			b.leadsNotFor(again + 2*time.Second)
+			second()
+			b.says("this machine is prime under number")
+			b.raise("sto_1")
+			b.until("it leads the work", func() bool { return b.ended("sto_1") })
+			first()
+			a.keepsItsState()
+			a.says("(machine 2) is prime under number")
+		})
 	})
 	t.Run("alone", func(t *testing.T) {
 		t.Parallel()
-		s := newSite(t, cloudtest.Migrated(t))
-		w := newSmall(t)
-		w.apply()
-		m := s.member(w, false)
-		_, err := m.Join(t.Context(), m.server, "")
-		must(t, err)
-		m.holdsState("satelle 2.9.2")
-		m.reopens()
-		m.serve()
-		m.says("this machine is prime under number")
-		m.raise("sto_1")
-		m.until("it works", func() bool { return m.ended("sto_1") })
-		if !m.makesState() {
-			t.Error("its state is in place already, so this shows nothing")
-		}
+		virtually(t, func(t *testing.T) {
+			s := memorySite(t)
+			w := newSmall(t)
+			w.apply()
+			m := s.member(w, false)
+			_, err := m.Join(t.Context(), m.server, "")
+			must(t, err)
+			m.holdsState("satelle 2.9.2")
+			m.reopens()
+			m.serve()
+			m.says("this machine is prime under number")
+			m.raise("sto_1")
+			m.until("it works", func() bool { return m.ended("sto_1") })
+			if !m.makesState() {
+				t.Error("its state is in place already, so this shows nothing")
+			}
+		})
 	})
 	t.Run("when no state can be kept", func(t *testing.T) {
 		t.Parallel()
-		s := newSite(t, cloudtest.Migrated(t))
-		a, b := s.pair()
-		must(t, errors.Join(a.setJoined(func(j *joined) *joined {
-			j.Hosts = b.at().Hosts
-			j.Hosts[0].This, j.Hosts[1].This = true, false
-			return j
-		})))
-		a.holdsState("satelle 2.9.2")()
-		write(t, filepath.Join(a.runtime(stateFile), "in the way"), "x")
-		a.reopens()
-		a.serve()
-		a.says("the state is not kept, so each command makes it, and that is tried again: ")
-		a.says("this machine is prime under number")
+		virtually(t, func(t *testing.T) {
+			s := memorySite(t)
+			a, b := s.pair()
+			must(t, errors.Join(a.setJoined(func(j *joined) *joined {
+				j.Hosts = b.at().Hosts
+				j.Hosts[0].This, j.Hosts[1].This = true, false
+				return j
+			})))
+			a.holdsState("satelle 2.9.2")()
+			write(t, filepath.Join(a.runtime(stateFile), "in the way"), "x")
+			a.reopens()
+			a.serve()
+			a.says("the state is not kept, so each command makes it, and that is tried again: ")
+			a.says("this machine is prime under number")
+		})
 	})
 }
 
 func TestTheLeadMovesOnceWhileThePrimeMakesItsState(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	a, b := s.pair()
-	c := s.member(a.clone(), false)
-	_, err := c.Join(t.Context(), c.server, "")
-	must(t, err)
-	a.serveNext(takes)
-	a.says("this machine is prime under number")
-	for _, m := range []*member{b, c} {
-		m.serve()
-		m.says("(machine 1) is prime under number")
-	}
-	a.sentAll()
-	a.handsOver()
-	letGo := a.holdsState("satelle 2.9.2")
-	leads := func() *member {
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		a, b := s.pair()
+		c := s.member(a.clone(), false)
+		_, err := c.Join(t.Context(), c.server, "")
+		must(t, err)
+		a.serveNext(takes)
+		a.says("this machine is prime under number")
 		for _, m := range []*member{b, c} {
-			if m.mayAct() {
-				return m
-			}
+			m.serve()
+			m.says("(machine 1) is prime under number")
 		}
-		return nil
-	}
-	first := s.termNow()
-	must(t, a.callsWhile(&Opener{Runs: "satelle 2.9.2"}, func() error {
-		a.until("the others know that the prime makes its state", func() bool {
-			h, _ := hostIn(b.role.known(), 1)
-			return h.Making()
+		a.sentAll()
+		a.handsOver()
+		letGo := a.holdsState("satelle 2.9.2")
+		leads := func() *member {
+			for _, m := range []*member{b, c} {
+				if m.mayAct() {
+					return m
+				}
+			}
+			return nil
+		}
+		first := s.termNow()
+		must(t, a.callsWhile(&Opener{Runs: "satelle 2.9.2"}, func() error {
+			a.until("the others know that the prime makes its state", func() bool {
+				h, _ := hostIn(b.role.known(), 1)
+				return h.Making()
+			})
+			s.passes(time.Minute, a)
+			a.until("another machine leads", func() bool { return leads() != nil })
+			return nil
+		}))
+		lead, next := s.lead(), leads()
+		if now := s.termNow(); first != "2" || now != "3" {
+			t.Fatalf("the lead was under number %s and is under %s", first, now)
+		}
+		a.serveNext(takes)
+		next.raise("sto_1")
+		next.until("work is handed out meanwhile", func() bool { return next.ended("sto_1") })
+		a.leadsNotFor(cloud.LeaseLife)
+		s.stillLeads(lead, next)
+		letGo()
+		a.keepsItsState()
+		next.until("all three can lead", func() bool {
+			return !slices.ContainsFunc(next.role.known(), func(h cloud.Host) bool { return !h.Serves || h.Making() })
 		})
-		s.passes(time.Minute, a)
-		a.until("another machine leads", func() bool { return leads() != nil })
-		return nil
-	}))
-	lead, next := s.lead(), leads()
-	if now := s.termNow(); first != "2" || now != "3" {
-		t.Fatalf("the lead was under number %s and is under %s", first, now)
-	}
-	a.serveNext(takes)
-	next.raise("sto_1")
-	next.until("work is handed out meanwhile", func() bool { return next.ended("sto_1") })
-	a.leadsNotFor(cloud.LeaseLife)
-	s.stillLeads(lead, next)
-	letGo()
-	a.keepsItsState()
-	next.until("all three can lead", func() bool {
-		return !slices.ContainsFunc(next.role.known(), func(h cloud.Host) bool { return !h.Serves || h.Making() })
+		s.stillLeads(lead, next)
 	})
-	s.stillLeads(lead, next)
 }
 
 func TestAMachineSaysEveryFlagThatEarlierServersKnow(t *testing.T) {

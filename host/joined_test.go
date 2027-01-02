@@ -22,6 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -49,6 +50,8 @@ func login(t *testing.T, b *browsertest.Browser, server, pages string) {
 }
 
 func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres", testutil.Alone)
+
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := cloudtest.New(t)
 	var next http.Handler
@@ -82,6 +85,8 @@ func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
 }
 
 func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) {
+	testutil.OnTheRealClock(t, "the server of the pages keeps or gives it, in Postgres", testutil.Alone)
+
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := cloudtest.New(t)
 	to, err := url.Parse(s.StartHub().URL)

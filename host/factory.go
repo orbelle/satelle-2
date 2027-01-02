@@ -218,7 +218,7 @@ type Factory struct {
 	reads   *snapshot
 	start   startState
 	pull    *pull
-	making  sync.Mutex
+	making  doors
 	seen    sync.Map
 	targets sync.Map
 	turns   sync.Map
@@ -230,7 +230,7 @@ type Factory struct {
 	mu      sync.Mutex
 	live    map[string]int
 	quick   map[string][]engine.Action
-	syncing sync.Mutex
+	syncing doors
 	role    role
 	tenure  tenure
 	checks  map[string]int

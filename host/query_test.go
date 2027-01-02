@@ -92,79 +92,83 @@ func (w *trial) streams(after json.RawMessage, parts string) (next func(what str
 
 func TestAStreamAnswersAnewWhenItsLastEventIsNoLongerInTheLedger(t *testing.T) {
 	t.Parallel()
-	w := newGated(t)
-	must(t, w.Book.Create("sto_mine", engine.Created{Repository: "child"}, ann))
-	const parts = `"stories":{"give":["title"]},"events":{"order":["-id"],"most":1}`
-	next, end := w.streams(nil, parts)
-	first := next("the answer")
-	if first.Anew || !slices.Equal(first.ids("stories"), []string{"sto_mine"}) {
-		t.Fatalf("at first it says %+v", first)
-	}
-	mine, err := w.store.Read(0)
-	must(t, err)
-	last := len(mine) - 1
-	other := mine[last]
-	other.Subject = "sto_theirs"
-	theirs := ledger.Append(slices.Clone(mine[:last]), other)[last:]
-	must(t, w.store.TakeOver(uint64(len(mine)), uint64(last), theirs))
-	anew := func(when string, l toldLine) {
-		t.Helper()
-		if !l.Anew || !l.Parts["stories"].Whole || !slices.Equal(l.ids("stories"), []string{"sto_theirs"}) || l.Parts["events"].Rows[0]["item"] != "sto_theirs" {
-			t.Errorf("%s it says %+v", when, l)
+	virtually(t, func(t *testing.T) {
+		w := newGated(t)
+		must(t, w.Book.Create("sto_mine", engine.Created{Repository: "child"}, ann))
+		const parts = `"stories":{"give":["title"]},"events":{"order":["-id"],"most":1}`
+		next, end := w.streams(nil, parts)
+		first := next("the answer")
+		if first.Anew || !slices.Equal(first.ids("stories"), []string{"sto_mine"}) {
+			t.Fatalf("at first it says %+v", first)
 		}
-	}
-	taken := next("that the ledger was taken over")
-	anew("while it runs", taken)
-	must(t, w.Book.Restart())
-	must(t, w.Book.Create("sto_next", engine.Created{Repository: "child"}, ann))
-	if l := next("the next story"); l.Anew || !slices.Equal(l.ids("stories"), []string{"sto_next"}) {
-		t.Errorf("after it a new story is told as %+v", l)
-	}
-	end()
-	late := w.queries(first.Last, Going{}, parts)
-	if len(late) != 1 || !late[0].Anew || !slices.Equal(late[0].ids("stories"), []string{"sto_theirs", "sto_next"}) {
-		t.Errorf("who goes on from an event that is gone gets %+v", late)
-	}
-	if on := w.queries(taken.Last, Going{}, parts); len(on) != 1 || on[0].Anew || !slices.Equal(on[0].ids("stories"), []string{"sto_next"}) {
-		t.Errorf("who goes on from one that is there gets %+v", on)
-	}
+		mine, err := w.store.Read(0)
+		must(t, err)
+		last := len(mine) - 1
+		other := mine[last]
+		other.Subject = "sto_theirs"
+		theirs := ledger.Append(slices.Clone(mine[:last]), other)[last:]
+		must(t, w.store.TakeOver(uint64(len(mine)), uint64(last), theirs))
+		anew := func(when string, l toldLine) {
+			t.Helper()
+			if !l.Anew || !l.Parts["stories"].Whole || !slices.Equal(l.ids("stories"), []string{"sto_theirs"}) || l.Parts["events"].Rows[0]["item"] != "sto_theirs" {
+				t.Errorf("%s it says %+v", when, l)
+			}
+		}
+		taken := next("that the ledger was taken over")
+		anew("while it runs", taken)
+		must(t, w.Book.Restart())
+		must(t, w.Book.Create("sto_next", engine.Created{Repository: "child"}, ann))
+		if l := next("the next story"); l.Anew || !slices.Equal(l.ids("stories"), []string{"sto_next"}) {
+			t.Errorf("after it a new story is told as %+v", l)
+		}
+		end()
+		late := w.queries(first.Last, Going{}, parts)
+		if len(late) != 1 || !late[0].Anew || !slices.Equal(late[0].ids("stories"), []string{"sto_theirs", "sto_next"}) {
+			t.Errorf("who goes on from an event that is gone gets %+v", late)
+		}
+		if on := w.queries(taken.Last, Going{}, parts); len(on) != 1 || on[0].Anew || !slices.Equal(on[0].ids("stories"), []string{"sto_next"}) {
+			t.Errorf("who goes on from one that is there gets %+v", on)
+		}
+	})
 }
 
 func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 	t.Parallel()
-	w := newGated(t)
-	serve := func(nut, attic bool) {
-		t.Helper()
-		must(t, w.setJoined(func(*joined) *joined {
-			return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
-				{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nut", Serves: nut}, {ID: 3, Machine: "attic", Serves: attic}}}
-		}))
-	}
-	const parts = `"machines":{"where":{"serves":false},"give":["name"]}`
-	serve(true, true)
-	next, end := w.streams(nil, parts)
-	if l := next("the answer"); len(l.Parts["machines"].Rows) != 0 {
-		t.Fatalf("all serve, and it says %+v", l)
-	}
-	serve(false, true)
-	stopped := next("that a machine stopped serving")
-	if l := stopped; !slices.Equal(l.ids("machines"), []string{"2"}) || l.Parts["machines"].Whole {
-		t.Errorf("when the nut stops it says %+v", l)
-	}
-	end()
-	if l := w.queries(stopped.Last, Going{}, parts); len(l) != 1 || l[0].Parts != nil {
-		t.Errorf("when nothing has changed meanwhile it says %+v", l)
-	}
-	serve(true, false)
-	next, end = w.streams(stopped.Last, parts)
-	if l := next("what changed meanwhile"); !slices.Equal(l.ids("machines"), []string{"3"}) || !l.Parts["machines"].Whole {
-		t.Errorf("of another machine that stopped meanwhile it says %+v", l)
-	}
-	serve(true, true)
-	if l := next("that all serve again"); fmt.Sprint(l.Parts["machines"].Gone) != "[3]" {
-		t.Errorf("when all serve again it says %+v", l)
-	}
-	end()
+	virtually(t, func(t *testing.T) {
+		w := newGated(t)
+		serve := func(nut, attic bool) {
+			t.Helper()
+			must(t, w.setJoined(func(*joined) *joined {
+				return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
+					{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nut", Serves: nut}, {ID: 3, Machine: "attic", Serves: attic}}}
+			}))
+		}
+		const parts = `"machines":{"where":{"serves":false},"give":["name"]}`
+		serve(true, true)
+		next, end := w.streams(nil, parts)
+		if l := next("the answer"); len(l.Parts["machines"].Rows) != 0 {
+			t.Fatalf("all serve, and it says %+v", l)
+		}
+		serve(false, true)
+		stopped := next("that a machine stopped serving")
+		if l := stopped; !slices.Equal(l.ids("machines"), []string{"2"}) || l.Parts["machines"].Whole {
+			t.Errorf("when the nut stops it says %+v", l)
+		}
+		end()
+		if l := w.queries(stopped.Last, Going{}, parts); len(l) != 1 || l[0].Parts != nil {
+			t.Errorf("when nothing has changed meanwhile it says %+v", l)
+		}
+		serve(true, false)
+		next, end = w.streams(stopped.Last, parts)
+		if l := next("what changed meanwhile"); !slices.Equal(l.ids("machines"), []string{"3"}) || !l.Parts["machines"].Whole {
+			t.Errorf("of another machine that stopped meanwhile it says %+v", l)
+		}
+		serve(true, true)
+		if l := next("that all serve again"); fmt.Sprint(l.Parts["machines"].Gone) != "[3]" {
+			t.Errorf("when all serve again it says %+v", l)
+		}
+		end()
+	})
 }
 
 func TestAQuestionSaysOnceThatTheStateWasMadeAgain(t *testing.T) {

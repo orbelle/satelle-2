@@ -159,6 +159,8 @@ func TestOnlyAHalfMadeWorktreeOfAStoryIsRemoved(t *testing.T) {
 }
 
 func TestAWorktreeWhoseSecondMakingIsCutOffIsNotTakenAsReady(t *testing.T) {
+	testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 	w := newTrial(t)
 	w.apply()
 	p := w.story("sto_1", "child")
@@ -411,99 +413,105 @@ func TestWhatCameFromTheTargetBranchDuringAStepStaysAsGitMergedIt(t *testing.T) 
 		}, []string{"parts/both", "shared"}},
 	} {
 		t.Run(what, func(t *testing.T) {
-			w := newTrial(t)
-			p, at := w.stepBegun(c.files)
-			must(t, os.Remove(filepath.Join(w.child, "dropped")))
-			w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nmain\n", "alone": "main\n", "added": "main\n", "parts/both": "main\n"})
-			c.takes(t, p)
-			if r := w.judged(at); r.Verdict != engine.Passed {
-				t.Fatalf("%+v", r)
-			}
-			if !p.within(t.Context(), "main", "HEAD") {
-				t.Fatal("the branch does not hold the target branch")
-			}
-			list, err := p.git(t.Context(), "diff", "-z", "--name-only", "--no-renames", "main", "HEAD")
-			must(t, err)
-			if got := names(list); !slices.Equal(got, c.own) {
-				t.Errorf("the branch differs from the target branch in %q and not in %q", got, c.own)
-			}
-			if slices.Contains(c.own, "shared") && read(t, p.dir, "shared") != both {
-				t.Errorf("shared holds %q", read(t, p.dir, "shared"))
-			}
-			if slices.Contains(c.own, "parts/both") && read(t, p.dir, "parts/both") != "resolved\n" {
-				t.Errorf("parts/both holds %q", read(t, p.dir, "parts/both"))
-			}
-			if got := git(t, p.dir, "status", "--porcelain"); got != "" {
-				t.Errorf("this is left over: %s", got)
-			}
+			virtually(t, func(t *testing.T) {
+				w := newTrial(t)
+				p, at := w.stepBegun(c.files)
+				must(t, os.Remove(filepath.Join(w.child, "dropped")))
+				w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nmain\n", "alone": "main\n", "added": "main\n", "parts/both": "main\n"})
+				c.takes(t, p)
+				if r := w.judged(at); r.Verdict != engine.Passed {
+					t.Fatalf("%+v", r)
+				}
+				if !p.within(t.Context(), "main", "HEAD") {
+					t.Fatal("the branch does not hold the target branch")
+				}
+				list, err := p.git(t.Context(), "diff", "-z", "--name-only", "--no-renames", "main", "HEAD")
+				must(t, err)
+				if got := names(list); !slices.Equal(got, c.own) {
+					t.Errorf("the branch differs from the target branch in %q and not in %q", got, c.own)
+				}
+				if slices.Contains(c.own, "shared") && read(t, p.dir, "shared") != both {
+					t.Errorf("shared holds %q", read(t, p.dir, "shared"))
+				}
+				if slices.Contains(c.own, "parts/both") && read(t, p.dir, "parts/both") != "resolved\n" {
+					t.Errorf("parts/both holds %q", read(t, p.dir, "parts/both"))
+				}
+				if got := git(t, p.dir, "status", "--porcelain"); got != "" {
+					t.Errorf("this is left over: %s", got)
+				}
+			})
 		})
 	}
 }
 
 func TestWhatAnAgentWroteOutsideIsUndoneToTheMergeWithoutIt(t *testing.T) {
-	w := newTrial(t)
-	p, at := w.stepBegun(map[string]string{"shared": "story\n2\n3\n4\n5\nlast\n"})
-	w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nmain\n", "added": "main\n", "parts/both": "main\n"})
-	write(t, filepath.Join(p.dir, "shared"), "story\n2\n3\n4\n5\nagent\n")
-	git(t, p.dir, "commit", "--quiet", "-am", "The agent's own")
-	if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
-		t.Fatal("there is no conflict")
-	}
-	write(t, filepath.Join(p.dir, "shared"), "story\n2\n3\n4\n5\nresolved\n")
-	git(t, p.dir, "add", "--all")
-	git(t, p.dir, "commit", "--quiet", "-m", "Merge")
-	write(t, filepath.Join(p.dir, "alone"), "agent\n")
-	must(t, os.Remove(filepath.Join(p.dir, "added")))
-	write(t, filepath.Join(p.dir, "parts/both"), "x\n")
-	r := w.judged(at)
-	if r.Verdict != engine.Failed || r.Reason != "the agent wrote outside what the step lets it write, and that was undone: added, alone, shared" {
-		t.Fatalf("%+v", r)
-	}
-	for name, want := range map[string]string{"shared": "story\n2\n3\n4\n5\nmain\n", "alone": "x\n", "added": "main\n", "parts/both": "x\n"} {
-		if got := read(t, p.dir, name); got != want {
-			t.Errorf("%s holds %q and not %q", name, got, want)
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		p, at := w.stepBegun(map[string]string{"shared": "story\n2\n3\n4\n5\nlast\n"})
+		w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nmain\n", "added": "main\n", "parts/both": "main\n"})
+		write(t, filepath.Join(p.dir, "shared"), "story\n2\n3\n4\n5\nagent\n")
+		git(t, p.dir, "commit", "--quiet", "-am", "The agent's own")
+		if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
+			t.Fatal("there is no conflict")
 		}
-	}
-	if !p.within(t.Context(), "main", "HEAD") || git(t, p.dir, "status", "--porcelain") != "" {
-		t.Error("the branch does not hold the target branch, or something is left over")
-	}
+		write(t, filepath.Join(p.dir, "shared"), "story\n2\n3\n4\n5\nresolved\n")
+		git(t, p.dir, "add", "--all")
+		git(t, p.dir, "commit", "--quiet", "-m", "Merge")
+		write(t, filepath.Join(p.dir, "alone"), "agent\n")
+		must(t, os.Remove(filepath.Join(p.dir, "added")))
+		write(t, filepath.Join(p.dir, "parts/both"), "x\n")
+		r := w.judged(at)
+		if r.Verdict != engine.Failed || r.Reason != "the agent wrote outside what the step lets it write, and that was undone: added, alone, shared" {
+			t.Fatalf("%+v", r)
+		}
+		for name, want := range map[string]string{"shared": "story\n2\n3\n4\n5\nmain\n", "alone": "x\n", "added": "main\n", "parts/both": "x\n"} {
+			if got := read(t, p.dir, name); got != want {
+				t.Errorf("%s holds %q and not %q", name, got, want)
+			}
+		}
+		if !p.within(t.Context(), "main", "HEAD") || git(t, p.dir, "status", "--porcelain") != "" {
+			t.Error("the branch does not hold the target branch, or something is left over")
+		}
+	})
 }
 
 func TestAStepGoesBackToItsStartWhenGitCannotMergeAFileItMayNotWrite(t *testing.T) {
 	for what, resolved := range map[string]bool{"the agent resolved it": true, "the agent left it": false} {
 		t.Run(what, func(t *testing.T) {
-			w := newTrial(t)
-			p, at := w.stepBegun(map[string]string{"shared": "story\n2\n3\n4\n5\nlast\n"})
-			base := p.ref(t.Context(), p.base())
-			w.commitChild(map[string]string{"shared": "main\n2\n3\n4\n5\nlast\n", "added": "main\n"})
-			if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
-				t.Fatal("there is no conflict")
-			}
-			if resolved {
-				write(t, filepath.Join(p.dir, "shared"), "both\n2\n3\n4\n5\nlast\n")
-				git(t, p.dir, "add", "--all")
-				git(t, p.dir, "commit", "--quiet", "-m", "Merge")
-				w.revision("sto_1")
-				if p.ref(t.Context(), p.base()) == base {
-					t.Fatal("the base has not moved")
+			virtually(t, func(t *testing.T) {
+				w := newTrial(t)
+				p, at := w.stepBegun(map[string]string{"shared": "story\n2\n3\n4\n5\nlast\n"})
+				base := p.ref(t.Context(), p.base())
+				w.commitChild(map[string]string{"shared": "main\n2\n3\n4\n5\nlast\n", "added": "main\n"})
+				if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
+					t.Fatal("there is no conflict")
 				}
-			}
-			write(t, filepath.Join(p.dir, "parts/both"), "agent\n")
-			write(t, filepath.Join(p.dir, "parts/new"), "agent\n")
-			r := w.judged(at)
-			if r.Verdict != engine.Failed || r.Reason != "what came from the target branch conflicts in files that the step may not write: shared; "+
-				"the branch is back at the revision the step started on, and what was written in the step is gone" {
-				t.Fatalf("%+v", r)
-			}
-			if git(t, p.dir, "rev-parse", "HEAD") != at.ID || git(t, p.dir, "symbolic-ref", "HEAD") != "refs/heads/"+p.branch() {
-				t.Error("the branch is not at the revision that the step started on")
-			}
-			if got := git(t, p.dir, "status", "--porcelain"); got != "" || exists(filepath.Join(p.dir, "parts/new")) || read(t, p.dir, "parts/both") != "x\n" {
-				t.Errorf("this is left over: %s", got)
-			}
-			if got := w.revision("sto_1"); p.ref(t.Context(), p.base()) != base || got.Change != at.Change || !slices.Equal(got.Paths, at.Paths) {
-				t.Errorf("the change of the story is %+v and was %+v", got, at)
-			}
+				if resolved {
+					write(t, filepath.Join(p.dir, "shared"), "both\n2\n3\n4\n5\nlast\n")
+					git(t, p.dir, "add", "--all")
+					git(t, p.dir, "commit", "--quiet", "-m", "Merge")
+					w.revision("sto_1")
+					if p.ref(t.Context(), p.base()) == base {
+						t.Fatal("the base has not moved")
+					}
+				}
+				write(t, filepath.Join(p.dir, "parts/both"), "agent\n")
+				write(t, filepath.Join(p.dir, "parts/new"), "agent\n")
+				r := w.judged(at)
+				if r.Verdict != engine.Failed || r.Reason != "what came from the target branch conflicts in files that the step may not write: shared; "+
+					"the branch is back at the revision the step started on, and what was written in the step is gone" {
+					t.Fatalf("%+v", r)
+				}
+				if git(t, p.dir, "rev-parse", "HEAD") != at.ID || git(t, p.dir, "symbolic-ref", "HEAD") != "refs/heads/"+p.branch() {
+					t.Error("the branch is not at the revision that the step started on")
+				}
+				if got := git(t, p.dir, "status", "--porcelain"); got != "" || exists(filepath.Join(p.dir, "parts/new")) || read(t, p.dir, "parts/both") != "x\n" {
+					t.Errorf("this is left over: %s", got)
+				}
+				if got := w.revision("sto_1"); p.ref(t.Context(), p.base()) != base || got.Change != at.Change || !slices.Equal(got.Paths, at.Paths) {
+					t.Errorf("the change of the story is %+v and was %+v", got, at)
+				}
+			})
 		})
 	}
 }
@@ -523,95 +531,103 @@ func TestWhatCameFromTheRemoteDuringAStepStaysWhateverTheCheckoutHolds(t *testin
 		}
 	}
 	t.Run("the checkout is behind the remote", func(t *testing.T) {
-		w, p, at, bare, asks := begun(t)
-		tip := lands(t, bare, "main", "landed")
-		asks()
-		git(t, p.dir, "merge", "--quiet", "--no-edit", tip)
-		if r := w.judged(at); r.Verdict != engine.Passed {
-			t.Fatalf("%+v", r)
-		}
-		if got := w.revision("sto_1"); !exists(filepath.Join(p.dir, "landed")) || got.Base != tip || !slices.Equal(got.Paths, []string{"shared"}) {
-			t.Errorf("the revision is %+v, and %s was taken in", got, tip)
-		}
+		virtually(t, func(t *testing.T) {
+			w, p, at, bare, asks := begun(t)
+			tip := lands(t, bare, "main", "landed")
+			asks()
+			git(t, p.dir, "merge", "--quiet", "--no-edit", tip)
+			if r := w.judged(at); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			if got := w.revision("sto_1"); !exists(filepath.Join(p.dir, "landed")) || got.Base != tip || !slices.Equal(got.Paths, []string{"shared"}) {
+				t.Errorf("the revision is %+v, and %s was taken in", got, tip)
+			}
+		})
 	})
 	t.Run("another story landed in the checkout since the step began", func(t *testing.T) {
-		w, p, at, _, asks := begun(t)
-		asks()
-		w.commitChild(map[string]string{"landed": "x\n"})
-		git(t, p.dir, "merge", "--quiet", "--no-edit", "main")
-		if r := w.judged(at); r.Verdict != engine.Passed || !exists(filepath.Join(p.dir, "landed")) {
-			t.Fatalf("%+v", r)
-		}
+		virtually(t, func(t *testing.T) {
+			w, p, at, _, asks := begun(t)
+			asks()
+			w.commitChild(map[string]string{"landed": "x\n"})
+			git(t, p.dir, "merge", "--quiet", "--no-edit", "main")
+			if r := w.judged(at); r.Verdict != engine.Passed || !exists(filepath.Join(p.dir, "landed")) {
+				t.Fatalf("%+v", r)
+			}
+		})
 	})
 	t.Run("git cannot merge what the remote holds", func(t *testing.T) {
-		w, p, _, bare, asks := begun(t)
-		earlier := lands(t, bare, "main", "earlier")
-		asks()
-		git(t, p.dir, "merge", "--quiet", "--no-edit", earlier)
-		at := w.revision("sto_1")
-		git(t, p.dir, "update-ref", p.start(1), at.ID)
-		tip := lands(t, bare, "main", "shared")
-		asks()
-		if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", tip); err == nil {
-			t.Fatal("there is no conflict")
-		}
-		if r := w.judged(at); r.Verdict != engine.Failed || !strings.Contains(r.Reason, "conflicts in files that the step may not write: shared;") {
-			t.Fatalf("%+v", r)
-		}
-		if got := w.revision("sto_1"); got.ID != at.ID || got.Base != earlier || p.ref(t.Context(), p.base()) != earlier || !slices.Equal(got.Paths, at.Paths) {
-			t.Errorf("the revision is %+v and was %+v", got, at)
-		}
+		virtually(t, func(t *testing.T) {
+			w, p, _, bare, asks := begun(t)
+			earlier := lands(t, bare, "main", "earlier")
+			asks()
+			git(t, p.dir, "merge", "--quiet", "--no-edit", earlier)
+			at := w.revision("sto_1")
+			git(t, p.dir, "update-ref", p.start(1), at.ID)
+			tip := lands(t, bare, "main", "shared")
+			asks()
+			if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", tip); err == nil {
+				t.Fatal("there is no conflict")
+			}
+			if r := w.judged(at); r.Verdict != engine.Failed || !strings.Contains(r.Reason, "conflicts in files that the step may not write: shared;") {
+				t.Fatalf("%+v", r)
+			}
+			if got := w.revision("sto_1"); got.ID != at.ID || got.Base != earlier || p.ref(t.Context(), p.base()) != earlier || !slices.Equal(got.Paths, at.Paths) {
+				t.Errorf("the revision is %+v and was %+v", got, at)
+			}
+		})
 	})
 }
 
 func TestACommandStartsFromWhatIsCommitted(t *testing.T) {
-	w := newTrial(t)
-	w.apply()
-	p := w.story("sto_1", "child")
-	write(t, filepath.Join(p.dir, ".gitignore"), "cache\n")
-	git(t, p.dir, "add", "--all")
-	git(t, p.dir, "commit", "--quiet", "-m", "Ignore the cache")
-	source := git(t, w.Root, "rev-parse", "HEAD")
-	started := make(chan struct{}, 2)
-	run := func(command string) engine.Report {
-		return w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
-			started <- struct{}{}
-			return w.command(ctx, a)
-		}).Run(t.Context(), engine.Action{Item: "sto_1", Command: command, Source: source})
-	}
-	dirty := func() {
-		write(t, filepath.Join(p.dir, "check.sh"), "exit 0\n")
-		write(t, filepath.Join(p.dir, "new/one"), "x\n")
-		write(t, filepath.Join(p.dir, "cache/one"), "x\n")
-		write(t, git(t, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), "")
-	}
-	dirty()
-	must(t, os.Remove(git(t, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")))
-	must(t, p.unlock(t.Context()))
-	dirty()
-	if r := run("vet"); r.Verdict != engine.Passed {
-		t.Fatalf("%+v", r)
-	}
-	if exists(filepath.Join(p.dir, "new")) || read(t, p.dir, "check.sh") != read(t, w.child, "check.sh") {
-		t.Error("the command judged what is not committed")
-	}
-	if !exists(filepath.Join(p.dir, "cache/one")) {
-		t.Error("the build cache is gone")
-	}
-	turns := &turn{}
-	first, second := 0, 0
-	one, err := turns.command(func() error { first++; return nil })
-	must(t, err)
-	two, err := turns.command(func() error { second++; return nil })
-	must(t, err)
-	one()
-	two()
-	three, err := turns.command(func() error { first++; return nil })
-	must(t, err)
-	three()
-	if first != 2 || second != 0 {
-		t.Errorf("the worktree was put back %d times for a first command and %d for a second beside it", first, second)
-	}
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		w.apply()
+		p := w.story("sto_1", "child")
+		write(t, filepath.Join(p.dir, ".gitignore"), "cache\n")
+		git(t, p.dir, "add", "--all")
+		git(t, p.dir, "commit", "--quiet", "-m", "Ignore the cache")
+		source := git(t, w.Root, "rev-parse", "HEAD")
+		started := make(chan struct{}, 2)
+		run := func(command string) engine.Report {
+			return w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+				started <- struct{}{}
+				return w.command(ctx, a)
+			}).Run(t.Context(), engine.Action{Item: "sto_1", Command: command, Source: source})
+		}
+		dirty := func() {
+			write(t, filepath.Join(p.dir, "check.sh"), "exit 0\n")
+			write(t, filepath.Join(p.dir, "new/one"), "x\n")
+			write(t, filepath.Join(p.dir, "cache/one"), "x\n")
+			write(t, git(t, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock"), "")
+		}
+		dirty()
+		must(t, os.Remove(git(t, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "index.lock")))
+		must(t, p.unlock(t.Context()))
+		dirty()
+		if r := run("vet"); r.Verdict != engine.Passed {
+			t.Fatalf("%+v", r)
+		}
+		if exists(filepath.Join(p.dir, "new")) || read(t, p.dir, "check.sh") != read(t, w.child, "check.sh") {
+			t.Error("the command judged what is not committed")
+		}
+		if !exists(filepath.Join(p.dir, "cache/one")) {
+			t.Error("the build cache is gone")
+		}
+		turns := &turn{}
+		first, second := 0, 0
+		one, err := turns.command(func() error { first++; return nil })
+		must(t, err)
+		two, err := turns.command(func() error { second++; return nil })
+		must(t, err)
+		one()
+		two()
+		three, err := turns.command(func() error { first++; return nil })
+		must(t, err)
+		three()
+		if first != 2 || second != 0 {
+			t.Errorf("the worktree was put back %d times for a first command and %d for a second beside it", first, second)
+		}
+	})
 }
 
 func TestAWorktreeThatStaysIsToldOnce(t *testing.T) {
@@ -1270,75 +1286,77 @@ func TestAChangeInAWorktreeIsSeenAtTheNextLook(t *testing.T) {
 	started := countsGit(t)
 	for _, refs := range []string{"files", "reftable"} {
 		t.Run(refs, func(t *testing.T) {
-			w := newTrial(t)
-			w.apply()
-			if refs != "files" {
-				git(t, w.child, "refs", "migrate", "--ref-format="+refs)
-			}
-			p := w.story("sto_1", "child")
-			first := w.commit(p, "first")
-			start := git(t, w.child, "rev-parse", "main")
-			sees := func(what, id, base string, paths ...string) {
-				t.Helper()
-				if r := w.revision("sto_1"); r.ID != id || r.Base != base || !slices.Equal(r.Paths, paths) {
-					t.Errorf("after %s it is seen at %+v, and not at %s on %s with %v", what, r, id, base, paths)
+			virtually(t, func(t *testing.T) {
+				w := newTrial(t)
+				w.apply()
+				if refs != "files" {
+					git(t, w.child, "refs", "migrate", "--ref-format="+refs)
 				}
-				w.recorded("sto_1")
-				started()
-				w.revision("sto_1")
-				asks := started()
-				for range 50 {
-					if len(asks) == 0 {
-						break
+				p := w.story("sto_1", "child")
+				first := w.commit(p, "first")
+				start := git(t, w.child, "rev-parse", "main")
+				sees := func(what, id, base string, paths ...string) {
+					t.Helper()
+					if r := w.revision("sto_1"); r.ID != id || r.Base != base || !slices.Equal(r.Paths, paths) {
+						t.Errorf("after %s it is seen at %+v, and not at %s on %s with %v", what, r, id, base, paths)
 					}
-					time.Sleep(fileTick)
+					w.recorded("sto_1")
+					started()
 					w.revision("sto_1")
-					asks = started()
+					asks := started()
+					for range 50 {
+						if len(asks) == 0 {
+							break
+						}
+						time.Sleep(fileTick)
+						w.revision("sto_1")
+						asks = started()
+					}
+					if len(asks) != 0 {
+						t.Errorf("a look after %s, with nothing changed since the last, starts git: %q", what, asks)
+					}
 				}
-				if len(asks) != 0 {
-					t.Errorf("a look after %s, with nothing changed since the last, starts git: %q", what, asks)
+				sees("its first commit", first, start, "first")
+				second := w.commit(p, "second")
+				sees("another commit", second, start, "first", "second")
+				git(t, p.dir, "reset", "--quiet", "--hard", first)
+				sees("a reset", first, start, "first")
+				git(t, p.dir, "checkout", "--quiet", "--detach", second)
+				sees("another HEAD", second, start, "first", "second")
+				git(t, p.dir, "checkout", "--quiet", "satelle/sto_1")
+				sees("the HEAD it had", first, start, "first")
+				git(t, w.child, "pack-refs", "--all")
+				sees("its refs were packed", first, start, "first")
+				git(t, w.child, "update-ref", "refs/heads/satelle/sto_1", second)
+				git(t, w.child, "pack-refs", "--all")
+				sees("a commit whose ref was packed", second, start, "first", "second")
+				git(t, w.child, "update-ref", "refs/heads/main", first)
+				sees("the branch it goes to moved", second, first, "second")
+				git(t, w.child, "update-ref", p.base(), second)
+				git(t, w.child, "update-ref", "refs/heads/main", second)
+				sees("its base moved with the branch", second, second)
+				git(t, w.child, "update-ref", p.remoteTip(), start)
+				sees("the tip of the remote was fetched", second, start, "first", "second")
+				for _, ref := range []string{p.base(), p.at(), p.on()} {
+					git(t, w.child, "update-ref", "--no-deref", ref, first)
+					started()
+					if w.revision("sto_1"); len(started()) == 0 {
+						t.Errorf("after %s changed, git is not asked", ref)
+					}
+					if ref != p.base() {
+						git(t, w.child, "update-ref", "--no-deref", "-d", ref)
+					}
+					sees(ref+" was set and is as before", second, start, "first", "second")
 				}
-			}
-			sees("its first commit", first, start, "first")
-			second := w.commit(p, "second")
-			sees("another commit", second, start, "first", "second")
-			git(t, p.dir, "reset", "--quiet", "--hard", first)
-			sees("a reset", first, start, "first")
-			git(t, p.dir, "checkout", "--quiet", "--detach", second)
-			sees("another HEAD", second, start, "first", "second")
-			git(t, p.dir, "checkout", "--quiet", "satelle/sto_1")
-			sees("the HEAD it had", first, start, "first")
-			git(t, w.child, "pack-refs", "--all")
-			sees("its refs were packed", first, start, "first")
-			git(t, w.child, "update-ref", "refs/heads/satelle/sto_1", second)
-			git(t, w.child, "pack-refs", "--all")
-			sees("a commit whose ref was packed", second, start, "first", "second")
-			git(t, w.child, "update-ref", "refs/heads/main", first)
-			sees("the branch it goes to moved", second, first, "second")
-			git(t, w.child, "update-ref", p.base(), second)
-			git(t, w.child, "update-ref", "refs/heads/main", second)
-			sees("its base moved with the branch", second, second)
-			git(t, w.child, "update-ref", p.remoteTip(), start)
-			sees("the tip of the remote was fetched", second, start, "first", "second")
-			for _, ref := range []string{p.base(), p.at(), p.on()} {
-				git(t, w.child, "update-ref", "--no-deref", ref, first)
-				started()
-				if w.revision("sto_1"); len(started()) == 0 {
-					t.Errorf("after %s changed, git is not asked", ref)
+				git(t, p.dir, "reset", "--quiet", "--hard", start)
+				third := w.commit(p, "third")
+				git(t, p.dir, "reset", "--quiet", "--hard", second)
+				w.revision("sto_1")
+				must(t, w.Book.Revise("sto_1", engine.Revision{ID: third, Base: start, Paths: []string{"third"}}, ann))
+				if at, now := w.revision("sto_1"), git(t, p.dir, "rev-parse", "HEAD"); at.ID != now || now != third {
+					t.Errorf("after the ledger names %s it is seen at %s, and its worktree is at %s", third, at.ID, now)
 				}
-				if ref != p.base() {
-					git(t, w.child, "update-ref", "--no-deref", "-d", ref)
-				}
-				sees(ref+" was set and is as before", second, start, "first", "second")
-			}
-			git(t, p.dir, "reset", "--quiet", "--hard", start)
-			third := w.commit(p, "third")
-			git(t, p.dir, "reset", "--quiet", "--hard", second)
-			w.revision("sto_1")
-			must(t, w.Book.Revise("sto_1", engine.Revision{ID: third, Base: start, Paths: []string{"third"}}, ann))
-			if at, now := w.revision("sto_1"), git(t, p.dir, "rev-parse", "HEAD"); at.ID != now || now != third {
-				t.Errorf("after the ledger names %s it is seen at %s, and its worktree is at %s", third, at.ID, now)
-			}
+			})
 		})
 	}
 }
@@ -1371,73 +1389,77 @@ func plainly(t *testing.T, dir string) (r engine.Revision) {
 }
 
 func TestAChangeInAFolderWithoutCommitsIsSeenAtTheNextLook(t *testing.T) {
-	started := countsGit(t)
-	w := newTrial(t)
-	w.apply()
-	p := w.story("sto_1", "")
-	at := func(name string) string { return filepath.Join(p.dir, name) }
-	write(t, at("paper"), "one\n")
-	write(t, at("parts/deep/list"), "a\n")
-	w.recorded("sto_1")
-	for _, c := range []struct {
-		what   string
-		change func()
-	}{
-		{"a file was rewritten with the same size and time", func() {
-			was, err := os.Stat(at("paper"))
-			must(t, err)
-			write(t, at("paper"), "two\n")
-			must(t, os.Chtimes(at("paper"), was.ModTime(), was.ModTime()))
-		}},
-		{"a file was added", func() { write(t, at("more"), "x\n") }},
-		{"a file was renamed", func() { must(t, os.Rename(at("more"), at("other"))) }},
-		{"a file was made executable", func() { must(t, os.Chmod(at("other"), 0o755)) }},
-		{"a file was removed", func() { must(t, os.Remove(at("other"))) }},
-		{"a file in a subfolder was changed", func() { write(t, at("parts/deep/list"), "b\n") }},
-	} {
-		before := w.revision("sto_1").ID
-		startsNone(t, started, func() { w.revision("sto_1") })
-		c.change()
-		got, want := w.revision("sto_1"), plainly(t, p.dir)
-		if got.ID == before || !reflect.DeepEqual(got, want) {
-			t.Errorf("after %s it is seen at %+v, and git gives %+v", c.what, got, want)
-		}
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		w := newTrial(t)
+		w.apply()
+		p := w.story("sto_1", "")
+		at := func(name string) string { return filepath.Join(p.dir, name) }
+		write(t, at("paper"), "one\n")
+		write(t, at("parts/deep/list"), "a\n")
 		w.recorded("sto_1")
-		startsNone(t, started, func() { got = w.revision("sto_1") })
-		if !reflect.DeepEqual(got, want) {
-			t.Errorf("after %s the kept answer is %+v, and git gives %+v", c.what, got, want)
+		for _, c := range []struct {
+			what   string
+			change func()
+		}{
+			{"a file was rewritten with the same size and time", func() {
+				was, err := os.Stat(at("paper"))
+				must(t, err)
+				write(t, at("paper"), "two\n")
+				must(t, os.Chtimes(at("paper"), was.ModTime(), was.ModTime()))
+			}},
+			{"a file was added", func() { write(t, at("more"), "x\n") }},
+			{"a file was renamed", func() { must(t, os.Rename(at("more"), at("other"))) }},
+			{"a file was made executable", func() { must(t, os.Chmod(at("other"), 0o755)) }},
+			{"a file was removed", func() { must(t, os.Remove(at("other"))) }},
+			{"a file in a subfolder was changed", func() { write(t, at("parts/deep/list"), "b\n") }},
+		} {
+			before := w.revision("sto_1").ID
+			startsNone(t, started, func() { w.revision("sto_1") })
+			c.change()
+			got, want := w.revision("sto_1"), plainly(t, p.dir)
+			if got.ID == before || !reflect.DeepEqual(got, want) {
+				t.Errorf("after %s it is seen at %+v, and git gives %+v", c.what, got, want)
+			}
+			w.recorded("sto_1")
+			startsNone(t, started, func() { got = w.revision("sto_1") })
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("after %s the kept answer is %+v, and git gives %+v", c.what, got, want)
+			}
 		}
-	}
+	})
 }
 
 func TestWhatAStepAGateOrTheLedgerChangesInAFolderIsSeenAtTheNextLook(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.apply()
-	w.published()
-	p := w.story("sto_1", "")
-	paper := filepath.Join(p.dir, "paper")
-	write(t, paper, "first\n")
-	first := w.recorded("sto_1")
-	for _, gate := range []string{"", "seen"} {
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		w := newSmall(t)
+		w.apply()
+		w.published()
+		p := w.story("sto_1", "")
+		paper := filepath.Join(p.dir, "paper")
+		write(t, paper, "first\n")
+		first := w.recorded("sto_1")
+		for _, gate := range []string{"", "seen"} {
+			startsNone(t, started, func() { w.revision("sto_1") })
+			text := "written at gate " + gate + "\n"
+			a := engine.Action{Item: "sto_1", Step: "first", Gate: gate, Kind: engine.KindCommand, Worker: worker, Revision: w.revision("sto_1")}
+			if r := w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+				return engine.Report{Verdict: engine.Passed}, os.WriteFile(paper, []byte(text), 0o644)
+			}).Run(t.Context(), a); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			if got, want := w.revision("sto_1"), plainly(t, p.dir); got.ID != want.ID || read(t, p.dir, "paper") != text {
+				t.Errorf("after the work at gate %q it is seen at %s, and git gives %s", gate, got.ID, want.ID)
+			}
+			w.recorded("sto_1")
+		}
 		startsNone(t, started, func() { w.revision("sto_1") })
-		text := "written at gate " + gate + "\n"
-		a := engine.Action{Item: "sto_1", Step: "first", Gate: gate, Kind: engine.KindCommand, Worker: worker, Revision: w.revision("sto_1")}
-		if r := w.runner(func(context.Context, engine.Action) (engine.Report, error) {
-			return engine.Report{Verdict: engine.Passed}, os.WriteFile(paper, []byte(text), 0o644)
-		}).Run(t.Context(), a); r.Verdict != engine.Passed {
-			t.Fatalf("%+v", r)
+		must(t, w.Book.Revise("sto_1", first, satelle))
+		if got := w.revision("sto_1"); got.ID != first.ID || read(t, p.dir, "paper") != "first\n" {
+			t.Errorf("after revision %s in the ledger it is seen at %s", first.ID, got.ID)
 		}
-		if got, want := w.revision("sto_1"), plainly(t, p.dir); got.ID != want.ID || read(t, p.dir, "paper") != text {
-			t.Errorf("after the work at gate %q it is seen at %s, and git gives %s", gate, got.ID, want.ID)
-		}
-		w.recorded("sto_1")
-	}
-	startsNone(t, started, func() { w.revision("sto_1") })
-	must(t, w.Book.Revise("sto_1", first, satelle))
-	if got := w.revision("sto_1"); got.ID != first.ID || read(t, p.dir, "paper") != "first\n" {
-		t.Errorf("after revision %s in the ledger it is seen at %s", first.ID, got.ID)
-	}
+	})
 }
 
 func TestTheFolderOfAnEndedItemWithoutCommitsIsRemoved(t *testing.T) {
@@ -1476,39 +1498,41 @@ func TestTheFolderOfAnEndedItemWithoutCommitsIsRemoved(t *testing.T) {
 }
 
 func TestAFolderOfAnEndedItemThatHoldsSomethingElseStaysAndIsToldOnce(t *testing.T) {
-	started := countsGit(t)
-	w := newSmall(t)
-	w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})
-	for id, c := range map[string]struct {
-		says        string
-		change, end func(dir string)
-	}{
-		"sto_changed": {"it holds something else than revision ", func(dir string) { write(t, filepath.Join(dir, "paper"), "y\n") },
-			func(dir string) { write(t, filepath.Join(dir, "paper"), "x\n") }},
-		"sto_more": {"it holds something else than revision ", func(dir string) { write(t, filepath.Join(dir, "more"), "x\n") },
-			func(dir string) { must(t, os.Remove(filepath.Join(dir, "more"))) }},
-		"sto_git": {"it holds a git repository", func(dir string) { git(t, dir, "init", "--quiet") },
-			func(dir string) { must(t, os.RemoveAll(filepath.Join(dir, ".git"))) }},
-	} {
-		t.Run(id, func(t *testing.T) {
-			p := w.story(id, "")
-			write(t, filepath.Join(p.dir, "paper"), "x\n")
-			w.recorded(id)
-			must(t, w.Book.Move(id, "dropped", "", "not wanted", ann))
-			c.change(p.dir)
-			var said []string
-			tell := once(func(s string) { said = append(said, s) })
-			w.tidy(t.Context(), tell)
-			w.tidy(t.Context(), tell)
-			startsNone(t, started, func() { w.tidy(t.Context(), tell) })
-			if len(said) != 1 || !strings.HasPrefix(said[0], "the folder of "+id+" stays: "+c.says) || !exists(filepath.Join(p.dir, "paper")) {
-				t.Fatalf("%q", said)
-			}
-			c.end(p.dir)
-			w.tidy(t.Context(), tell)
-			if exists(p.dir) || len(said) != 1 {
-				t.Fatalf("it stays with the files of the ledger: %q", said)
-			}
-		})
-	}
+	virtually(t, func(t *testing.T) {
+		started := countsGit(t)
+		w := newSmall(t)
+		w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})
+		for id, c := range map[string]struct {
+			says        string
+			change, end func(dir string)
+		}{
+			"sto_changed": {"it holds something else than revision ", func(dir string) { write(t, filepath.Join(dir, "paper"), "y\n") },
+				func(dir string) { write(t, filepath.Join(dir, "paper"), "x\n") }},
+			"sto_more": {"it holds something else than revision ", func(dir string) { write(t, filepath.Join(dir, "more"), "x\n") },
+				func(dir string) { must(t, os.Remove(filepath.Join(dir, "more"))) }},
+			"sto_git": {"it holds a git repository", func(dir string) { git(t, dir, "init", "--quiet") },
+				func(dir string) { must(t, os.RemoveAll(filepath.Join(dir, ".git"))) }},
+		} {
+			asPart(t, id, func(t *testing.T) {
+				p := w.story(id, "")
+				write(t, filepath.Join(p.dir, "paper"), "x\n")
+				w.recorded(id)
+				must(t, w.Book.Move(id, "dropped", "", "not wanted", ann))
+				c.change(p.dir)
+				var said []string
+				tell := once(func(s string) { said = append(said, s) })
+				w.tidy(t.Context(), tell)
+				w.tidy(t.Context(), tell)
+				startsNone(t, started, func() { w.tidy(t.Context(), tell) })
+				if len(said) != 1 || !strings.HasPrefix(said[0], "the folder of "+id+" stays: "+c.says) || !exists(filepath.Join(p.dir, "paper")) {
+					t.Fatalf("%q", said)
+				}
+				c.end(p.dir)
+				w.tidy(t.Context(), tell)
+				if exists(p.dir) || len(said) != 1 {
+					t.Fatalf("it stays with the files of the ledger: %q", said)
+				}
+			})
+		}
+	})
 }

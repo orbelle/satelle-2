@@ -46,34 +46,36 @@ func (g *tokens) filled(want string, asked int32) {
 }
 
 func TestAKeptGitTokenIsUsedWithoutAskingTheServer(t *testing.T) {
-	g, at := givesTokens(t), t.TempDir()
-	g.lasts.Store(int64(time.Hour))
-	w := newTrial(t)
-	w.edit("scripts/vet", "set -eu", "set -eu\n"+fillsIn+" > '"+at+"/got'\nexit 0")
-	git(t, w.Root, "commit", "--quiet", "-am", "Ask git")
-	w.apply()
-	w.starts(begun{})
-	w.keepsToken()
-	w.story("sto_1", "child")
-	source, err := w.source()
-	must(t, err)
-	g.filled(tokenNumber(1), 1)
-	got := func(who string) {
-		t.Helper()
-		if said := read(t, at, "got"); !strings.Contains(said, "password="+tokenNumber(1)+"\n") || g.asked.Load() != 1 {
-			t.Errorf("the script of %s gets %q, and the server was asked %d times", who, said, g.asked.Load())
+	virtually(t, func(t *testing.T) {
+		g, at := givesTokens(t), t.TempDir()
+		g.lasts.Store(int64(time.Hour))
+		w := newTrial(t)
+		w.edit("scripts/vet", "set -eu", "set -eu\n"+fillsIn+" > '"+at+"/got'\nexit 0")
+		git(t, w.Root, "commit", "--quiet", "-am", "Ask git")
+		w.apply()
+		w.starts(begun{})
+		w.keepsToken()
+		w.story("sto_1", "child")
+		source, err := w.source()
+		must(t, err)
+		g.filled(tokenNumber(1), 1)
+		got := func(who string) {
+			t.Helper()
+			if said := read(t, at, "got"); !strings.Contains(said, "password="+tokenNumber(1)+"\n") || g.asked.Load() != 1 {
+				t.Errorf("the script of %s gets %q, and the server was asked %d times", who, said, g.asked.Load())
+			}
+			must(t, os.Remove(filepath.Join(at, "got")))
 		}
-		must(t, os.Remove(filepath.Join(at, "got")))
-	}
-	for who, gate := range map[string]string{"a step": "", "a gate": "vet"} {
-		if r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Gate: gate, Source: source}); r.Verdict != engine.Passed {
-			t.Fatalf("%+v", r)
+		for who, gate := range map[string]string{"a step": "", "a gate": "vet"} {
+			if r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Gate: gate, Source: source}); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			got(who)
 		}
-		got(who)
-	}
-	w.wordPasses("vet")
-	got("a word")
-	g.filled(tokenNumber(1), 1)
+		w.wordPasses("vet")
+		got("a word")
+		g.filled(tokenNumber(1), 1)
+	})
 }
 
 type servedAt struct {
@@ -247,15 +249,17 @@ func TestACallWithoutATokenEndsAfterTwoMinutesWithWhatTheServerSaid(t *testing.T
 		"does not answer":      func(g *tokens) { g.ends() },
 	} {
 		t.Run("satelle fetches, and it "+want, func(t *testing.T) {
-			g, w, at := givesTokens(t), newTrial(t), t.TempDir()
-			waitsForToken(t, time.Second)
-			w.keepsToken()
-			bareOf(t, w.child, filepath.Join(at, "child.git"))
-			from := g.serves(at, func(string, *http.Request) {}) + "/child.git"
-			away(g)
-			err := Repository{Path: w.child, Branch: "main"}.latest(t.Context(), from, "refs/satelle/seen")
-			holds(t, err, noToken)
-			holds(t, err, want)
+			virtually(t, func(t *testing.T) {
+				g, w, at := givesTokens(t), newTrial(t), t.TempDir()
+				waitsForToken(t, time.Second)
+				w.keepsToken()
+				bareOf(t, w.child, filepath.Join(at, "child.git"))
+				from := g.serves(at, func(string, *http.Request) {}) + "/child.git"
+				away(g)
+				err := Repository{Path: w.child, Branch: "main"}.latest(t.Context(), from, "refs/satelle/seen")
+				holds(t, err, noToken)
+				holds(t, err, want)
+			})
 		})
 	}
 }
@@ -304,25 +308,27 @@ func TestARefusalOfTheServerEndsTheCallAfterOneRequest(t *testing.T) {
 }
 
 func TestATokenThatGitReportsAsRefusedIsNotGivenAgain(t *testing.T) {
-	g, w, at := givesTokens(t), newTrial(t), t.TempDir()
-	g.lasts.Store(int64(time.Hour))
-	w.keepsToken()
-	bareOf(t, w.child, filepath.Join(at, "child.git"))
-	from := g.serves(at, func(string, *http.Request) {}) + "/child.git"
-	reads := func(want bool, asked int32) {
-		t.Helper()
-		if _, err := (tree{dir: g.dir}).git(t.Context(), "ls-remote", from); (err == nil) != want || g.asked.Load() != asked {
-			t.Errorf("git ends with %v, and the server was asked %d times and not %d", err, g.asked.Load(), asked)
+	virtually(t, func(t *testing.T) {
+		g, w, at := givesTokens(t), newTrial(t), t.TempDir()
+		g.lasts.Store(int64(time.Hour))
+		w.keepsToken()
+		bareOf(t, w.child, filepath.Join(at, "child.git"))
+		from := g.serves(at, func(string, *http.Request) {}) + "/child.git"
+		reads := func(want bool, asked int32) {
+			t.Helper()
+			if _, err := (tree{dir: g.dir}).git(t.Context(), "ls-remote", from); (err == nil) != want || g.asked.Load() != asked {
+				t.Errorf("git ends with %v, and the server was asked %d times and not %d", err, g.asked.Load(), asked)
+			}
 		}
-	}
-	reads(true, 1)
-	bad := tokenNumber(1)
-	g.bad.Store(&bad)
-	reads(false, 1)
-	reads(true, 2)
-	_, err := g.git("reject", "https", g.host, "username="+asToken+"\npassword="+bad+"\n")
-	must(t, err)
-	reads(true, 2)
+		reads(true, 1)
+		bad := tokenNumber(1)
+		g.bad.Store(&bad)
+		reads(false, 1)
+		reads(true, 2)
+		_, err := g.git("reject", "https", g.host, "username="+asToken+"\npassword="+bad+"\n")
+		must(t, err)
+		reads(true, 2)
+	})
 }
 
 func TestNoCheckSecretOrPoolCommandGetsTheKeptGitToken(t *testing.T) {
@@ -357,6 +363,7 @@ func TestNoCheckSecretOrPoolCommandGetsTheKeptGitToken(t *testing.T) {
 }
 
 func TestTheKeptGitTokenGoesOnUnderTheNewProgram(t *testing.T) {
+	testutil.OnTheRealClock(t, "git reads from a server over a real connection", testutil.Alone)
 	g, stage := givesTokens(t), t.TempDir()
 	g.lasts.Store(int64(time.Hour))
 	s := newSite(t, cloudtest.Migrated(t))

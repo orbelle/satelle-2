@@ -64,52 +64,56 @@ func (w *trial) asks(name string) engine.Report {
 }
 
 func TestTheLevelIsTheKeyOrMediumAndIsAlwaysPassedOn(t *testing.T) {
-	w := newTrial(t)
-	told := standIns(t, nil)
-	var text []string
-	want := map[string][2]string{}
-	for program := range adapters {
-		for _, level := range []string{"", "xhigh"} {
-			for _, fallback := range []string{"", "writer"} {
-				name, more := program+level+fallback, ""
-				if level != "" {
-					more += "effort = \"" + level + "\"\n"
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		told := standIns(t, nil)
+		var text []string
+		want := map[string][2]string{}
+		for program := range adapters {
+			for _, level := range []string{"", "xhigh"} {
+				for _, fallback := range []string{"", "writer"} {
+					name, more := program+level+fallback, ""
+					if level != "" {
+						more += "effort = \"" + level + "\"\n"
+					}
+					if fallback != "" {
+						more += "fallback = \"" + fallback + "\"\n"
+					}
+					text = append(text, agentText(name, program, "m", more))
+					want[name] = [2]string{program, level}
 				}
-				if fallback != "" {
-					more += "fallback = \"" + fallback + "\"\n"
-				}
-				text = append(text, agentText(name, program, "m", more))
-				want[name] = [2]string{program, level}
 			}
 		}
-	}
-	w.hires(text...)
-	w.apply()
-	for name, c := range want {
-		level := c[1]
-		if level == "" {
-			level = "medium"
+		w.hires(text...)
+		w.apply()
+		for name, c := range want {
+			level := c[1]
+			if level == "" {
+				level = "medium"
+			}
+			r := w.asks(name)
+			args := told(c[0])
+			at := slices.Index(args, flagOf[c[0]])
+			if r.Verdict != engine.Passed || r.Effort != level || at < 2 || args[at+1] != level || args[at-2] != "--model" {
+				t.Errorf("%s: %+v, started with %q", name, r, args)
+			}
 		}
-		r := w.asks(name)
-		args := told(c[0])
-		at := slices.Index(args, flagOf[c[0]])
-		if r.Verdict != engine.Passed || r.Effort != level || at < 2 || args[at+1] != level || args[at-2] != "--model" {
-			t.Errorf("%s: %+v, started with %q", name, r, args)
-		}
-	}
+	})
 }
 
 func TestTheVariableOfAPersonDoesNotReachClaude(t *testing.T) {
-	w := newTrial(t)
-	told := standIns(t, nil)
-	t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "low")
-	for program, want := range map[string]string{"claude": "variable", "grok": "variable low", "agy": "variable low"} {
-		w.ask(t.Context(), Agent{Program: program, Model: "m", Effort: "high", Limit: engine.Duration(time.Minute)},
-			session{id: newUUID(), dir: w.Root, prompt: question}, []string{"CLAUDE_CODE_EFFORT_LEVEL=low"})
-		if got := told(program); strings.TrimSpace(got[len(got)-1]) != want {
-			t.Errorf("%s has %q", program, got[len(got)-1])
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		told := standIns(t, nil)
+		t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "low")
+		for program, want := range map[string]string{"claude": "variable", "grok": "variable low", "agy": "variable low"} {
+			w.ask(t.Context(), Agent{Program: program, Model: "m", Effort: "high", Limit: engine.Duration(time.Minute)},
+				session{id: newUUID(), dir: w.Root, prompt: question}, []string{"CLAUDE_CODE_EFFORT_LEVEL=low"})
+			if got := told(program); strings.TrimSpace(got[len(got)-1]) != want {
+				t.Errorf("%s has %q", program, got[len(got)-1])
+			}
 		}
-	}
+	})
 }
 
 func TestCheckRefusesALevelInTheNameOfAModelAndAWrongLevel(t *testing.T) {
@@ -140,90 +144,94 @@ func TestCheckRefusesALevelInTheNameOfAModelAndAWrongLevel(t *testing.T) {
 }
 
 func TestASubstrateFromBeforeGoesOnAsItsNamesSay(t *testing.T) {
-	w := newTrial(t)
-	told := standIns(t, nil)
-	w.hires(agentText("planner", "agy", "gemini-helium-high", ""))
-	commit := git(t, w.Root, "rev-parse", "HEAD")
-	set, _, err := w.load(t.Context(), commit)
-	must(t, err)
-	_, err = w.Book.Apply(set, ann)
-	must(t, err)
-	r := w.asks("planner")
-	if args := told("agy"); r.Verdict != engine.Passed || r.Effort != "high" || slices.Contains(args, "--effort") || !slices.Contains(args, "gemini-helium-high") {
-		t.Errorf("%+v, started with %q", r, args)
-	}
-	w.apply()
-	const change = `model = "gemini-helium" with effort = "high"`
-	s, err := w.Status(t.Context())
-	must(t, err)
-	for _, a := range s.Agents {
-		if want := map[bool][2]string{true: {"high", change}, false: {"medium", ""}}[a.Name == "planner"]; a.Effort != want[0] || a.Change != want[1] {
-			t.Errorf("status says %+v", a)
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		told := standIns(t, nil)
+		w.hires(agentText("planner", "agy", "gemini-helium-high", ""))
+		commit := git(t, w.Root, "rev-parse", "HEAD")
+		set, _, err := w.load(t.Context(), commit)
+		must(t, err)
+		_, err = w.Book.Apply(set, ann)
+		must(t, err)
+		r := w.asks("planner")
+		if args := told("agy"); r.Verdict != engine.Passed || r.Effort != "high" || slices.Contains(args, "--effort") || !slices.Contains(args, "gemini-helium-high") {
+			t.Errorf("%+v, started with %q", r, args)
 		}
-	}
-	said := func() (found []Finding) {
-		d := &doctor{f: w.Factory}
-		d.substrate(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
-		for _, n := range d.findings {
-			if strings.HasPrefix(n.What, "level of ") {
-				found = append(found, n)
+		w.apply()
+		const change = `model = "gemini-helium" with effort = "high"`
+		s, err := w.Status(t.Context())
+		must(t, err)
+		for _, a := range s.Agents {
+			if want := map[bool][2]string{true: {"high", change}, false: {"medium", ""}}[a.Name == "planner"]; a.Effort != want[0] || a.Change != want[1] {
+				t.Errorf("status says %+v", a)
 			}
 		}
-		return found
-	}
-	if found := said(); len(found) != 1 || found[0] != (Finding{What: "level of agent planner", Works: true, Note: "in agents.toml write " + change}) {
-		t.Errorf("doctor says %+v", found)
-	}
-	w.hires(agentText("planner", "agy", "gemini-helium", `effort = "high"`))
-	w.apply()
-	if found := said(); len(found) != 0 {
-		t.Errorf("doctor still says %+v", found)
-	}
+		said := func() (found []Finding) {
+			d := &doctor{f: w.Factory}
+			d.substrate(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+			for _, n := range d.findings {
+				if strings.HasPrefix(n.What, "level of ") {
+					found = append(found, n)
+				}
+			}
+			return found
+		}
+		if found := said(); len(found) != 1 || found[0] != (Finding{What: "level of agent planner", Works: true, Note: "in agents.toml write " + change}) {
+			t.Errorf("doctor says %+v", found)
+		}
+		w.hires(agentText("planner", "agy", "gemini-helium", `effort = "high"`))
+		w.apply()
+		if found := said(); len(found) != 0 {
+			t.Errorf("doctor still says %+v", found)
+		}
+	})
 }
 
 func TestAModelThatTakesNoLevelIsToldApart(t *testing.T) {
-	w := newTrial(t)
-	const prefix = "the model small does not take the level high: "
-	for _, c := range []struct {
-		said string
-		told bool
-	}{
-		{"This model does not support the effort parameter.", true},
-		{"400: reasoning_effort is not supported", true},
-		{"Argument not supported on this model: reasoningEffort", true},
-		{"error: unknown option --effort", false},
-		{"error: unexpected argument '--reasoning-effort' found", false},
-		{"flag provided but not defined: -effort", false},
-		{"API Error: 500", false},
-		{"You've hit your 5-hour limit, whatever the effort", false},
-	} {
-		result, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "result": c.said})
-		must(t, err)
-		for how, end := range map[string]string{
-			"in its output": "cat <<'END'\n" + string(result) + "\nEND\nexit 1",
-			"as last words": "cat >&2 <<'END'\n" + c.said + "\nEND\nexit 1",
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		const prefix = "the model small does not take the level high: "
+		for _, c := range []struct {
+			said string
+			told bool
+		}{
+			{"This model does not support the effort parameter.", true},
+			{"400: reasoning_effort is not supported", true},
+			{"Argument not supported on this model: reasoningEffort", true},
+			{"error: unknown option --effort", false},
+			{"error: unexpected argument '--reasoning-effort' found", false},
+			{"flag provided but not defined: -effort", false},
+			{"API Error: 500", false},
+			{"You've hit your 5-hour limit, whatever the effort", false},
 		} {
-			standIns(t, map[string]string{"claude": end})
-			w.hires(agentText("planner", "claude", "small", `effort = "high"`))
-			w.apply()
-			a, err := w.agent(t.Context(), "", "planner")
+			result, err := json.Marshal(map[string]any{"type": "result", "is_error": true, "result": c.said})
 			must(t, err)
-			_, err = w.question(t.Context(), "planner", a, Config{}, false)
-			must(t, err)
-			reason := w.keptOf("planner").Reason
-			if !strings.Contains(reason, c.said) || strings.Contains(reason, prefix+c.said) != c.told || strings.Contains(reason, "does not take the level") != c.told {
-				t.Errorf("%q %s: the check says %q", c.said, how, reason)
+			for how, end := range map[string]string{
+				"in its output": "cat <<'END'\n" + string(result) + "\nEND\nexit 1",
+				"as last words": "cat >&2 <<'END'\n" + c.said + "\nEND\nexit 1",
+			} {
+				standIns(t, map[string]string{"claude": end})
+				w.hires(agentText("planner", "claude", "small", `effort = "high"`))
+				w.apply()
+				a, err := w.agent(t.Context(), "", "planner")
+				must(t, err)
+				_, err = w.question(t.Context(), "planner", a, Config{}, false)
+				must(t, err)
+				reason := w.keptOf("planner").Reason
+				if !strings.Contains(reason, c.said) || strings.Contains(reason, prefix+c.said) != c.told || strings.Contains(reason, "does not take the level") != c.told {
+					t.Errorf("%q %s: the check says %q", c.said, how, reason)
+				}
 			}
 		}
-	}
-	standIns(t, map[string]string{"claude": "echo 'no effort here' >&2; exit 1"})
-	d := &doctor{f: w.Factory}
-	d.substrate(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
-	if !slices.ContainsFunc(d.findings, func(n Finding) bool {
-		return n.What == "agent coder in child" && strings.Contains(n.Fault, "the model coder-model does not take the level medium: no effort here")
-	}) {
-		t.Errorf("doctor says %+v", d.findings)
-	}
+		standIns(t, map[string]string{"claude": "echo 'no effort here' >&2; exit 1"})
+		d := &doctor{f: w.Factory}
+		d.substrate(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+		if !slices.ContainsFunc(d.findings, func(n Finding) bool {
+			return n.What == "agent coder in child" && strings.Contains(n.Fault, "the model coder-model does not take the level medium: no effort here")
+		}) {
+			t.Errorf("doctor says %+v", d.findings)
+		}
+	})
 }
 
 func TestAFallbackHasItsOwnLevel(t *testing.T) {
@@ -249,34 +257,36 @@ func TestAFallbackHasItsOwnLevel(t *testing.T) {
 }
 
 func TestTheModelThatReallyRanIsRead(t *testing.T) {
-	w := newTrial(t)
-	const spoke = `echo '{"type":"assistant","message":{"model":"%s","content":[]}}'` + "\n"
-	const passed = `echo '{"type":"result","structured_output":{"verdict":"passed","reason":"ok"}}'`
-	const inWords = `echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"ok\"}"}'`
-	standIns(t, map[string]string{
-		"claude": fmt.Sprintf(spoke, "claude-opus-5-6") + fmt.Sprintf(spoke, "<synthetic>") + passed,
-		"grok":   fmt.Sprintf(spoke, "grok-9-fast") + inWords,
-	})
-	for program, want := range map[string]string{"claude": "claude-opus-5-6", "grok": "grok-9-fast", "agy": ""} {
-		r := w.ask(t.Context(), Agent{Program: program, Model: "opus", Effort: "low", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root}, nil)
-		if r.Verdict != engine.Passed || r.Model != "opus" || r.Effort != "low" || r.Ran != want {
-			t.Errorf("%s: %+v", program, r)
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		const spoke = `echo '{"type":"assistant","message":{"model":"%s","content":[]}}'` + "\n"
+		const passed = `echo '{"type":"result","structured_output":{"verdict":"passed","reason":"ok"}}'`
+		const inWords = `echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"ok\"}"}'`
+		standIns(t, map[string]string{
+			"claude": fmt.Sprintf(spoke, "claude-opus-5-6") + fmt.Sprintf(spoke, "<synthetic>") + passed,
+			"grok":   fmt.Sprintf(spoke, "grok-9-fast") + inWords,
+		})
+		for program, want := range map[string]string{"claude": "claude-opus-5-6", "grok": "grok-9-fast", "agy": ""} {
+			r := w.ask(t.Context(), Agent{Program: program, Model: "opus", Effort: "low", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root}, nil)
+			if r.Verdict != engine.Passed || r.Model != "opus" || r.Effort != "low" || r.Ran != want {
+				t.Errorf("%s: %+v", program, r)
+			}
 		}
-	}
-	c := &child{session: newUUID(), agent: Agent{Program: "claude", Effort: "high"}, exited: true, answer: answer{ran: "claude-opus-5-6"}}
-	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
-	p, err := c.recorded(w.Factory, &loans{})
-	must(t, err)
-	text, err := json.Marshal(p)
-	must(t, err)
-	var kept process
-	must(t, json.Unmarshal(text, &kept))
-	again, err := kept.child(w.Factory)
-	must(t, err)
-	defer again.log.Close()
-	if again.answer.ran != "claude-opus-5-6" || again.agent.Effort != "high" {
-		t.Errorf("after a handover: %+v %+v", again.answer, again.agent)
-	}
+		c := &child{session: newUUID(), agent: Agent{Program: "claude", Effort: "high"}, exited: true, answer: answer{ran: "claude-opus-5-6"}}
+		must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
+		p, err := c.recorded(w.Factory, &loans{})
+		must(t, err)
+		text, err := json.Marshal(p)
+		must(t, err)
+		var kept process
+		must(t, json.Unmarshal(text, &kept))
+		again, err := kept.child(w.Factory)
+		must(t, err)
+		defer again.log.Close()
+		if again.answer.ran != "claude-opus-5-6" || again.agent.Effort != "high" {
+			t.Errorf("after a handover: %+v %+v", again.answer, again.agent)
+		}
+	})
 }
 
 func TestAResultCountsOnlyForItsLevelAndALimitForAll(t *testing.T) {

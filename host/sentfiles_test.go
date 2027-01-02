@@ -11,124 +11,129 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestAResultWhoseFilesCannotBeSentDoesNotCount(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.apply()
-	w.published()
-	bare := git(t, w.Root, "remote", "get-url", "origin")
-	p := w.story("sto_1", "")
-	paper, more := filepath.Join(p.dir, "paper"), filepath.Join(p.dir, "more")
-	write(t, paper, "old\n")
-	old := w.recorded("sto_1")
-	w.revision("sto_1")
-	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Worker: worker, Revision: old}
-	write(t, paper, "new\n")
-	write(t, more, "more\n")
-	made := w.revision("sto_1")
-	git(t, w.Root, "remote", "set-url", "origin", bare+".away")
-	r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-stubborn))
-	if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, bare+".away") || r.Now != nil {
-		t.Errorf("files that are only here count: %+v", r)
-	}
-	if got := read(t, p.dir, "paper"); got != "old\n" || exists(more) {
-		t.Errorf("the folder is not as it was before the step: %q", got)
-	}
-	if got := p.ref(t.Context(), p.left(made.ID)); got != made.ID {
-		t.Errorf("what the step made is kept as %q", got)
-	}
-	git(t, w.Root, "remote", "set-url", "origin", bare)
-	r = spread{w.Factory, w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		w.apply()
+		w.published()
+		bare := git(t, w.Root, "remote", "get-url", "origin")
+		p := w.story("sto_1", "")
+		paper, more := filepath.Join(p.dir, "paper"), filepath.Join(p.dir, "more")
+		write(t, paper, "old\n")
+		old := w.recorded("sto_1")
+		w.revision("sto_1")
+		a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Worker: worker, Revision: old}
 		write(t, paper, "new\n")
-		return engine.Report{Verdict: engine.Passed}, os.WriteFile(more, []byte("more\n"), 0o644)
-	})}.Run(t.Context(), a)
-	if r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made.ID {
-		t.Fatalf("with the remote there the result is %+v", r)
-	}
-	if got := git(t, bare, "rev-parse", shared("sto_1", made.ID)+"^{tree}"); got != made.ID {
-		t.Errorf("the git remote holds %s and not %s", got, made.ID)
-	}
-	git(t, w.Root, "fetch", "--quiet", "origin")
-	git(t, w.Root, "fsck", "--connectivity-only")
+		write(t, more, "more\n")
+		made := w.revision("sto_1")
+		git(t, w.Root, "remote", "set-url", "origin", bare+".away")
+		r := w.safe(t.Context(), a, engine.Report{Verdict: engine.Passed}, time.Now().Add(-stubborn))
+		if r.Verdict != engine.Cannot || !strings.Contains(r.Lost, bare+".away") || r.Now != nil {
+			t.Errorf("files that are only here count: %+v", r)
+		}
+		if got := read(t, p.dir, "paper"); got != "old\n" || exists(more) {
+			t.Errorf("the folder is not as it was before the step: %q", got)
+		}
+		if got := p.ref(t.Context(), p.left(made.ID)); got != made.ID {
+			t.Errorf("what the step made is kept as %q", got)
+		}
+		git(t, w.Root, "remote", "set-url", "origin", bare)
+		r = spread{w.Factory, w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+			write(t, paper, "new\n")
+			return engine.Report{Verdict: engine.Passed}, os.WriteFile(more, []byte("more\n"), 0o644)
+		})}.Run(t.Context(), a)
+		if r.Verdict != engine.Passed || r.Now == nil || r.Now.ID != made.ID {
+			t.Fatalf("with the remote there the result is %+v", r)
+		}
+		if got := git(t, bare, "rev-parse", shared("sto_1", made.ID)+"^{tree}"); got != made.ID {
+			t.Errorf("the git remote holds %s and not %s", got, made.ID)
+		}
+		git(t, w.Root, "fetch", "--quiet", "origin")
+		git(t, w.Root, "fsck", "--connectivity-only")
+	})
 }
 
 func TestAnOrchestratorThatComesBackGoesOnFromTheFilesOfTheLedger(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	const waits = "echo at >> $stage/two\nwhile [ ! -e $stage/open-two ]; do sleep 0.1; done\n"
-	fl := s.fleet(2, "", map[string]string{
-		"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"one\"\npass = \"second\"\n[steps.second]\ncommand = \"two\"\npass = \"third\"\n[steps.third]\ncommand = \"three\"\npass = \"last\"\n[steps.last]\nend = true\n",
-	}, map[string]string{
-		"one":   "echo one > paper\n",
-		"two":   waits + "echo two >> paper\n",
-		"three": "echo at >> $stage/three\nwhile [ ! -e $stage/open-three ]; do sleep 0.1; done\ntest \"$(cat paper)\" = \"$(printf 'one\\ntwo')\"\ntest ! -e unfinished\n",
-	})
-	bare := fl.remote()
-	main := git(t, bare, "rev-parse", "refs/heads/main")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	must(t, a.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
-	a.until("the second step waits", func() bool { return exists(filepath.Join(fl.stage, "two")) })
-	a.sentAll()
-	a.stop()
-	write(t, filepath.Join(a.workDir("sto_1"), "unfinished"), "x\n")
-	write(t, filepath.Join(fl.stage, "open-two"), "")
-	b.until("the other machine is at the third step", func() bool { return exists(filepath.Join(fl.stage, "three")) })
-	b.sentAll()
-	b.stop()
-	branches := func(of string) string { return git(t, of, "for-each-ref", "refs/heads/satelle/") }
-	if of, child := branches(bare), branches(fl.bare); !strings.Contains(of, "satelle/sto_1.") || child != "" {
-		t.Errorf("the remote of the factory has %q, and the one of the repository %q", of, child)
-	}
-	a.serve()
-	write(t, filepath.Join(fl.stage, "open-three"), "")
-	a.until("the item ends", func() bool { return a.ended("sto_1") })
-	for step, who := range map[string]string{"second": "host 2", "third": "host 1"} {
-		if done := a.finished("sto_1", step); len(done) != 1 || done[0].Verdict != engine.Passed || a.lastOn("sto_1", step) != who {
-			t.Errorf("%s was done on %s with %+v", step, a.lastOn("sto_1", step), done)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		waits := "echo at >> $stage/two\n" + awaits("$stage/open-two")
+		fl := s.fleet(2, "", map[string]string{
+			"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"one\"\npass = \"second\"\n[steps.second]\ncommand = \"two\"\npass = \"third\"\n[steps.third]\ncommand = \"three\"\npass = \"last\"\n[steps.last]\nend = true\n",
+		}, map[string]string{
+			"one":   "echo one > paper\n",
+			"two":   waits + "echo two >> paper\n",
+			"three": "echo at >> $stage/three\n" + awaits("$stage/open-three") + "test \"$(cat paper)\" = \"$(printf 'one\\ntwo')\"\ntest ! -e unfinished\n",
+		})
+		bare := fl.remote()
+		main := git(t, bare, "rev-parse", "refs/heads/main")
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.ready()
+		must(t, a.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
+		a.until("the second step waits", func() bool { return exists(filepath.Join(fl.stage, "two")) })
+		a.sentAll()
+		a.stop()
+		write(t, filepath.Join(a.workDir("sto_1"), "unfinished"), "x\n")
+		write(t, filepath.Join(fl.stage, "open-two"), "")
+		b.until("the other machine is at the third step", func() bool { return exists(filepath.Join(fl.stage, "three")) })
+		b.sentAll()
+		b.stop()
+		branches := func(of string) string { return git(t, of, "for-each-ref", "refs/heads/satelle/") }
+		if of, child := branches(bare), branches(fl.bare); !strings.Contains(of, "satelle/sto_1.") || child != "" {
+			t.Errorf("the remote of the factory has %q, and the one of the repository %q", of, child)
 		}
-	}
-	if got := git(t, bare, "rev-parse", "refs/heads/main"); got != main {
-		t.Errorf("main of the factory moved to %s", got)
-	}
+		a.serve()
+		write(t, filepath.Join(fl.stage, "open-three"), "")
+		a.until("the item ends", func() bool { return a.ended("sto_1") })
+		for step, who := range map[string]string{"second": "host 2", "third": "host 1"} {
+			if done := a.finished("sto_1", step); len(done) != 1 || done[0].Verdict != engine.Passed || a.lastOn("sto_1", step) != who {
+				t.Errorf("%s was done on %s with %+v", step, a.lastOn("sto_1", step), done)
+			}
+		}
+		if got := git(t, bare, "rev-parse", "refs/heads/main"); got != main {
+			t.Errorf("main of the factory moved to %s", got)
+		}
+	})
 }
 
 func TestServeTakesTheFilesOfAnEndedItemFromTheRemoteAndLeavesThoseOfAnOpenOne(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	stage := t.TempDir()
-	w.put(map[string]string{
-		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"more\"\npass = \"last\"\n[steps.last]\nend = true\n",
-		"scripts/small":        "#!/bin/sh\necho $SATELLE_ITEM > paper\n",
-		"scripts/more":         "#!/bin/sh\nwhile [ ! -e " + stage + "/open-$SATELLE_ITEM ]; do sleep 0.1; done\necho more >> paper\n",
+	virtually(t, func(t *testing.T) {
+		w := newSmall(t)
+		stage := t.TempDir()
+		w.put(map[string]string{
+			"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"second\"\n[steps.second]\ncommand = \"more\"\npass = \"last\"\n[steps.last]\nend = true\n",
+			"scripts/small":        "#!/bin/sh\necho $SATELLE_ITEM > paper\n",
+			"scripts/more":         "#!/bin/sh\n" + awaits(stage+"/open-$SATELLE_ITEM") + "echo more >> paper\n",
+		})
+		w.apply()
+		w.published()
+		bare := git(t, w.Root, "remote", "get-url", "origin")
+		m := &member{trial: w, line: "2.0.0"}
+		there := func(id string) bool { return git(t, bare, "for-each-ref", "refs/heads/satelle/"+id+".*") != "" }
+		m.serve()
+		for _, id := range []string{"sto_1", "sto_2"} {
+			must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
+			m.until("the files of "+id+" are at the remote", func() bool { return there(id) })
+		}
+		write(t, filepath.Join(stage, "open-sto_1"), "")
+		m.until("the first item ends", func() bool { return m.ended("sto_1") })
+		m.stop()
+		m.serve()
+		m.until("the files of the ended item leave the remote", func() bool { return !there("sto_1") })
+		if !there("sto_2") {
+			t.Error("the files of the open item left the remote too")
+		}
+		m.until("the folder of the ended item is removed", func() bool { return !exists(w.workDir("sto_1")) })
+		if !exists(w.workDir("sto_2")) {
+			t.Error("the folder of the open item is gone too")
+		}
 	})
-	w.apply()
-	w.published()
-	bare := git(t, w.Root, "remote", "get-url", "origin")
-	m := &member{trial: w, line: "2.0.0"}
-	there := func(id string) bool { return git(t, bare, "for-each-ref", "refs/heads/satelle/"+id+".*") != "" }
-	m.serve()
-	for _, id := range []string{"sto_1", "sto_2"} {
-		must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
-		m.until("the files of "+id+" are at the remote", func() bool { return there(id) })
-	}
-	write(t, filepath.Join(stage, "open-sto_1"), "")
-	m.until("the first item ends", func() bool { return m.ended("sto_1") })
-	m.stop()
-	m.serve()
-	m.until("the files of the ended item leave the remote", func() bool { return !there("sto_1") })
-	if !there("sto_2") {
-		t.Error("the files of the open item left the remote too")
-	}
-	m.until("the folder of the ended item is removed", func() bool { return !exists(w.workDir("sto_1")) })
-	if !exists(w.workDir("sto_2")) {
-		t.Error("the folder of the open item is gone too")
-	}
 }
 
 func TestFilesThatAreSentAndFetchedSeveralTimesAtOnceArrive(t *testing.T) {
@@ -178,7 +183,7 @@ func (m *member) lastOn(id, step string) (who string) {
 }
 
 func TestNothingThatCarriedFilesStaysWhenAnotherGitHoldsTheRefsForLong(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "a git process is held or stopped while it runs")
 	w := newSmall(t)
 	w.published()
 	w.apply()

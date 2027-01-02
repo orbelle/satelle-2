@@ -101,18 +101,20 @@ func TestAKeeperFindsItsChildrenWithoutReadingAnyProcess(t *testing.T) {
 
 func TestAProgramRunsAndWhatItLeftIsEndedWhereTheKernelListsNoChildren(t *testing.T) {
 	t.Parallel()
-	at := t.TempDir()
-	ctx, cancel := context.WithTimeout(t.Context(), patience)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], Keeping, filepath.Join(at, "script-x"+byKeeper), "leave", filepath.Join(at, "left"))
-	cmd.Env = append(os.Environ(), listsNone+"=1")
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		t.Errorf("the keeper does not end as the program did: %v", err)
-	}
-	if left := pidsIn(t, filepath.Join(at, "left")); len(left) != 4 || !allDead(left) {
-		t.Errorf("something that the program left is not dead: %v", left)
-	}
+	virtually(t, func(t *testing.T) {
+		at := t.TempDir()
+		ctx, cancel := context.WithTimeout(t.Context(), patience)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], Keeping, filepath.Join(at, "script-x"+byKeeper), "leave", filepath.Join(at, "left"))
+		cmd.Env = append(os.Environ(), listsNone+"=1")
+		cmd.Stderr = os.Stderr
+		if err := cmd.Run(); err != nil {
+			t.Errorf("the keeper does not end as the program did: %v", err)
+		}
+		if left := pidsIn(t, filepath.Join(at, "left")); len(left) != 4 || !allDead(left) {
+			t.Errorf("something that the program left is not dead: %v", left)
+		}
+	})
 }
 
 func seemsAbove() (seems bool, each string, err error) {
@@ -264,7 +266,7 @@ func sharesMemory(pids string, then []string) error {
 }
 
 func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "it kills, starts or times real processes")
 	ps, err := exec.LookPath("ps")
 	must(t, err)
 	for lists, then := range map[string][]string{

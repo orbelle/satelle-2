@@ -114,113 +114,115 @@ func (p *pooled) refused(root, item, want string) {
 }
 
 func TestTheFactoriesOfAMachineNeverHoldMoreThanItsPlaces(t *testing.T) {
-	ownFolder(t)
-	const most, each = 3, 25
-	own := map[string]int{"a": most, "b": 2, "c": most, "d": 1}
-	p := newPool(t, own).joined("a", "b", "c", "d")
-	var mu sync.Mutex
-	at, all, peak := map[string][]string{}, 0, 0
-	look := func(root string) func() atHand {
-		return func() atHand {
-			mu.Lock()
-			defer mu.Unlock()
-			return atHand{busy: slices.Clone(at[root]), own: own[root], most: own[root]}
+	virtually(t, func(t *testing.T) {
+		ownFolder(t)
+		const most, each = 3, 25
+		own := map[string]int{"a": most, "b": 2, "c": most, "d": 1}
+		p := newPool(t, own).joined("a", "b", "c", "d")
+		var mu sync.Mutex
+		at, all, peak := map[string][]string{}, 0, 0
+		look := func(root string) func() atHand {
+			return func() atHand {
+				mu.Lock()
+				defer mu.Unlock()
+				return atHand{busy: slices.Clone(at[root]), own: own[root], most: own[root]}
+			}
 		}
-	}
-	var work sync.WaitGroup
-	for root := range own {
-		for n := range 3 {
-			work.Go(func() {
-				for i := range each {
-					item := fmt.Sprintf("%d-%d", n, i)
-					for began := false; !began; {
-						var err error
-						began, err = p.begins(root, item, p.now, func() (bool, error) {
-							mu.Lock()
-							defer mu.Unlock()
-							at[root], all = append(at[root], item), all+1
-							peak = max(peak, all)
-							return true, nil
-						})
-						if err != nil {
+		var work sync.WaitGroup
+		for root := range own {
+			for n := range 3 {
+				work.Go(func() {
+					for i := range each {
+						item := fmt.Sprintf("%d-%d", n, i)
+						for began := false; !began; {
+							var err error
+							began, err = p.begins(root, item, p.now, func() (bool, error) {
+								mu.Lock()
+								defer mu.Unlock()
+								at[root], all = append(at[root], item), all+1
+								peak = max(peak, all)
+								return true, nil
+							})
+							if err != nil {
+								t.Error(err)
+							}
+							if !began {
+								time.Sleep(time.Millisecond)
+							}
+						}
+						if err := p.says(root, look(root), p.now); err != nil {
 							t.Error(err)
 						}
-						if !began {
-							time.Sleep(time.Millisecond)
+						mu.Lock()
+						at[root], all = slices.DeleteFunc(at[root], func(id string) bool { return id == item }), all-1
+						mu.Unlock()
+						if err := p.says(root, look(root), p.now); err != nil {
+							t.Error(err)
 						}
 					}
-					if err := p.says(root, look(root), p.now); err != nil {
-						t.Error(err)
-					}
-					mu.Lock()
-					at[root], all = slices.DeleteFunc(at[root], func(id string) bool { return id == item }), all-1
-					mu.Unlock()
-					if err := p.says(root, look(root), p.now); err != nil {
-						t.Error(err)
-					}
+				})
+			}
+		}
+		work.Wait()
+		if peak > most {
+			t.Errorf("%d items were at work, and the machine has %d places", peak, most)
+		}
+
+		for _, root := range []string{"a", "c"} {
+			for i := range 2 {
+				if item := fmt.Sprintf("fall-%d", i); p.count() < most && !p.takes(root, item) {
+					t.Fatalf("%s gets no place for %s", root, item)
 				}
-			})
-		}
-	}
-	work.Wait()
-	if peak > most {
-		t.Errorf("%d items were at work, and the machine has %d places", peak, most)
-	}
-
-	for _, root := range []string{"a", "c"} {
-		for i := range 2 {
-			if item := fmt.Sprintf("fall-%d", i); p.count() < most && !p.takes(root, item) {
-				t.Fatalf("%s gets no place for %s", root, item)
 			}
 		}
-	}
-	p.own = map[string]int{"a": 1, "b": 1, "c": 1, "d": 1}
-	for root := range p.own {
-		p.speak(root)
-	}
-	highest := most
-	for i := range 40 {
-		roots := []string{"a", "b", "c", "d"}
-		root := roots[i%4]
-		p.may(root, "next", p.now)
-		if at := slices.Clone(p.busy[root]); len(at) != 0 && i%3 != 0 {
-			p.runEnds(root, at[0])
-		} else if len(at) != 0 {
-			p.finishes(root, at[0])
+		p.own = map[string]int{"a": 1, "b": 1, "c": 1, "d": 1}
+		for root := range p.own {
+			p.speak(root)
 		}
-		for _, other := range roots {
-			if len(p.busy[other]) == 0 {
-				p.takes(other, fmt.Sprintf("round-%d", i))
+		highest := most
+		for i := range 40 {
+			roots := []string{"a", "b", "c", "d"}
+			root := roots[i%4]
+			p.may(root, "next", p.now)
+			if at := slices.Clone(p.busy[root]); len(at) != 0 && i%3 != 0 {
+				p.runEnds(root, at[0])
+			} else if len(at) != 0 {
+				p.finishes(root, at[0])
+			}
+			for _, other := range roots {
+				if len(p.busy[other]) == 0 {
+					p.takes(other, fmt.Sprintf("round-%d", i))
+				}
+			}
+			if n := p.count(); n > highest {
+				t.Fatalf("after %d runs %d places are held, and before there were %d", i+1, n, highest)
+			} else {
+				highest = max(n, 1)
 			}
 		}
-		if n := p.count(); n > highest {
-			t.Fatalf("after %d runs %d places are held, and before there were %d", i+1, n, highest)
-		} else {
-			highest = max(n, 1)
+		for root := range p.own {
+			p.busy[root] = nil
+			p.speak(root)
 		}
-	}
-	for root := range p.own {
-		p.busy[root] = nil
-		p.speak(root)
-	}
-	p.now = p.now.Add(wishLasts + time.Second)
-	if began, err := p.begins("a", "refused", p.now, func() (bool, error) { return false, nil }); began || err != nil {
-		t.Errorf("what did not begin holds a place: %v", err)
-	}
-	p.passes("a", "refused")
-	if !p.takes("b", "one") || p.takes("c", "two") {
-		t.Error("a place that was not used is lost, or was given twice")
-	}
+		p.now = p.now.Add(wishLasts + time.Second)
+		if began, err := p.begins("a", "refused", p.now, func() (bool, error) { return false, nil }); began || err != nil {
+			t.Errorf("what did not begin holds a place: %v", err)
+		}
+		p.passes("a", "refused")
+		if !p.takes("b", "one") || p.takes("c", "two") {
+			t.Error("a place that was not used is lost, or was given twice")
+		}
 
-	late := newPool(t, map[string]int{"b": 2, "new": 2})
-	late.busy["b"] = []string{"one"}
-	must(t, late.joins([]string{"b", "new"}, late.now))
-	late.speak("new")
-	late.refused("new", "three", "not known yet")
-	late.now = late.now.Add(unspoken)
-	if !late.takes("new", "three") || late.takes("new", "four") {
-		t.Error("a factory that does not speak keeps the others from their places, or loses the place that it had")
-	}
+		late := newPool(t, map[string]int{"b": 2, "new": 2})
+		late.busy["b"] = []string{"one"}
+		must(t, late.joins([]string{"b", "new"}, late.now))
+		late.speak("new")
+		late.refused("new", "three", "not known yet")
+		late.now = late.now.Add(unspoken)
+		if !late.takes("new", "three") || late.takes("new", "four") {
+			t.Error("a factory that does not speak keeps the others from their places, or loses the place that it had")
+		}
+	})
 }
 
 func (w *trial) lentBy(p *places) {

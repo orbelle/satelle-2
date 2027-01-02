@@ -11,6 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const judges = "test -e made-$SATELLE_ITEM\necho $SATELLE_REVISION >> $stage/judged-$SATELLE_ITEM\n"
@@ -88,36 +89,40 @@ func (m *member) goesOnFrom(id, commit string) {
 
 func TestTheStoryGoesOnFromTheCommitOfAMachineWhosePushWasRefused(t *testing.T) {
 	t.Parallel()
-	fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
-	mended := b.isRefused()
-	b.opens("sto_1")
-	at := a.names("sto_1", isFor("the token was replaced"))
-	made := b.head("sto_1")
-	if other := b.names("sto_1", isFor("the token was replaced")); at.Commit != made || other.Commit != made {
-		t.Errorf("status names %s and %s, and the commit is %s", at.Commit, other.Commit, made)
-	}
-	r := b.handsOver()
-	if len(r.Work) != 1 {
-		t.Fatalf("%+v was handed over", r.Work)
-	}
-	r.Work[0].Since = r.Work[0].Since.Add(-3 * time.Minute)
-	b.rewrite(r)
-	b.serveNext(takes)
-	a.names("sto_1", func(u Unbrought) bool { return u.Commit == made && u.Until.Equal(at.Until.Add(-3*time.Minute)) })
-	if has(t, fl.bare, made) {
-		t.Error("the commit is at the git remote before it could be pushed")
-	}
-	mended()
-	a.goesOnFrom("sto_1", made)
-	fl.begins("sto_1", 1)
-	if got := strings.Fields(read(t, fl.stage, "judged-sto_1")); len(got) == 0 || slices.ContainsFunc(got, func(judged string) bool { return judged != made }) {
-		t.Errorf("the gates judged %q and not %s", got, made)
-	}
-	a.opens("sto_busy")
-	a.once("sto_busy")
+	virtually(t, func(t *testing.T) {
+		fl, a, b := memorySite(t).busyPrime()
+		mended := b.isRefused()
+		b.opens("sto_1")
+		at := a.names("sto_1", isFor("the token was replaced"))
+		made := b.head("sto_1")
+		if other := b.names("sto_1", isFor("the token was replaced")); at.Commit != made || other.Commit != made {
+			t.Errorf("status names %s and %s, and the commit is %s", at.Commit, other.Commit, made)
+		}
+		r := b.handsOver()
+		if len(r.Work) != 1 {
+			t.Fatalf("%+v was handed over", r.Work)
+		}
+		r.Work[0].Since = r.Work[0].Since.Add(-3 * time.Minute)
+		b.rewrite(r)
+		b.serveNext(takes)
+		a.names("sto_1", func(u Unbrought) bool { return u.Commit == made && u.Until.Equal(at.Until.Add(-3*time.Minute)) })
+		if has(t, fl.bare, made) {
+			t.Error("the commit is at the git remote before it could be pushed")
+		}
+		mended()
+		a.goesOnFrom("sto_1", made)
+		fl.begins("sto_1", 1)
+		if got := strings.Fields(read(t, fl.stage, "judged-sto_1")); len(got) == 0 || slices.ContainsFunc(got, func(judged string) bool { return judged != made }) {
+			t.Errorf("the gates judged %q and not %s", got, made)
+		}
+		a.opens("sto_busy")
+		a.once("sto_busy")
+	})
 }
 
 func TestTheStoryGoesOnFromTheCommitOfAMachineThatGotNoGitToken(t *testing.T) {
+	testutil.OnTheRealClock(t, "git reads from a server over a real connection", testutil.Alone)
+
 	g := givesTokens(t)
 	waitsForToken(t, time.Second)
 	fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
@@ -159,97 +164,105 @@ func TestTheStoryGoesOnFromTheCommitOfAMachineThatGotNoGitToken(t *testing.T) {
 
 func TestWorkWithoutAPlaceWaitsForItsPushLongerThanForItsResult(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	light := strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\nno_place = true\n", 1)
-	fl := s.fleet(2, "", map[string]string{"small.toml": light, "rules.toml": seen}, map[string]string{"hold": perHost, "look": judges})
-	fl.ready()
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.works(a, "sto_busy")
-	fl.works(b, "sto_1")
-	mended := b.isRefused()
-	b.opens("sto_1")
-	made := a.names("sto_1", isFor("the token was replaced")).Commit
-	ended := func() time.Time { return a.scripts.sees(fl.lastStart("sto_1"), nil, time.Now()).Ended }
-	a.until("the prime counts from the end of the script", func() bool { return !ended().IsZero() })
-	first := ended()
-	a.until("that time does not run while the work waits", func() bool { return ended().After(first) })
-	if over := a.finished("sto_1", "first"); len(over) != 0 {
-		t.Fatalf("the step ended while its work waited: %s", over[0].Reason)
-	}
-	mended()
-	a.goesOnFrom("sto_1", made)
-	fl.begins("sto_1", 1)
-	a.opens("sto_busy")
-	a.once("sto_busy")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		light := strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\nno_place = true\n", 1)
+		fl := s.fleet(2, "", map[string]string{"small.toml": light, "rules.toml": seen}, map[string]string{"hold": perHost, "look": judges})
+		fl.ready()
+		a, b := fl.hosts[0], fl.hosts[1]
+		fl.works(a, "sto_busy")
+		fl.works(b, "sto_1")
+		mended := b.isRefused()
+		b.opens("sto_1")
+		made := a.names("sto_1", isFor("the token was replaced")).Commit
+		ended := func() time.Time { return a.scripts.sees(fl.lastStart("sto_1"), nil, time.Now()).Ended }
+		a.until("the prime counts from the end of the script", func() bool { return !ended().IsZero() })
+		first := ended()
+		a.until("that time does not run while the work waits", func() bool { return ended().After(first) })
+		if over := a.finished("sto_1", "first"); len(over) != 0 {
+			t.Fatalf("the step ended while its work waited: %s", over[0].Reason)
+		}
+		mended()
+		a.goesOnFrom("sto_1", made)
+		fl.begins("sto_1", 1)
+		a.opens("sto_busy")
+		a.once("sto_busy")
+	})
 }
 
 func TestWorkThatEndsWithoutTheAppliedCommitCountsOnceItIsFetched(t *testing.T) {
 	t.Parallel()
 	t.Run("a command", func(t *testing.T) {
 		t.Parallel()
-		fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
-		commit, comes := fl.appliesUnseen(b)
-		b.opens("sto_1")
-		at := a.names("sto_1", isFor(commit))
-		if made := b.head("sto_1"); at.Commit != made {
-			t.Errorf("status names %s and not %s", at.Commit, made)
-		}
-		comes()
-		a.goesOnFrom("sto_1", at.Commit)
-		fl.begins("sto_1", 1)
-		a.opens("sto_busy")
-		a.once("sto_busy")
+		virtually(t, func(t *testing.T) {
+			fl, a, b := memorySite(t).busyPrime()
+			commit, comes := fl.appliesUnseen(b)
+			b.opens("sto_1")
+			at := a.names("sto_1", isFor(commit))
+			if made := b.head("sto_1"); at.Commit != made {
+				t.Errorf("status names %s and not %s", at.Commit, made)
+			}
+			comes()
+			a.goesOnFrom("sto_1", at.Commit)
+			fl.begins("sto_1", 1)
+			a.opens("sto_busy")
+			a.once("sto_busy")
+		})
 	})
 	t.Run("a session that the next program takes over", func(t *testing.T) {
 		t.Parallel()
-		fl, a, b := newSite(t, cloudtest.Migrated(t)).handing("", agents(""), nil)
-		fl.able("coder")
-		busy, id := "sto_unseen0", "sto_unseen1"
-		busyGoes, goes := a.paused(busy), a.paused(id)
-		a.raise(busy)
-		a.atWork(busy)
-		a.raise(id)
-		a.atWork(id)
-		if who := a.runs(id); who != "host 2" {
-			t.Fatalf("the work is with %s", who)
-		}
-		write(t, filepath.Join(b.workDir(id), "late"), "x\n")
-		commit, comes := fl.appliesUnseen(b)
-		if r := b.handsOver(); len(r.Work) != 1 {
-			t.Fatalf("%+v was handed over", r.Work)
-		}
-		b.serveNext(takes)
-		goes()
-		at := a.names(id, isFor(commit))
-		if got := git(t, b.workDir(id), "show", at.Commit+":late"); got != "x" {
-			t.Errorf("status names a commit with %q of the work", got)
-		}
-		comes()
-		a.goesOnFrom(id, at.Commit)
-		if n := len(began(id)); n != 1 {
-			t.Errorf("the agent began %d times", n)
-		}
-		busyGoes()
-		a.once(busy)
+		virtually(t, func(t *testing.T) {
+			fl, a, b := memorySite(t).handing("", agents(""), nil)
+			fl.able("coder")
+			busy, id := "sto_unseen0", "sto_unseen1"
+			busyGoes, goes := a.paused(busy), a.paused(id)
+			a.raise(busy)
+			a.atWork(busy)
+			a.raise(id)
+			a.atWork(id)
+			if who := a.runs(id); who != "host 2" {
+				t.Fatalf("the work is with %s", who)
+			}
+			write(t, filepath.Join(b.workDir(id), "late"), "x\n")
+			commit, comes := fl.appliesUnseen(b)
+			if r := b.handsOver(); len(r.Work) != 1 {
+				t.Fatalf("%+v was handed over", r.Work)
+			}
+			b.serveNext(takes)
+			goes()
+			at := a.names(id, isFor(commit))
+			if got := git(t, b.workDir(id), "show", at.Commit+":late"); got != "x" {
+				t.Errorf("status names a commit with %q of the work", got)
+			}
+			comes()
+			a.goesOnFrom(id, at.Commit)
+			if n := len(began(id)); n != 1 {
+				t.Errorf("the agent began %d times", n)
+			}
+			busyGoes()
+			a.once(busy)
+		})
 	})
 	t.Run("a refused result that the next program takes over", func(t *testing.T) {
 		t.Parallel()
-		fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
-		mended := b.isRefused()
-		b.opens("sto_1")
-		at := a.names("sto_1", isFor("the token was replaced"))
-		commit, comes := fl.appliesUnseen(b)
-		b.handsOver()
-		b.serveNext(takes)
-		if now := a.names("sto_1", isFor(commit)); now.Commit != at.Commit || !now.Until.Equal(at.Until) {
-			t.Errorf("status named %+v, and then %+v", at, now)
-		}
-		mended()
-		comes()
-		a.goesOnFrom("sto_1", at.Commit)
-		fl.begins("sto_1", 1)
-		a.opens("sto_busy")
-		a.once("sto_busy")
+		virtually(t, func(t *testing.T) {
+			fl, a, b := memorySite(t).busyPrime()
+			mended := b.isRefused()
+			b.opens("sto_1")
+			at := a.names("sto_1", isFor("the token was replaced"))
+			commit, comes := fl.appliesUnseen(b)
+			b.handsOver()
+			b.serveNext(takes)
+			if now := a.names("sto_1", isFor(commit)); now.Commit != at.Commit || !now.Until.Equal(at.Until) {
+				t.Errorf("status named %+v, and then %+v", at, now)
+			}
+			mended()
+			comes()
+			a.goesOnFrom("sto_1", at.Commit)
+			fl.begins("sto_1", 1)
+			a.opens("sto_busy")
+			a.once("sto_busy")
+		})
 	})
 }
 
@@ -258,34 +271,36 @@ func TestWorkThatIsNotBroughtOverInTimeBeginsAgainAndTheLogNamesItsCommit(t *tes
 	for name, unseen := range map[string]bool{"a refused push": false, "an applied commit that is missing": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
-			b.isRefused()
-			b.opens("sto_1")
-			made := a.names("sto_1", isFor("the token was replaced")).Commit
-			why := "the token was replaced"
-			if unseen {
-				why, _ = fl.appliesUnseen(b)
-			}
-			r := b.handsOver()
-			r.Work[0].Since = r.Work[0].Since.Add(-pushesOn)
-			b.rewrite(r)
-			b.serveNext(takes)
-			a.until("the attempt lapses", func() bool { return a.trial.counts("sto_1")[engine.OpLapsed] != 0 })
-			a.opens("sto_busy")
-			a.opens("sto_1")
-			a.until("the story ends", func() bool { return a.ended("sto_1") })
-			said := ""
-			for _, e := range a.events0() {
-				if e.Subject == "sto_1" && e.Operation == engine.OpLapsed {
-					said += e.Evidence
+			virtually(t, func(t *testing.T) {
+				fl, a, b := memorySite(t).busyPrime()
+				b.isRefused()
+				b.opens("sto_1")
+				made := a.names("sto_1", isFor("the token was replaced")).Commit
+				why := "the token was replaced"
+				if unseen {
+					why, _ = fl.appliesUnseen(b)
 				}
-			}
-			if left := "commit " + made + " of sto_1 stays on " + cloud.NameOf(a.role.known(), 2); !strings.Contains(said, left) || !strings.Contains(said, why) {
-				t.Errorf("the log does not say %q and %q: %s", left, why, said)
-			}
-			if n := a.starts("sto_1", "first"); n != 2 || !has(t, b.child, made) || has(t, fl.bare, made) {
-				t.Errorf("the step was started %d times, and commit %s is not only where it was made", n, made)
-			}
+				r := b.handsOver()
+				r.Work[0].Since = r.Work[0].Since.Add(-pushesOn)
+				b.rewrite(r)
+				b.serveNext(takes)
+				a.until("the attempt lapses", func() bool { return a.trial.counts("sto_1")[engine.OpLapsed] != 0 })
+				a.opens("sto_busy")
+				a.opens("sto_1")
+				a.until("the story ends", func() bool { return a.ended("sto_1") })
+				said := ""
+				for _, e := range a.events0() {
+					if e.Subject == "sto_1" && e.Operation == engine.OpLapsed {
+						said += e.Evidence
+					}
+				}
+				if left := "commit " + made + " of sto_1 stays on " + cloud.NameOf(a.role.known(), 2); !strings.Contains(said, left) || !strings.Contains(said, why) {
+					t.Errorf("the log does not say %q and %q: %s", left, why, said)
+				}
+				if n := a.starts("sto_1", "first"); n != 2 || !has(t, b.child, made) || has(t, fl.bare, made) {
+					t.Errorf("the step was started %d times, and commit %s is not only where it was made", n, made)
+				}
+			})
 		})
 	}
 }
@@ -296,38 +311,40 @@ func TestWorkThatWaitedForTheAppliedCommitIsJudgedBeforeItsPush(t *testing.T) {
 	for name, during := range map[string]bool{"missing when the step ends": false, "missing when a gate has begun": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			fl, a, b := newSite(t, cloudtest.Migrated(t)).handing("", map[string]string{"small.toml": flow, "rules.toml": cleanly + "[gates.quick]\ncommand = \"quick\"\n"}, map[string]string{
-				"make": perHost, "quick": "touch $stage/quick-$SATELLE_ITEM\nwhile [ ! -e $stage/judge ]; do sleep 0.1; done\necho it is quick\n", "clean": "echo a secret was found\nexit 1\n"})
-			fl.works(a, "sto_busy")
-			fl.works(b, "sto_1")
-			judge := func() { write(t, filepath.Join(fl.stage, "judge"), "") }
-			if during {
-				b.opens("sto_1")
-				b.until("the first gate judges", func() bool { return exists(filepath.Join(fl.stage, "quick-sto_1")) })
-			} else {
-				judge()
-			}
-			commit, comes := fl.appliesUnseen(b)
-			if during {
-				judge()
-			} else {
-				b.opens("sto_1")
-			}
-			made := a.names("sto_1", isFor(commit)).Commit
-			if made != b.head("sto_1") || has(t, fl.bare, made) {
-				t.Errorf("%s waits, and is not the commit of the step or is at the git remote", made)
-			}
-			comes()
-			a.once("sto_1")
-			first := a.finished("sto_1", "first")
-			if len(first) != 1 || first[0].Verdict != engine.Failed || first[0].Reason != "clean failed: a secret was found" || len(first[0].BeforePush) != 2 || first[0].BeforePush[0].Verdict != engine.Passed {
-				t.Errorf("the step ended as %+v", first)
-			}
-			if a.starts("sto_1", "mend") != 1 || has(t, fl.bare, made) || !has(t, b.child, made) {
-				t.Errorf("the story did not go on at mend, or %s left its machine", made)
-			}
-			a.opens("sto_busy")
-			a.once("sto_busy")
+			virtually(t, func(t *testing.T) {
+				fl, a, b := memorySite(t).handing("", map[string]string{"small.toml": flow, "rules.toml": cleanly + "[gates.quick]\ncommand = \"quick\"\n"}, map[string]string{
+					"make": perHost, "quick": "touch $stage/quick-$SATELLE_ITEM\n" + awaits("$stage/judge") + "echo it is quick\n", "clean": "echo a secret was found\nexit 1\n"})
+				fl.works(a, "sto_busy")
+				fl.works(b, "sto_1")
+				judge := func() { write(t, filepath.Join(fl.stage, "judge"), "") }
+				if during {
+					b.opens("sto_1")
+					b.until("the first gate judges", func() bool { return exists(filepath.Join(fl.stage, "quick-sto_1")) })
+				} else {
+					judge()
+				}
+				commit, comes := fl.appliesUnseen(b)
+				if during {
+					judge()
+				} else {
+					b.opens("sto_1")
+				}
+				made := a.names("sto_1", isFor(commit)).Commit
+				if made != b.head("sto_1") || has(t, fl.bare, made) {
+					t.Errorf("%s waits, and is not the commit of the step or is at the git remote", made)
+				}
+				comes()
+				a.once("sto_1")
+				first := a.finished("sto_1", "first")
+				if len(first) != 1 || first[0].Verdict != engine.Failed || first[0].Reason != "clean failed: a secret was found" || len(first[0].BeforePush) != 2 || first[0].BeforePush[0].Verdict != engine.Passed {
+					t.Errorf("the step ended as %+v", first)
+				}
+				if a.starts("sto_1", "mend") != 1 || has(t, fl.bare, made) || !has(t, b.child, made) {
+					t.Errorf("the story did not go on at mend, or %s left its machine", made)
+				}
+				a.opens("sto_busy")
+				a.once("sto_busy")
+			})
 		})
 	}
 }

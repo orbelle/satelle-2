@@ -215,7 +215,14 @@ func (s *shift) run(ctx context.Context) error {
 				s.next, s.soon = time.Time{}, time.Time{}
 				continue
 			}
-			if s.f.share.over() || s.canTake() {
+			if s.f.share.over() {
+				continue
+			}
+			if s.canTake() {
+				if s.leave(ctx, nil) {
+					return s.goesOn()
+				}
+				wait(ctx, every)
 				continue
 			}
 			if s.Change != nil && !s.f.lent.together(true) {

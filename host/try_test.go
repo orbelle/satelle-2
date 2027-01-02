@@ -89,41 +89,43 @@ func TestACommitThatCannotBeAppliedIsRefusedWithTheReason(t *testing.T) {
 
 func TestATrialTakesWorkflowGateScriptSkillAndAgentFromItsCommit(t *testing.T) {
 	t.Parallel()
-	w := newTrial(t)
-	w.allows("approval", "")
-	commit := w.beside(func() {
-		w.edit("workflows/delivery.toml", `gates = ["story-shape"]`, `gates = ["another"]`)
-		w.edit("workflows/factory.toml", "[gates.story-shape]\ncommand = \"story-shape\"", "[gates.another]\ncommand = \"story-shape\"")
-		w.edit("agents.toml", "planner-model", "another-model")
-		write(t, filepath.Join(w.Root, folder, "skills/plan.md"), "Plan it another way.\n")
-		script := filepath.Join(w.Root, folder, "scripts/story-shape")
-		write(t, script, "#!/bin/sh\necho judged another way\n")
-	})
-	w.story("sto_1", "child")
-	tried := w.tried(commit)
-	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
-	must(t, w.Book.Revise(tried, w.revision(tried), ann))
-	due, err := w.Book.Due()
-	must(t, err)
-	source, _ := w.source()
-	for id, want := range map[string]struct{ source, gate, model, skill string }{
-		"sto_1": {source, "story-shape", "planner-model", "Say how the story will be built."},
-		tried:   {commit, "another", "another-model", "Plan it another way."},
-	} {
-		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
-		if a := due[i]; a.Gate != want.gate || a.Source != want.source {
-			t.Errorf("%s has gate %s of %s", id, a.Gate, a.Source)
-		}
-		r := w.runner(w.command).Run(t.Context(), due[i])
-		if other := r.Reason == "judged another way"; other != (id == tried) {
-			t.Errorf("%s: its script said %q", id, r.Reason)
-		}
-		_, agent, asked, err := w.session(t.Context(), engine.Action{Item: id, Kind: engine.KindAgent, Agent: "planner", Skill: "plan", Family: "gemini", Source: want.source})
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		w.allows("approval", "")
+		commit := w.beside(func() {
+			w.edit("workflows/delivery.toml", `gates = ["story-shape"]`, `gates = ["another"]`)
+			w.edit("workflows/factory.toml", "[gates.story-shape]\ncommand = \"story-shape\"", "[gates.another]\ncommand = \"story-shape\"")
+			w.edit("agents.toml", "planner-model", "another-model")
+			write(t, filepath.Join(w.Root, folder, "skills/plan.md"), "Plan it another way.\n")
+			script := filepath.Join(w.Root, folder, "scripts/story-shape")
+			write(t, script, "#!/bin/sh\necho judged another way\n")
+		})
+		w.story("sto_1", "child")
+		tried := w.tried(commit)
+		must(t, w.Book.Revise("sto_1", w.revision("sto_1"), ann))
+		must(t, w.Book.Revise(tried, w.revision(tried), ann))
+		due, err := w.Book.Due()
 		must(t, err)
-		if agent.Model != want.model || !strings.Contains(asked.prompt, want.skill) {
-			t.Errorf("%s: %s is told %q", id, agent.Model, asked.prompt)
+		source, _ := w.source()
+		for id, want := range map[string]struct{ source, gate, model, skill string }{
+			"sto_1": {source, "story-shape", "planner-model", "Say how the story will be built."},
+			tried:   {commit, "another", "another-model", "Plan it another way."},
+		} {
+			i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+			if a := due[i]; a.Gate != want.gate || a.Source != want.source {
+				t.Errorf("%s has gate %s of %s", id, a.Gate, a.Source)
+			}
+			r := w.runner(w.command).Run(t.Context(), due[i])
+			if other := r.Reason == "judged another way"; other != (id == tried) {
+				t.Errorf("%s: its script said %q", id, r.Reason)
+			}
+			_, agent, asked, err := w.session(t.Context(), engine.Action{Item: id, Kind: engine.KindAgent, Agent: "planner", Skill: "plan", Family: "gemini", Source: want.source})
+			must(t, err)
+			if agent.Model != want.model || !strings.Contains(asked.prompt, want.skill) {
+				t.Errorf("%s: %s is told %q", id, agent.Model, asked.prompt)
+			}
 		}
-	}
+	})
 }
 
 func TestAProgramFromBeforeTrialsCannotTakeOne(t *testing.T) {
@@ -184,29 +186,31 @@ func TestApplyIsNotHeldUpByTheAgentsOfATrial(t *testing.T) {
 
 func TestATrialDoesNotChangeTheHealthOfAnAppliedAgent(t *testing.T) {
 	t.Parallel()
-	w := newTrial(t)
-	w.allows("approval", "")
-	same := w.tried(w.beside(func() { w.edit("agents.toml", "coder-model", "another-model") }))
-	if got := w.needOf(t.Context(), same, "planner"); got != agentOf("planner") {
-		t.Errorf("an agent that is the same is %q", got)
-	}
-	if got := w.needOf(t.Context(), same, "coder"); got == agentOf("coder") || !strings.HasPrefix(got, "agent coder of commit ") {
-		t.Errorf("an agent that differs is %q", got)
-	}
-	if got := w.needOf(t.Context(), "sto_1", "coder"); got != agentOf("coder") {
-		t.Errorf("an ordinary story needs %q", got)
-	}
-	w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
-	must(t, w.learn(t.Context()))
-	kept, err := w.checked()
-	must(t, err)
-	if kept["coder"].Model != "coder-model" {
-		t.Errorf("the applied agent is known as %+v", kept["coder"])
-	}
-	commit := w.trialOf(same)
-	if _, ok := w.able.found[agentAt("coder", commit)]; !ok || w.able.found[commitOf(commit)].fault != "" {
-		t.Errorf("%+v", w.able.found)
-	}
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		w.allows("approval", "")
+		same := w.tried(w.beside(func() { w.edit("agents.toml", "coder-model", "another-model") }))
+		if got := w.needOf(t.Context(), same, "planner"); got != agentOf("planner") {
+			t.Errorf("an agent that is the same is %q", got)
+		}
+		if got := w.needOf(t.Context(), same, "coder"); got == agentOf("coder") || !strings.HasPrefix(got, "agent coder of commit ") {
+			t.Errorf("an agent that differs is %q", got)
+		}
+		if got := w.needOf(t.Context(), "sto_1", "coder"); got != agentOf("coder") {
+			t.Errorf("an ordinary story needs %q", got)
+		}
+		w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+		must(t, w.learn(t.Context()))
+		kept, err := w.checked()
+		must(t, err)
+		if kept["coder"].Model != "coder-model" {
+			t.Errorf("the applied agent is known as %+v", kept["coder"])
+		}
+		commit := w.trialOf(same)
+		if _, ok := w.able.found[agentAt("coder", commit)]; !ok || w.able.found[commitOf(commit)].fault != "" {
+			t.Errorf("%+v", w.able.found)
+		}
+	})
 }
 
 func TestTheBranchesOfATrialThatIsOverLeaveTheGitRemote(t *testing.T) {

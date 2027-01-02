@@ -21,7 +21,6 @@ const (
 	asksCommand = "Run the command step-" + ownName + " once, alone and without arguments. The verdict is passed, whether it ran or not. " +
 		"The reason is ok when it ran, and otherwise what was seen when it did not run."
 	runsNone = "it cannot run a command of a step: "
-	knocks   = 100 * time.Millisecond
 )
 
 func commandsOf(name string) string { return cloud.OfCommands + name }
@@ -119,10 +118,8 @@ func knock(pipe string) bool {
 
 func seesStart(ctx context.Context, pipe string) bool {
 	for !knock(pipe) {
-		select {
-		case <-ctx.Done():
+		if pauses(nil); ctx.Err() != nil {
 			return knock(pipe)
-		case <-time.After(knocks):
 		}
 	}
 	return true

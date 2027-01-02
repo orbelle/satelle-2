@@ -3,7 +3,6 @@ package host
 import (
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -13,14 +12,13 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const otherKey = "key-of-north-1"
 
 type north struct {
-	*httptest.Server
+	URL    string
 	mu     sync.Mutex
 	key    string
 	status int
@@ -35,8 +33,7 @@ type north struct {
 func newNorth(t *testing.T) *north {
 	t.Helper()
 	o := &north{key: otherKey, became: cloud.Became{State: "open"}}
-	o.Server = httptest.NewServer(o)
-	t.Cleanup(o.Close)
+	o.URL = answersInMemory(t, o)
 	return o
 }
 
@@ -199,25 +196,27 @@ func TestAQuestionIsSentAgainAsTheSameOne(t *testing.T) {
 
 func TestTheNextPrimeSendsTheSameQuestion(t *testing.T) {
 	t.Parallel()
-	s, o, w := newSite(t, cloudtest.Migrated(t)), newNorth(t), newSmall(t)
-	w.names(o)
-	o.set(func() { o.status, o.fault = http.StatusBadGateway, "away" })
-	a, b := s.pairOf(w)
-	a.serve()
-	a.says("this machine is prime under number")
-	b.serve()
-	b.says("and this machine stands by")
-	a.asksNorth("Which lamp?")
-	a.until("the question was sent and not answered", func() bool { posts, _ := o.got(); return len(posts) != 0 })
-	a.stop()
-	before, _ := o.got()
-	o.set(func() { o.status = 0 })
-	b.says("this machine is prime under number")
-	b.until("the next prime has the request", func() bool { return b.onlyAsk().Request == "sto_there" })
-	posts, _ := o.got()
-	if len(posts) != len(before)+1 || posts[len(before)] != before[0] {
-		t.Errorf("the next prime sent %+v after %+v", posts[len(before):], before)
-	}
+	virtually(t, func(t *testing.T) {
+		s, o, w := memorySite(t), newNorth(t), newSmall(t)
+		w.names(o)
+		o.set(func() { o.status, o.fault = http.StatusBadGateway, "away" })
+		a, b := s.pairOf(w)
+		a.serve()
+		a.says("this machine is prime under number")
+		b.serve()
+		b.says("and this machine stands by")
+		a.asksNorth("Which lamp?")
+		a.until("the question was sent and not answered", func() bool { posts, _ := o.got(); return len(posts) != 0 })
+		a.stop()
+		before, _ := o.got()
+		o.set(func() { o.status = 0 })
+		b.says("this machine is prime under number")
+		b.until("the next prime has the request", func() bool { return b.onlyAsk().Request == "sto_there" })
+		posts, _ := o.got()
+		if len(posts) != len(before)+1 || posts[len(before)] != before[0] {
+			t.Errorf("the next prime sent %+v after %+v", posts[len(before):], before)
+		}
+	})
 }
 
 func TestAQuestionWaitsAsLongAsTheOtherServerSays(t *testing.T) {

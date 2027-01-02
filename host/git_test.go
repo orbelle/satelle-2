@@ -8,6 +8,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestTheKeyThatStopsServeDoesNotReachItsGitCalls(t *testing.T) {
@@ -21,6 +23,8 @@ func TestTheKeyThatStopsServeDoesNotReachItsGitCalls(t *testing.T) {
 }
 
 func TestAStoppedGitCallEndsWithWhatItStarted(t *testing.T) {
+	testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 	begun := filepath.Join(t.TempDir(), "begun")
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -52,6 +56,8 @@ func TestAGitCallThatIsStoppedWhileItWritesABranchLeavesNoLock(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
+			testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 			dir, hooks := t.TempDir(), t.TempDir()
 			begun := filepath.Join(hooks, "begun")
 			git(t, dir, "init", "--quiet")

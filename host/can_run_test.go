@@ -13,6 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -423,7 +424,7 @@ func TestAStoryBegunUnderTheEarlierFormGoesToAnyMachineThatCanRunItsWorkflow(t *
 }
 
 func TestAMachineThatCannotOrchestrateHandsTheRoleBack(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	bare := w.remote("")

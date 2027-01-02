@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,9 +34,33 @@ func virtually(t *testing.T, do func(t *testing.T)) {
 	})
 }
 
-func awaits(file string) string {
-	return "echo " + file + " > $TMPDIR/waits\nwhile [ ! -e " + file + " ]; do sleep 0.1; done\n"
+func asPart(t *testing.T, name string, do func(t *testing.T)) {
+	t.Helper()
+	failed := t.Failed()
+	defer func() {
+		if t.Failed() && !failed {
+			t.Logf("it failed at %q", name)
+		}
+	}()
+	do(t)
 }
+
+func awaits(file string) string {
+	return saysWaits("for", file) + "while [ ! -e " + file + " ]; do sleep 0.1; done\n" + waitsNoMore
+}
+
+func awaitsGone(file string) string {
+	return saysWaits("while", file) + "while [ -e " + file + " ]; do sleep 0.1; done\n" + waitsNoMore
+}
+
+func saysWaits(how, file string) string {
+	return "echo " + how + " " + file + " > \"$TMPDIR/../waits\"\n"
+}
+
+const (
+	waitsNoMore = "rm -f \"$TMPDIR/../waits\"\n"
+	hangs       = "echo always > \"$TMPDIR/../waits\"\nexec sleep 300\n"
+)
 
 func (c *child) awaitsFile() bool {
 	c.mu.Lock()
@@ -44,8 +69,9 @@ func (c *child) awaitsFile() bool {
 	if killed {
 		return false
 	}
-	file, whole := strings.CutSuffix(readIfThere(filepath.Join(c.scratch, ownFiles, "waits")), "\n")
-	return whole && !exists(file)
+	said, whole := strings.CutSuffix(readIfThere(filepath.Join(c.scratch, "waits")), "\n")
+	how, files, _ := strings.Cut(said, " ")
+	return whole && (how == "always" || slices.ContainsFunc(strings.Fields(files), exists) == (how == "while"))
 }
 
 func readIfThere(path string) string {
@@ -55,11 +81,31 @@ func readIfThere(path string) string {
 
 func pausesForReal(c *child) {
 	if c != nil && c.awaitsFile() {
+		c.until(time.Unix(1, 0))
 		time.Sleep(between)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.left {
+			c.until(time.Unix(1, 0))
+			c.listen()
+		}
 		return
 	}
 	pause := syscall.NsecToTimespec(int64(between))
 	syscall.Nanosleep(&pause, nil)
+}
+
+func waitsOnTheClock(t *testing.T) {
+	t.Helper()
+	before := pauses
+	pauses = func(*child) { time.Sleep(between) }
+	t.Cleanup(func() { pauses = before })
+}
+
+func reachesRealTime() {
+	var now syscall.Timeval
+	syscall.Gettimeofday(&now)
+	time.Sleep(time.Until(time.Unix(now.Unix())) + fileTick)
 }
 
 func (d *doors) TryRLock() bool {
@@ -111,20 +157,24 @@ func answersInMemory(t *testing.T, by http.Handler) (origin string) {
 	t.Helper()
 	at := origins.Add(1)
 	origin = fmt.Sprintf("http://127.1.%d.%d", at>>8, at&0xff)
+	t.Cleanup(client.Through(origin, servesInMemory(t, by)))
+	return origin
+}
+
+func servesInMemory(t *testing.T, by http.Handler) (through *http.Transport) {
+	t.Helper()
 	n := &network{calls: make(chan net.Conn), done: make(chan struct{})}
 	n.close = sync.OnceFunc(func() { close(n.done) })
 	server := &http.Server{Handler: by, ErrorLog: log.New(io.Discard, "", 0)}
 	var serves sync.WaitGroup
 	serves.Go(func() { server.Serve(n) })
-	through := &http.Transport{DialContext: n.dial}
-	back := client.Through(origin, through)
+	through = &http.Transport{DialContext: n.dial, DialTLSContext: n.dial}
 	t.Cleanup(func() {
-		back()
 		through.CloseIdleConnections()
 		server.Close()
 		serves.Wait()
 	})
-	return origin
+	return through
 }
 
 func memorySite(t *testing.T) *site {

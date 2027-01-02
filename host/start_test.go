@@ -21,6 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -93,6 +94,8 @@ func atHome(t *testing.T) (home string) {
 }
 
 func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres", testutil.Alone)
+
 	s := newSite(t, cloudtest.Migrated(t))
 	t.Setenv("PATH", os.Getenv("PATH"))
 	w := newSmall(t)
@@ -150,7 +153,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 }
 
 func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkOut(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	stage := t.TempDir()
 	w := newSmall(t)
@@ -203,84 +206,90 @@ func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 		"workflows/small.toml": strings.Replace(oneStep, "pass =", "gates = [\"seen\"]\npass =", 1)}
 	for name, starts := range map[string]func(*testing.T) *member{
 		"a script started it": func(t *testing.T) *member {
-			m := newSite(t, cloudtest.Migrated(t)).lone(slow, begun{})
+			m := memorySite(t).lone(slow, begun{})
 			m.remote("")
 			return m
 		},
 		"a person started it": func(t *testing.T) *member { return alone(t, slow) },
 	} {
 		t.Run(name, func(t *testing.T) {
-			atHome(t)
-			holdsUp()
-			m := starts(t)
-			m.serve()
-			m.raise("sto_1")
-			m.waits("sto_1", unended)
-			o := m.offer(t.Context()).Said()
-			if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
-				t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
-			}
-			if who, why, _ := m.assign(t.Context(), unendedGate); who != "" || !strings.HasSuffix(why, unended) {
-				t.Errorf("a gate is given to %q: %s", who, why)
-			}
-			answers()
-			m.until("it works", func() bool { return m.ended("sto_1") })
+			virtually(t, func(t *testing.T) {
+				atHome(t)
+				holdsUp()
+				m := starts(t)
+				m.serve()
+				m.raise("sto_1")
+				m.waits("sto_1", unended)
+				o := m.offer(t.Context()).Said()
+				if o.Items != 0 || len(m.did("sto_1", engine.OpStarted)) != 0 {
+					t.Errorf("AC4: before its checks have ended it offers %d places, or has started work", o.Items)
+				}
+				if who, why, _ := m.assign(t.Context(), unendedGate); who != "" || !strings.HasSuffix(why, unended) {
+					t.Errorf("a gate is given to %q: %s", who, why)
+				}
+				answers()
+				m.until("it works", func() bool { return m.ended("sto_1") })
+			})
 		})
 	}
 }
 
 func TestAMachineThatJoinsGetsNoWorkBeforeItsFirstCheckHasEnded(t *testing.T) {
 	t.Parallel()
-	agents, holdsUp, answers := answersLate(t, "slow-to-join")
-	fl := newSite(t, cloudtest.Migrated(t)).fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../" + agentsFile: agents}, map[string]string{"hold": hold, "look": "true\n"})
-	a := fl.hosts[0]
-	a.until("the check of the first one passes", func() bool { return a.checkNow().State == cloud.CheckPassed })
-	a.raise("sto_1")
-	a.until("the first one is full", a.started("sto_1"))
-	holdsUp()
-	b := fl.joins()
-	a.raise("sto_2")
-	a.lists("sto_2", func(s Status) []Line { return s.Places }, unended)
-	joins := a.role.known()[slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })]
-	if why, _ := a.unfit(t.Context(), joins, unendedGate, "child", a.held()[joins.Worker()]); why != unended || a.runs("sto_2") != "" {
-		t.Errorf("it is given a step, or a gate waits because %q", why)
-	}
-	answers()
-	a.until("the one that joined works", func() bool { return a.runs("sto_2") == "host 2" })
-	b.stop()
+	virtually(t, func(t *testing.T) {
+		agents, holdsUp, answers := answersLate(t, "slow-to-join")
+		fl := memorySite(t).fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../" + agentsFile: agents}, map[string]string{"hold": hold, "look": "true\n"})
+		a := fl.hosts[0]
+		a.until("the check of the first one passes", func() bool { return a.checkNow().State == cloud.CheckPassed })
+		a.raise("sto_1")
+		a.until("the first one is full", a.started("sto_1"))
+		holdsUp()
+		b := fl.joins()
+		a.raise("sto_2")
+		a.lists("sto_2", func(s Status) []Line { return s.Places }, unended)
+		joins := a.role.known()[slices.IndexFunc(a.role.known(), func(h cloud.Host) bool { return !h.This })]
+		if why, _ := a.unfit(t.Context(), joins, unendedGate, "child", a.held()[joins.Worker()]); why != unended || a.runs("sto_2") != "" {
+			t.Errorf("it is given a step, or a gate waits because %q", why)
+		}
+		answers()
+		a.until("the one that joined works", func() bool { return a.runs("sto_2") == "host 2" })
+		b.stop()
+	})
 }
 
 func TestAMissingToolKeepsAllWorkAwayUntilItIsThere(t *testing.T) {
-	s := newSite(t, cloudtest.Migrated(t))
-	atHome(t)
-	ran := filepath.Join(t.TempDir(), "ran")
-	wrong, right := "#!/bin/sh\ntouch "+ran+"\necho quill 1.2\n", "#!/bin/sh\necho quill 1.2\n"
-	var mended atomic.Bool
-	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
-		if mended.Load() {
-			w.Write([]byte(right))
-			return
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		atHome(t)
+		ran := filepath.Join(t.TempDir(), "ran")
+		wrong, right := "#!/bin/sh\ntouch "+ran+"\necho quill 1.2\n", "#!/bin/sh\necho quill 1.2\n"
+		var mended atomic.Bool
+		from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+			if mended.Load() {
+				w.Write([]byte(right))
+				return
+			}
+			w.Write([]byte(wrong))
+		})
+		m := s.lone(agentWork("workflows/scripted.toml", strings.Replace(oneStep, "\"small\"", "\"scripted\"", 1), toolsFile, listAt("quill", "1.2", from+"quill", summed(right))), begun{})
+		m.remote("")
+		m.serve()
+		must(t, m.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Workflow: "scripted"}, ann))
+		lack := "tool quill 1.2: quill is not on the PATH; the last attempt to install it failed: the sha256 of " + from + "quill is " + summed(wrong) + ", and tools.toml says " + summed(right) + "; this machine installs quill 1.2 by itself while satelle serve runs"
+		m.raise("sto_2")
+		for _, id := range []string{"sto_1", "sto_2"} {
+			m.waits(id, "its machine check has not passed: "+lack)
 		}
-		w.Write([]byte(wrong))
+		m.lacking(lack)
+		if len(m.did("sto_1", engine.OpStarted))+len(m.did("sto_2", engine.OpStarted)) != 0 {
+			t.Error("work started on a machine that lacks a tool")
+		}
+		mended.Store(true)
+		m.until("both stories end once the tool can be had", func() bool { return m.ended("sto_1") && m.ended("sto_2") })
+		if exists(ran) {
+			t.Error("a file with another sum was run")
+		}
 	})
-	m := s.lone(agentWork("workflows/scripted.toml", strings.Replace(oneStep, "\"small\"", "\"scripted\"", 1), toolsFile, listAt("quill", "1.2", from+"quill", summed(right))), begun{})
-	m.remote("")
-	m.serve()
-	must(t, m.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Workflow: "scripted"}, ann))
-	lack := "tool quill 1.2: quill is not on the PATH; the last attempt to install it failed: the sha256 of " + from + "quill is " + summed(wrong) + ", and tools.toml says " + summed(right) + "; this machine installs quill 1.2 by itself while satelle serve runs"
-	m.raise("sto_2")
-	for _, id := range []string{"sto_1", "sto_2"} {
-		m.waits(id, "its machine check has not passed: "+lack)
-	}
-	m.lacking(lack)
-	if len(m.did("sto_1", engine.OpStarted))+len(m.did("sto_2", engine.OpStarted)) != 0 {
-		t.Error("work started on a machine that lacks a tool")
-	}
-	mended.Store(true)
-	m.until("both stories end once the tool can be had", func() bool { return m.ended("sto_1") && m.ended("sto_2") })
-	if exists(ran) {
-		t.Error("a file with another sum was run")
-	}
 }
 
 func TestAStartedMachineInstallsAnAppliedToolWhileItsWorkGoesOnAndItLeads(t *testing.T) {
@@ -290,60 +299,62 @@ func TestAStartedMachineInstallsAnAppliedToolWhileItsWorkGoesOnAndItLeads(t *tes
 		"a gate runs": {"workflows/small.toml": strings.Replace(oneStep, "pass =", "gates = [\"seen\"]\npass =", 1), "workflows/rules.toml": seen, "scripts/look": uses},
 	} {
 		t.Run(name, func(t *testing.T) {
-			s := newSite(t, cloudtest.Migrated(t))
-			stage := t.TempDir()
-			at := func(name string) string { return filepath.Join(stage, name) }
-			packed := func(version string) string {
-				return packedTool(t, map[string]string{"README": "the words of " + version + "\n", "quill": "#!/bin/sh\ntest \"${1-}\" != --version || { echo quill " + version + "; exit; }\nstage=" + stage + "\nat=$(dirname \"$(readlink -f \"$0\")\")\n" +
-					"echo start >> $stage/$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATELLE_ITEM ]; do sleep 0.1; done\ncat \"$at/README\" > $stage/said-$SATELLE_ITEM\n"})
-			}
-			older, newer := packed("1.2"), packed("1.3")
-			letGo := make(chan struct{})
-			from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path == "/older" {
-					w.Write([]byte(older))
-					return
+			virtually(t, func(t *testing.T) {
+				s := memorySite(t)
+				stage := t.TempDir()
+				at := func(name string) string { return filepath.Join(stage, name) }
+				packed := func(version string) string {
+					return packedTool(t, map[string]string{"README": "the words of " + version + "\n", "quill": "#!/bin/sh\ntest \"${1-}\" != --version || { echo quill " + version + "; exit; }\nstage=" + stage + "\nat=$(dirname \"$(readlink -f \"$0\")\")\n" +
+						"echo start >> $stage/$SATELLE_ITEM\n" + awaits("$stage/open-$SATELLE_ITEM") + "cat \"$at/README\" > $stage/said-$SATELLE_ITEM\n"})
 				}
-				select {
-				case <-letGo:
-					w.Write([]byte(newer))
-				case <-r.Context().Done():
+				older, newer := packed("1.2"), packed("1.3")
+				letGo := make(chan struct{})
+				from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/older" {
+						w.Write([]byte(older))
+						return
+					}
+					select {
+					case <-letGo:
+						w.Write([]byte(newer))
+					case <-r.Context().Done():
+					}
+				})
+				files[toolsFile] = listAt("quill", "1.2", from+"older", summed(older)) + "bin = [\"quill\"]\n"
+				m := s.lone(files, begun{})
+				m.remote("")
+				m.serve()
+				m.raise("sto_1")
+				m.until("the first story works", func() bool { return exists(at("sto_1")) })
+				m.put(map[string]string{toolsFile: listAt("quill", "1.3", from+"newer", summed(newer)) + "bin = [\"quill\"]\n"})
+				m.raise("sto_2")
+				m.lacking("quill --version does not say 1.3: quill 1.2; this machine installs quill 1.3 by itself while satelle serve runs")
+				m.waits("sto_2", "its machine check has not passed: tool quill 1.3: ")
+				hosts, err := m.askHosts(t.Context(), m.server, "trial")
+				must(t, err)
+				if me := thisOf(hosts); !me.Prime || !me.Serves || me.Gone {
+					t.Errorf("while it installs, the hub knows it as %+v", me)
+				}
+				write(t, at("open-sto_2"), "")
+				close(letGo)
+				m.until("the second story ends", func() bool { return m.ended("sto_2") })
+				if m.ended("sto_1") {
+					t.Error("the first story ended while its tool still ran")
+				}
+				write(t, at("open-sto_1"), "")
+				m.until("the first story ends", func() bool { return m.ended("sto_1") })
+				for id, want := range map[string]string{"sto_1": "the words of 1.2\n", "sto_2": "the words of 1.3\n"} {
+					if said, starts := read(t, stage, "said-"+id), read(t, stage, id); said != want || starts != "start\n" {
+						t.Errorf("the tool of %s said %q, and was started so: %q", id, said, starts)
+					}
+					if lapsed := m.did(id, engine.OpLapsed); len(lapsed) != 0 {
+						t.Errorf("work of %s lapsed: %+v", id, lapsed)
+					}
+				}
+				if said := m.said.String(); strings.Count(said, "this machine is prime under number") != 1 || strings.Contains(said, "this machine was prime") {
+					t.Errorf("it did not stay prime under one number:\n%s", said)
 				}
 			})
-			files[toolsFile] = listAt("quill", "1.2", from+"older", summed(older)) + "bin = [\"quill\"]\n"
-			m := s.lone(files, begun{})
-			m.remote("")
-			m.serve()
-			m.raise("sto_1")
-			m.until("the first story works", func() bool { return exists(at("sto_1")) })
-			m.put(map[string]string{toolsFile: listAt("quill", "1.3", from+"newer", summed(newer)) + "bin = [\"quill\"]\n"})
-			m.raise("sto_2")
-			m.lacking("quill --version does not say 1.3: quill 1.2; this machine installs quill 1.3 by itself while satelle serve runs")
-			m.waits("sto_2", "its machine check has not passed: tool quill 1.3: ")
-			hosts, err := m.askHosts(t.Context(), m.server, "trial")
-			must(t, err)
-			if me := thisOf(hosts); !me.Prime || !me.Serves || me.Gone {
-				t.Errorf("while it installs, the hub knows it as %+v", me)
-			}
-			write(t, at("open-sto_2"), "")
-			close(letGo)
-			m.until("the second story ends", func() bool { return m.ended("sto_2") })
-			if m.ended("sto_1") {
-				t.Error("the first story ended while its tool still ran")
-			}
-			write(t, at("open-sto_1"), "")
-			m.until("the first story ends", func() bool { return m.ended("sto_1") })
-			for id, want := range map[string]string{"sto_1": "the words of 1.2\n", "sto_2": "the words of 1.3\n"} {
-				if said, starts := read(t, stage, "said-"+id), read(t, stage, id); said != want || starts != "start\n" {
-					t.Errorf("the tool of %s said %q, and was started so: %q", id, said, starts)
-				}
-				if lapsed := m.did(id, engine.OpLapsed); len(lapsed) != 0 {
-					t.Errorf("work of %s lapsed: %+v", id, lapsed)
-				}
-			}
-			if said := m.said.String(); strings.Count(said, "this machine is prime under number") != 1 || strings.Contains(said, "this machine was prime") {
-				t.Errorf("it did not stay prime under one number:\n%s", said)
-			}
 		})
 	}
 }
@@ -358,192 +369,204 @@ func countedShelf(t *testing.T, text string) (address string, fetched *atomic.In
 }
 
 func TestAStartedMachineInstallsAToolOnceItCanReadItsSecret(t *testing.T) {
-	const program = "#!/bin/sh\necho quill 1.2\n"
-	from, fetched := countedShelf(t, program)
-	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
-		configFile:             hasOne + hasNone,
-		"workflows/small.toml": usesOne,
-		"workflows/plain.toml": plainWork,
-		"scripts/one":          "#!/bin/sh\n" + readsOne,
-		"scripts/none":         readsNone,
-		"scripts/use":          "#!/bin/sh\nquill\n",
-	}, begun{})
-	m.remote("")
-	m.serve()
-	m.checksEnd()
-	m.put(map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(program)) + forEither})
-	m.lacking("secret ONE: secret ONE cannot be read")
-	m.raise("sto_1")
-	m.raiseAs("sto_plain", "child", "plain")
-	m.until("a story without the secret ends", func() bool { return m.ended("sto_plain") })
-	m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
-	link := filepath.Join(m.toolsDir(), "bin", "quill")
-	if n := fetched.Load(); n != 0 || exists(link) {
-		t.Errorf("a machine that cannot read the secret fetched its tool %d times, or has it", n)
-	}
-	write(t, m.vaultOne(), "a-value-of-one-4718\n")
-	m.able.ages(secretOf("ONE"))
-	m.until("the story ends with the tool", func() bool { return m.ended("sto_1") })
-	if started, lapsed := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_1", engine.OpLapsed)); started != 1 || lapsed != 0 || !exists(link) {
-		t.Errorf("the step was started %d times and lapsed %d times, or the tool is not installed", started, lapsed)
-	}
-	must(t, os.RemoveAll(m.toolsDir()))
-	m.able.ages(secretOf("ONE"))
-	m.until("the tool that is gone is installed again", func() bool { return exists(link) })
+	virtually(t, func(t *testing.T) {
+		const program = "#!/bin/sh\necho quill 1.2\n"
+		from, fetched := countedShelf(t, program)
+		m := memorySite(t).lone(map[string]string{
+			configFile:             hasOne + hasNone,
+			"workflows/small.toml": usesOne,
+			"workflows/plain.toml": plainWork,
+			"scripts/one":          "#!/bin/sh\n" + readsOne,
+			"scripts/none":         readsNone,
+			"scripts/use":          "#!/bin/sh\nquill\n",
+		}, begun{})
+		m.remote("")
+		m.serve()
+		m.checksEnd()
+		m.put(map[string]string{toolsFile: listAt("quill", "1.2", from+"quill", summed(program)) + forEither})
+		m.lacking("secret ONE: secret ONE cannot be read")
+		m.raise("sto_1")
+		m.raiseAs("sto_plain", "child", "plain")
+		m.until("a story without the secret ends", func() bool { return m.ended("sto_plain") })
+		m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
+		link := filepath.Join(m.toolsDir(), "bin", "quill")
+		if n := fetched.Load(); n != 0 || exists(link) {
+			t.Errorf("a machine that cannot read the secret fetched its tool %d times, or has it", n)
+		}
+		write(t, m.vaultOne(), "a-value-of-one-4718\n")
+		m.able.ages(secretOf("ONE"))
+		m.until("the story ends with the tool", func() bool { return m.ended("sto_1") })
+		if started, lapsed := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_1", engine.OpLapsed)); started != 1 || lapsed != 0 || !exists(link) {
+			t.Errorf("the step was started %d times and lapsed %d times, or the tool is not installed", started, lapsed)
+		}
+		must(t, os.RemoveAll(m.toolsDir()))
+		m.able.ages(secretOf("ONE"))
+		m.until("the tool that is gone is installed again", func() bool { return exists(link) })
+	})
 }
 
 func TestAStartedMachineRemovesAToolThatItHasNoUseFor(t *testing.T) {
-	const program = "#!/bin/sh\necho quill 1.2\n"
-	from, fetched := countedShelf(t, program)
-	own := filepath.Join(t.TempDir(), "quill")
-	write(t, own, program)
-	must(t, os.Chmod(own, 0o755))
-	t.Setenv("PATH", filepath.Dir(own)+":"+os.Getenv("PATH"))
-	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
-		configFile:    hasOne,
-		"scripts/one": "#!/bin/sh\n" + readsOne,
-		toolsFile:     listAt("quill", "1.2", from+"quill", summed(program)) + forOne,
-	}, begun{})
-	m.remote("")
-	m.gets("quill", "1.2")
-	must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
-	must(t, m.Close())
-	var err error
-	m.Factory, err = Open(m.Root)
-	must(t, err)
-	m.serve()
-	m.checksEnd()
-	m.lacking("secret ONE: secret ONE cannot be read")
-	m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
-	if n := fetched.Load(); n != 0 || exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
-		t.Errorf("the copy is still there, or the tool was fetched %d times", n)
-	}
-	if got := read(t, filepath.Dir(own), "quill"); got != program {
-		t.Errorf("the program of the owner is now %q", got)
-	}
+	virtually(t, func(t *testing.T) {
+		const program = "#!/bin/sh\necho quill 1.2\n"
+		from, fetched := countedShelf(t, program)
+		own := filepath.Join(t.TempDir(), "quill")
+		write(t, own, program)
+		must(t, os.Chmod(own, 0o755))
+		t.Setenv("PATH", filepath.Dir(own)+":"+os.Getenv("PATH"))
+		m := memorySite(t).lone(map[string]string{
+			configFile:    hasOne,
+			"scripts/one": "#!/bin/sh\n" + readsOne,
+			toolsFile:     listAt("quill", "1.2", from+"quill", summed(program)) + forOne,
+		}, begun{})
+		m.remote("")
+		m.gets("quill", "1.2")
+		must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
+		must(t, m.Close())
+		var err error
+		m.Factory, err = Open(m.Root)
+		must(t, err)
+		m.serve()
+		m.checksEnd()
+		m.lacking("secret ONE: secret ONE cannot be read")
+		m.equips(t.Context(), func(said string) { t.Errorf("it says %s", said) }, func(do func()) { do() })
+		if n := fetched.Load(); n != 0 || exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
+			t.Errorf("the copy is still there, or the tool was fetched %d times", n)
+		}
+		if got := read(t, filepath.Dir(own), "quill"); got != program {
+			t.Errorf("the program of the owner is now %q", got)
+		}
+	})
 }
 
 func TestAnInstallThatFailsKeepsAwayOnlyTheWorkOfItsTool(t *testing.T) {
-	const wrong, right = "#!/bin/sh\necho another\n", "#!/bin/sh\necho quill 1.2\n"
-	var mended atomic.Bool
-	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
-		if mended.Load() {
-			w.Write([]byte(right))
-			return
+	virtually(t, func(t *testing.T) {
+		const wrong, right = "#!/bin/sh\necho another\n", "#!/bin/sh\necho quill 1.2\n"
+		var mended atomic.Bool
+		from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+			if mended.Load() {
+				w.Write([]byte(right))
+				return
+			}
+			w.Write([]byte(wrong))
+		})
+		t.Setenv("PATH", os.Getenv("PATH"))
+		m := memorySite(t).lone(map[string]string{
+			"workflows/plain.toml": plainWork,
+			toolsFile:              listAt("quill", "1.2", from+"quill", summed(right)) + "workflows = [\"plain\"]\n",
+		}, begun{})
+		m.remote("")
+		must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
+		must(t, m.Close())
+		var err error
+		m.Factory, err = Open(m.Root)
+		must(t, err)
+		m.serve()
+		m.raiseAs("sto_needs", "child", "plain")
+		m.raise("sto_other")
+		m.waits("sto_needs", "it has not got tool quill 1.2: quill is not on the PATH; it is for workflow plain; the last attempt to install it failed: the sha256 of "+from+"quill is "+summed(wrong))
+		m.until("the story of the other workflow ends", func() bool { return m.ended("sto_other") })
+		if n := len(m.did("sto_needs", engine.OpStarted)); n != 0 {
+			t.Errorf("the step was started %d times without its tool", n)
 		}
-		w.Write([]byte(wrong))
+		mended.Store(true)
+		m.until("the story ends once the tool can be had", func() bool { return m.ended("sto_needs") })
+		if !exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
+			t.Error("the tool is not installed")
+		}
 	})
-	t.Setenv("PATH", os.Getenv("PATH"))
-	m := newSite(t, cloudtest.Migrated(t)).lone(map[string]string{
-		"workflows/plain.toml": plainWork,
-		toolsFile:              listAt("quill", "1.2", from+"quill", summed(right)) + "workflows = [\"plain\"]\n",
-	}, begun{})
-	m.remote("")
-	must(t, Start{Server: m.server, Root: m.Root}.equip(t.Context(), func(string) {}))
-	must(t, m.Close())
-	var err error
-	m.Factory, err = Open(m.Root)
-	must(t, err)
-	m.serve()
-	m.raiseAs("sto_needs", "child", "plain")
-	m.raise("sto_other")
-	m.waits("sto_needs", "it has not got tool quill 1.2: quill is not on the PATH; it is for workflow plain; the last attempt to install it failed: the sha256 of "+from+"quill is "+summed(wrong))
-	m.until("the story of the other workflow ends", func() bool { return m.ended("sto_other") })
-	if n := len(m.did("sto_needs", engine.OpStarted)); n != 0 {
-		t.Errorf("the step was started %d times without its tool", n)
-	}
-	mended.Store(true)
-	m.until("the story ends once the tool can be had", func() bool { return m.ended("sto_needs") })
-	if !exists(filepath.Join(m.toolsDir(), "bin", "quill")) {
-		t.Error("the tool is not installed")
-	}
 }
 
 func TestAnAgentIsAskedAtOnceWhenItsProgramWasInstalled(t *testing.T) {
-	s := newSite(t, cloudtest.Migrated(t))
-	atHome(t)
-	real, err := filepath.Abs(stage + "/bin/claude")
-	must(t, err)
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho an older claude\n")
-	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	program := "#!/bin/sh\ntest \"$1\" != --version || { echo claude 7.2; exit; }\nexec " + real + " \"$@\"\n"
-	letGo := make(chan struct{})
-	from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-letGo:
-			w.Write([]byte(program))
-		case <-r.Context().Done():
-		}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		atHome(t)
+		real, err := filepath.Abs(stage + "/bin/claude")
+		must(t, err)
+		bin := t.TempDir()
+		write(t, filepath.Join(bin, "claude"), "#!/bin/sh\necho an older claude\n")
+		must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		program := "#!/bin/sh\ntest \"$1\" != --version || { echo claude 7.2; exit; }\nexec " + real + " \"$@\"\n"
+		letGo := make(chan struct{})
+		from := shelfThat(t, func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-letGo:
+				w.Write([]byte(program))
+			case <-r.Context().Done():
+			}
+		})
+		m := s.lone(agentWork(), begun{})
+		m.remote("")
+		m.serve()
+		m.until("the agent fails", func() bool { return m.able.misses(agentOf("coder")) })
+		m.put(map[string]string{toolsFile: listAt("claude", "7.2", from+"claude", summed(program))})
+		m.raise("sto_1")
+		m.until("the agent fails under the new list", func() bool {
+			return m.able.misses(toolOf("claude", "7.2")) && m.able.misses(agentOf("coder"))
+		})
+		close(letGo)
+		m.until("the story ends", func() bool { return m.ended("sto_1") })
 	})
-	m := s.lone(agentWork(), begun{})
-	m.remote("")
-	m.serve()
-	m.until("the agent fails", func() bool { return m.able.misses(agentOf("coder")) })
-	m.put(map[string]string{toolsFile: listAt("claude", "7.2", from+"claude", summed(program))})
-	m.raise("sto_1")
-	m.until("the agent fails under the new list", func() bool {
-		return m.able.misses(toolOf("claude", "7.2")) && m.able.misses(agentOf("coder"))
-	})
-	close(letGo)
-	m.until("the story ends", func() bool { return m.ended("sto_1") })
 }
 
 func TestAToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) {
-	s := newSite(t, cloudtest.Migrated(t))
-	atHome(t)
-	const other = "another file"
-	from := shelfOfTools(t, map[string]string{"claude": other})
-	m := s.lone(agentWork(toolsFile, listAt("claude", "7.1", from+"claude", summed("claude"))+listAt("grok", "7.1", from+"grok", summed("grok"))), begun{})
-	m.remote("")
-	m.serve()
-	anotherSum := "the sha256 of " + from + "claude is " + summed(other) + ", and tools.toml says " + summed("claude")
-	m.lacking("404")
-	m.lacking(anotherSum)
-	m.checksEnd()
-	c, err := m.agent(t.Context(), "", "coder")
-	must(t, err)
-	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty"))
-	if r := m.ask(t.Context(), c, session{id: newUUID(), dir: m.Root}, nil); r.Reason != "claude is not installed on this machine: "+anotherSum {
-		t.Errorf("AC4: an agent whose program is missing says %q", r.Reason)
-	}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		atHome(t)
+		const other = "another file"
+		from := shelfOfTools(t, map[string]string{"claude": other})
+		m := s.lone(agentWork(toolsFile, listAt("claude", "7.1", from+"claude", summed("claude"))+listAt("grok", "7.1", from+"grok", summed("grok"))), begun{})
+		m.remote("")
+		m.serve()
+		anotherSum := "the sha256 of " + from + "claude is " + summed(other) + ", and tools.toml says " + summed("claude")
+		m.lacking("404")
+		m.lacking(anotherSum)
+		m.checksEnd()
+		c, err := m.agent(t.Context(), "", "coder")
+		must(t, err)
+		t.Setenv("PATH", filepath.Join(t.TempDir(), "empty"))
+		if r := m.ask(t.Context(), c, session{id: newUUID(), dir: m.Root}, nil); r.Reason != "claude is not installed on this machine: "+anotherSum {
+			t.Errorf("AC4: an agent whose program is missing says %q", r.Reason)
+		}
+	})
 }
 
 func TestAWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits(t *testing.T) {
-	s := newSite(t, cloudtest.Migrated(t))
-	atHome(t)
-	broken := filepath.Join(os.Getenv("STAGE"), "broken", "with-a-wrong-key")
-	write(t, broken, "Invalid API key")
-	t.Cleanup(func() { os.Remove(broken) })
-	reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
-	m := s.lone(agentWork(agentsFile, strings.Replace(coder, "model = \"coder\"", "model = \"with-a-wrong-key\"", 1)+reader,
-		"workflows/read.toml", strings.NewReplacer("small", "read", "coder", "reader").Replace(works)), begun{})
-	m.remote("")
-	m.serve()
-	m.raise("sto_1")
-	must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "read"}, ann))
-	m.waits("sto_1", nobody, "it has not got agent coder: ", "Invalid API key")
-	m.until("the story of the other agent ends", func() bool { return m.ended("sto_2") })
-	named := func(agents []cloud.Agent) bool {
-		is := func(name, state, reason string) bool {
-			return slices.ContainsFunc(agents, func(a cloud.Agent) bool {
-				return a.Name == name && a.State == state && strings.Contains(a.Reason, reason)
-			})
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		atHome(t)
+		broken := filepath.Join(os.Getenv("STAGE"), "broken", "with-a-wrong-key")
+		write(t, broken, "Invalid API key")
+		t.Cleanup(func() { os.Remove(broken) })
+		reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
+		m := s.lone(agentWork(agentsFile, strings.Replace(coder, "model = \"coder\"", "model = \"with-a-wrong-key\"", 1)+reader,
+			"workflows/read.toml", strings.NewReplacer("small", "read", "coder", "reader").Replace(works)), begun{})
+		m.remote("")
+		m.serve()
+		m.raise("sto_1")
+		must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "read"}, ann))
+		m.waits("sto_1", nobody, "it has not got agent coder: ", "Invalid API key")
+		m.until("the story of the other agent ends", func() bool { return m.ended("sto_2") })
+		named := func(agents []cloud.Agent) bool {
+			is := func(name, state, reason string) bool {
+				return slices.ContainsFunc(agents, func(a cloud.Agent) bool {
+					return a.Name == name && a.State == state && strings.Contains(a.Reason, reason)
+				})
+			}
+			return is("coder", cloud.Failing, "Invalid API key") && is("reader", cloud.Working, "")
 		}
-		return is("coder", cloud.Failing, "Invalid API key") && is("reader", cloud.Working, "")
-	}
-	m.until("status names the agent and what it said", func() bool {
-		now, err := m.Status(t.Context())
-		must(t, err)
-		return named(now.Agents)
+		m.until("status names the agent and what it said", func() bool {
+			now, err := m.Status(t.Context())
+			must(t, err)
+			return named(now.Agents)
+		})
+		m.until("the hub knows the agent and what it said", func() bool {
+			return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool { return h.This && named(h.Agents) })
+		})
+		if len(m.did("sto_1", engine.OpStarted)) != 0 {
+			t.Error("it took work of the agent that cannot sign in")
+		}
 	})
-	m.until("the hub knows the agent and what it said", func() bool {
-		return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool { return h.This && named(h.Agents) })
-	})
-	if len(m.did("sto_1", engine.OpStarted)) != 0 {
-		t.Error("it took work of the agent that cannot sign in")
-	}
 }
 
 func gitBackend(t *testing.T, dir string) http.Handler {
@@ -588,7 +611,7 @@ func (s *site) refused(service, want string) {
 }
 
 func TestAMachineThatIsAloneTakesNoWorkOfARepositoryItCannotRead(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "git reads from a server over a real connection")
 	newSite(t, cloudtest.Migrated(t)).refused("git-upload-pack", "branch main of the remote origin cannot be read")
 }
 
@@ -609,7 +632,7 @@ func (w *trial) takesNoPush(dir, bare string) {
 }
 
 func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItAndSaysWhy(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "git reads from a server over a real connection")
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.lone(nil, begun{})
 	m.onlyReads(m.remote(""))
@@ -632,64 +655,68 @@ func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItAndSaysWhy(t *testing.T) 
 
 func TestAMachineThatIsAloneTakesNoWorkWhileTheHubDoesNotAnswer(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	m := s.lone(nil, begun{})
-	m.remote("")
-	m.cut.Store(true)
-	m.serve()
-	m.raise("sto_1")
-	m.lacking("the hub: ")
-	m.lacking("502")
-	m.checksEnd()
-	time.Sleep(3 * every)
-	if len(m.did("sto_1", engine.OpStarted)) != 0 {
-		t.Error("AC4: it works without the hub")
-	}
-	m.cut.Store(false)
-	m.until("it works when the hub answers", func() bool { return m.ended("sto_1") })
-	now, err := m.Status(t.Context())
-	must(t, err)
-	if slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return l.What == "the hub" }) {
-		t.Errorf("AC4: it still names %+v", now.Lacks)
-	}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		m := s.lone(nil, begun{})
+		m.remote("")
+		m.cut.Store(true)
+		m.serve()
+		m.raise("sto_1")
+		m.lacking("the hub: ")
+		m.lacking("502")
+		m.checksEnd()
+		time.Sleep(3 * every)
+		if len(m.did("sto_1", engine.OpStarted)) != 0 {
+			t.Error("AC4: it works without the hub")
+		}
+		m.cut.Store(false)
+		m.until("it works when the hub answers", func() bool { return m.ended("sto_1") })
+		now, err := m.Status(t.Context())
+		must(t, err)
+		if slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return l.What == "the hub" }) {
+			t.Errorf("AC4: it still names %+v", now.Lacks)
+		}
+	})
 }
 
 func TestTheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
-	s := newSite(t, cloudtest.Migrated(t))
-	atHome(t)
-	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
-	real, err := filepath.Abs(stage + "/bin")
-	must(t, err)
-	for program, file := range map[string]string{"claude": ".claude.json", "grok": ".grok/trusted_folders.toml", "agy": agy.trust.file} {
-		write(t, filepath.Join(bin, program), fmt.Sprintf("#!/bin/sh\nsaid=untrusted\ngrep -qF -e \"\\\"$PWD\\\"\" -e \"'$PWD'\" \"$HOME/%s\" && said=trusted\necho \"%s $said $PWD\" >> %s\nexec %s/%s \"$@\"\n", file, program, seen, real, program))
-		must(t, os.Chmod(filepath.Join(bin, program), 0o755))
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
-	judge := strings.NewReplacer("coder", "judge", "claude", "agy", "one", "three").Replace(coder)
-	m := s.lone(agentWork("workflows/small.toml", strings.Replace(works, "pass = \"last\"", "gates = [\"seen\", \"judged\"]\npass = \"last\"", 1),
-		"workflows/rules.toml", "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[gates.judged]\nreview = \"do\"\nagents = [\"judge\"]\n[[workflows.rule]]\nworkflow = \"small\"\n", agentsFile, coder+reader+judge), begun{})
-	m.remote("")
-	m.serve()
-	m.raise("sto_1")
-	m.until("the story ends", func() bool { return m.ended("sto_1") })
-	said := read(t, filepath.Dir(seen), "seen")
-	if strings.Contains(said, "untrusted") {
-		t.Errorf("AC4: a session started in a folder that is not trusted:\n%s", said)
-	}
-	for _, program := range []string{"claude", "grok", "agy"} {
-		if !strings.Contains(said, program+" trusted "+m.Root+"\n") || strings.Count(said, program+" trusted ") < 2 {
-			t.Errorf("AC4: %s was not seen in the factory and in the folder of the story:\n%s", program, said)
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		atHome(t)
+		bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+		real, err := filepath.Abs(stage + "/bin")
+		must(t, err)
+		for program, file := range map[string]string{"claude": ".claude.json", "grok": ".grok/trusted_folders.toml", "agy": agy.trust.file} {
+			write(t, filepath.Join(bin, program), fmt.Sprintf("#!/bin/sh\nsaid=untrusted\ngrep -qF -e \"\\\"$PWD\\\"\" -e \"'$PWD'\" \"$HOME/%s\" && said=trusted\necho \"%s $said $PWD\" >> %s\nexec %s/%s \"$@\"\n", file, program, seen, real, program))
+			must(t, os.Chmod(filepath.Join(bin, program), 0o755))
 		}
-	}
-	for _, program := range []string{"grok", "agy"} {
-		if !regexp.MustCompile(`(?m)^` + program + ` trusted .*/sessions/[^/]+/start$`).MatchString(said) {
-			t.Errorf("the reader on %s did not start in an empty folder of its run:\n%s", program, said)
+		t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+		reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
+		judge := strings.NewReplacer("coder", "judge", "claude", "agy", "one", "three").Replace(coder)
+		m := s.lone(agentWork("workflows/small.toml", strings.Replace(works, "pass = \"last\"", "gates = [\"seen\", \"judged\"]\npass = \"last\"", 1),
+			"workflows/rules.toml", "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[gates.judged]\nreview = \"do\"\nagents = [\"judge\"]\n[[workflows.rule]]\nworkflow = \"small\"\n", agentsFile, coder+reader+judge), begun{})
+		m.remote("")
+		m.serve()
+		m.raise("sto_1")
+		m.until("the story ends", func() bool { return m.ended("sto_1") })
+		said := read(t, filepath.Dir(seen), "seen")
+		if strings.Contains(said, "untrusted") {
+			t.Errorf("AC4: a session started in a folder that is not trusted:\n%s", said)
 		}
-	}
-	if strings.Contains(said, "/checkout\n") {
-		t.Errorf("a reader started in the files of the change, whose hooks it then runs:\n%s", said)
-	}
+		for _, program := range []string{"claude", "grok", "agy"} {
+			if !strings.Contains(said, program+" trusted "+m.Root+"\n") || strings.Count(said, program+" trusted ") < 2 {
+				t.Errorf("AC4: %s was not seen in the factory and in the folder of the story:\n%s", program, said)
+			}
+		}
+		for _, program := range []string{"grok", "agy"} {
+			if !regexp.MustCompile(`(?m)^` + program + ` trusted .*/sessions/[^/]+/start$`).MatchString(said) {
+				t.Errorf("the reader on %s did not start in an empty folder of its run:\n%s", program, said)
+			}
+		}
+		if strings.Contains(said, "/checkout\n") {
+			t.Errorf("a reader started in the files of the change, whose hooks it then runs:\n%s", said)
+		}
+	})
 }
 
 func TestWhatAMachineLacksIsNeverWrittenOverByAnOlderAnswer(t *testing.T) {
@@ -740,89 +767,96 @@ func TestTrustIsAddedToWhatAPersonHas(t *testing.T) {
 }
 
 func TestAWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
-	s := newSite(t, cloudtest.Migrated(t))
-	atHome(t)
-	before := adapters["claude"]
-	t.Cleanup(func() { adapters["claude"] = before })
-	var full atomic.Bool
-	full.Store(true)
-	use := before
-	m := s.lone(agentWork(), begun{})
-	use.records = func(dir string) error {
-		if full.Load() && dir != m.Root && dir != m.child {
-			return errors.New("the disk is full")
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		atHome(t)
+		before := adapters["claude"]
+		t.Cleanup(func() { adapters["claude"] = before })
+		var full atomic.Bool
+		full.Store(true)
+		use := before
+		m := s.lone(agentWork(), begun{})
+		use.records = func(dir string) error {
+			if full.Load() && dir != m.Root && dir != m.child {
+				return errors.New("the disk is full")
+			}
+			return before.records(dir)
 		}
-		return before.records(dir)
-	}
-	adapters["claude"] = use
-	m.remote("")
-	state := func() cloud.Agent {
-		t.Helper()
-		all, err := m.checked()
+		adapters["claude"] = use
+		m.remote("")
+		state := func() cloud.Agent {
+			t.Helper()
+			all, err := m.checked()
+			must(t, err)
+			return all["coder"]
+		}
+		m.serve()
+		m.checksEnd()
+		if first := state(); first.State != cloud.Working {
+			t.Fatalf("AC4: the first check says %+v", first)
+		}
+		m.raise("sto_1")
+		named := func() bool {
+			now := state()
+			return now.State == cloud.Failing && strings.Contains(now.Reason, "sto_1") && strings.Contains(now.Reason, "cannot be recorded as trusted: the disk is full")
+		}
+		m.until("the agent is failing with the folder and the cause", named)
+		m.stop()
+		m.able.forget(agentOf("coder"))
+		must(t, m.learn(t.Context()))
+		if !named() {
+			t.Errorf("AC4: a new check hides the fault: %+v", state())
+		}
+		full.Store(false)
+		time.Sleep(time.Millisecond)
+		m.able.forget(agentOf("coder"))
+		must(t, m.learn(t.Context()))
+		if now := state(); now.State != cloud.Working {
+			t.Errorf("AC4: the fault stays: %+v", now)
+		}
+		full.Store(true)
+		coder, err := m.agent(t.Context(), "", "coder")
 		must(t, err)
-		return all["coder"]
-	}
-	m.serve()
-	m.checksEnd()
-	if first := state(); first.State != cloud.Working {
-		t.Fatalf("AC4: the first check says %+v", first)
-	}
-	m.raise("sto_1")
-	named := func() bool {
-		now := state()
-		return now.State == cloud.Failing && strings.Contains(now.Reason, "sto_1") && strings.Contains(now.Reason, "cannot be recorded as trusted: the disk is full")
-	}
-	m.until("the agent is failing with the folder and the cause", named)
-	m.stop()
-	m.able.forget(agentOf("coder"))
-	must(t, m.learn(t.Context()))
-	if !named() {
-		t.Errorf("AC4: a new check hides the fault: %+v", state())
-	}
-	full.Store(false)
-	m.able.forget(agentOf("coder"))
-	must(t, m.learn(t.Context()))
-	if now := state(); now.State != cloud.Working {
-		t.Errorf("AC4: the fault stays: %+v", now)
-	}
-	full.Store(true)
-	coder, err := m.agent(t.Context(), "", "coder")
-	must(t, err)
-	fault := m.trusts("claude", "/away/sto_1")
-	holds(t, fault, "the disk is full")
-	m.worked("coder", coder, engine.Report{Verdict: engine.Cannot, Reason: fault.Error()})
-	if !named() {
-		t.Errorf("AC4: the fault is not shown at once: %+v", state())
-	}
+		fault := m.trusts("claude", "/away/sto_1")
+		holds(t, fault, "the disk is full")
+		m.worked("coder", coder, engine.Report{Verdict: engine.Cannot, Reason: fault.Error()})
+		if !named() {
+			t.Errorf("AC4: the fault is not shown at once: %+v", state())
+		}
+	})
 }
 
 func TestTheWorkOfAMachineThatIsAloneIsAtTheRemoteBeforeItCounts(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
-		"scripts/make":  "#!/bin/sh\nset -e\necho made > made\ngit add made\ngit commit --quiet -m made\n",
-		"scripts/small": "#!/bin/sh\nset -e\ntest -e made\ngit ls-remote origin | grep \"^$(git rev-parse HEAD)\"\n"}, begun{})
-	bare := m.remote("")
-	m.serve()
-	m.raise("sto_1")
-	m.until("the story ends", func() bool { return m.ended("sto_1") })
-	it, err := m.item("sto_1")
-	must(t, err)
-	if got := git(t, bare, "show", it.Revision.ID+":made"); got != "made" {
-		t.Errorf("AC6: the remote has %q", got)
-	}
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
+			"scripts/make":  "#!/bin/sh\nset -e\necho made > made\ngit add made\ngit commit --quiet -m made\n",
+			"scripts/small": "#!/bin/sh\nset -e\ntest -e made\ngit ls-remote origin | grep \"^$(git rev-parse HEAD)\"\n"}, begun{})
+		bare := m.remote("")
+		m.serve()
+		m.raise("sto_1")
+		m.until("the story ends", func() bool { return m.ended("sto_1") })
+		it, err := m.item("sto_1")
+		must(t, err)
+		if got := git(t, bare, "show", it.Revision.ID+":made"); got != "made" {
+			t.Errorf("AC6: the remote has %q", got)
+		}
+	})
 }
 
 func TestAStartedMachineThatLeadsWorksOnAnItemWithNoRepository(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
-		"scripts/make":  "#!/bin/sh\necho made > paper\n",
-		"scripts/small": "#!/bin/sh\nset -e\ntest -e paper\ngit -C \"$SATELLE_FACTORY\" ls-remote origin \"refs/heads/satelle/$SATELLE_ITEM.$(echo \"$SATELLE_REVISION\" | cut -c 1-12)\" | grep .\n"}, begun{})
-	m.remote("")
-	m.serve()
-	must(t, m.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
-	m.until("the item ends", func() bool { return m.ended("sto_1") })
+	virtually(t, func(t *testing.T) {
+		s := memorySite(t)
+		m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
+			"scripts/make":  "#!/bin/sh\necho made > paper\n",
+			"scripts/small": "#!/bin/sh\nset -e\ntest -e paper\ngit -C \"$SATELLE_FACTORY\" ls-remote origin \"refs/heads/satelle/$SATELLE_ITEM.$(echo \"$SATELLE_REVISION\" | cut -c 1-12)\" | grep .\n"}, begun{})
+		m.remote("")
+		m.serve()
+		must(t, m.Book.Create("sto_1", engine.Created{Title: "one"}, ann))
+		m.until("the item ends", func() bool { return m.ended("sto_1") })
+	})
 }
 
 func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {

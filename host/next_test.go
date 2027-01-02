@@ -45,49 +45,51 @@ func (m *member) brings(id string, tags ...string) {
 }
 
 func TestAScriptAndAReviewReadTheFacts(t *testing.T) {
-	script := "#!/bin/sh\necho \"$SATELLE_READY/$SATELLE_DEPENDENT/$SATELLE_HOLDS_BACK\"\necho above > \"$SATELLE_ANSWER\"\n"
-	idle := strings.Replace(yard, "agent = \"coder\"\nskill = \"do\"\n", "person = \"ann\"\n", 1)
-	m := alone(t, agentWork("workflows/small.toml", idle+"command = \"space\"\n", "scripts/space", script))
-	m.serve()
-	m.brings("sto_1")
-	m.until("the first is let in", func() bool { it, err := m.item("sto_1"); return err == nil && it.Step == "yard" })
-	m.brings("sto_2", "after:sto_1")
-	m.until("the second is let in", func() bool { it, err := m.item("sto_2"); return err == nil && it.Step == "yard" })
-	s, err := m.Status(t.Context())
-	must(t, err)
-	if above := s.Next.Above; len(above) != 2 || above[1].ID != "sto_2" || above[1].Reason != "sto_1//sto_1=1" {
-		t.Errorf("%+v", above)
-	}
-	m.stop()
+	virtually(t, func(t *testing.T) {
+		script := "#!/bin/sh\necho \"$SATELLE_READY/$SATELLE_DEPENDENT/$SATELLE_HOLDS_BACK\"\necho above > \"$SATELLE_ANSWER\"\n"
+		idle := strings.Replace(yard, "agent = \"coder\"\nskill = \"do\"\n", "person = \"ann\"\n", 1)
+		m := alone(t, agentWork("workflows/small.toml", idle+"command = \"space\"\n", "scripts/space", script))
+		m.serve()
+		m.brings("sto_1")
+		m.until("the first is let in", func() bool { it, err := m.item("sto_1"); return err == nil && it.Step == "yard" })
+		m.brings("sto_2", "after:sto_1")
+		m.until("the second is let in", func() bool { it, err := m.item("sto_2"); return err == nil && it.Step == "yard" })
+		s, err := m.Status(t.Context())
+		must(t, err)
+		if above := s.Next.Above; len(above) != 2 || above[1].ID != "sto_2" || above[1].Reason != "sto_1//sto_1=1" {
+			t.Errorf("%+v", above)
+		}
+		m.stop()
 
-	m = alone(t, agentWork("workflows/small.toml", idle+"review = \"do\"\nagents = [\"coder\"]\n"))
-	m.brings("sto_1")
-	goOn := m.paused("sto_1")
-	m.serve()
-	m.atWork("sto_1")
-	open := m.Book.Begun(func(a engine.Action) bool { return a.Item == "sto_1" })
-	if len(open) != 1 || open[0].Backlog == nil {
-		t.Fatalf("%+v", open)
-	}
-	dir := m.sessionDir(open[0].Session)
-	prompt := read(t, dir, "prompt.md")
-	for _, want := range []string{"- answer room: with the verdict passed", "- answer above: with the verdict passed", "- answer full: with the verdict failed"} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("the prompt has not %q:\n%s", want, prompt)
+		m = alone(t, agentWork("workflows/small.toml", idle+"review = \"do\"\nagents = [\"coder\"]\n"))
+		m.brings("sto_1")
+		goOn := m.paused("sto_1")
+		m.serve()
+		m.atWork("sto_1")
+		open := m.Book.Begun(func(a engine.Action) bool { return a.Item == "sto_1" })
+		if len(open) != 1 || open[0].Backlog == nil {
+			t.Fatalf("%+v", open)
 		}
-	}
-	if exists(filepath.Join(dir, "change")) || strings.Contains(prompt, "the change:") {
-		t.Error("the review of the room is given a change")
-	}
-	goOn()
-	state := engine.State{Items: map[string]*engine.Item{"sto_1": {Title: "One", Step: "yard"}, "sto_2": {Title: "Two", Step: "yard"}, "sto_3": {Title: "Three", Step: "last"}}}
-	told := prompted(room(engine.Backlog{Ready: []string{"sto_1"}, Dependent: []string{"sto_2"}, Finished: []string{"sto_3"}, HoldsBack: map[string]int{"sto_1": 1}}, engine.Duration(7*24*time.Hour), state))
-	for _, want := range []string{"- ready to start: sto_1, One; at step yard\n", "- waits for another story: sto_2, Two; at step yard\n",
-		"- finished in the last 168h0m0s: sto_3, Three; at step last\n", "- holds 1 others back: sto_1, One; at step yard\n"} {
-		if !strings.Contains(told, want) {
-			t.Errorf("the facts have not %q:\n%s", want, told)
+		dir := m.sessionDir(open[0].Session)
+		prompt := read(t, dir, "prompt.md")
+		for _, want := range []string{"- answer room: with the verdict passed", "- answer above: with the verdict passed", "- answer full: with the verdict failed"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("the prompt has not %q:\n%s", want, prompt)
+			}
 		}
-	}
+		if exists(filepath.Join(dir, "change")) || strings.Contains(prompt, "the change:") {
+			t.Error("the review of the room is given a change")
+		}
+		goOn()
+		state := engine.State{Items: map[string]*engine.Item{"sto_1": {Title: "One", Step: "yard"}, "sto_2": {Title: "Two", Step: "yard"}, "sto_3": {Title: "Three", Step: "last"}}}
+		told := prompted(room(engine.Backlog{Ready: []string{"sto_1"}, Dependent: []string{"sto_2"}, Finished: []string{"sto_3"}, HoldsBack: map[string]int{"sto_1": 1}}, engine.Duration(7*24*time.Hour), state))
+		for _, want := range []string{"- ready to start: sto_1, One; at step yard\n", "- waits for another story: sto_2, Two; at step yard\n",
+			"- finished in the last 168h0m0s: sto_3, Three; at step last\n", "- holds 1 others back: sto_1, One; at step yard\n"} {
+			if !strings.Contains(told, want) {
+				t.Errorf("the facts have not %q:\n%s", want, told)
+			}
+		}
+	})
 }
 
 func prompted(facts []fact) string { return prompt("", nil, engine.Item{}, nil, "", facts) }
@@ -125,30 +127,32 @@ func onlyWork(gate bool) string {
 }
 
 func TestASessionOfAnAgentGoesToTheUrgentStoryAndThenToWhatHoldsTheMostBack(t *testing.T) {
-	for _, c := range []struct {
-		name   string
-		brings [][]string
-		order  []string
-		first  []string
-	}{
-		{"what holds the most back", [][]string{{"sto_free"}, {"sto_root"}, {"sto_mid", "after:sto_root"}}, nil, []string{"sto_root"}},
-		{"an urgent story", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}}, nil, []string{"sto_hot", "sto_root", "sto_mid"}},
-		{"a story in the order", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}, {"sto_free"}}, []string{"sto_free"}, []string{"sto_free", "sto_hot", "sto_root"}},
-	} {
-		for name, gate := range map[string]bool{"a step": false, "a gate": true} {
-			got := ordered(t, onlyWork(gate), func(m *member) {
-				for _, story := range c.brings {
-					m.brings(story[0], story[1:]...)
+	virtually(t, func(t *testing.T) {
+		for _, c := range []struct {
+			name   string
+			brings [][]string
+			order  []string
+			first  []string
+		}{
+			{"what holds the most back", [][]string{{"sto_free"}, {"sto_root"}, {"sto_mid", "after:sto_root"}}, nil, []string{"sto_root"}},
+			{"an urgent story", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}}, nil, []string{"sto_hot", "sto_root", "sto_mid"}},
+			{"a story in the order", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}, {"sto_free"}}, []string{"sto_free"}, []string{"sto_free", "sto_hot", "sto_root"}},
+		} {
+			for name, gate := range map[string]bool{"a step": false, "a gate": true} {
+				got := ordered(t, onlyWork(gate), func(m *member) {
+					for _, story := range c.brings {
+						m.brings(story[0], story[1:]...)
+					}
+					if c.order != nil {
+						must(t, m.Book.Order(c.order, writer))
+					}
+				})
+				if len(got) != len(c.brings) || !slices.Equal(got[:len(c.first)], c.first) {
+					t.Errorf("%s, %s: the sessions went to %v", c.name, name, got)
 				}
-				if c.order != nil {
-					must(t, m.Book.Order(c.order, writer))
-				}
-			})
-			if len(got) != len(c.brings) || !slices.Equal(got[:len(c.first)], c.first) {
-				t.Errorf("%s, %s: the sessions went to %v", c.name, name, got)
 			}
 		}
-	}
+	})
 }
 
 func TestAnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {

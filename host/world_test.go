@@ -371,6 +371,8 @@ func (w *trial) env(ctx context.Context, a engine.Action, name string) string {
 }
 
 func TestARunThatIsToBeKilled(t *testing.T) {
+	testutil.OnTheRealClock(t, "it kills, starts or times real processes", testutil.Alone)
+
 	if !testutil.ToBeKilled() {
 		return
 	}
@@ -386,7 +388,7 @@ func TestAKilledRunLeavesNoAgent(t *testing.T) {
 	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
-			t.Parallel()
+			testutil.OnTheRealClock(t, "it kills, starts or times real processes")
 			dir := t.TempDir()
 			run := exec.Command(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
 			run.Env = append(os.Environ(), "TMPDIR="+dir)

@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestTheAgentsWorkOfAnItemRunsAloneAndItsGatesTogether(t *testing.T) {
@@ -55,7 +56,7 @@ func TestTheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
 	t.Parallel()
 	for _, first := range []string{"the gate", "the work"} {
 		t.Run(first+" is first", func(t *testing.T) {
-			t.Parallel()
+			testutil.OnTheRealClock(t, "a git process is held or stopped while it runs")
 			w := newStepped(t, manySteps)
 			bare := w.upstream("origin", "main")
 			p := w.story("sto_1", "child")
@@ -135,58 +136,62 @@ func TestAnItemWithNoRevisionYetIsGivenTheOneItIsAt(t *testing.T) {
 }
 
 func TestAnAgentFindsTheWorkThatAKilledAttemptLeft(t *testing.T) {
-	w := newTrial(t)
-	w.apply()
-	p := w.story("sto_1", "child")
-	at := w.revision("sto_1")
-	must(t, p.begin(t.Context(), p.start(1), at.ID))
-	write(t, filepath.Join(p.dir, "parts/left"), "3\n")
-	w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Visit: 1, Source: git(t, w.Root, "rev-parse", "HEAD")})
-	r := w.runner(w.perform).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Family: "claude", Skill: "coder", Step: "code", Visit: 1,
-		Attempt: 2, Revision: at, Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")})
-	if r.Verdict != engine.Passed {
-		t.Fatalf("%+v", r)
-	}
-	if got := w.revision("sto_1").Paths; !slices.Equal(got, []string{"parts/left"}) {
-		t.Fatalf("the work that was left is gone: %v", got)
-	}
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		w.apply()
+		p := w.story("sto_1", "child")
+		at := w.revision("sto_1")
+		must(t, p.begin(t.Context(), p.start(1), at.ID))
+		write(t, filepath.Join(p.dir, "parts/left"), "3\n")
+		w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Command: "vet", Visit: 1, Source: git(t, w.Root, "rev-parse", "HEAD")})
+		r := w.runner(w.perform).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Family: "claude", Skill: "coder", Step: "code", Visit: 1,
+			Attempt: 2, Revision: at, Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")})
+		if r.Verdict != engine.Passed {
+			t.Fatalf("%+v", r)
+		}
+		if got := w.revision("sto_1").Paths; !slices.Equal(got, []string{"parts/left"}) {
+			t.Fatalf("the work that was left is gone: %v", got)
+		}
+	})
 }
 
 func TestAnAgentWhoseFamilyChangedSinceTheAttemptStartedIsNotStarted(t *testing.T) {
-	w := newTrial(t)
-	w.apply()
-	p := w.story("sto_1", "child")
-	a := engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Skill: "coder", Step: "code", Visit: 1,
-		Attempt: 1, Revision: w.revision("sto_1"), Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")}
-	attempt := func(from, to string) engine.Report {
-		t.Helper()
-		who, err := w.author(t.Context(), a)
-		must(t, err)
-		a.Session, a.Family = who.Session, who.Family
-		if from != to {
-			w.edit(agentsFile, from, to)
-			git(t, w.Root, "commit", "--quiet", "-am", "Another agent")
-			w.apply()
+	virtually(t, func(t *testing.T) {
+		w := newTrial(t)
+		w.apply()
+		p := w.story("sto_1", "child")
+		a := engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Skill: "coder", Step: "code", Visit: 1,
+			Attempt: 1, Revision: w.revision("sto_1"), Writes: []string{"parts"}, Source: git(t, w.Root, "rev-parse", "HEAD")}
+		attempt := func(from, to string) engine.Report {
+			t.Helper()
+			who, err := w.author(t.Context(), a)
+			must(t, err)
+			a.Session, a.Family = who.Session, who.Family
+			if from != to {
+				w.edit(agentsFile, from, to)
+				git(t, w.Root, "commit", "--quiet", "-am", "Another agent")
+				w.apply()
+			}
+			return w.runner(w.perform).Run(t.Context(), a)
 		}
-		return w.runner(w.perform).Run(t.Context(), a)
-	}
-	if r := attempt("", ""); r.Verdict != engine.Passed || r.Family != "claude" || r.Session != a.Session {
-		t.Fatalf("with nothing changed: %+v", r)
-	}
-	if r := attempt("coder-model", "newer-model"); r.Verdict != engine.Passed || r.Family != "claude" {
-		t.Fatalf("with another model of the same family: %+v", r)
-	}
-	before := git(t, p.dir, "rev-parse", "HEAD")
-	r := attempt("model = \"newer-model\"\nfamily = \"claude\"", "model = \"newer-model\"\nfamily = \"grok\"")
-	if r.Verdict != engine.Cannot || r.Reason != "agent coder was of the model family claude when the attempt started, and is now of grok" {
-		t.Fatalf("%+v", r)
-	}
-	if exists(w.sessionDir(a.Session)) || git(t, p.dir, "rev-parse", "HEAD") != before {
-		t.Fatal("the session was started")
-	}
-	if r := attempt("", ""); r.Verdict != engine.Passed || r.Family != "grok" {
-		t.Fatalf("the next attempt: %+v", r)
-	}
+		if r := attempt("", ""); r.Verdict != engine.Passed || r.Family != "claude" || r.Session != a.Session {
+			t.Fatalf("with nothing changed: %+v", r)
+		}
+		if r := attempt("coder-model", "newer-model"); r.Verdict != engine.Passed || r.Family != "claude" {
+			t.Fatalf("with another model of the same family: %+v", r)
+		}
+		before := git(t, p.dir, "rev-parse", "HEAD")
+		r := attempt("model = \"newer-model\"\nfamily = \"claude\"", "model = \"newer-model\"\nfamily = \"grok\"")
+		if r.Verdict != engine.Cannot || r.Reason != "agent coder was of the model family claude when the attempt started, and is now of grok" {
+			t.Fatalf("%+v", r)
+		}
+		if exists(w.sessionDir(a.Session)) || git(t, p.dir, "rev-parse", "HEAD") != before {
+			t.Fatal("the session was started")
+		}
+		if r := attempt("", ""); r.Verdict != engine.Passed || r.Family != "grok" {
+			t.Fatalf("the next attempt: %+v", r)
+		}
+	})
 }
 
 func TestAnAuthorWhoseFamilyCannotBeReadIsAnError(t *testing.T) {
@@ -204,37 +209,39 @@ func TestAnAuthorWhoseFamilyCannotBeReadIsAnError(t *testing.T) {
 
 func TestEveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
 	t.Parallel()
-	out := t.TempDir()
-	w := newStepped(t, strings.Replace(manySteps, "command = \"small\"", "command = \"tell\"\ngates = [\"review\"]", 1),
-		"scripts/tell", "#!/bin/sh\necho $SATELLE_BASE $SATELLE_BASE_COMMIT > "+out+"/step\necho x > own\ngit add own\ngit commit --quiet -m own\n",
-		"scripts/small", "#!/bin/sh\n{ echo $SATELLE_BASE $SATELLE_BASE_COMMIT; git diff --name-only $SATELLE_BASE_COMMIT...HEAD; } > "+out+"/gate\n")
-	given := func(when, file, want string) {
-		t.Helper()
-		if got := read(t, out, file); got != want {
-			t.Errorf("%s: %q is given and not %q", when, got, want)
+	virtually(t, func(t *testing.T) {
+		out := t.TempDir()
+		w := newStepped(t, strings.Replace(manySteps, "command = \"small\"", "command = \"tell\"\ngates = [\"review\"]", 1),
+			"scripts/tell", "#!/bin/sh\necho $SATELLE_BASE $SATELLE_BASE_COMMIT > "+out+"/step\necho x > own\ngit add own\ngit commit --quiet -m own\n",
+			"scripts/small", "#!/bin/sh\n{ echo $SATELLE_BASE $SATELLE_BASE_COMMIT; git diff --name-only $SATELLE_BASE_COMMIT...HEAD; } > "+out+"/gate\n")
+		given := func(when, file, want string) {
+			t.Helper()
+			if got := read(t, out, file); got != want {
+				t.Errorf("%s: %q is given and not %q", when, got, want)
+			}
 		}
-	}
-	local := git(t, w.child, "rev-parse", "main")
-	w.story("sto_1", "child")
-	w.does("sto_1", w.command)
-	given("a step without a remote", "step", "main "+local+"\n")
-	w.does("sto_1", w.command)
-	given("a gate without a remote", "gate", "main "+local+"\nown\n")
+		local := git(t, w.child, "rev-parse", "main")
+		w.story("sto_1", "child")
+		w.does("sto_1", w.command)
+		given("a step without a remote", "step", "main "+local+"\n")
+		w.does("sto_1", w.command)
+		given("a gate without a remote", "gate", "main "+local+"\nown\n")
 
-	bare := w.upstream("origin", "main")
-	one := lands(t, bare, "main", "one")
-	w.story("sto_2", "child")
-	w.does("sto_2", w.command)
-	given("a step", "step", "main "+one+"\n")
-	two := lands(t, bare, "main", "two")
-	w.does("sto_2", w.command)
-	given("a gate", "gate", "main "+one+"\nown\n")
-	w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
-		if name, commit := w.env(ctx, a, "SATELLE_BASE"), w.env(ctx, a, "SATELLE_BASE_COMMIT"); name != "main" || commit != two {
-			t.Errorf("an agent is given %s at %s and not %s", name, commit, two)
-		}
-		return engine.Report{Verdict: engine.Passed}, nil
-	}).Run(t.Context(), engine.Action{Item: "sto_2", Kind: engine.KindAgent, Visit: 2, Source: git(t, w.Root, "rev-parse", "HEAD")})
+		bare := w.upstream("origin", "main")
+		one := lands(t, bare, "main", "one")
+		w.story("sto_2", "child")
+		w.does("sto_2", w.command)
+		given("a step", "step", "main "+one+"\n")
+		two := lands(t, bare, "main", "two")
+		w.does("sto_2", w.command)
+		given("a gate", "gate", "main "+one+"\nown\n")
+		w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			if name, commit := w.env(ctx, a, "SATELLE_BASE"), w.env(ctx, a, "SATELLE_BASE_COMMIT"); name != "main" || commit != two {
+				t.Errorf("an agent is given %s at %s and not %s", name, commit, two)
+			}
+			return engine.Report{Verdict: engine.Passed}, nil
+		}).Run(t.Context(), engine.Action{Item: "sto_2", Kind: engine.KindAgent, Visit: 2, Source: git(t, w.Root, "rev-parse", "HEAD")})
+	})
 }
 
 func pausedLook(t *testing.T, onto, reads string) (looks func(w *trial), goes func()) {
@@ -274,6 +281,8 @@ func TestALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 		"the step takes the newest in": {"\"$real\" \"$@\"\n\tpause", 3},
 	} {
 		t.Run(what, func(t *testing.T) {
+			testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 			looks, goes := pausedLook(t, "refs/satelle/tip/sto_1", c.reads)
 			w := newStepped(t, manySteps)
 			bare := w.upstream("origin", "main")
@@ -325,6 +334,8 @@ func TestALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 func TestALookThatIsUnderWayDoesNotUndoTheBaseThatIsBrought(t *testing.T) {
 	for what, reset := range map[string]bool{"with a new revision": true, "with the revision that is here": false} {
 		t.Run(what, func(t *testing.T) {
+			testutil.OnTheRealClock(t, "a git process is held or stopped while it runs", testutil.Alone)
+
 			looks, goes := pausedLook(t, "refs/heads/main", "\"$real\" \"$@\"\n\tpause")
 			w := newSmall(t)
 			w.apply()

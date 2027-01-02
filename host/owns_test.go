@@ -103,36 +103,38 @@ func TestAnAgentRunsAnOwnedCommandOnlyForItsRepositoryAndAtItsStep(t *testing.T)
 			"agy":  "echo '{\"toolCall\":{\"args\":{\"CommandLine\":\"cd x && press print\"}}}' | \"$SATELLE\" may-change",
 		} {
 			t.Run(program+", "+c.name, func(t *testing.T) {
-				w, out := newSmall(t), t.TempDir()
-				files := agentWork("workflows/small.toml", twice, agentsFile, strings.Replace(coder, `"claude"`, `"`+program+`"`, 1))
-				if c.owns != "" {
-					files[ownsFile] = c.owns
-				}
-				w.put(files)
-				p := w.story("sto_1", c.repository)
-				if exists(filepath.Join(p.dir, hooked[program].file)) {
-					t.Fatal("the checkout has settings of its own")
-				}
-				w.recorded("sto_1")
-				begun := w.begin("sto_1", w.me())
-				begun.Family = "one"
-				started := standIns(t, map[string]string{program: "{\n" + asks + "\n} > '" + out + "/said' 2>&1\necho $? > '" + out + "/code'\n" + saysPassed[program]})
-				if r := w.runner(w.perform).Run(t.Context(), begun); r.Verdict != engine.Passed {
-					t.Fatalf("%+v", r)
-				}
-				if given := strings.Contains(strings.Join(started(program), "\n"), " may-change "); given != (c.asked && program == "claude") {
-					t.Fatalf("that the agent was given the hook is %v", given)
-				}
-				if code := read(t, out, "code"); code != "0\n" {
-					t.Fatalf("the hook ended with %s: %s", code, read(t, out, "said"))
-				}
-				refusal := refusalIn(t, read(t, out, "said"))
-				if (refusal != "") != c.refused {
-					t.Errorf("the agent reads %q", refusal)
-				}
-				if c.refused && !strings.Contains(refusal, "writes the change into the reason of its verdict") {
-					t.Errorf("the refusal does not say what an agent of a step does: %s", refusal)
-				}
+				virtually(t, func(t *testing.T) {
+					w, out := newSmall(t), t.TempDir()
+					files := agentWork("workflows/small.toml", twice, agentsFile, strings.Replace(coder, `"claude"`, `"`+program+`"`, 1))
+					if c.owns != "" {
+						files[ownsFile] = c.owns
+					}
+					w.put(files)
+					p := w.story("sto_1", c.repository)
+					if exists(filepath.Join(p.dir, hooked[program].file)) {
+						t.Fatal("the checkout has settings of its own")
+					}
+					w.recorded("sto_1")
+					begun := w.begin("sto_1", w.me())
+					begun.Family = "one"
+					started := standIns(t, map[string]string{program: "{\n" + asks + "\n} > '" + out + "/said' 2>&1\necho $? > '" + out + "/code'\n" + saysPassed[program]})
+					if r := w.runner(w.perform).Run(t.Context(), begun); r.Verdict != engine.Passed {
+						t.Fatalf("%+v", r)
+					}
+					if given := strings.Contains(strings.Join(started(program), "\n"), " may-change "); given != (c.asked && program == "claude") {
+						t.Fatalf("that the agent was given the hook is %v", given)
+					}
+					if code := read(t, out, "code"); code != "0\n" {
+						t.Fatalf("the hook ended with %s: %s", code, read(t, out, "said"))
+					}
+					refusal := refusalIn(t, read(t, out, "said"))
+					if (refusal != "") != c.refused {
+						t.Errorf("the agent reads %q", refusal)
+					}
+					if c.refused && !strings.Contains(refusal, "writes the change into the reason of its verdict") {
+						t.Errorf("the refusal does not say what an agent of a step does: %s", refusal)
+					}
+				})
 			})
 		}
 	}

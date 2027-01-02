@@ -119,6 +119,13 @@ func (b *both) same(what string, who int, want string, do call) cloud.Naming {
 	return n
 }
 
+func (b *both) changes(what string, by func(m *cloudtest.Memory), sql ...string) {
+	b.Helper()
+	cloudtest.Exec(b, b.owner, append(append([]string{"BEGIN", "ALTER TABLE cloud.primes DISABLE TRIGGER one_prime"}, sql...), "ALTER TABLE cloud.primes ENABLE TRIGGER one_prime", "COMMIT")...)
+	by(b.mem)
+	b.hosts(what, 1, "")
+}
+
 func (b *both) passes(d time.Duration) {
 	b.Helper()
 	b.at = b.at.Add(d)
@@ -444,6 +451,71 @@ func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 			b.passes(time.Minute)
 			b.sends("after the lead has run out", 1, "412", n.Term, more(all, 1, "{}")[5:])
 			b.sends("without a number after it has run out", 2, "", 0, more(all, 1, "{}")[5:])
+		},
+		"machines with a key for work only": func(b *both) {
+			all := more(applied(), 1, "{}")
+			b.join(all)
+			n := b.beats("the first", 1, "leads", none)
+			b.sends("an event is added", 1, "", n.Term, all[1:])
+			for who, offer := range []string{2: `{"items":1}`, 3: `{"session":"2027-01-01T08:05:45Z"}`} {
+				if who > 1 {
+					b.beats("a machine for work", who, "follows", offers(offer))
+					b.changes("its key is for work", func(m *cloudtest.Memory) { m.OnlyWorks(int64(who), "barn") },
+						"UPDATE cloud.credentials SET factory = 'trial', machine = 'barn', signed = '"+cloud.ByDevice+"' WHERE id = "+fmt.Sprint(who))
+				}
+			}
+			b.same("it gives a command", 2, "gives no command", func(_ *side, by client.SignIn) (any, error) {
+				return by.Command(b.Context(), "trial", cloud.Command{ID: "1", Act: "note", Args: []string{"x"}, By: "ann", Kind: ledger.KindPerson})
+			})
+			b.beats("work is given", 1, "leads", cloud.Beat{Term: n.Term, Gives: []cloud.Lease{{Event: 1, Host: 2}}})
+			b.passes(10 * time.Minute)
+			b.hosts("before they have left the list", 1, "")
+			b.passes(time.Second)
+			b.hosts("when they have left the list", 1, "")
+			b.hosts("as one that left sees it", 2, "")
+			n = b.beats("the first while one of them has work", 1, "leads", none)
+			n = b.beats("as the lead", 1, "leads", cloud.Beat{Term: n.Term})
+			b.beats("once the work has ended", 1, "leads", cloud.Beat{Term: n.Term, Ends: []int64{1}})
+			b.beats("after that", 1, "leads", cloud.Beat{Term: n.Term})
+			order := func(_ *side, by client.SignIn) (any, error) {
+				return by.Order(b.Context(), "trial", cloud.Order{ID: "2", What: cloud.OrderTrouble, About: "sto_1"})
+			}
+			b.same("one that left gives an order", 2, "", order)
+			b.beats("the first with that order", 1, "leads", cloud.Beat{Term: n.Term})
+			b.beats("one is heard with a later session", 1, "leads", cloud.Beat{Term: n.Term, Offer: offertest.Of(`{"session":"2027-01-01T09:05:45Z"}`)})
+			b.beats("one comes back", 3, "follows", offers(`{"items":1}`))
+			b.hosts("when one is back", 1, "")
+		},
+		"what a test changes by hand": func(b *both) {
+			b.join(applied())
+			n := b.beats("the first", 1, "leads", none)
+			b.beats("the second", 2, "follows", offers(`{"items":1}`))
+			changes := b.changes
+			changes("another name", func(m *cloudtest.Memory) { m.Renamed(2, "barn", cloud.ByDevice) }, "UPDATE cloud.credentials SET machine = 'barn', signed = '"+cloud.ByDevice+"' WHERE id = 2")
+			changes("another offer", func(m *cloudtest.Memory) { m.Offers(2, `{"items":3}`) }, `UPDATE cloud.hosts SET offer = '{"items":3}' WHERE host = 2`)
+			changes("seen later", func(m *cloudtest.Memory) { m.Seen(2, b.at.Add(time.Hour)) }, "UPDATE cloud.hosts SET seen = clock_timestamp() + interval '1 hour' WHERE host = 2")
+			changes("serves no more", func(m *cloudtest.Memory) { m.Serves(2, b.at) }, "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+			b.beats("the second again", 2, "follows", none)
+			changes("work that was given", func(m *cloudtest.Memory) { m.Lends(2, 1, 5, b.at.Add(time.Hour), "done") },
+				"INSERT INTO cloud.leases (factory, event, turn, host, until, result) SELECT factory, 1, 5, 2, clock_timestamp() + interval '1 hour', 'done' FROM cloud.primes")
+			b.beats("the first with that work", 1, "leads", cloud.Beat{Term: n.Term})
+			changes("the work ends", func(m *cloudtest.Memory) { m.LeasesEnd(2) }, "UPDATE cloud.leases SET until = clock_timestamp() WHERE host = 2", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+			b.beats("the first once it has ended", 1, "leads", cloud.Beat{Term: n.Term})
+			by := "interval '30 seconds'"
+			changes("time passes", func(m *cloudtest.Memory) { m.Passes(30 * time.Second) }, "UPDATE cloud.primes SET until = until - "+by,
+				"UPDATE cloud.hosts SET seen = seen - "+by+", serves = serves - "+by+", grace = grace - "+by, "UPDATE cloud.leases SET until = until - "+by)
+			b.beats("the second within the grace", 2, "follows", grace(time.Minute))
+			changes("a longer grace", func(m *cloudtest.Memory) { m.Spares(1, time.Hour) }, "UPDATE cloud.hosts SET grace = grace + interval '1 hour' WHERE host = 1")
+			b.passes(10 * time.Minute)
+			b.beats("the second within the longer grace", 2, "follows", none)
+			b.beats("the first within the longer grace", 1, "leads", none)
+			changes("another is to lead", func(m *cloudtest.Memory) { m.LeadEndsBut(2) }, "UPDATE cloud.primes SET until = least(until, clock_timestamp() - interval '1 minute') WHERE host <> 2")
+			b.beats("the second then", 2, "", none)
+			changes("an event is altered", func(m *cloudtest.Memory) { m.Alters(1, "altered") }, `UPDATE cloud.events SET event = replace(event, '"`+staff.Applied+`"', '"altered"') WHERE sequence = 1`)
+			b.same("the altered event is read", 1, "", func(_ *side, by client.SignIn) (any, error) { return by.Events(b.Context(), "trial", 0) })
+			changes("a key is revoked", func(m *cloudtest.Memory) { m.Revoked(2) }, "DELETE FROM cloud.credentials WHERE id = 2")
+			b.beats("the machine without its key", 2, "401", none)
+			b.beats("the one that is left", 1, "leads", none)
 		},
 		"orders and commands": func(b *both) {
 			b.join(applied())

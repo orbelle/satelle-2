@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func (s Start) isWell(t *testing.T, want string, well bool) {
@@ -40,7 +41,7 @@ func TestEachStepOfTheStartHasItsPhaseAndKeepsItsFaultToItself(t *testing.T) {
 }
 
 func TestAStartedWorkerIsNotWellOnceItsSignInIsRefused(t *testing.T) {
-	t.Parallel()
+	testutil.OnTheRealClock(t, "the key is made or revoked, or the machine removed, in Postgres")
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
 	w.apply()

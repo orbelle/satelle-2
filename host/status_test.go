@@ -19,6 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -1195,7 +1196,7 @@ func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 	t.Parallel()
 	for name, parallel := range map[string]string{"with a hard limit": "limit = 1\n", "without one": "history = \"2d\"\n"} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			testutil.OnTheRealClock(t, "the server answers the question from its tables in Postgres")
 			a, b, stage := sharedTrial(t, parallel)
 			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings", "progress", "ended_settings"}
 			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
