@@ -11,7 +11,7 @@ import (
 
 func TestAProgramLacksItsRoleUntilALaterBriefOfItEnded(t *testing.T) {
 	t.Parallel()
-	now := time.Now().UTC().Truncate(time.Second)
+	now := time.Date(2026, 1, 2, 15, 0, 0, 0, time.UTC)
 	ago := func(seconds int) time.Time { return now.Add(-time.Duration(seconds) * time.Second) }
 	brief := func(session string, began, ended int, fault string) briefNote {
 		n := briefNote{Program: "claude", Session: session, Began: ago(began), Fault: fault}
@@ -34,6 +34,7 @@ func TestAProgramLacksItsRoleUntilALaterBriefOfItEnded(t *testing.T) {
 			}
 			n.path = f.briefNote(kind, n.Program, n.Session)
 			must(t, n.write())
+			must(t, os.Chtimes(n.path, now, now))
 		}
 		return f
 	}
