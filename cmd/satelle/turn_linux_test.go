@@ -410,6 +410,7 @@ func TestAMachineBecomesAWorkerWhileACommandMakesTheState(t *testing.T) {
 func TestAMachineStartsAsAWorkerWhileACommandMakesTheState(t *testing.T) {
 	t.Parallel()
 	w, c := newLong(t), newCloud(t)
+	testutil.Reap(t, filepath.Dir(w.stage))
 	other := w.other()
 	key := c.newKey(t, "worker")
 	other.ok("login", c.URL)
@@ -423,7 +424,6 @@ func TestAMachineStartsAsAWorkerWhileACommandMakesTheState(t *testing.T) {
 	cmd := other.command("worker", "--start")
 	cmd.Dir = w.stage
 	cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_SERVER="+c.URL, "SATELLE_FACTORY="+root, "SATELLE_FACTORY_URL="+other.factory, "SATELLE_AGENT_SIGNIN_KEY="+key, "SATELLE_CAN_RUN=orchestrator")
-	testutil.Reap(t, filepath.Dir(w.stage))
 	p := testutil.Start(t, cmd)
 	defer p.Kill()
 	w.until("the worker serves", func() bool {
