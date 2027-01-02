@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -241,5 +243,65 @@ func TestAMachineThatCannotKeepAgentsApartDoesTheWorkAndStatusNamesIt(t *testing
 	w.at("done", id)
 	names := regexp.MustCompile(`(?s)machines lack\n +this machine +agents kept from secrets +.*prctl\(PR_SET_DUMPABLE\): operation not permitted.*landlock_create_ruleset: operation not permitted`)
 	w.until("status names what the machine does not allow", func() bool { return names.MatchString(w.ok("status")) })
+	w.saysOfAgents("an agent can read satelle serve")
+	w.stop()
+}
+
+func (w *world) openToAgents() (found engine.Trouble) {
+	w.t.Helper()
+	for _, t := range w.status().Troubles {
+		if t.Title == "agents kept from secrets: missing" {
+			found = t
+		}
+	}
+	return found
+}
+
+func (w *world) saysOfAgents(what string) {
+	w.t.Helper()
+	says := regexp.MustCompile(`^No work stops; on \S+ ` + what + `$`)
+	w.until("an action says what an agent can read there", func() bool { return says.MatchString(w.openToAgents().Follows) })
+}
+
+func TestAMachineWithoutLandlockIsAnActionOnlyWhileItsWorkHasASecret(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
+	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"image\"\nworkflow = \"image\"\n\n[depends]")
+	image := func(secrets string) {
+		w.write(w.path("workflows/image.toml"), "name = \"image\"\nstart = \"run\"\n[steps.run]\ncommand = \"image\"\n"+secrets+"pass = \"done\"\n[steps.done]\nend = true\n")
+		w.commit(w.factory, "The images")
+		w.ok("apply")
+	}
+	w.script(w.path("scripts/vault"), "echo "+builderValue)
+	w.script(w.path("scripts/image"), "true")
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", "https://tools.example/quill", "", ""))
+	image("")
+	if err := testutil.WithoutLandlock(w.serve); errors.Is(err, syscall.EINVAL) || errors.Is(err, syscall.EPERM) {
+		t.Skipf("this machine lets a test refuse no call: %v", err)
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	if t.Failed() {
+		return
+	}
+	lacks := func() bool {
+		return slices.ContainsFunc(w.status().Lacks, func(l cloud.Lack) bool {
+			return l.What == "agents kept from secrets" && strings.HasPrefix(l.Why, "landlock_create_ruleset: ")
+		})
+	}
+	w.until("the actions name what is missing", func() bool {
+		return slices.ContainsFunc(w.status().Troubles, func(t engine.Trouble) bool { return t.Title == "tool quill 1.2: missing" })
+	})
+	if found := w.openToAgents(); found.ID != 0 || !lacks() {
+		t.Errorf("without a secret in its work the action is %+v, and status lists %+v", found, w.status().Lacks)
+	}
+	image("secrets = [\"IMAGES\"]\n")
+	w.saysOfAgents("an agent can read the environment of a script, a step or a gate with a secret that runs beside it")
+	image("")
+	w.until("the action ends with the step that has the secret", func() bool { return w.openToAgents().ID == 0 })
+	if !lacks() {
+		t.Errorf("after it status lists %+v", w.status().Lacks)
+	}
 	w.stop()
 }

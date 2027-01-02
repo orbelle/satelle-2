@@ -1,7 +1,6 @@
 package query
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -14,6 +13,7 @@ import (
 const (
 	TroubleRoom       = "room"
 	TroubleStandstill = "standstill"
+	TroublePool       = "pool"
 
 	ofLack    = "lacks-"
 	ofAway    = "away-"
@@ -43,13 +43,113 @@ type equipped struct {
 	Lacks map[string]string
 }
 
-func equipmentOf(h cloud.Host) (e equipped) {
-	json.Unmarshal(h.Offer, &e)
-	return e
+func equipmentOf(h cloud.Host) equipped {
+	said := h.Offer.Said()
+	return equipped{said.Has, said.Lacks}
 }
 
 func (e equipped) knows(need string) bool {
 	return slices.Contains(e.Has, need) || e.Lacks[need] != ""
+}
+
+func refusals(why string) (landlock, others bool) {
+	for line := range strings.Lines(why) {
+		if strings.HasPrefix(line, "landlock_") || strings.HasPrefix(line, "prctl(PR_SET_NO_NEW_PRIVS)") {
+			landlock = true
+		} else {
+			others = true
+		}
+	}
+	return landlock, others
+}
+
+func (f Finder) workSecrets(h cloud.Host) []string {
+	var can CanRun
+	can.Roles, can.Unknown = f.Applied.CanRun(h.Machine, h.CanRun())
+	return secretsOf(f.Applied, can, h.Prime)
+}
+
+func (f Finder) runsSecret(h cloud.Host) (is, sure bool) {
+	if !h.TakesAny() {
+		return false, true
+	}
+	e, unsaid := equipmentOf(h), false
+	for _, name := range f.workSecrets(h) {
+		if slices.Contains(e.Has, cloud.OfSecret+name) {
+			return true, true
+		}
+		unsaid = unsaid || !e.knows(cloud.OfSecret+name)
+	}
+	return unsaid, !unsaid || len(f.Hosts) == 1
+}
+
+func (f Finder) grounds(h cloud.Host, need string) (is, sure bool) {
+	if name, secret := strings.CutPrefix(need, cloud.OfSecret); secret {
+		return slices.Contains(f.workSecrets(h), name), true
+	}
+	if need != cloud.KeptApart {
+		return true, true
+	}
+	e := equipmentOf(h)
+	if !e.knows(need) {
+		return true, false
+	}
+	landlock, others := refusals(e.Lacks[need])
+	if others || !landlock {
+		return others, true
+	}
+	return f.runsSecret(h)
+}
+
+func (f Finder) opened(on []Machine) string {
+	var beside, scripts, agents []Machine
+	for _, m := range on {
+		landlock, others := refusals(equipmentOf(m.Host).Lacks[cloud.KeptApart])
+		if is, sure := f.runsSecret(m.Host); landlock && is && sure {
+			beside = append(beside, m)
+		}
+		switch {
+		case landlock && others:
+			agents = append(agents, m)
+		case others:
+			scripts = append(scripts, m)
+		}
+	}
+	says := "No work stops"
+	for _, part := range []struct {
+		on   []Machine
+		says string
+	}{
+		{beside, "an agent can read the environment of a script, a step or a gate with a secret that runs beside it"},
+		{scripts, "a script can read satelle serve"},
+		{agents, "an agent can read satelle serve"},
+	} {
+		if len(part.on) != 0 {
+			says += "; on " + shortsOf(part.on) + " " + part.says
+		}
+	}
+	return says
+}
+
+func (f Finder) poolLacks(all, works []Machine, open []engine.Trouble) (whys []string, is bool) {
+	need, unsaid := cloud.OfSecret+f.Pool, false
+	for _, m := range works {
+		if e := equipmentOf(m.Host); m.TakesAny() {
+			if slices.Contains(e.Has, need) {
+				return nil, false
+			}
+			unsaid = unsaid || !e.knows(need)
+		}
+	}
+	if unsaid {
+		return nil, slices.ContainsFunc(open, func(o engine.Trouble) bool { return o.Key == LackKey(need) })
+	}
+	for _, m := range all {
+		if why := equipmentOf(m.Host).Lacks[need]; m.counts() && why != "" {
+			whys = append(whys, m.Short+": "+why)
+		}
+	}
+	return whys, len(whys) != 0
 }
 
 func recorded(h cloud.Host) string {
@@ -114,9 +214,11 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 				add(t, i.Level == Stops, i)
 			}
 		}
-		if l := m.Load(); l != nil && l.Short != nil {
-			add(engine.Trouble{Key: fmt.Sprintf("%s%d", ofMemory, m.ID)}, false, Issue{Name: m.Short, Trouble: "short of memory", For: engine.ForOrchestrator, Since: l.Short.Since, Reason: l.Short.Why, On: []Machine{m},
-				Follows: "It starts no new step and no new gate until its memory has been within its limits for 1 minute"})
+		if l := m.Load(); l != nil {
+			if i, is := outOfSpace(*l); is {
+				i.Name, i.On = m.Short, []Machine{m}
+				add(engine.Trouble{Key: fmt.Sprintf("%s%d", ofMemory, m.ID)}, false, i)
+			}
 		}
 	}
 	f.lacking(all, works, open, nowhere, add)
@@ -163,6 +265,29 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 	return found
 }
 
+func outOfSpace(l cloud.Load) (i Issue, is bool) {
+	var troubles, whys, follows []string
+	says := func(s cloud.Shortage, trouble string) {
+		troubles, whys = append(troubles, trouble), append(whys, s.Why)
+		if i.Since.IsZero() || s.Since.Before(i.Since) {
+			i.Since = s.Since
+		}
+	}
+	if l.Short != nil {
+		says(*l.Short, "short of memory")
+		follows = append(follows, "It starts no new step and no new gate until its memory has been within its limits for 1 minute")
+	}
+	room := l.OutOfRoom()
+	for _, s := range room {
+		says(s, "held back by "+s.Measure)
+	}
+	if len(room) != 0 {
+		follows = append(follows, "It takes no further item until its swap and its memory disks have been within their limits for 1 minute, and items with a place there go on")
+	}
+	i.For, i.Trouble, i.Reason, i.Follows = engine.ForOrchestrator, strings.Join(troubles, " and "), strings.Join(whys, "; "), strings.Join(follows, ". ")
+	return i, len(troubles) != 0
+}
+
 func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map[string]Nowhere, add func(engine.Trouble, bool, Issue)) {
 	on, items, whys := map[string][]Machine{}, map[string][]string{}, map[string][]string{}
 	var needs []string
@@ -171,9 +296,17 @@ func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map
 			continue
 		}
 		for _, l := range m.Lacks() {
+			if is, sure := f.grounds(m.Host, l.What); !is || !sure {
+				continue
+			}
 			needs = with(needs, l.What)
 			on[l.What] = append(on[l.What], m)
 			whys[l.What] = append(whys[l.What], m.Short+": "+l.Why)
+		}
+	}
+	if need := cloud.OfSecret + f.Pool; f.Pool != "" && len(on[need]) == 0 {
+		if said, is := f.poolLacks(all, works, open); is {
+			needs, whys[need] = with(needs, need), said
 		}
 	}
 	for item, n := range nowhere {
@@ -192,12 +325,18 @@ func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map
 			at := slices.IndexFunc(open, func(o engine.Trouble) bool { return o.Key == t.Key })
 			if at >= 0 && !t.Rests {
 				i.Reason = open[at].Reason
-			} else {
+			} else if len(items[need]) != 0 {
 				i.Reason = nowhere[items[need][0]].Why
 			}
 		}
-		has := slices.DeleteFunc(slices.Clone(works), func(m Machine) bool { return equipmentOf(m.Host).Lacks[need] != "" })
+		secret := strings.HasPrefix(need, cloud.OfSecret)
+		has := slices.DeleteFunc(slices.Clone(works), func(m Machine) bool {
+			e := equipmentOf(m.Host)
+			return e.Lacks[need] != "" || secret && !slices.Contains(e.Has, need)
+		})
 		switch {
+		case need == cloud.KeptApart:
+			i.Follows = f.opened(i.On)
 		case len(t.Items) != 0:
 			i.Follows = "No machine can do the work that needs it"
 		case len(has) != 0:
@@ -268,7 +407,8 @@ func (f Finder) unsure(t engine.Trouble, name string) bool {
 		if at < 0 || !equipmentOf(f.Hosts[at]).knows(need) {
 			return false
 		}
-		return away || !equipmentOf(h).knows(need)
+		is, sure := f.grounds(h, need)
+		return is && (away || !sure || !equipmentOf(h).knows(need))
 	}
 	if !t.Until.IsZero() && !t.Until.After(f.At) {
 		return false
@@ -431,11 +571,13 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 	case ofLimit:
 		return about + " is at its limit" + on + ".", ""
 	case ofMemory:
-		return about + " is short of memory.", ""
+		return about + " is " + strings.TrimPrefix(t.Title, about+": ") + ".", ""
 	case TroubleRoom:
 		return "Items that are ready wait, for no machine has a free place.", ""
 	case TroubleStandstill:
 		return "Nothing is started, though work is ready and places are free.", ""
+	case TroublePool:
+		return "The machine that takes the place of another in the pool has not joined.", "It is mended once it has joined and passed its machine check."
 	case ofStep:
 		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
 	case ofFull:

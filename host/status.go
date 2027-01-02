@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -171,7 +172,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			switch {
 			case !h.This:
 			case lacks == nil && h.Cannot() != "":
-				joined.Hosts[i].Offer = nil
+				joined.Hosts[i].Offer = offers.Received{}
 			case lacks != nil && !strings.Contains(h.Cannot(), source):
 				joined.Hosts[i].Offer = f.offer(ctx)
 			}
@@ -269,7 +270,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Tags = running.Tags(f.fullName(), f.begun.Tags)
 		s.HeavyGates, _, _ = running.HeavyGates(f.fullName())
 		if serving {
-			s.Offers = words.words()
+			s.Offers = wordsOf(words)
 		}
 	})
 	s.takes(now)
@@ -366,7 +367,8 @@ func (f *Factory) standing(ctx context.Context, a engine.Action, s *query.Status
 
 func (f *Factory) crew(serving bool, see func(query.Crew)) {
 	hosts := f.role.known()
-	c := query.Crew{Hosts: hosts, Many: f.role.many(), Serving: serving, Own: query.Own{Machine: f.fullName(), Worker: f.me(), Host: hostname(), Type: f.begun.Type, Tags: f.begun.Tags, Stories: f.begun.MaxStories, CanRun: f.begun.CanRun}, Stopped: f.hiring.stops()}
+	stopped, turn := f.hiring.stops()
+	c := query.Crew{Hosts: hosts, Many: f.role.many(), Serving: serving, Own: query.Own{Machine: f.fullName(), Worker: f.me(), Host: hostname(), Type: f.begun.Type, Tags: f.begun.Tags, Stories: f.begun.MaxStories, CanRun: f.begun.CanRun}, Stopped: stopped, Turn: turn}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		c.Applied, c.State = applied, state
 		see(c)
@@ -396,7 +398,7 @@ func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here s
 	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name }) {
 		return hosts, name
 	}
-	said, _ := json.Marshal(offer{Short: c.Machines[name]})
+	said, _ := offers.Write(offer{Short: c.Machines[name]})
 	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
 	return hosts, cloud.Shorts(hosts)[0]
 }
@@ -443,7 +445,7 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return why, false
 		}
 	}
-	if why := cmp.Or(f.shortHere(a), f.paced(c, a)); why != "" {
+	if why := cmp.Or(f.keptBack(cloud.Host{This: true}, a), f.paced(c, a)); why != "" {
 		return why, true
 	}
 	if held != "" {

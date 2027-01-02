@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -62,11 +61,10 @@ func TestAnOpenActionStandsUnderActionsWhileItsStoryIsOnHold(t *testing.T) {
 		t.Errorf("a story with an open action is under On hold:\n%s", out)
 	}
 	w.serve()
-	lack := w.lackIsListed()
 	w.ok("reply", action, "done", "7")
 	other := w.story("Part other", part("other", "2", "2"))
 	w.at("done", other)
-	says(fmt.Sprintf(`\nActions %d\n(?:  .*\n)*?  %s `, 1+lack, unmarked))
+	says(`\nActions 1\n  ` + unmarked + ` `)
 	says(`\nOn hold 1\n  ` + passed + ` +backlog .*One .*\n    on hold until ` + until + `: the shop is closed\n`)
 	if n := len(w.entries(passed, "started")); n != 0 {
 		t.Errorf("%d works were started for a story on hold", n)

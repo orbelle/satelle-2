@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "write in .satelle/scripts/test how this repository is tested: 0 is passed, 1 is failed"
+exit 75

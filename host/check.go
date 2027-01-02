@@ -128,12 +128,6 @@ func (n noRemote) Error() string { return string(n) }
 
 var errCut = errors.New("the look was ended")
 
-type ask struct {
-	ID   string    `json:"id"`
-	Host int64     `json:"host"`
-	At   time.Time `json:"at"`
-}
-
 func (f *Factory) sourceNow() string {
 	source, _ := f.source()
 	return source
@@ -302,7 +296,7 @@ func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Whole: whole, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: hidesIn(valueIn(env, ghSignIn)), Whole: whole, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 
@@ -599,6 +593,10 @@ func (f *Factory) hostNamed(ctx context.Context, name string) (h cloud.Host, cal
 	if j != nil && len(j.Hosts) != 0 {
 		hosts = j.Hosts
 	}
+	return c.oneCalled(hosts, name)
+}
+
+func (c Config) oneCalled(hosts []cloud.Host, name string) (h cloud.Host, called string, err error) {
 	found := c.called(hosts, name)
 	var known []string
 	for _, h := range hosts {
@@ -649,7 +647,7 @@ func (f *Factory) CheckMachine(ctx context.Context, name string) (called string,
 	if _, cannot := f.checkOf(h.ID); cannot != "" {
 		return called, c, engine.Refusal(fmt.Sprintf("%s is not checked: %s", called, cannot))
 	}
-	one := ask{newUUID(), h.ID, time.Now()}
+	one := ask{ID: newUUID(), Host: h.ID, At: time.Now()}
 	text, err := json.Marshal(one)
 	if err != nil {
 		return called, c, err

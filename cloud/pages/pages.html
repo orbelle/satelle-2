@@ -213,7 +213,7 @@
 <section class="panel"><h2>Load</h2>
 {{with .Load}}<div class="heads"><span>Now</span> <span class="day">24 h</span> <span>Average</span> <span>Max</span></div>
 {{range .}}<div class="load"><span>{{.Group}}</span> <svg class="gauge" aria-hidden="true"><rect class="whole" y="4" width="100%" height="4"/><rect class="now" y="4" width="{{.Filled}}" height="4"/>{{if .Most}}<line class="average" x1="{{.Mark}}" x2="{{.Mark}}" y1="0" y2="12"/>{{end}}</svg> <small><span>{{.Items}}</span> <span>{{.Average}}</span> <span>{{.Most}}</span></small></div>
-{{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
+{{end}}{{else}}<p class="empty">The workflows name no groups.</p>{{end}}{{with .Partly}}<p class="quiet">{{.}}</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
 {{template "close" .}}{{end}}
 
@@ -231,7 +231,7 @@
 <h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
 {{with .Content}}{{if .Mail}}<p><a href="{{.MailPage}}">Mail to {{$page.Name}}</a></p>
 {{end}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
-<p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
+<p>{{if .Mail}}It is mailed to {{.Made.Address}}. You can also pass on this link yourself.{{else}}Give this link to {{.Made.Name}} yourself, as no mail is sent.{{end}} It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
 <p>Give this key to whoever uses it now. It is not shown again. A key that {{.Of}} had before is not good any more.</p>
@@ -311,7 +311,7 @@
 <section class="panel"><h2>Repositories</h2>
 {{if .Stands}}{{if not .Confirmed}}<p>None belongs to the factory yet. Those that it names are ticked. Check them, and save.</p>
 {{end}}{{$rows := $page.Repositories}}{{if $rows}}<form class="write" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
-<fieldset class="ticks"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span>{{.Name}}{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
+<fieldset class="ticks lined"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span><span>{{.Name}}</span>{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="save">Save</button></p></form>
 {{else}}<p>The installation reaches no repository. Give it some at GitHub, and open the page again.</p>
@@ -345,7 +345,7 @@
 {{end}}{{end}}
 
 {{define "member"}}{{template "follows" .}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
-<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
+{{if .Mail}}<button type="submit" name="do" value="again" aria-label="Send the invitation of {{.Name}} again">Send again</button> {{end}}<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
 {{if .Person.Roles}}{{$has := .Person.Role}}<label>Role <select name="role">{{range .Person.Roles}}<option{{if eq . $has}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{if and .Person.Service (not .Person.Address)}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}{{end}}</form>
 {{with .Person.Stays}}<p class="quiet">{{.}}</p>
@@ -382,7 +382,8 @@
 {{end}}{{if not .Faults}}<p class="tone-waiting">Change failure, time to restore and open faults need the key <code>workflows.faults</code>, which names the categories that are faults.</p>
 {{end}}{{if not .Help}}<p class="tone-waiting">Unaided needs the key <code>workflows.help</code>, which names the steps at which a story waits for help.</p>
 {{end}}{{if not .Checked}}<p class="tone-waiting">Criteria needs the key <code>criteria.check</code>, which names the gate or step whose verdicts are the independent check.</p>
-{{end}}{{end}}<div class="list">{{template "figures" .Performance}}</div>
+{{end}}{{end}}{{with .Partly}}<p class="quiet">{{.}}</p>
+{{end}}<div class="list">{{template "figures" .Performance}}</div>
 {{template "close" .}}{{end}}
 
 {{define "workflows"}}{{template "open" .}}

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/whole"
 	"github.com/orbelle/satelle/v2/staff"
@@ -456,6 +457,10 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 	if err != nil {
 		return nil, err
 	}
+	offer, err := json.Marshal(b.Offer)
+	if err != nil {
+		return nil, err
+	}
 	life := Lease
 	if b.Leaves {
 		life = 0
@@ -470,7 +475,7 @@ func beats(b cloud.Beat) (func(f *factory, in *pgx.Batch), error) {
 		if b.Grace != nil {
 			in.Queue(lastSeen, f.id).QueryRow(func(row pgx.Row) error { return row.Scan(&f.seen) })
 		}
-		in.Queue(serves, f.id, f.who.Host, life, string(aside), cmp.Or(string(b.Offer), "null"), b.Version, string(agents), b.AnswerAttachments, b.Commands, Lease).
+		in.Queue(serves, f.id, f.who.Host, life, string(aside), string(offer), b.Version, string(agents), b.AnswerAttachments, b.Commands, Lease).
 			QueryRow(func(row pgx.Row) error {
 				changed, measured, checked := false, false, false
 				err := row.Scan(&f.now, &changed, &measured, &checked)
@@ -713,7 +718,6 @@ func hosts(ctx context.Context, q querier, id, this int64) ([]cloud.Host, error)
 	err = eachServing(rows, this, nil, func(s serving, _ told) {
 		in, _ := of.access(s.account)
 		s.may(in.Rights)
-		s.ReadsOffer()
 		found = append(found, s.Host)
 	}, &of)
 	return found, err
@@ -758,13 +762,12 @@ func (l living) hosts() ([]cloud.Host, error) {
 	found := []cloud.Host{}
 	for _, h := range l.Hosts {
 		s := serving{Host: cloud.Host{ID: h.ID, Machine: h.Machine, Signed: h.Signed, ForWork: h.ForWork, Seen: h.Seen, Prime: h.Prime, HandedBack: h.HandedBack, Version: h.Version, Principal: h.Principal,
-			Gone: h.Gone, Serves: h.Serves, Attachments: h.Attachments, Offer: h.Offer}, chose: h.Chose}
-		if err := errors.Join(json.Unmarshal(h.Aside, &s.Aside), json.Unmarshal(h.Agents, &s.Agents)); err != nil {
+			Gone: h.Gone, Serves: h.Serves, Attachments: h.Attachments}, chose: h.Chose}
+		if err := errors.Join(json.Unmarshal(h.Aside, &s.Aside), json.Unmarshal(h.Agents, &s.Agents), json.Unmarshal(h.Offer, &s.Offer)); err != nil {
 			return nil, err
 		}
 		in, _ := l.In.access(h.Account)
 		s.may(in.Rights)
-		s.ReadsOffer()
 		found = append(found, s.Host)
 	}
 	return found, nil
@@ -786,7 +789,7 @@ type told struct {
 	version string
 	aside   []cloud.Aside
 	agents  []cloud.Agent
-	offer   json.RawMessage
+	offer   offers.Received
 	heard   time.Time
 	last    bool
 	short   bool
@@ -801,9 +804,14 @@ func eachServing(rows pgx.Rows, this int64, known map[int64]told, each func(s se
 		&sum, &version, &aside, &agents, &offer}, more...), func() (err error) {
 		s, t := row, known[row.ID]
 		if sum != nil {
-			t = told{sum: *sum, version: *version, offer: offer}
+			t = told{sum: *sum, version: *version}
 			if err := errors.Join(json.Unmarshal(aside, &t.aside), json.Unmarshal(agents, &t.agents)); err != nil {
 				return err
+			}
+			if offer != nil {
+				if err := json.Unmarshal(offer, &t.offer); err != nil {
+					return err
+				}
 			}
 		}
 		s.This, s.Version, s.Aside, s.Agents, s.Offer = s.ID == this, t.version, t.aside, t.agents, t.offer

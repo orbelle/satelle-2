@@ -219,6 +219,19 @@ func (h *Pages) menuOf(k *kept, f Factory, factories []Factory, template string,
 	return body, err
 }
 
+func (h *Pages) comesFirst(pattern string) string {
+	h.firsts[pattern] = true
+	return pattern
+}
+
+func (h *Pages) ComesFirst(r *http.Request) bool {
+	if _, err := r.Cookie(plainCookie); err == nil || r.Method != http.MethodGet {
+		return false
+	}
+	_, pattern := h.mux.Handler(r)
+	return h.firsts[pattern]
+}
+
 func (h *Pages) first(template string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("factory")

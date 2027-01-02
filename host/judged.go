@@ -107,7 +107,7 @@ func (f *Factory) unlike(ctx context.Context, a engine.Action) (string, error) {
 	}
 	was := a.Last.Revision
 	if p.hasCommits() {
-		asked, cancel := context.WithTimeout(ctx, trying)
+		asked, cancel := context.WithTimeout(ctx, gitLimit())
 		defer cancel()
 		if err := p.repository.fetch(asked, p.id, was.ID); err != nil {
 			return "", err

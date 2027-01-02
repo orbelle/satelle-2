@@ -213,6 +213,8 @@ func TestWorkThatWaitsForAPlaceALimitOrAHoldIsNoStandstill(t *testing.T) {
 	}{
 		"each machine is full":                     {items: 1, there: takes(1), first: onBoth},
 		"the other one takes nothing for its load": {items: 1, there: map[string]offer{"attic": {Items: 1, Full: "pressed"}}, first: onThis},
+		"the other one is held back by swap":       {items: 1, there: map[string]offer{"attic": {Items: 9, Load: &cloud.Load{Held: []cloud.Shortage{heldBy(cloud.MeasureSwap)}}}}, first: onBoth},
+		"the other one is held back by its load":   {items: 1, there: map[string]offer{"attic": {Items: 9, Load: &cloud.Load{Held: []cloud.Shortage{heldBy(cloud.MeasureLoad)}}}}, first: onBoth},
 		"the limit of the factory":                 {files: map[string]string{configFile: config("[parallel]\nlimit = 2\n")}, items: 9, there: takes(9), first: func(w *trial) { onBoth(w); w.pace() }},
 		"the limit of a group":                     {files: map[string]string{"workflows/rules.toml": "[[groups]]\nname = \"few\"\nsteps = [\"first\"]\nat_once = 1\n" + onlyRule}, items: 9, there: takes(9), first: onBoth},
 		"the number of heavy gates":                {files: gated, items: 9, there: takes(9), first: onBoth},
@@ -225,10 +227,11 @@ func TestWorkThatWaitsForAPlaceALimitOrAHoldIsNoStandstill(t *testing.T) {
 			limit := engine.Limit{Account: engine.Account{Agent: "coder", Program: "claude", Model: "coder"}, Until: time.Now().Add(time.Hour)}
 			w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
 		}},
-		"the same agent below its limit": {files: agentWork(), items: 9, there: map[string]offer{"attic": {Items: 9, Has: []string{agentOf("coder")}}}, free: "nut, attic"},
-		"the other machine has a place":  {items: 1, there: takes(1), first: onThis, free: "attic"},
-		"this machine has a place":       {items: 2, there: takes(1), first: onBoth, free: "nut"},
-		"its commit is not sent":         {items: 1, there: takes(1), first: func(w *trial) { onThis(w); w.pushed.Clear() }, free: "attic"},
+		"the same agent below its limit":                      {files: agentWork(), items: 9, there: map[string]offer{"attic": {Items: 9, Has: []string{agentOf("coder")}}}, free: "nut, attic"},
+		"the other machine has a place":                       {items: 1, there: takes(1), first: onThis, free: "attic"},
+		"the other machine is held back and works on nothing": {items: 1, there: map[string]offer{"attic": {Items: 9, Load: &cloud.Load{Held: []cloud.Shortage{heldBy(cloud.MeasureSwap)}}}}, first: onThis, free: "attic"},
+		"this machine has a place":                            {items: 2, there: takes(1), first: onBoth, free: "nut"},
+		"its commit is not sent":                              {items: 1, there: takes(1), first: func(w *trial) { onThis(w); w.pushed.Clear() }, free: "attic"},
 		"the other machine is passed over": {items: 1, there: takes(1), first: func(w *trial) {
 			onThis(w)
 			w.gaveBack.Store(refusal{worker: "host 2"}, back{time.Now().Add(time.Hour), "it gave work back"})
@@ -306,7 +309,7 @@ func TestOnlyTimeInWhichAMachineLeadsAndTheServerAnswersCountsForPassingTheLeadO
 		"another machine leads in between": {does: func(s *standstill, sees func(int, uint64, time.Time)) {
 			sees(30, 1, time.Time{})
 			s.rests()
-			text, err := offerText(offer{Items: 1, Still: &stillSaid{2, at(0), []string{"nut", "mac"}}})
+			text, err := offerText(offer{Items: 1, Still: &stillSaid{Term: 2, Since: at(0), Led: []string{"nut", "mac"}}})
 			must(t, err)
 			s.hears([]cloud.Host{{ID: 2, Offer: text}})
 			sees(80, 3, time.Time{})

@@ -352,37 +352,19 @@ func (l *Live) Figures(since time.Time, metBy, faults []string, checks bool) (f 
 		return f, err
 	}
 	f.Since, _ = time.Parse(time.RFC3339Nano, first)
-	var lacking []string
-	for _, one := range f.Stories {
-		if one.Lacks {
-			lacking = append(lacking, one.ID)
-		}
-	}
+	all := len(f.Stories)
+	f.Stories = slices.DeleteFunc(f.Stories, func(one StateFigure) bool { return one.Lacks })
+	l.Partly = l.Partly || len(f.Stories) != all
 	for _, one := range proven {
 		if one[1] == nil {
-			lacking = append(lacking, *one[0])
+			l.Partly = true
+			continue
 		}
-	}
-	slices.Sort(lacking)
-	found, err := l.tales(slices.Compact(lacking))
-	if err != nil {
-		return f, err
-	}
-	for i, one := range f.Stories {
-		if t := found[one.ID]; t != nil {
-			f.Stories[i].Breached, f.Stories[i].Visited = len(t.Breaches) != 0, t.Visited()
+		t, err := engine.ReadTale([]byte(*one[1]))
+		if err != nil {
+			return f, err
 		}
-	}
-	for _, one := range proven {
-		t := found[*one[0]]
-		if one[1] != nil {
-			if t, err = engine.ReadTale([]byte(*one[1])); err != nil {
-				return f, err
-			}
-		}
-		if t != nil {
-			f.Checks = append(f.Checks, ItemTale{*one[0], t})
-		}
+		f.Checks = append(f.Checks, ItemTale{*one[0], t})
 	}
 	f.Strays, err = l.strays(strays, since)
 	return f, err
@@ -393,48 +375,47 @@ type ItemTale struct {
 	*engine.Tale
 }
 
-func (l *Live) talesWhere(which string, args ...any) (all []ItemTale, err error) {
+func (l *Live) talesWhere(which string, args ...any) (all []ItemTale, lacking []string, err error) {
 	rows, err := l.query("SELECT id, CASE WHEN NOT "+lacksTale+" THEN tale::text END FROM cloud.live_items i WHERE "+ofLive+" AND "+which+" ORDER BY place", args...)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var lacking []string
 	var id string
 	var text *string
-	if _, err := pgx.ForEachRow(rows, []any{&id, &text}, func() (err error) {
-		one := ItemTale{ID: id}
+	_, err = pgx.ForEachRow(rows, []any{&id, &text}, func() error {
 		if text == nil {
 			lacking = append(lacking, id)
-		} else {
-			one.Tale, err = engine.ReadTale([]byte(*text))
+			return nil
 		}
-		all = append(all, one)
+		t, err := engine.ReadTale([]byte(*text))
+		all = append(all, ItemTale{id, t})
 		return err
-	}); err != nil {
-		return nil, err
-	}
-	found, err := l.tales(lacking)
-	for i := range all {
-		if all[i].Tale == nil {
-			all[i].Tale = found[all[i].ID]
-		}
-		if all[i].Tale == nil {
-			all[i].Tale = &engine.Tale{}
-		}
-	}
-	return all, err
+	})
+	return all, lacking, err
 }
 
 func (l *Live) Tales(ids []string) ([]ItemTale, error) {
 	if len(ids) == 1 && l.told.of(ids[0]) {
 		return []ItemTale{{ids[0], l.told.tale}}, nil
 	}
-	return l.talesWhere("id = ANY($2)", texts(ids))
+	all, lacking, err := l.talesWhere("id = ANY($2)", texts(ids))
+	if err != nil {
+		return nil, err
+	}
+	made, err := l.tales(lacking)
+	for _, id := range lacking {
+		if t := made[id]; t != nil {
+			all = append(all, ItemTale{id, t})
+		}
+	}
+	return all, err
 }
 
 func (l *Live) Stood(since time.Time) ([]ItemTale, error) {
-	return l.talesWhere(`id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE `+ofLive+` AND open UNION ALL SELECT id FROM cloud.live_items WHERE `+ofLive+` AND stood > $2
+	all, lacking, err := l.talesWhere(`id = ANY(ARRAY(SELECT id FROM cloud.live_items WHERE `+ofLive+` AND open UNION ALL SELECT id FROM cloud.live_items WHERE `+ofLive+` AND stood > $2
 		UNION ALL SELECT id FROM cloud.live_items i WHERE `+ofLive+` AND ended AND entered > $2 AND `+lacksTale+"))", since)
+	l.Partly = l.Partly || len(lacking) != 0
+	return all, err
 }
 
 func (l *Live) Tagged(tags []string) ([]string, error) {

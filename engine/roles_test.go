@@ -252,7 +252,7 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 			if err := b.MayBring(set, Brought{}, by); err != nil {
 				return err
 			}
-			_, err := b.Bring(set, Brought{}, "", nil, by)
+			_, err := b.Bring(set, Brought{}, "", by)
 			return err
 		}},
 	}

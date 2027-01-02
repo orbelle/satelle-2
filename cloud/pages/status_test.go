@@ -1,7 +1,6 @@
 package pages_test
 
 import (
-	"encoding/json"
 	"regexp"
 	"strings"
 	"testing"
@@ -9,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 )
 
 const standing = home + "status"
@@ -88,7 +88,7 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 	w := newWorld(t)
 	first, last := working(4, "home"), working(5, "nut")
 	gone := func(h *cloud.Host) { h.Gone, h.Serves = true, false }
-	unable := func(h *cloud.Host) { h.Offer = json.RawMessage(`{"items":2,"cannot":"the commit is away"}`) }
+	unable := func(h *cloud.Host) { h.Offer = offertest.Of(`{"items":2,"cannot":"the commit is away"}`) }
 	lacks := func(h *cloud.Host) {
 		h.Offer = offers("2.3.32", "0123abcd", 12, 12, `,"lacks":{"tool quill":"it is not installed"}`)
 	}

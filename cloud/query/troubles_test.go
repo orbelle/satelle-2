@@ -10,13 +10,14 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
 func hostWith(id int64, name, offer string, agents ...cloud.Agent) cloud.Host {
-	return cloud.Host{ID: id, Machine: name, This: id == 1, Prime: id == 1, Serves: true, Seen: noon, Offer: json.RawMessage(offer), Agents: agents}
+	return cloud.Host{ID: id, Machine: name, This: id == 1, Prime: id == 1, Serves: true, Seen: noon, Offer: offertest.Of(offer), Agents: agents}
 }
 
 func scribe(fallback, state string) cloud.Agent {
@@ -47,7 +48,7 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	gone, idle := hostWith(2, "nut", has), hostWith(2, "nut", has)
 	gone.Gone, gone.Serves, idle.Serves = true, false, false
 	off := gone
-	off.Offer = json.RawMessage(`{"stops":true}`)
+	off.Offer = offertest.Of(`{"stops":true}`)
 	scribes := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", has, agents...) }
 	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Working}
 	signedOut := scribe("clerk", cloud.Failing)
@@ -61,6 +62,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		s.Since, s.After, s.Waits = noon.Add(-2*time.Hour), engine.Duration(time.Hour), []string{"sto_a"}
 		return func(f *query.Finder) { f.Stalls = []engine.Stall{s} }
 	}
+	const room = `{"measure":"swap","why":"swap is 60% and the most is 50%"},{"measure":"memory disk /tmp","why":"it is full"}`
+	held := func(by, more string) string { return `{"items":2,"load":{"held":[` + by + `]` + more + `}}` }
 	for name, c := range map[string]struct {
 		hosts   []cloud.Host
 		change  func(*query.Finder)
@@ -68,15 +71,17 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		due     []engine.Action
 		want    string
 	}{
-		"nothing is wrong":                                             {hosts: []cloud.Host{desk}, want: ""},
-		"a machine does not answer":                                    {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
-		"a machine was switched off":                                   {hosts: []cloud.Host{desk, off}, want: ""},
-		"a serve does not run":                                         {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator m2: not serving []"},
-		"a machine cannot work":                                        {hosts: []cloud.Host{desk, hostWith(2, "nut", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator m2: cannot work []"},
-		"no machine takes work":                                        {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator m1: cannot work [sto_a]"},
-		"a tool that no work waits for":                                {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, want: "limit orchestrator tool quill: missing []"},
-		"a tool that work waits for":                                   {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, nowhere: map[string]query.Nowhere{"sto_a": {Needs: []string{"tool quill"}}}, want: "blocker orchestrator tool quill: missing [sto_a]"},
-		"a sign-in":                                                    {hosts: []cloud.Host{hostWith(1, "desk", `{"lacks":{"secret ONE":"it is old"}}`)}, want: "limit orchestrator secret ONE: missing []"},
+		"nothing is wrong":              {hosts: []cloud.Host{desk}, want: ""},
+		"a machine does not answer":     {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator m2: no answer []"},
+		"a machine was switched off":    {hosts: []cloud.Host{desk, off}, want: ""},
+		"a serve does not run":          {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator m2: not serving []"},
+		"a machine cannot work":         {hosts: []cloud.Host{desk, hostWith(2, "nut", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator m2: cannot work []"},
+		"no machine takes work":         {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator m1: cannot work [sto_a]"},
+		"a tool that no work waits for": {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, want: "limit orchestrator tool quill: missing []"},
+		"a tool that work waits for":    {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, nowhere: map[string]query.Nowhere{"sto_a": {Needs: []string{"tool quill"}}}, want: "blocker orchestrator tool quill: missing [sto_a]"},
+		"a sign-in": {hosts: []cloud.Host{hostWith(1, "desk", `{"lacks":{"secret ONE":"it is old"}}`)}, change: func(f *query.Finder) {
+			f.Applied.Sets["v"].Workflows["way"].Steps["shut"] = engine.Step{Command: "shut", Secrets: []string{"ONE"}}
+		}, want: "limit orchestrator secret ONE: missing []"},
 		"a limit with a fallback":                                      {hosts: []cloud.Host{scribes(scribe("clerk", cloud.AtLimit), clerk)}, due: waiting("scribe", "sto_a"), want: "limit nobody scribe: at its limit []"},
 		"a limit with no fallback":                                     {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, due: waiting("scribe", "sto_a"), want: "blocker nobody scribe: at its limit [sto_a]"},
 		"a limit that nothing waits for":                               {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, want: "limit nobody scribe: at its limit []"},
@@ -87,6 +92,9 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		"an agent that fails unneeded":                                 {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, want: "limit orchestrator scribe: unreachable []"},
 		"a shortage of room":                                           {hosts: []cloud.Host{hostWith(1, "desk", `{"items":2,"room":{"items":3,"since":"2026-12-24T11:00:00Z","full":[1]}}`)}, want: "limit nobody short of room []"},
 		"a machine short of memory":                                    {hosts: []cloud.Host{desk, hostWith(2, "nut", `{"items":2,"load":{"number":2,"most":2,"short":{"measure":"free memory","why":"free memory is 7% and the least is 10%","since":"2026-12-24T11:00:00Z"}}}`)}, due: waiting("", "sto_a"), want: "limit orchestrator m2: short of memory []"},
+		"a machine out of swap":                                        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, ""))}, want: "limit orchestrator m2: held back by swap and held back by memory disk /tmp []"},
+		"a machine short of memory and of room":                        {hosts: []cloud.Host{desk, hostWith(2, "nut", held(room, `,"short":{"why":"it is so"}`))}, want: "limit orchestrator m2: short of memory and held back by swap and held back by memory disk /tmp []"},
+		"a machine held back by its load":                              {hosts: []cloud.Host{desk, hostWith(2, "nut", held(`{"measure":"load","why":"it is so"}`, ""))}, want: ""},
 		"a step that no machine can do":                                {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
 		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
 			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
@@ -300,6 +308,8 @@ func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
 		"a limit that somebody joined": {trouble: engine.Trouble{Key: "limit-scribe quill goose", Title: "scribe: at its limit", Machines: one, Until: noon}, wrong: "scribe is at its limit on m2.", mends: itself + "the orchestrator sees whether more is needed."},
 		"no room":                      {trouble: engine.Trouble{Key: "room", Title: "short of room"}, whose: engine.ForNobody, wrong: "Items that are ready wait, for no machine has a free place.", mends: "It ends by itself, and nothing is to be done."},
 		"a standstill":                 {trouble: engine.Trouble{Key: "standstill", Title: "nothing starts: nut leads", Machines: one}, wrong: "Nothing is started, though work is ready and places are free.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
+		"a machine held back by swap":  {trouble: engine.Trouble{Key: "memory-2", Title: "nut: held back by swap", Machines: one}, wrong: "nut is held back by swap.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
+		"a machine that is awaited":    {trouble: engine.Trouble{Key: "pool", Title: "pool: nut has not joined", Reason: "nut took the place of desk"}, wrong: "The machine that takes the place of another in the pool has not joined.", mends: "It is mended once it has joined and passed its machine check."},
 		"a machine short of memory":    {trouble: engine.Trouble{Key: "memory-2", Title: "nut: short of memory", Machines: one}, wrong: "nut is short of memory.", mends: "It ends by itself, and the orchestrator sees whether more is needed."},
 		"a step":                       {trouble: engine.Trouble{Key: "step-sto_a", Title: "Ode: cannot be done", Reason: "it only reads"}, wrong: "No machine can do the work that waits.", mends: "It is mended once the reason below is put right and a machine can do it."},
 		"a full step":                  {trouble: engine.Trouble{Key: "full-open", Title: "open: full", Reason: "12 of 12"}, wrong: "Stories wait to get in at open, which is full.", mends: "It is mended once one there starts or ends."},
@@ -464,8 +474,8 @@ func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
 		"it does not answer":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Gone = true })}, 0, true, true},
 		"it does not serve":       {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Serves = false })}, 0, true, true},
 		"its limit is over":       {[]cloud.Host{desk, nut(func(*cloud.Host) {})}, 2 * time.Hour, true, false},
-		"it has it and works":     {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer, h.Agents = json.RawMessage(has), desk.Agents })}, 0, false, false},
-		"it is switched off":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer = json.RawMessage(`{"stops":true}`) })}, 0, false, false},
+		"it has it and works":     {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer, h.Agents = offertest.Of(has), desk.Agents })}, 0, false, false},
+		"it is switched off":      {[]cloud.Host{desk, nut(func(h *cloud.Host) { h.Offer = offertest.Of(`{"stops":true}`) })}, 0, false, false},
 		"it is taken out":         {[]cloud.Host{desk}, 0, false, false},
 		"the factory has another": {[]cloud.Host{hostWith(1, "desk", silent, other), nut(func(h *cloud.Host) { h.Gone = true })}, 0, false, false},
 	} {
@@ -476,6 +486,212 @@ func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
 		}
 		if got := f.Stays(limit[0]); got != c.limit {
 			t.Errorf("%s: the agent at its limit stays: %t", name, got)
+		}
+	}
+}
+
+func lackingOf(f query.Finder, need string, open []engine.Trouble, nowhere map[string]query.Nowhere) (found engine.Trouble) {
+	for _, t := range f.Troubles(open, nowhere, nil) {
+		if t.Key == query.LackKey(need) {
+			found = t
+		}
+	}
+	return found
+}
+
+func withWay(change func(set *engine.Set, way *engine.Workflow), hosts ...cloud.Host) query.Finder {
+	f := finder(hosts...)
+	set := f.Applied.Sets["v"]
+	set.Gates = map[string]engine.Gate{"sealed": {Command: "seal", Secrets: []string{"ONE"}}}
+	way := set.Workflows["way"]
+	way.Steps["open"] = engine.Step{Command: "open"}
+	if change != nil {
+		change(set, &way)
+	}
+	set.Workflows["way"] = way
+	return f
+}
+
+func namesONE(_ *engine.Set, way *engine.Workflow) {
+	way.Steps["open"] = engine.Step{Command: "open", Secrets: []string{"ONE"}}
+}
+
+func TestAMissingSecretIsAnActionOnlyForMachinesWhoseWorkNamesIt(t *testing.T) {
+	t.Parallel()
+	const old, reads, silent = `{"lacks":{"secret ONE":"it is old"}}`, `{"has":["secret ONE"]}`, `{}`
+	as := func(role string) string { return `{"can_run":["` + role + `"],"lacks":{"secret ONE":"it is old"}}` }
+	desk, nut := func(offer string) cloud.Host { return hostWith(1, "desk", offer) }, func(offer string) cloud.Host { return hostWith(2, "nut", offer) }
+	gives := func(does string, h cloud.Host) cloud.Host {
+		h.Does = does
+		return h
+	}
+	roles := func(change func(*engine.Set, *engine.Workflow)) func(*engine.Set, *engine.Workflow) {
+		return func(set *engine.Set, way *engine.Workflow) {
+			set.CanRun = &engine.CanRun{Roles: []string{"smith", "clerk"}, Workflows: map[string][]string{"smith": {"way"}, "clerk": {"other"}}, Gates: map[string][]string{}}
+			change(set, way)
+		}
+	}
+	step := func(s engine.Step) func(*engine.Set, *engine.Workflow) {
+		return func(_ *engine.Set, way *engine.Workflow) { way.Steps["open"] = s }
+	}
+	gate := func(s engine.Step) func(*engine.Set, *engine.Workflow) {
+		s.Command = "open"
+		return roles(step(s))
+	}
+	const onDesk, onNut, onBoth = "[desk (host 1)]", "[nut (host 2)]", "[desk (host 1) nut (host 2)]"
+	inNeeds := engine.Step{Command: "open", Needs: []string{"sealed"}}
+	waits := map[string]query.Nowhere{"sto_a": {Why: "nobody reads it", Needs: []string{"secret ONE"}}}
+	was := []engine.Trouble{{Key: query.LackKey("secret ONE"), Reason: "m1: it was old"}}
+	for name, c := range map[string]struct {
+		change  func(*engine.Set, *engine.Workflow)
+		hosts   []cloud.Host
+		pool    bool
+		open    []engine.Trouble
+		nowhere map[string]query.Nowhere
+		want    string
+	}{
+		"nothing names it":                          {hosts: []cloud.Host{desk(old), nut(old)}},
+		"a step names it and no machine has a role": {change: namesONE, hosts: []cloud.Host{desk(old), nut(old)}, want: onBoth},
+		"a step of another role":                    {change: roles(namesONE), hosts: []cloud.Host{desk(as("clerk"))}},
+		"a step of its role":                        {change: roles(namesONE), hosts: []cloud.Host{desk(as("smith"))}, want: onDesk},
+		"a role that is not listed":                 {change: roles(namesONE), hosts: []cloud.Host{desk(as("baker"))}},
+		"only one of two has the work":              {change: roles(namesONE), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onNut},
+		"another machine reads it":                  {change: namesONE, hosts: []cloud.Host{desk(reads), nut(old)}, want: onNut},
+		"a gate in needs":                           {change: gate(inNeeds), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onNut},
+		"a gate in gates":                           {change: gate(engine.Step{Gates: [][]string{{"sealed"}}}), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onNut},
+		"a gate before a push":                      {change: gate(engine.Step{BeforePush: []string{"sealed"}}), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onNut},
+		"a gate of a route": {change: roles(func(_ *engine.Set, way *engine.Workflow) {
+			way.Routes = []engine.Route{{Gates: [][]string{{"sealed"}}}}
+		}), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onNut},
+		"a gate that another role lists": {change: roles(func(set *engine.Set, way *engine.Workflow) {
+			way.Steps["open"], set.CanRun.Gates["clerk"] = inNeeds, []string{"sealed"}
+		}), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onDesk},
+		"a step of the prime": {change: roles(step(engine.Step{Command: "open", Prime: true, Secrets: []string{"ONE"}})), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith")), hostWith(3, "attic", old)}, want: onDesk},
+		"the workflow that applies": {change: roles(func(set *engine.Set, way *engine.Workflow) {
+			namesONE(set, way)
+			set.Applies = &engine.Applies{Workflow: "way"}
+		}), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onDesk},
+		"the gate of a look":                             {change: roles(func(_ *engine.Set, way *engine.Workflow) { way.Look = &engine.Look{Gate: "sealed"} }), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onDesk},
+		"the secret of the pool that nobody reads":       {pool: true, hosts: []cloud.Host{desk(old), nut(old)}, want: "[]"},
+		"the secret of the pool that one reads":          {pool: true, hosts: []cloud.Host{desk(old), nut(reads)}, open: was},
+		"the secret of the pool that one may read":       {pool: true, hosts: []cloud.Host{desk(old), nut(silent)}},
+		"the open one of the pool while one may read it": {pool: true, hosts: []cloud.Host{desk(old), nut(silent)}, open: was, want: "[]"},
+		"the pool beside one that is given no secret":    {pool: true, hosts: []cloud.Host{desk(old), gives(staff.Own, nut(silent))}, want: "[]"},
+		"the pool and a step that name it":               {pool: true, change: roles(namesONE), hosts: []cloud.Host{desk(as("clerk")), nut(as("smith"))}, want: onNut},
+		"a story waits for it":                           {hosts: []cloud.Host{desk(old)}, nowhere: waits, want: "[] [sto_a]"},
+	} {
+		f := withWay(c.change, c.hosts...)
+		if c.pool {
+			f.Pool = "ONE"
+		}
+		found, got := lackingOf(f, "secret ONE", c.open, c.nowhere), ""
+		if found.Key != "" {
+			got = fmt.Sprint(found.Machines)
+			if len(found.Items) != 0 {
+				got += " " + fmt.Sprint(found.Items)
+			}
+			if found.Reason == "" {
+				t.Errorf("%s: it gives no reason: %+v", name, found)
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s: it names %q, and not %q", name, got, c.want)
+		}
+		if c.pool && found.Key != "" && c.want == "[]" && found.Follows != "No machine has it, and no work waits for it now" {
+			t.Errorf("%s: it says %q", name, found.Follows)
+		}
+	}
+	f := withWay(namesONE, desk(reads), nut(old), gives(staff.Own, hostWith(3, "attic", silent)))
+	if got := lackingOf(f, "secret ONE", nil, nil).Follows; got != "The work that needs it goes on at m1" {
+		t.Errorf("where one machine reads it the action says %q", got)
+	}
+}
+
+const (
+	noLandlock = "landlock_create_ruleset: function not implemented"
+	noDumpable = "prctl(PR_SET_DUMPABLE): operation not permitted"
+	noMode     = "chmod /opt/satelle: operation not permitted"
+)
+
+func openBy(why, more string) string {
+	return fmt.Sprintf(`{"lacks":{%q:%q%s}`, cloud.KeptApart, why, more)
+}
+
+func TestAMachineThatCannotKeepAgentsApartIsAnActionThatSaysWhatCanBeRead(t *testing.T) {
+	t.Parallel()
+	const (
+		reads, cannot, untried = `},"has":["secret ONE"]`, `,"secret ONE":"it is old"}`, `}`
+		beside                 = " an agent can read the environment of a script, a step or a gate with a secret that runs beside it"
+		script, agent          = " a script can read satelle serve", " an agent can read satelle serve"
+	)
+	desk := func(why, more string) cloud.Host { return hostWith(1, "desk", openBy(why, more)) }
+	idle := desk(noLandlock, reads)
+	idle.Does = staff.Own
+	for name, c := range map[string]struct {
+		change func(*engine.Set, *engine.Workflow)
+		hosts  []cloud.Host
+		want   string
+	}{
+		"only Landlock and no secret in its work":             {hosts: []cloud.Host{desk(noLandlock, reads)}},
+		"only Landlock and a secret that it reads":            {change: namesONE, hosts: []cloud.Host{desk(noLandlock, reads)}, want: "No work stops; on m1" + beside},
+		"only Landlock and a secret that it cannot read":      {change: namesONE, hosts: []cloud.Host{desk(noLandlock, cannot)}},
+		"only Landlock on a machine that is given no secret":  {change: namesONE, hosts: []cloud.Host{idle}},
+		"a secret that the only machine did not try":          {change: namesONE, hosts: []cloud.Host{desk(noLandlock, untried)}, want: "No work stops; on m1" + beside},
+		"a secret that one of two has not said it can read":   {change: namesONE, hosts: []cloud.Host{desk(noLandlock, untried), hostWith(2, "nut", "{}")}},
+		"no new rights can be ruled out":                      {hosts: []cloud.Host{desk("prctl(PR_SET_NO_NEW_PRIVS): operation not permitted", untried)}},
+		"only the call that hides serve":                      {hosts: []cloud.Host{desk(noDumpable, untried)}, want: "No work stops; on m1" + script},
+		"only the mode of the program":                        {hosts: []cloud.Host{desk(noMode, untried)}, want: "No work stops; on m1" + script},
+		"a refusal that nobody knows":                         {hosts: []cloud.Host{desk("moon: it is full", untried)}, want: "No work stops; on m1" + script},
+		"Landlock and the call":                               {hosts: []cloud.Host{desk(noDumpable+"\n"+noLandlock, untried)}, want: "No work stops; on m1" + agent},
+		"Landlock and the mode, and a secret that it reads":   {change: namesONE, hosts: []cloud.Host{desk(noMode+"\n"+noLandlock, reads)}, want: "No work stops; on m1" + beside + "; on m1" + agent},
+		"three machines, each with something else that opens": {change: namesONE, hosts: []cloud.Host{desk(noLandlock, reads), hostWith(2, "nut", openBy(noMode, reads)), hostWith(3, "attic", openBy(noDumpable+"\n"+noLandlock, cannot))}, want: "No work stops; on m1" + beside + "; on m2" + script + "; on m3" + agent},
+	} {
+		if got := lackingOf(withWay(c.change, c.hosts...), cloud.KeptApart, nil, nil).Follows; got != c.want {
+			t.Errorf("%s: it says %q, and not %q", name, got, c.want)
+		}
+	}
+}
+
+func TestAnOpenActionWithoutAGroundEndsAlsoWhileItsMachineIsAway(t *testing.T) {
+	t.Parallel()
+	const reads, cannot = `},"has":["secret ONE"]`, `,"secret ONE":"it is old"}`
+	both := openBy(noLandlock, cannot)
+	was := func(need string) engine.Trouble {
+		return engine.Trouble{Key: query.LackKey(need), Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: need + ": missing",
+			Follows: "No machine has it, and no work waits for it now", Reason: "m1: it is old; m2: it is old", Machines: []string{"desk (host 1)", "nut (host 2)"}}
+	}
+	for name, c := range map[string]struct {
+		change func(*engine.Set, *engine.Workflow)
+		pool   string
+		need   string
+		desk   string
+		nut    string
+		away   bool
+		stays  bool
+	}{
+		"a secret that nothing names":              {need: "secret ONE", desk: both, nut: both},
+		"a secret of the pool that one reads":      {pool: "ONE", need: "secret ONE", desk: openBy(noLandlock, reads), nut: both},
+		"Landlock where nothing names a secret":    {need: cloud.KeptApart, desk: both, nut: both},
+		"Landlock where the secret cannot be read": {change: namesONE, need: cloud.KeptApart, desk: both, nut: both},
+		"a secret that a step names":               {change: namesONE, need: "secret ONE", desk: `{"has":["secret ONE"]}`, nut: both, away: true, stays: true},
+		"Landlock where the secret is read":        {change: namesONE, need: cloud.KeptApart, desk: `{"has":["agents kept from secrets"]}`, nut: openBy(noLandlock, reads), away: true, stays: true},
+		"Landlock before the secret was tried":     {change: namesONE, need: cloud.KeptApart, desk: `{"has":["agents kept from secrets"]}`, nut: openBy(noLandlock, "}"), stays: true},
+	} {
+		for _, away := range []bool{false, true} {
+			if c.away && !away {
+				continue
+			}
+			nut := hostWith(2, "nut", c.nut)
+			nut.Gone, nut.Serves = away, !away
+			f := withWay(c.change, hostWith(1, "desk", c.desk), nut)
+			f.Pool = c.pool
+			open := was(c.need)
+			if found := lackingOf(f, c.need, []engine.Trouble{open}, nil); found.Key != "" {
+				t.Errorf("%s, away %v: it is found again as %+v", name, away, found)
+			}
+			if stays := f.Stays(open); stays != c.stays {
+				t.Errorf("%s, away %v: that it stays is %v", name, away, stays)
+			}
 		}
 	}
 }

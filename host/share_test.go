@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -108,7 +110,7 @@ func (fl *fleet) ready() {
 		known := fl.hosts[0].role.known()
 		return len(known) == len(fl.hosts) && !slices.ContainsFunc(known, func(h cloud.Host) bool {
 			o, _ := offered(h)
-			remote, lacks := o.hasNot([]string{remoteOf("child")})
+			remote, lacks := hasNot(o, []string{remoteOf("child")})
 			return o.Check == nil || o.Check.State == cloud.CheckRuns || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child")) || remote != "" && !lacks
 		})
 	})
@@ -985,6 +987,57 @@ func TestAGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 	}
 }
 
+func TestAGateDoesNotRunWhenItsWorktreeIsMovedAsItBegins(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []engine.Kind{engine.KindCommand, engine.KindAsk, engine.KindCheck, engine.KindCold} {
+		for _, earlier := range []bool{false, true} {
+			name := "the ledger goes on"
+			if earlier {
+				name = "a gate of an earlier revision"
+			}
+			t.Run(string(kind)+", "+name, func(t *testing.T) {
+				t.Parallel()
+				h := newAhead(t)
+				h.upstream("origin", "main")
+				given := h.now
+				if earlier {
+					git(t, h.dir, "reset", "--quiet", "--hard", h.old.ID)
+					given = engine.Revision{ID: h.commit(h.place, "other"), Base: h.now.Base}
+					must(t, h.Book.Revise("sto_1", given, ann))
+				}
+				ran, moved := 0, ""
+				real := h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+					ran++
+					return engine.Report{Verdict: engine.Passed}, nil
+				})
+				h.runners = map[engine.Kind]engine.Runner{kind: stoodIn(func(ctx context.Context, a engine.Action) engine.Report {
+					if earlier {
+						must(t, h.bring(ctx, h.place, engine.Action{Item: "sto_1", Revision: h.now}))
+					} else {
+						h.commit(h.place, "next")
+						must(t, h.Book.Revise("sto_1", h.revision("sto_1"), ann))
+					}
+					moved = h.head()
+					return real.Run(ctx, a)
+				})}
+				p := h.carryOut(t.Context(), engine.Action{Item: "sto_1", Kind: kind, Gate: "seen", Revision: given, Session: "none"})
+				if moved == given.ID || earlier && moved != h.now.ID {
+					t.Fatalf("the worktree was moved from %s to %s", given.ID, moved)
+				}
+				if ran != 0 {
+					t.Fatalf("the gate of %s ran at %s: %+v", given.ID, moved, p)
+				}
+				if earlier && (p.Lost == "" || p.Unfit) {
+					t.Errorf("the gate is not given back to be started again: %+v", p)
+				}
+				if !earlier && (p.Lost != "" || !p.Barred || p.Report.Verdict != engine.Cannot || p.Now == nil || p.Now.ID != moved) {
+					t.Errorf("the gate does not say that the work goes on at %s: %+v", moved, p)
+				}
+			})
+		}
+	}
+}
+
 func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -1008,6 +1061,7 @@ func TestGatesOfAStoryThatBeginWhileAnotherFetchHoldsTheRefAllGetItsCommitAndRun
 			if h.place.commit(t.Context(), commit) != "" {
 				t.Fatal("the commit is there before it is fetched")
 			}
+			must(t, h.Book.Revise("sto_1", engine.Revision{ID: commit, Base: main}, ann))
 			ran := make(chan string, gates)
 			h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
 				if !exists(filepath.Join(h.dir, "elsewhere")) {
@@ -1242,13 +1296,7 @@ func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *
 		said = &cloudtest.Log{}
 		return h, bare, said, func(s string) { said.Write([]byte(s + "\n")) }
 	}
-	missing := func(h *ahead) []string {
-		var o offer
-		if text := h.offerWith(h.t.Context(), nil); text != nil {
-			must(h.t, json.Unmarshal(text, &o))
-		}
-		return o.Missing
-	}
+	missing := func(h *ahead) []string { return h.offerWith(h.t.Context(), nil).Said().Missing }
 	at := func(h *ahead, bare string) string {
 		return git(h.t, bare, "for-each-ref", "--format=%(objectname)", "refs/heads/satelle/*.*")
 	}
@@ -1530,7 +1578,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 		sent := w.offer(t.Context())
 		o, ok := offered(cloud.Host{Offer: sent})
 		if !ok || o.Items != want || i != 0 && o.Load.Number != want {
-			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, sent, want)
+			t.Fatalf("after %d readings the offer is %s, and the number is %d", i+1, offertest.Text(sent), want)
 		}
 	}
 	this := cloud.Host{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true}
@@ -1751,8 +1799,7 @@ func TestAStepThatNoMachineCanDoIsMarkedAndOneThatWaitsForRoomIsNot(t *testing.T
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: !c.off, Offer: text}})
 		who, why, full := w.assign(t.Context(), engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
 		must(t, w.meets("sto_1", why, len(full) != 0))
-		var said offer
-		must(t, json.Unmarshal(w.offer(t.Context()), &said))
+		said := w.offer(t.Context()).Said()
 		if who != "" || !slices.Equal(said.Nowhere, c.want) || strings.HasPrefix(said.Waits["sto_1"], "no machine can do it: ") != (c.want != nil) {
 			t.Errorf("%s: it goes to %q, %v are marked, and it waits for %q", c.name, who, said.Nowhere, said.Waits["sto_1"])
 		}
@@ -1806,8 +1853,7 @@ func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing
 	must(t, w.setJoined(func(*joined) *joined { return &joined{} }))
 	kept := filepath.Join(w.Root, ".git")
 	must(t, os.Rename(kept, kept+"-away"))
-	var behind offer
-	must(t, json.Unmarshal(w.offer(t.Context()), &behind))
+	behind := w.offer(t.Context()).Said()
 	must(t, os.Rename(kept+"-away", kept))
 	for i, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "article"}, ann))
@@ -2152,6 +2198,15 @@ func TestAMachineIsGivenWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
 	if who, why, _ := w.assign(t.Context(), command); who != "host 2" {
 		t.Errorf("a command waits for a secret that its repository may not use: %q %s", who, why)
 	}
+	offers("", "")
+	sent := offertest.Text(hosts[1].Offer)
+	for field, want := range map[string]string{"notes": "", "lacks": "what it offers cannot be read: lacks: "} {
+		hosts[1].Offer = offertest.Of(strings.TrimSuffix(sent, "}") + fmt.Sprintf(`,%q:5}`, field))
+		w.role.know(hosts)
+		if who, why, _ := w.assign(t.Context(), agent); who != map[bool]string{true: "host 2"}[want == ""] || !strings.Contains(why, want) {
+			t.Errorf("when its %s cannot be read, it goes to %q: %s", field, who, why)
+		}
+	}
 }
 
 func (w *trial) besideMachines(names ...string) (all []cloud.Host) {
@@ -2184,7 +2239,7 @@ func TestAStepForThePrimeLeavesTheMachineThatHasTheItem(t *testing.T) {
 			w.story("sto_1", "child")
 			now := w.revision("sto_1")
 			must(t, w.Book.Revise("sto_1", now, ann))
-			w.pushed.Store("sto_1", now.ID)
+			w.pushes("sto_1", now.ID)
 			goes := func(a engine.Action, want string) {
 				t.Helper()
 				if who, why, _ := w.assign(t.Context(), a); who != want {
@@ -2919,6 +2974,112 @@ func TestABalancedPrimeLeavesWorkWhoseCommitIsOnItsWayToADedicatedMachine(t *tes
 		w, _, a := begin(t, offer{Items: 1})
 		w.goes("beside a balanced machine it", a, "host 1", "")
 	})
+}
+
+func TestAStoryIsHandedOutAgainAfterAReportThatCameTooLateToCount(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct{ lead, commits, revised, unlooked bool }{
+		"another machine, a later commit":                               {commits: true},
+		"another machine, a later commit, and no look at the remote":    {commits: true, unlooked: true},
+		"another machine, no commit, and a story revised while on hold": {revised: true},
+		"another machine, no commit":                                    {},
+		"the lead, a later commit":                                      {lead: true, commits: true},
+		"the lead, no commit":                                           {lead: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.apply()
+			w.upstream("origin", "main")
+			w.role.started = true
+			p := w.story("sto_1", "child")
+			must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
+			w.commit(p, "earlier")
+			now := w.recorded("sto_1")
+			w.joinedBy(map[string]offer{"attic": {Items: 9}})
+			share := func() { w.shareWork(t.Context(), func(string) {}, func(do func()) { do() }) }
+			if c.unlooked {
+				w.publish(t.Context(), "sto_1")
+			} else {
+				share()
+			}
+			who := "host 2"
+			if c.lead {
+				who = "host 1"
+			}
+			w.begin("sto_1", who)
+			begun := w.Book.Begun(func(a engine.Action) bool { return a.Item == "sto_1" })
+			if len(begun) != 1 {
+				t.Fatalf("begun is %+v", begun)
+			}
+			a, after := begun[0], now
+			held := func() {
+				must(t, w.Hold("sto_1", "", time.Time{}, "not now", conductor))
+				if c.commits {
+					w.commit(p, "later")
+					after = w.revision("sto_1")
+				}
+			}
+			var r engine.Report
+			if c.lead {
+				r = spread{w.Factory, w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+					held()
+					return engine.Report{Verdict: engine.Passed}, nil
+				})}.Run(t.Context(), a)
+			} else {
+				came := make(chan engine.Report, 1)
+				go func() { came <- spread{f: w.Factory}.Run(t.Context(), a) }()
+				waiting := func() (leases []cloud.Lease) {
+					w.share.mu.Lock()
+					defer w.share.mu.Unlock()
+					for _, e := range w.share.errands {
+						leases = append(leases, e.lease)
+					}
+					return leases
+				}
+				for len(waiting()) == 0 {
+					time.Sleep(time.Millisecond)
+				}
+				held()
+				if c.commits {
+					must(t, p.publish(t.Context(), after.ID))
+					w.goesBack(t.Context(), p, a)
+				}
+				if c.revised {
+					w.commit(p, "revised")
+					now = w.recorded("sto_1")
+					share()
+				}
+				result, err := json.Marshal(parcel{Report: engine.Report{Verdict: engine.Passed}, Now: &after})
+				must(t, err)
+				l := waiting()[0]
+				l.ID, l.Result = 1, string(result)
+				w.share.told(cloud.Beat{}, []cloud.Lease{l}, nil, func(int64) string { return "attic" }, unbarred)
+				r = <-came
+			}
+			if r.Lost != "" || r.Now == nil || r.Now.ID != after.ID || c.commits == (after.ID == a.Revision.ID) {
+				t.Fatalf("the report is %+v, and the step left %+v", r, after)
+			}
+			var refused engine.Refusal
+			if err := w.Book.Finish(engine.Result{Item: a.Item, Visit: a.Visit, Attempt: a.Attempt, Revision: a.Revision.ID, After: r.Now, Report: r}, satelle); !errors.As(err, &refused) {
+				t.Fatalf("the late report counts: %v", err)
+			}
+			w.goesBack(t.Context(), p, engine.Action{Item: "sto_1", Revision: now})
+			must(t, w.Unhold("sto_1", "now", conductor))
+			if !c.unlooked {
+				share()
+			}
+			due, err := w.Book.Due()
+			must(t, err)
+			i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" })
+			if i < 0 || due[i].Revision.ID != now.ID || due[i].Attempt <= a.Attempt {
+				t.Fatalf("due is %+v, and not a new attempt at %s", due, now.ID)
+			}
+			w.goes("the story", due[i], "host 2", "")
+			w.goes("work that takes the story along", engine.Action{Item: "sto_2", Step: "first", Kind: engine.KindCommand,
+				Carries: []engine.Carried{{Item: "sto_1", Revision: now}}}, "host 2", "")
+		})
+	}
 }
 
 func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testing.T) {

@@ -251,13 +251,30 @@ func (r Running) All() []RunningValue {
 	})
 }
 
-func (r Running) takenBack() (changes []RunningChange) {
+func (r Running) endedBy(was, now *Set) (changes []RunningChange) {
 	for _, v := range r.All() {
-		if (RunningKey{Name: v.Key}).InMachinesFile() {
+		if was.inMachinesFile(v.Key, v.Machine) != now.inMachinesFile(v.Key, v.Machine) {
 			changes = append(changes, RunningChange{Key: v.Key, Machine: v.Machine, From: v.Value})
 		}
 	}
 	return changes
+}
+
+func (s *Set) inMachinesFile(key, machine string) string {
+	numbers := s.MaxStories
+	switch key {
+	case RunningType:
+		return s.MachineTypes[machine]
+	case RunningHeavy:
+		numbers = s.HeavyGates
+	case RunningMax:
+	default:
+		return ""
+	}
+	if n, written := numbers[machine]; written {
+		return strconv.Itoa(n)
+	}
+	return ""
 }
 
 func (r Running) Machines() (names []string) {

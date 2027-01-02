@@ -12,11 +12,14 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2"
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
 )
 
 var usage = `satelle COMMAND
+
+Read first what a factory is made of and how it works, on one short page: satelle help factory
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
@@ -24,16 +27,18 @@ var usage = `satelle COMMAND
                                     make this git repository a factory; --from starts it with the committed
                                     .satelle folder of another one, a folder or a git address;
                                     --folder names the folder of the source in which that .satelle stands;
-                                    it also does "install brief" for each agent program that has it
+                                    it also does "install hooks", and makes the factory where a file of hooks
+                                    has to be left as it is
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs;
                                     where can_run gives roles, each workflow has to be in a role;
                                     the role lead hands out the work, and orchestrator is still read for it;
                                     a role can also list a gate, which has to be there;
+                                    can_run.about gives a listed role one line on what it is for, which satelle role says;
                                     a workflow that a machine leaves to others has to be there and needs a time;
-                                    pool names the command that starts and stops machines, the secret it needs and
-                                    how long a machine may be idle
+                                    pool names the command that starts, stops and replaces machines, the secret it
+                                    needs and how long a machine may be idle
   newer [--revision REVISION] [FILE]
                                     list what changed in the source of this factory since the commit that
                                     satelle.toml names, and whether each file was changed here too; with FILE print
@@ -242,6 +247,13 @@ var usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
+  role [NAME | --machine [MACHINE]]
+                                    what the roles of machines are for, and which this machine has; with NAME what a
+                                    machine with that role does, what it does not do and why, and what it takes; with
+                                    --machine which roles MACHINE has, or this one, where they come from, what it takes
+                                    and leaves, and what it joined for, which is something else than a role: the word lead
+                                    is in both. It makes no state and starts no agent, and works in a checkout of each
+                                    repository that a factory given to the service of this machine names
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
                                     the web, with the detail; where the factory names a pool, also its machines
   log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
@@ -251,9 +263,11 @@ var usage = `satelle COMMAND
                                     the story, or of the factory, from its git remote into the checkout, as origin/main;
                                     it pushes nothing, and takes no address; on a machine started with worker --start
                                     satelle serve fetches, and the command gets no sign-in
-  brief                             for an agent session that opens here: which factory this is, what waits for the
+  brief [--hook PROGRAM]            for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
-                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts
+                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts;
+                                    --hook is for a hook of PROGRAM, whose input it reads on standard input, and prints
+                                    the brief in the form that PROGRAM takes from it
   query [QUESTION] [--follow | --wait TIME]
                                     answer a question in JSON, given as one argument or on standard input, with one
                                     line of JSON; --follow goes on with a line for each change, until it is ended;
@@ -261,13 +275,20 @@ var usage = `satelle COMMAND
   query --server QUESTION           put a question to the server that this factory has joined, which answers it from its
                                     own rows, with at most 500 rows of a part, and print the answer in one line
   query --parts                     the parts that a question can name, and the fields of each
+  install hooks                     put every hook that satelle has for each agent program into its files in this
+                                    repository, or renew it; it names the line by which git ignores such a file
+  github [connect | remove REPOSITORY | disconnect]
+                                    say what this factory has at GitHub and what it lacks, and for each missing thing the
+                                    next command or the address that a person opens; connect adds its own repository and
+                                    those of its configuration, and takes none away; remove takes the one named
+                                    OWNER/NAME out; disconnect ends the connection; each needs the right manage
   services                          ask the server that this factory has joined how each copy of its services does, whether
                                     satelle-hub answers and how far the live data of the factory is behind; it changes
                                     nothing; it ends with 0 when all is well, with 3 when a service has no copy that is
                                     heard, a copy that is heard has no database that answers, or satelle-hub does not
                                     answer, and with 1 when the server could not be asked
 ` + briefUsage() + ownsUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
-  help, -h, --help                  list the commands
+  help [factory], -h, --help        list the commands; with factory print the page on what a factory is made of
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
@@ -315,6 +336,9 @@ type call struct {
 }
 
 func main() {
+	if host.IsGh(os.Args[0]) {
+		os.Exit(host.Gh(os.Args[1:]))
+	}
 	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
 		os.Exit(host.Keep(os.Args[2:]))
 	}
@@ -450,7 +474,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func endsSoon(name string) bool {
 	_, does := commands[name]
-	return does && name != "serve" || name == "query" || name == "brief"
+	return does && name != "serve" || name == "query" || name == "brief" || name == "role"
 }
 
 func (c call) endedByForce() (done func()) {
@@ -559,19 +583,26 @@ func version() string {
 }
 
 func form() string {
+	if Build == released {
+		return host.StateForm()
+	}
 	program, err := os.Executable()
-	if err != nil || Build == released {
+	if err != nil {
 		return version()
 	}
 	info, err := os.Stat(program)
 	if err != nil {
 		return version()
 	}
-	return fmt.Sprintf("%s, %d bytes of %s", version(), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano))
+	return fmt.Sprintf("%s, %d bytes of %s", host.StateForm(), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano))
 }
 
 func (c call) help() error {
-	_, err := fmt.Fprint(c.out, usage)
+	text := usage
+	if slices.Equal(c.args, []string{"factory"}) {
+		text = satelle.FactoryPage
+	}
+	_, err := fmt.Fprint(c.out, text)
 	return err
 }
 
@@ -590,7 +621,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding", "exception"}
+var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding", "exception", "install"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -618,11 +649,13 @@ var outside = map[string]func(call, string) error{
 	"service drop":    call.serviceDrop,
 	"service run":     call.serviceRun,
 	"brief":           call.brief,
+	installHooks:      call.installHooks,
+	"role":            call.role,
 	installBrief:      call.installBrief,
 	installOwns:       call.installOwns,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch", "github"}
 
 var wholeLedger = []string{"serve", "join"}
 
@@ -680,6 +713,7 @@ var commands = map[string]command{
 	"machine tools":     {0, 0, call.machineTools},
 	"machine changed":   {3, -1, call.machineChanged},
 	"fetch":             {0, 1, call.fetch},
+	"github":            {0, 2, call.github},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"lead":              {1, 1, call.lead},

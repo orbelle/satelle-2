@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 func (w *world) in(dir string, env []string, name string, args ...string) (out, fault string, err error) {
@@ -45,7 +47,6 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	asks := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
 	w.serve()
-	lack := w.lackIsListed()
 	w.action(asks)
 	w.stop()
 	other := w.story("Part other", part("other", "2", "2"), `repository = "child"`, `source = "shop"`)
@@ -55,8 +56,9 @@ func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 
 	said := w.brief(w.factory)
 	w.contains(said, "Satelle factory trial, in "+w.factory, "satelle ask ITEM FILE", "stands under Actions",
-		`kind = "do"`, "done, cannot, back", `kind = "decide"`, "none, back", `kind = "allow"`, "once, always, no, back")
-	w.inOrder(said, fmt.Sprintf("Waits for the orchestrator: %d\n", 1+lack), "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
+		`kind = "do"`, "done, cannot, back", `kind = "decide"`, "none, back", `kind = "allow"`, "once, always, no, back",
+		"\nsatelle role says what the roles of machines are for, and why; this machine: lead, leads now\n")
+	w.inOrder(said, "Waits for the orchestrator: 1\n", "- "+asks+" plan: Part asked: action ", "decide: Which part\n",
 		"Messages to the orchestrator without an answer", ": 1\n", "- "+told+" about "+asks+" from ", ": Take the red one\n",
 		"from outside without an answer", ": 1\n", "- "+other+": Part other: 1 new, the last from eve@shop.example by mail\n")
 	linked := filepath.Join(filepath.Dir(w.factory), "linked")
@@ -104,12 +106,20 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 		}
 		return s
 	}
-	said := briefOf(status(200, 50), "/factory", words)
+	many := status(200, 50)
+	many.CanRun = &host.CanRun{Takes: &engine.RoleWork{}}
+	for i := range 200 {
+		many.CanRun.Roles = append(many.CanRun.Roles, fmt.Sprintf("role-%d", i))
+	}
+	said := briefOf(many, "/factory", words)
 	if n := utf8.RuneCountInString(said); n > 8000 {
 		t.Errorf("the brief has %d characters", n)
 	}
 	if !strings.Contains(said, words) || !strings.Contains(said, "once, always, no, back") {
 		t.Errorf("the words of the factory or how to ask are cut:\n%s", said)
+	}
+	if line := regexp.MustCompile(`(?m)^satelle role says .*this machine: lead, leads now, can run role-0, .*…$`).FindString(said); line == "" || utf8.RuneCountInString(line) > 300 {
+		t.Errorf("the line on the role of a machine with many is %q:\n%s", line, said)
 	}
 	lists := regexp.MustCompile(`(?m)^.*: (\d+)\n((?:- .*\n)+)and (\d+) more: satelle status$`).FindAllStringSubmatch(said, -1)
 	if len(lists) != 3 {
@@ -172,6 +182,13 @@ func (w *world) harness(dir string) (h harness) {
 	return h
 }
 
+func (w *world) onPath() []string {
+	env := slices.Clone(w.env)
+	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
+	env[i] = "PATH=" + filepath.Dir(w.program) + ":" + strings.TrimPrefix(env[i], "PATH=")
+	return env
+}
+
 func TestTheInstalledHookGivesTheBriefAtTheStartAndAfterCompaction(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -189,12 +206,60 @@ func TestTheInstalledHookGivesTheBriefAtTheStartAndAfterCompaction(t *testing.T)
 	if len(groups) != 1 || groups[0].Matcher != nil || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Type != "command" {
 		t.Fatalf("at the start of a session run %+v", groups)
 	}
-	env := append(slices.Clone(w.env), "CLAUDECODE=1")
-	i := slices.IndexFunc(env, func(e string) bool { return strings.HasPrefix(e, "PATH=") })
-	env[i] = "PATH=" + filepath.Dir(w.program) + ":" + strings.TrimPrefix(env[i], "PATH=")
-	out, fault, err := w.in(w.factory, env, "sh", "-c", groups[0].Hooks[0].Command)
+	out, fault, err := w.in(w.factory, append(w.onPath(), "CLAUDECODE=1"), "sh", "-c", groups[0].Hooks[0].Command)
 	if err != nil || out != w.brief(w.factory) || !strings.Contains(out, "satelle ask ITEM FILE") {
 		t.Errorf("the hook gives the session: %v\n%s%s", err, out, fault)
+	}
+}
+
+func TestTheInstalledHookOfAgyGivesASessionTheBriefOnceAndASubagentNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("claude", "install", "brief")
+	ofClaude := filepath.Join(w.factory, ".claude/settings.json")
+	file := filepath.Join(w.factory, ".agents/hooks.json")
+	holds := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		w.must(err)
+		return string(data)
+	}
+	before := holds(ofClaude)
+	said := w.ok("agy", "install", "brief")
+	w.contains(said, "wrote "+file, "commit that file")
+	if strings.Contains(said, "compacted") {
+		t.Errorf("it says that the brief comes again:\n%s", said)
+	}
+	made := holds(file)
+	w.contains(w.ok("agy", "install", "brief"), file, "nothing to change")
+	if holds(file) != made || holds(ofClaude) != before {
+		t.Errorf("run again, or for another program, it changed a file:\n%s\n%s", holds(file), holds(ofClaude))
+	}
+	var hooks map[string]map[string][]struct{ Type, Command string }
+	w.must(json.Unmarshal([]byte(made), &hooks))
+	starts := hooks["satelle"]["SessionStart"]
+	if len(hooks) != 1 || len(hooks["satelle"]) != 1 || len(starts) != 1 || starts[0].Type != "command" {
+		t.Fatalf("the hooks of agy are\n%s", made)
+	}
+	hook := func(conversation, root string) string {
+		t.Helper()
+		out, fault, err := w.in(filepath.Dir(file), w.onPath(), "sh", "-c", `printf '{"conversationId":"%s","rootConversationId":"%s"}' "$1" "$2" | { `+starts[0].Command+`; }`, "sh", conversation, root)
+		if err != nil || fault != "" {
+			t.Fatalf("the hook ends with %v\n%s", err, fault)
+		}
+		return out
+	}
+	var given struct {
+		InjectSteps []struct {
+			SystemMessage struct{ SystemMessage string }
+		}
+	}
+	w.must(json.Unmarshal([]byte(hook("a", "a")), &given))
+	if len(given.InjectSteps) != 1 || given.InjectSteps[0].SystemMessage.SystemMessage != w.brief(w.factory) {
+		t.Errorf("the hook gives a session %+v", given)
+	}
+	if out := hook("b", "a"); out != "" {
+		t.Errorf("the hook gives a subagent\n%s", out)
 	}
 }
 
@@ -226,7 +291,7 @@ func TestCheckNamesDeadHooksUntilTheyAreReplaced(t *testing.T) {
 	}
 }
 
-func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
+func TestANewFactoryHasEveryHookOfEachProgram(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	source := w.factory
@@ -261,7 +326,7 @@ func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
 		}
 		before := held()
 		if len(before) == 0 {
-			t.Errorf("%s: no program has the brief:\n%s", x.name, out)
+			t.Errorf("%s: no program has a hook:\n%s", x.name, out)
 		}
 		for name := range before {
 			if strings.HasPrefix(name, "deep/") {
@@ -269,11 +334,11 @@ func TestANewFactoryHasTheBriefForEachProgram(t *testing.T) {
 			}
 			w.contains(out, "wrote "+filepath.Join(w.factory, name)+":")
 		}
-		for _, program := range host.Briefed() {
-			w.contains(w.ok(program, "install", "brief"), "nothing to change")
+		if said := w.ok("install", "hooks"); !strings.Contains(said, "nothing to change") || strings.Contains(said, "wrote ") {
+			t.Errorf("%s: after init, install hooks says\n%s", x.name, said)
 		}
 		if after := held(); !maps.Equal(after, before) {
-			t.Errorf("%s: the commands made of\n%v\nthis:\n%v", x.name, before, after)
+			t.Errorf("%s: install hooks made of\n%v\nthis:\n%v", x.name, before, after)
 		}
 	}
 }
@@ -295,6 +360,25 @@ func TestInitKeepsWhatOthersWroteInTheSettingsOfAProgram(t *testing.T) {
 		if stop := hooks["Stop"]; len(stop) != 1 || len(stop[0].Hooks) != 1 || stop[0].Hooks[0].Type != "command" || stop[0].Hooks[0].Command != "./mine.sh" || len(hooks["SessionStart"]) != 1 {
 			t.Errorf("%s: the hooks are\n%s", name, data)
 		}
+	}
+}
+
+func TestInitMakesTheFactoryAndNamesTheLineByWhichGitIgnoresItsHooks(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	source := w.factory
+	for name, args := range map[string][]string{"alone": {"init"}, "from": {"init", "--from", source}} {
+		w.fresh(name)
+		ignores := filepath.Join(w.factory, ".gitignore")
+		w.write(ignores, "/bin/\n.claude/\n")
+		made := w.ok(args...)
+		_, says, found := strings.Cut(w.ok("install", "hooks"), "git ignores ")
+		says, _, _ = strings.Cut(says, "\nnothing to change")
+		if !found || !strings.Contains(made, "git ignores "+says) {
+			t.Errorf("%s: init does not say %q:\n%s", name, says, made)
+		}
+		w.contains(made, "git ignores "+filepath.Join(w.factory, ".claude/settings.json"), "line 2 of "+ignores+" is .claude/\n")
+		w.file("satelle.toml")
 	}
 }
 
@@ -322,7 +406,7 @@ func TestInitMakesTheFactoryAndNamesTheSettingsItLeaves(t *testing.T) {
 				w.must(os.Symlink(target, at))
 			}
 			out := w.ok(args...)
-			if !regexp.MustCompile(`(?m)^wrote no brief for claude into `+regexp.QuoteMeta(file)+`: \S`).MatchString(out) || strings.Contains(out, "wrote "+file) {
+			if !regexp.MustCompile(`(?m)^the hooks of claude are not installed in `+regexp.QuoteMeta(file)+`: \S`).MatchString(out) || strings.Contains(out, "wrote "+file) {
 				t.Errorf("%s, %s: init says\n%s", name, way, out)
 			}
 			if w.file("satelle.toml") == "" || w.file(".gitignore") == "" {
@@ -352,6 +436,7 @@ func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
 	w.git(w.factory, "init", "--quiet")
 	w.ok("init")
 	w.must(os.RemoveAll(filepath.Join(w.factory, ".claude")))
+	w.must(os.RemoveAll(filepath.Join(w.factory, ".agents")))
 	w.write(w.path("scripts/build"), "#!/bin/sh\n")
 	w.must(os.Chmod(w.path("scripts/build"), 0o755))
 	w.write(w.path("workflows/small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"build\"\npass = \"last\"\n[steps.last]\nend = true\n[[workflows.rule]]\nworkflow = \"small\"\n")
@@ -367,8 +452,10 @@ func TestCheckNamesWhatAFactoryLacksOfTheBriefUntilItIsThere(t *testing.T) {
 	}
 	installs := func(dir string) {
 		t.Helper()
-		if out, fault, err := w.in(dir, w.env, w.program, "claude", "install", "brief"); err != nil {
-			t.Fatalf("%v\n%s%s", err, out, fault)
+		for _, program := range host.Briefed() {
+			if out, fault, err := w.in(dir, w.env, w.program, program, "install", "brief"); err != nil {
+				t.Fatalf("%v\n%s%s", err, out, fault)
+			}
 		}
 	}
 	says(w.factory, withoutBrief(w.factory))
@@ -401,7 +488,7 @@ func TestCheckAsksTheServerNothingForWhatTheBriefLacks(t *testing.T) {
 	if before == 0 {
 		t.Fatal("the machine did not reach the server that counts")
 	}
-	w.contains(w.ok("check"), withoutBrief(w.factory))
+	w.contains(w.ok("check"), withoutAnyBrief(w.factory))
 	if after := asked.Load(); after != before {
 		t.Errorf("check asked the server %d times", after-before)
 	}
@@ -414,10 +501,129 @@ func TestAnAgentThatSatelleStartsGetsNoBrief(t *testing.T) {
 	w.serve()
 	w.at("done", id)
 	w.stop()
-	if said := w.read("briefed"); said != "ended with 0\nended with 0\n" {
+	if said := w.read("briefed"); said != strings.Repeat("ended with 0\n", 4) {
 		t.Errorf("the agent of a step was told\n%s", said)
 	}
 	if said := w.brief(w.factory); !strings.Contains(said, "satelle ask ITEM FILE") {
 		t.Errorf("a session that a person opens is told\n%s", said)
 	}
+}
+
+const piFile = ".pi/extensions/satelle-brief.js"
+
+const standInForPi = `import("data:text/javascript;base64," + %q).then(extension => {
+	window.handlers = {};
+	window.entries = [];
+	window.notes = [];
+	window.asked = null;
+	extension.default({
+		on: (event, handler) => (handlers[event] ||= []).push(handler),
+		exec: (program, args) => new Promise(answer => { window.answer = answer; window.asked = [program, ...args]; }),
+		sendMessage: (message, options) => entries.push({type: "custom_message", ...message, ...options}),
+	});
+	window.fire = event => {
+		window.over = false;
+		const ctx = {sessionManager: {buildContextEntries: () => [...entries]}, ui: {notify: (text, kind) => notes.push(kind + ": " + text)}};
+		Promise.all(handlers[event].map(handler => handler({type: event}, ctx))).then(() => { window.over = true; });
+	};
+	return Object.keys(handlers).sort().map(event => event + " " + handlers[event].length);
+})`
+
+func TestASessionOfPiGetsTheBriefOnceBeforeItsFirstAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("claude", "install", "brief")
+	w.ok("pi", "install", "brief")
+	text, err := os.ReadFile(filepath.Join(w.factory, piFile))
+	w.must(err)
+	c := browsertest.NewChromium(t)
+	var events []string
+	c.Run(fmt.Sprintf(standInForPi, base64.StdEncoding.EncodeToString(text)), &events)
+	if !slices.Equal(events, []string{"session_compact 1", "session_start 1"}) {
+		t.Errorf("it listens to %q", events)
+	}
+	type message struct {
+		Content     string
+		TriggerTurn *bool
+	}
+	fire := func(event, dir, program string) (ran int, has []message, notes []string) {
+		t.Helper()
+		c.Run(fmt.Sprintf("fire(%q)", event), nil)
+		for {
+			var asked []string
+			c.Wait("over || asked")
+			c.Run("asked", &asked)
+			if asked == nil {
+				break
+			}
+			ran++
+			if !slices.Equal(asked, []string{"satelle", "brief"}) {
+				t.Fatalf("it runs %q", asked)
+			}
+			out, fault, err := w.in(dir, w.env, program, asked[1:]...)
+			if err != nil && fault == "" {
+				fault = err.Error()
+			}
+			result, err := json.Marshal(map[string]any{"stdout": out, "stderr": fault, "killed": false})
+			w.must(err)
+			c.Run(fmt.Sprintf("(asked = null, answer(%s))", result), nil)
+		}
+		c.Run("entries", &has)
+		c.Run("notes", &notes)
+		return ran, has, notes
+	}
+	brief := w.brief(w.factory)
+	for _, step := range []struct {
+		when, before, event string
+		runs                int
+	}{
+		{"at the start", "", "session_start", 1},
+		{"resumed with the brief in it", "", "session_start", 0},
+		{"compacted with the brief kept", "", "session_compact", 0},
+		{"compacted without the brief", "entries.length = 0", "session_compact", 1},
+	} {
+		if step.before != "" {
+			c.Run(step.before, nil)
+		}
+		ran, has, notes := fire(step.event, w.factory, w.program)
+		if ran != step.runs || len(notes) != 0 || len(has) != 1 || has[0].Content != brief || has[0].TriggerTurn == nil || *has[0].TriggerTurn {
+			t.Errorf("%s satelle ran %d times, it is warned of %q and the session has %+v", step.when, ran, notes, has)
+		}
+	}
+	c.Run("entries.length = 0", nil)
+	if _, has, notes := fire("session_start", w.child, w.program); len(has) != 0 || len(notes) != 0 {
+		t.Errorf("outside of a factory the session has %+v and is warned of %q", has, notes)
+	}
+	if _, has, notes := fire("session_start", w.factory, filepath.Join(w.stage, "missing")); len(has) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "no such file") {
+		t.Errorf("without the program the session has %+v and is warned of %q", has, notes)
+	}
+}
+
+func TestInstallingTheBriefForPiWritesOneFileAndASecondRunNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("claude", "install", "brief")
+	w.commit(w.factory, "The brief for another program")
+	file := filepath.Join(w.factory, piFile)
+	w.contains(w.ok("pi", "install", "brief"), "wrote "+file, "commit that file")
+	if changed := w.git(w.factory, "status", "--porcelain", "--untracked-files=all"); changed != "?? "+piFile {
+		t.Errorf("it changed\n%s", changed)
+	}
+	first, err := os.Stat(file)
+	w.must(err)
+	w.contains(w.ok("pi", "install", "brief"), "nothing to change", file)
+	second, err := os.Stat(file)
+	w.must(err)
+	if !os.SameFile(first, second) || !first.ModTime().Equal(second.ModTime()) {
+		t.Error("the second run wrote the file again")
+	}
+}
+
+func TestAProgramThatOnlyGetsTheBriefIsStillNoAgent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.ok("pi", "install", "brief")
+	w.ok("check")
+	w.edit("agents.toml", `program = "claude"`, `program = "pi"`)
+	w.refused(`.program is "pi", which Satelle has no adapter for`, "check")
 }

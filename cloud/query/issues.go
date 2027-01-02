@@ -61,6 +61,7 @@ type Finder struct {
 	Hosts   []cloud.Host
 	Full    *engine.Full
 	Stalls  []engine.Stall
+	Pool    string
 	At      time.Time
 }
 

@@ -102,6 +102,7 @@ type Pages struct {
 	source  Source
 	site    Site
 	mux     *http.ServeMux
+	firsts  map[string]bool
 	watches watches
 }
 
@@ -190,54 +191,54 @@ type build func(k *kept, r *http.Request) (title string, content any, found bool
 
 func New(source Source, site Site) *Pages {
 	mux := http.NewServeMux()
-	h := &Pages{source: source, site: site, mux: mux, watches: watches{of: map[watched]*watch{}}}
+	h := &Pages{source: source, site: site, mux: mux, firsts: map[string]bool{}, watches: watches{of: map[watched]*watch{}}}
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
 	mux.HandleFunc("GET "+Root+"switch", h.switching)
 	mux.HandleFunc("GET "+Root+"{factory}/to/{page}", h.toPage)
-	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.first("now", h.page("now", active)), h.own("own", engine.RightFollow, h.ownList))))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.first("now", h.page("now", active)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/{$}"), h.front(h.either(h.first("now", h.page("now", active)), h.own("own", engine.RightFollow, h.ownList))))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atNow), h.first("now", h.page("now", active)))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues, h.toActions)
-	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues+"/{issue}", h.first("item", h.issue))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.first("inbox", h.page("inbox", inbox)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atProcess, h.first("process", h.page("process", process)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atIssues+"/{issue}"), h.first("item", h.issue))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atInbox), h.first("inbox", h.page("inbox", inbox)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atProcess), h.first("process", h.page("process", process)))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
-	mux.HandleFunc("GET "+Root+"{factory}/"+atActions, h.first("view", h.page("view", actions)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atActions), h.first("view", h.page("view", actions)))
 	for _, kind := range []string{engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.toFilter(kind))
 	}
 	for _, kind := range []string{engine.InBefore, engine.InStart} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"/{name}", h.toFilter(kind))
 	}
-	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}", h.first("item", h.demand))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atActions+"/{item}"), h.first("item", h.demand))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atActions+"/{item}/clear", h.clear)
-	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}/{number}", h.first("asking", h.page("asking", asks)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atQueues+"/{name}", h.first("item", h.page("item", queueView)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atActions+"/{item}/{number}"), h.first("asking", h.page("asking", asks)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atQueues+"/{name}"), h.first("item", h.page("item", queueView)))
 	for _, at := range []string{atAgents, atEpics, atPerformance, atWorkflows, atTasks} {
-		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.first("item", h.page("item", views(at))))
+		mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+at+"/{key}"), h.first("item", h.page("item", views(at))))
 	}
-	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines+"/{key}", h.toTask(h.first("item", h.page("item", views(atMachines)))))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atMachines+"/{key}"), h.toTask(h.first("item", h.page("item", views(atMachines)))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules+"/{key}", h.toTask(func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) }))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers+"/{key}", h.first("item", h.managed(h.members)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack+"/{key}", h.first("item", h.manages(h.slack)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.first("machines", h.page("machines", plants)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atMembers+"/{key}"), h.first("item", h.managed(h.members)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atSlack+"/{key}"), h.first("item", h.manages(h.slack)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atMachines), h.first("machines", h.page("machines", plants)))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules, h.toTasks)
-	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.first("agents", h.page("agents", crew)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers, h.first("members", h.managed(h.members)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atAgents), h.first("agents", h.page("agents", crew)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atMembers), h.first("members", h.managed(h.members)))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack, h.first("slack", h.manages(h.slack)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atSlack), h.first("slack", h.manages(h.slack)))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atSlack, h.manages(h.changeSlack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atGitHub, h.manages(h.github))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atGitHub, h.manages(h.changeGitHub))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.first("status", h.page("status", health)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.first("epics", h.page("epics", aims)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.first("performance", h.page("performance", performance)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atWorkflows, h.first("workflows", h.page("workflows", workflows)))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atTasks, h.first("tasks", h.page("tasks", tasks)))
-	mux.HandleFunc("GET "+Root+"{factory}/stories", h.search(h.first("stories", h.page("stories", h.stories))))
-	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.first("story", h.page("story", story)), h.own("own-story", engine.RightFollow, h.ownStory)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atStatus), h.first("status", h.page("status", health)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atEpics), h.first("epics", h.page("epics", aims)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atPerformance), h.first("performance", h.page("performance", performance)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atWorkflows), h.first("workflows", h.page("workflows", workflows)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/"+atTasks), h.first("tasks", h.page("tasks", tasks)))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/stories"), h.search(h.first("stories", h.page("stories", h.stories))))
+	mux.HandleFunc(h.comesFirst("GET "+Root+"{factory}/stories/{item}"), h.either(h.first("story", h.page("story", story)), h.own("own-story", engine.RightFollow, h.ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", engine.RightFollow, h.ownAct)))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))

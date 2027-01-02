@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -113,7 +114,7 @@ func TestWhenAnAgentAtItsLimitIsAskedAgainAndWhere(t *testing.T) {
 		at(3, "placed", func(h *hearing) { h.host.Does = "watch" }),
 		at(4, "placed", func(h *hearing) { h.offer.Has = nil }),
 		at(5, "placed", func(h *hearing) { h.offer.Lacks[agentOf("placed")] = "cannot: Not logged in" }),
-		at(6, "placed", func(h *hearing) { h.host.Offer = json.RawMessage(`{"cannot":"it has no factory"}`) }),
+		at(6, "placed", func(h *hearing) { h.host.Offer = offertest.Of(`{"cannot":"it has no factory"}`) }),
 		at(7, "placed", func(h *hearing) { h.offer.Absent = []string{"placed"} }),
 	}
 	is("where none can", look("placed", a, 61*time.Minute, never...))
@@ -176,9 +177,8 @@ func TestAMachineWithoutTheProgramOfAnAgentAtItsLimitIsNotToAskIt(t *testing.T) 
 		must(t, w.Book.Note(engine.OpLimitSaid, "", engine.LimitSaid{AtMachine: of, Until: time.Now().Add(100 * time.Hour), Named: true}, satelle))
 	}
 	must(t, w.learn(t.Context()))
-	text := w.offer(t.Context())
-	var o offer
-	must(t, json.Unmarshal(text, &o))
+	sent := w.offer(t.Context())
+	o := sent.Said()
 	if !slices.Contains(o.Has, agentOf("here")) || !slices.Contains(o.Has, agentOf("lost")) {
 		t.Fatalf("at their limit the machine offers %v", o.Has)
 	}
@@ -191,7 +191,7 @@ func TestAMachineWithoutTheProgramOfAnAgentAtItsLimitIsNotToAskIt(t *testing.T) 
 	}
 	is("this machine", cloud.Host{Machine: "nut", This: true}, 1)
 	t.Setenv("PATH", path)
-	is("another machine", cloud.Host{ID: 2, Machine: "box", Serves: true, Offer: text}, 2)
+	is("another machine", cloud.Host{ID: 2, Machine: "box", Serves: true, Offer: sent}, 2)
 }
 
 func limitedAgents(model string) string {

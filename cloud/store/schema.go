@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"strings"
@@ -704,7 +703,7 @@ CREATE TABLE cloud.forms (
 	layout text NOT NULL,
 	since timestamptz NOT NULL DEFAULT clock_timestamp()
 );
-` + formsOf("1-8f9ac5e8370d7291", "1-07d280ffec38753e", "1-db212948e100c5cc", "1-682eebb1f98dd3bd")}, {Lowest: 2, Rights: contentRights, Tables: `
+`}, {Lowest: 2, Rights: contentRights, Tables: `
 ALTER TABLE cloud.states ADD COLUMN menu bytea, ADD COLUMN until timestamptz NOT NULL DEFAULT 'epoch';
 CREATE TABLE cloud.state_rows (
 	factory bigint NOT NULL,
@@ -935,22 +934,14 @@ BEGIN
 END $$;
 `}, {Lowest: 2, Rights: sectionRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN gave boolean NOT NULL DEFAULT false, ADD COLUMN freed timestamptz NOT NULL DEFAULT 'epoch', ADD COLUMN despite boolean NOT NULL DEFAULT false;
+`}, {Lowest: 46, Rights: sectionRights, Tables: `
+LOCK TABLE cloud.factories IN ACCESS EXCLUSIVE MODE;
+DROP TABLE cloud.forms, cloud.state_items, cloud.state_sets, cloud.state_acts, cloud.state_troubles, cloud.state_strays, cloud.state_rows, cloud.state_lines, cloud.states;
+`}, {Lowest: 46, Rights: sectionRights, Tables: `
+ALTER TABLE cloud.invitations ADD COLUMN state text NOT NULL DEFAULT '', ADD COLUMN secret text, ADD COLUMN key text UNIQUE, ADD COLUMN mail text, ADD COLUMN next timestamptz,
+	ADD COLUMN unsure timestamptz, ADD COLUMN posted timestamptz, ADD COLUMN stood timestamptz, ADD COLUMN why text NOT NULL DEFAULT '';
+CREATE INDEX ON cloud.invitations (factory) WHERE state = 'waits';
 `}}
-
-//go:embed forms/*.json
-var forms embed.FS
-
-func formsOf(names ...string) string {
-	var all strings.Builder
-	for _, name := range names {
-		layout, err := forms.ReadFile("forms/" + name + ".json")
-		if err != nil {
-			panic(err)
-		}
-		all.WriteString("INSERT INTO cloud.forms (form, layout) VALUES ('" + name + "', '" + strings.ReplaceAll(string(layout), "'", "''") + "');\n")
-	}
-	return all.String()
-}
 
 type plain string
 

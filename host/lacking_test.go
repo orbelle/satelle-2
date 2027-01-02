@@ -141,7 +141,8 @@ func TestAMachineThatGotNoGitTokenInTimeIsNotRecordedAsLackingSomething(t *testi
 			bare := h.remote("")
 			address := g.serves(filepath.Dir(bare), func(string, *http.Request) {})
 			git(t, h.child, "remote", "set-url", "--push", "origin", address+"/"+filepath.Base(bare))
-			if g.why.Store(&refusal); c.away {
+			if g.says(http.StatusConflict, refusal); c.away {
+				waitsForToken(t, time.Second)
 				g.ends()
 			}
 			p := h.bringBack(t.Context(), h.place, engine.Action{Kind: engine.KindCommand, Item: "sto_1", Step: "first", Revision: h.old}, engine.Report{Verdict: engine.Passed}, h.now, time.Now().Add(-pushesOn))

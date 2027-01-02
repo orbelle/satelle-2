@@ -45,27 +45,6 @@ func ReadText[T ~string | ~[]byte](data T, into any, held *Elsewhere) error {
 	return nil
 }
 
-func Parts(data []byte) (parts map[string]json.RawMessage, err error) {
-	r := &textReader{data: string(data)}
-	parts = map[string]json.RawMessage{}
-	err = r.list('{', '}', func() error {
-		name, err := r.text()
-		if err != nil {
-			return err
-		}
-		if err := r.takes(':'); err != nil {
-			return err
-		}
-		said, err := r.raw()
-		parts[name] = data[r.at-len(said) : r.at : r.at]
-		return err
-	})
-	if err != nil || r.peek() != 0 {
-		return nil, errText
-	}
-	return parts, nil
-}
-
 func Changes(was, now []byte) (changed map[string]json.RawMessage, err error) {
 	var before map[string]json.RawMessage
 	if len(was) != 0 {

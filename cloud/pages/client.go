@@ -311,6 +311,9 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 		}
 		if a.Example = k.example(set); a.Example == nil {
 			a.Note = "No story of this factory has passed its first gates as they are now, so there is no example."
+			if k.live.Partly {
+				a.Note = "Stories are still being read, so there is no example yet."
+			}
 		}
 		return Answer{Page: atStories, Data: a}, nil
 	})
@@ -332,6 +335,9 @@ func (k *kept) newest() iter.Seq[*engine.Item] {
 					if !yield(it) {
 						return
 					}
+				}
+				if k.live.Partly {
+					return
 				}
 			}
 			if last = at; len(ids) < 10*some {

@@ -674,6 +674,7 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 				return err
 			}
 			f.told = told{}
+			f.saidAt.Store(nil)
 			f.pending.forget()
 			f.restarts.Add(1)
 			return nil

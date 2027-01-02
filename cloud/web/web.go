@@ -186,8 +186,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 		page("POST "+mailPath, w.signedIn(w.changeMail))
 		at(service.KindService, "POST "+cloud.HookPath, w.Machine(w.hook))
 	}
-	page("GET "+invitationPath+"{secret}", w.signedIn(w.invitation))
-	page("POST "+invitationPath+"{secret}", w.signedIn(w.accept))
+	page("GET "+cloud.InvitationPath+"{secret}", w.signedIn(w.invitation))
+	page("POST "+cloud.InvitationPath+"{secret}", w.signedIn(w.accept))
 	factory := w.signedIn(w.factory)
 	page("GET "+pages.Root, factory)
 	page("POST "+pages.Root, factory)
@@ -300,7 +300,7 @@ func (s session) form() string { return derived(s.secret, "form") }
 
 func (w *web) session(r *http.Request) (session, error) {
 	secret := w.get(r, "session")
-	if item, in := opens(r); in && secret != "" && !strings.HasPrefix(secret, readerMark) && !strings.HasPrefix(secret, cloud.CheckMark) {
+	if item, in := w.opens(r); in && secret != "" && !strings.HasPrefix(secret, readerMark) && !strings.HasPrefix(secret, cloud.CheckMark) {
 		account, shell, err := w.store.Opens(r.Context(), secret, visits(r), item)
 		return session{Account: account, secret: secret, shell: shell}, err
 	}

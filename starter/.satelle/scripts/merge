@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+git reset --quiet --hard "$SATELLE_BASE_COMMIT" || exit 75
+git merge --quiet --no-ff -m "Merge $SATELLE_CARRIES" "$SATELLE_CARRIED_REVISIONS" && exit 0
+files=$(git diff --name-only --diff-filter=U | tr '\n' ' ')
+git merge --abort
+echo "$SATELLE_CARRIES does not merge into $SATELLE_BASE, these files conflict: $files"
+exit 1

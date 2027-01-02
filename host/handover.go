@@ -53,6 +53,9 @@ type hand struct {
 	long   bool
 	free   func()
 	done   func()
+	within *hand
+	gate   *child
+	had    int
 }
 
 type inHand struct{}
@@ -82,6 +85,9 @@ func (h *hand) works(c *child) {
 	h.f.share.mu.Lock()
 	defer h.f.share.mu.Unlock()
 	h.child, h.phase = c, atProcess
+	if h.within != nil {
+		h.within.gate = c
+	}
 }
 
 func (h *hand) sends(p *parcel, since time.Time) {
@@ -403,6 +409,9 @@ type process struct {
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
 	Activity *activity `json:",omitempty"`
+
+	Again []int           `json:",omitempty"`
+	First json.RawMessage `json:",omitempty"`
 }
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
@@ -439,6 +448,22 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 		}
 		p.Pipes, p.Rests = append(p.Pipes, fd), append(p.Rests, rest)
 	}
+	if c.first != nil {
+		first, err := json.Marshal(c.first)
+		if err != nil {
+			return nil, err
+		}
+		p.First = json.RawMessage(veil(string(first)))
+	}
+	if c.again != nil {
+		again, err := json.Marshal(c.again)
+		if err != nil {
+			return nil, err
+		}
+		if p.Again, err = l.text(again); err != nil {
+			return nil, err
+		}
+	}
 	return p, nil
 }
 
@@ -462,6 +487,13 @@ func (p *process) child(f *Factory) (*child, error) {
 	}
 	outs, rests := make([]*os.File, 2), make([][]byte, 2)
 	var faults []error
+	if len(p.Again) != 0 {
+		again, err := poured(p.Again)
+		faults = append(faults, err, json.Unmarshal(again, &c.again))
+	}
+	if len(p.First) != 0 {
+		faults = append(faults, json.Unmarshal(p.First, &c.first))
+	}
 	for i := range min(len(p.Pipes), len(p.Rests), 2) {
 		rest, err := poured(p.Rests[i])
 		outs[i], rests[i] = inherited(p.Pipes[i]), rest
@@ -488,6 +520,7 @@ type entry struct {
 	Process *process     `json:",omitempty"`
 	Parcel  *parcel      `json:",omitempty"`
 	Since   time.Time    `json:",omitzero"`
+	Most    int          `json:",omitempty"`
 	Long    bool         `json:",omitempty"`
 }
 
@@ -520,6 +553,8 @@ type handover struct {
 	Parts     []string               `json:",omitempty"`
 	Passed    bool                   `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
+	GitAsked  int                    `json:",omitempty"`
+	GitKept   []int                  `json:",omitempty"`
 }
 
 func beganAt(pid int) string {
@@ -534,7 +569,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	for _, h := range s.hands {
 		a := h.action
 		e := entry{Item: a.Item, Visit: a.Visit, Step: a.Step, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Kind: a.Kind, Session: a.Session,
-			Phase: h.phase, Parcel: h.parcel, Since: h.since, Long: h.long}
+			Phase: h.phase, Parcel: h.parcel, Since: h.since, Long: h.long, Most: f.crests().most(h)}
 		if h.lease.ID != 0 {
 			e.Lease = &h.lease
 		}
@@ -569,8 +604,10 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	if err != nil {
 		return err
 	}
-	r.Concealed, err = l.text(values)
-	return err
+	if r.Concealed, err = l.text(values); err != nil {
+		return err
+	}
+	return f.git.lends(r, l)
 }
 
 func (f *Factory) hand(jobs []engine.Action) (err error) {
@@ -603,6 +640,7 @@ func (f *Factory) hand(jobs []engine.Action) (err error) {
 	defer func() {
 		if err != nil {
 			lending.close()
+			f.git.stays()
 			for _, c := range children {
 				c.listen()
 			}
@@ -734,7 +772,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		return "another serve started it"
 	}
 	i := slices.IndexFunc(open, func(a engine.Action) bool { return sameWork(a, e.work()) })
-	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, long: e.Long}
+	h := &hand{f: f, phase: e.Phase, taken: true, known: true, parcel: e.Parcel, since: e.Since, long: e.Long, had: e.Most}
 	if p != nil {
 		var err error
 		if h.child, err = p.child(f); err != nil {

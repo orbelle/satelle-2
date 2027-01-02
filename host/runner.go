@@ -97,6 +97,26 @@ func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, er
 	return f.fromDraft(ctx, a, was)
 }
 
+func (f *Factory) strays(ctx context.Context, a engine.Action) engine.Report {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return engine.Report{}
+	}
+	head := p.commit(ctx, "HEAD")
+	if head == "" || head == a.Revision.ID {
+		return engine.Report{}
+	}
+	goesOn := p.within(ctx, a.Revision.ID, head)
+	if ctx.Err() != nil {
+		return engine.Report{}
+	}
+	if goesOn {
+		return engine.Report{Verdict: engine.Cannot, Barred: true, Reason: fmt.Sprintf("the work of %s goes on from %s here, and that is judged next", a.Item, a.Revision.ID)}
+	}
+	why := fmt.Sprintf("the worktree of %s was moved from %s to %s before its gate %s began", a.Item, a.Revision.ID, head, a.Gate)
+	return engine.Report{Verdict: engine.Cannot, Barred: true, Reason: why, Lost: why}
+}
+
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	h := handOf(ctx)
 	if h == nil {
@@ -110,11 +130,23 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		free = c.f.occupy(a)
 	}
 	defer free()
+	defer c.f.countsBeside(ctx, h, a)()
+	if h.at() == nil {
+		ctx = c.f.asksOthers(ctx, a)
+	}
 	var err error
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
 	was := a.Revision
+	if err == nil && a.Gate != "" && !gateAgain(a) && h.at() == nil {
+		if r := c.f.strays(ctx, a); r.Barred {
+			if !h.goes(after) {
+				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+			}
+			return r
+		}
+	}
 	if err == nil && a.Gate != "" && h.at() == nil {
 		err = c.f.marksGate(ctx, a)
 	}
@@ -414,9 +446,15 @@ func (f *Factory) signs(c Config) (base, env []string, signIn string, err error)
 	switch {
 	case signIn != "":
 		base = ownHelper(without(base, ghTokens))
-		env = []string{"GH_CONFIG_DIR=" + signIn, gitSignIn + "=" + signIn}
+		env = []string{ghConfig + "=" + signIn, gitSignIn + "=" + signIn}
 	default:
 		base = asksServer(base)
+		if signIn, err = f.ghThroughServer(); err != nil {
+			return nil, nil, "", err
+		}
+		if signIn != "" {
+			env = []string{ghSignIn + "=" + signIn, "PATH=" + filepath.Join(signIn, "bin") + string(os.PathListSeparator) + valueIn(base, "PATH")}
+		}
 	}
 	return base, env, signIn, nil
 }
@@ -467,6 +505,13 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 		return nil, nil, false, err
 	}
 	s.env = append(s.env, "SATELLE_ATTACHMENTS="+list)
+	others, err := f.asks(ctx, a)
+	if err == nil {
+		err = others.waits(ctx)
+	}
+	if err != nil {
+		return nil, nil, false, err
+	}
 	h := handOf(ctx)
 	if !h.goes(beingStarted) {
 		return nil, nil, false, errHanded
@@ -483,7 +528,14 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: f.limited(through, s.config), Work: f.workDir, Hide: veil,
+	repositories, err := others.listed(ctx, scratch)
+	if err != nil {
+		ended(file)
+		f.removes(file, scratch)
+		return nil, nil, false, err
+	}
+	s.env = append(s.env, "SATELLE_REPOSITORIES="+repositories)
+	commands := engine.Commands{Base: base, Env: append(s.env, "TMPDIR="+filepath.Join(scratch, ownFiles)), Through: limited(through, f.runMemory(s.config).Most), Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -554,8 +606,14 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if c.spent != 0 {
 		return engine.Report{Verdict: engine.Cannot, Reason: f.outOfMemory(a.Command, c.spent), Barred: a.Kind == engine.KindCheck}, nil
 	}
-	r := engine.Commands{Hide: veil}.Read(a, c.scratch, code, err)
+	hide := hidesIn(c.signIn)
+	r := engine.Commands{Hide: hide}.Read(a, c.scratch, code, err)
 	if a.Raises != nil && r.Verdict == engine.Passed {
+		files, _ := filepath.Glob(filepath.Join(c.scratch, raiseFolder, "*"))
+		for _, file := range append(files, filepath.Join(c.scratch, joinFile)) {
+			text, _ := os.ReadFile(file)
+			hide(string(text))
+		}
 		if r.Stories, err = f.writtenStories(c.scratch); err != nil {
 			r.Verdict, r.Reason = engine.Failed, err.Error()
 		}
@@ -820,10 +878,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		})
 	}
 	if s.hasCommits() && !made.noTools {
-		if made.git, err = s.shared(ctx); err != nil {
+		shared, err := s.shared(ctx)
+		if err != nil {
 			return s, agent, made, err
 		}
 		if a.Kind == engine.KindAgent {
+			made.git = shared
 			kept, err := s.keptHere(ctx)
 			if err != nil {
 				return s, agent, made, err
@@ -837,6 +897,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 		}
 	}
 	if !made.noTools {
+		if facts, err = f.tellsOthers(ctx, a, &made, facts); err != nil {
+			return s, agent, made, err
+		}
 		if facts, err = f.tellsDraft(a, s, &made, facts); err != nil {
 			return s, agent, made, err
 		}
@@ -853,11 +916,12 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 	if made.noTools {
 		return facts, os.MkdirAll(made.dir, 0o700)
 	}
+	made.reader = true
 	if err := s.export(ctx, cmp.Or(a.Code, a.Revision.ID), made.dir); err != nil {
 		return nil, err
 	}
 	if !s.hasCommits() || a.Look != nil || a.Backlog != nil || a.Gate == engine.ReviewGate {
-		return f.others(ctx, s.config, made, facts)
+		return append(facts, fact{"checkout", made.dir}), nil
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)
 	if err != nil {
@@ -871,7 +935,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 	if err := writeFile(file, veil(diff)); err != nil {
 		return nil, err
 	}
-	return f.others(ctx, s.config, made, append(facts, fact{"the change", file}))
+	return append(facts, fact{"the change", file}, fact{"checkout", made.dir}), nil
 }
 
 func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, error) {
@@ -889,7 +953,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 		}
 		agent, made, env = of, asked, s.env
 	}
-	r := f.ask(ctx, agent, made, env)
+	r := f.answerOf(ctx, agent, made, env)
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
@@ -924,23 +988,24 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 			return engine.Report{}, err
 		}
 	} else {
-		if s, agent, made, err = f.session(ctx, a); err != nil {
-			return engine.Report{}, err
+		if s, agent, made, err = f.session(ctx, a); err == nil {
+			err = s.unlock(ctx)
 		}
-		if err := s.unlock(ctx); err != nil {
-			os.RemoveAll(made.attached)
-			return engine.Report{}, err
+		if err == nil {
+			err = s.begin(ctx, s.start(a.Visit), a.Revision.ID)
 		}
-		if err := s.begin(ctx, s.start(a.Visit), a.Revision.ID); err != nil {
+		if err != nil {
 			os.RemoveAll(made.attached)
+			f.dropRead(made.id)
 			return engine.Report{}, err
 		}
 		env = s.env
 	}
-	r := f.ask(ctx, agent, made, env)
+	r := f.answerOf(ctx, agent, made, env)
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
+	f.dropRead(made.id)
 	if f.trialOf(a.Item) == "" {
 		f.worked(a.Agent, agent, r)
 	}

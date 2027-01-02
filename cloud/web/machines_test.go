@@ -14,6 +14,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -37,7 +38,7 @@ func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoAction(t *testing.T) 
 	var id int64
 	beat := func() {
 		t.Helper()
-		n, err := box.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+		n, err := box.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: offertest.Of(`{"items":1}`)})
 		c.factory.must(err)
 		for _, h := range n.Hosts {
 			if h.Machine == "attic-box" {
@@ -220,11 +221,11 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 func TestARemovedMachineLeavesThePagesTheActionsAndTheAnswersForAnAIClient(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
-	if n, err := c.at.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)}); err != nil || !n.Prime {
+	if n, err := c.at.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: offertest.Of(`{"items":1}`)}); err != nil || !n.Prime {
 		t.Fatalf("the first machine is not prime: %+v %v", n, err)
 	}
 	other := signedIn(t, c.server, c.hub, c.ann)
-	n, err := other.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+	n, err := other.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: offertest.Of(`{"items":1}`)})
 	if err != nil {
 		t.Fatal(err)
 	}

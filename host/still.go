@@ -16,12 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type stillSaid struct {
-	Term  uint64    `json:"term"`
-	Since time.Time `json:"since,omitzero"`
-	Led   []string  `json:"led,omitempty"`
-}
-
 type seating struct {
 	of pieceNow
 	at []int64
@@ -144,7 +138,7 @@ func (s *standstill) sees(now time.Time, term uint64, me string, ready bool, las
 	} else if !slices.Contains(led, me) {
 		led = append(slices.Clone(led), me)
 	}
-	s.said, s.seen = stillSaid{term, began, led}, now
+	s.said, s.seen = stillSaid{Term: term, Since: began, Led: led}, now
 	if s.from.IsZero() && !s.cut {
 		s.from = now
 	}
@@ -486,7 +480,7 @@ func (f *Factory) openFor(ctx context.Context, c Config, a engine.Action, own of
 		o, ok := f.offerOf(h)
 		does := a
 		var why string
-		if does.Agent, why, _ = f.suits(ctx, h, o, ok, a, target); why != "" || cmp.Or(f.turnAt(r, h, a), f.shortFor(h, a)) != "" {
+		if does.Agent, why, _ = f.suits(ctx, h, o, ok, a, target); why != "" || cmp.Or(f.turnAt(r, h, a), f.keptBack(h, a)) != "" {
 			continue
 		}
 		if why, _ := f.freeAt(ctx, h, o, does, held); why == "" {

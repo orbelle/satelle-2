@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"time"
@@ -33,14 +34,15 @@ An answer moves the item only where the file has a table [[moves]] with answer, 
 
 func briefUsage() (text string) {
 	for _, program := range host.Briefed() {
-		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its settings here, and") +
-			fmt.Sprintf("%36s%s\n", "", "replace hooks of satelle that call a command which this program does not have")
+		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, by a file here that is to be") +
+			fmt.Sprintf("%36s%s\n", "", "committed; it takes away or replaces only what satelle wrote")
 	}
 	return text
 }
 
 func (c call) brief(here string) error {
-	if len(c.args) != 0 {
+	program, rest, err := option(c.args, "--hook")
+	if err != nil || len(rest) != 0 {
 		return errUsage
 	}
 	root, err := host.Find(here)
@@ -80,7 +82,17 @@ func (c call) brief(here string) error {
 	if err := host.Ended(c.ctx); err != nil {
 		return err
 	}
-	_, err = fmt.Fprint(c.out, briefOf(s, root, words))
+	brief := briefOf(s, root, words)
+	if program != "" {
+		input, err := io.ReadAll(c.in)
+		if err != nil {
+			return err
+		}
+		if brief, err = host.BriefFor(program, input, brief); err != nil {
+			return err
+		}
+	}
+	_, err = fmt.Fprint(c.out, brief)
 	return err
 }
 
@@ -114,6 +126,7 @@ func followsOf(t engine.Trouble) string {
 func briefOf(s host.Status, root, words string) string {
 	replies := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + notRecorded + fmt.Sprintf(howToAsk, replies(engine.CallDo), replies(engine.CallDecide), replies(engine.CallAllow))
+	text += "\n" + briefLine("satelle role says what the roles of machines are for, and why; this machine: %s", briefRole(s))
 	if words = strings.TrimSpace(words); words != "" {
 		text += "\n" + words + "\n"
 	}
@@ -173,6 +186,19 @@ func briefOf(s host.Status, root, words string) string {
 	return text
 }
 
+func briefRole(s host.Status) string {
+	h, can, known := ownRole(s)
+	switch {
+	case s.Joined != nil && s.Joined.Removed:
+		return wasRemoved
+	case !known:
+		return roleUnknown
+	case can.Takes == nil:
+		return roleOf(h, can)
+	}
+	return roleOf(h, can) + ", " + can.String()
+}
+
 func briefLine(format string, args ...any) string {
 	line := []rune(plain(fmt.Sprintf(format, args...)))
 	if len(line) >= briefRow {
@@ -212,29 +238,16 @@ func (c call) installBrief(here string) error {
 	if err != nil {
 		return err
 	}
-	c.tellsBrief(program, b)
-	return nil
-}
-
-func (c call) briefs(top string) {
-	for _, program := range host.Briefed() {
-		b, err := host.InstallBrief(top, program, c.knows)
-		if err != nil {
-			c.say("wrote no brief for %s into %s: %s", program, plain(b.Path), plain(err.Error()))
-			continue
-		}
-		c.tellsBrief(program, b)
-	}
-}
-
-func (c call) tellsBrief(program string, b host.Briefing) {
 	if !b.Changed {
 		c.say("nothing to change: %s has the hook that gives a session the brief", b.Path)
-		return
+		return nil
 	}
-	for _, h := range b.Taken {
-		c.say("took away the hook of %s that calls %s", h.Event, plain(h.Calls))
+	c.tookAway(b)
+	comes := "gets the brief once, when it starts"
+	if b.Again {
+		comes = "gets the brief when it starts, and again once its context was compacted"
 	}
-	c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
+	c.say("wrote %s: a session of %s here %s", b.Path, program, comes)
 	c.say("commit that file, so that every checkout of the repository has it")
+	return nil
 }

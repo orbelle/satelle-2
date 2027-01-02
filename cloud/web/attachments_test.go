@@ -360,7 +360,6 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 	s := cloudtest.New(t)
 	s.Store = blobtest.New(t)
 	c := newClub(t, s)
-	withoutOldState(t, c.Owner)
 	cy, bo := c.member("cy", "user"), c.member("bo", "user")
 	c.carriesOut()
 	c.north.keepsFiles(s, c.hub)

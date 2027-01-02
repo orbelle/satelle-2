@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -41,7 +41,8 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	s.holds(t, s.hub, who, events)
 	_, err = s.hub.Join(t.Context(), leaves, "trial", events[0], "")
 	must(t, err)
-	says := cloud.Beat{Offer: json.RawMessage(`{"items":2,"load":{"at":"2026-12-01T10:00:00Z","measures":[{"name":"processor","value":0.3}],"number":1,"most":2,"why":"the load is low"}}`)}
+	offer := `{"items":2,"load":{"at":"2026-12-01T10:00:00Z","measures":[{"name":"processor","value":0.3}],"number":1,"most":2,"why":"the load is low"}}`
+	says := cloud.Beat{Offer: offertest.Of(offer)}
 	beat := func(who store.Machine) {
 		t.Helper()
 		_, err := s.hub.Beat(t.Context(), who, "trial", says)
@@ -85,7 +86,8 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	beat(leaves)
 	is("calls that only renew their leases", 0, nil, all)
 
-	says.Offer = json.RawMessage(strings.NewReplacer("10:00", "10:01", "0.3", "0.4", "low", "fair").Replace(string(says.Offer)))
+	offer = strings.NewReplacer("10:00", "10:01", "0.3", "0.4", "low", "fair").Replace(offer)
+	says.Offer = offertest.Of(offer)
 	beat(who)
 	is("a call with new figures of the load", 0, []string{"load"}, []string{"active", "agents", "machines", "menu", "needs", "status", "stories", one, two})
 	says.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: lifeFrom}}
@@ -94,7 +96,8 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	says.Agents[0].Checked = lifeFrom.Add(time.Minute)
 	beat(who)
 	is("a call with a new check of an agent", 0, []string{"agents", "load", "status"}, []string{"active", "machines", "menu", "needs", "stories", one, two})
-	says.Offer = json.RawMessage(strings.Replace(string(says.Offer), `"number":1`, `"number":0`, 1))
+	offer = strings.Replace(offer, `"number":1`, `"number":0`, 1)
+	says.Offer = offertest.Of(offer)
 	beat(who)
 	is("a call of a machine that takes less", 0, []string{"active", "machines", "menu", "status"}, []string{"stories", one, two})
 	beat(leaves)

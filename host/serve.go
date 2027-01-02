@@ -117,6 +117,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	defer held.Close()
 	defer f.start.letGo(false)
 	before, mine, unread := f.handedOver()
+	defer f.keepsGitToken(before, mine, tell)()
 	f.recall(time.Now())
 	f.able.recalls(f.lacking())
 	os.Remove(f.runtime(lacksFile))
@@ -151,13 +152,17 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
 	}
+	if f.git != nil {
+		files = append(files, f.git.File)
+	}
 	f.dropFolders(files)
 	f.dropMarks(files)
 	f.dropCopies(attached)
 	f.dropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	repositories, _ := filepath.Glob(f.runtime("sessions", "*", "repositories"))
-	for _, dir := range append(checkouts, repositories...) {
+	starts, _ := filepath.Glob(f.runtime("sessions", "*", startFolder))
+	for _, dir := range slices.Concat(checkouts, repositories, starts) {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
 			os.RemoveAll(dir)
 		}
@@ -405,6 +410,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			place := placeFor(a, f.held()[f.me()][a.Item])
 			if _, away := f.away(who); away || a.NoPlace || f.mayClear(a) {
 				p.passes(f.Root, place)
+				if !away && f.startsAlone(a) {
+					return p.alone(f.Root, time.Now(), begin)
+				}
 				return begin()
 			}
 			delete(asks, place)

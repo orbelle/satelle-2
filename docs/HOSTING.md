@@ -305,8 +305,6 @@ anybody starting it. Only its own pages say meanwhile that it is being read, and
 **While copies of the release before run.** They store events without what this release adds. The next event that a copy of this release stores,
 or the next load of a page of the factory or of the list of factories, or the next question of an AI client, works in what is missing first, up to 500
 events. When more are missing, the pages say from which event on they are behind, and `satelle-server` works in the rest in the background.
-The copies of the release before keep their own tables, `cloud.states`, `cloud.forms` and `cloud.state_*`, up to date for themselves. This release
-neither reads nor writes them, and a later one drops them.
 
 **Where the rows of an answer are read.** A machine puts a question with `POST /v1/query?factory=NAME`, and an AI client with
 the tool `read`. [Ask the server](RUN.md#ask-the-server) says how. The same code answers both. Postgres chooses, sorts and
@@ -484,7 +482,8 @@ it can be removed.
 A factory can have an address, and a mail to it becomes a request
 ([Ask by mail](RUN.md#ask-by-mail)). [Resend](https://resend.com) receives the mail, and the
 server takes it over. What the factory [answers](RUN.md#write-with-whoever-asked) goes out through
-Resend too, from the same address. The server has mail only with all three of these settings.
+Resend too, from the same address. [Invitations](RUN.md#invite-people-to-a-factory) go out from
+`no-reply@` and the domain of `SATELLE_SERVER_MAIL_DOMAIN`, also for a factory without an address. The server has mail only with all three of these settings.
 Without any it says nothing about mail, and with some of them its log names those that are missing.
 In both cases there is no page for the mail, and the address of the webhook answers
 as one that does not exist.
@@ -615,9 +614,10 @@ The server has these settings for the hub:
 While `satelle-server` is away:
 
 - There are no pages, and AI clients, mail, Slack and GitHub get no answer.
-- No machine signs in anew, and none gets a new key or git token. A git token that a machine has is good
-  until it ends. The finished work of a step that cannot be pushed without one
-  [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
+- No machine signs in anew, and none gets a new key or git token. A machine goes on with the
+  git token that it has until that ends. Without a good one it asks again for 2 minutes before the call of git
+  fails, see [Without a git token](RUN.md#without-a-git-token). The finished work of a step that cannot be pushed
+  without one [waits on its machine](RUN.md#without-a-git-token). No machine learns of another address of the hub.
 - Machines that use the hub go on: the prime stays, leases are renewed, events are
   taken and files are given. The pages show what came meanwhile soon after the server is back.
 

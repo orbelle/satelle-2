@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -171,7 +172,8 @@ func TestAnOwnedCommandIsFoundWhereverItRunsAndNotWhereItIsOnlyNamed(t *testing.
 
 func TestInstallingTheOwnsHookKeepsEveryOtherHookAndSetting(t *testing.T) {
 	t.Parallel()
-	const others = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"./lint.sh","timeout":7.50},{"type":"command","command":"satelle"}]},{"hooks":[` + ownsHook + `]}`
+	const others = `"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"./lint.sh","timeout":7.50},{"type":"command","command":"satelle"}]}`
+	const earlier = `,{"hooks":[` + ownsHook + `]}`
 	const rest = `"Stop":[{"hooks":[{"type":"command","command":"satelle hook gate"}]}],"SessionStart":[{"hooks":[` + briefHook + `]}]`
 	installed := func(b Briefing, err error) Briefing {
 		t.Helper()
@@ -187,8 +189,8 @@ func TestInstallingTheOwnsHookKeepsEveryOtherHookAndSetting(t *testing.T) {
 		added := `,{"matcher":"` + c.matcher + `","hooks":[` + ownsHook + `]}`
 		dir, _ := checkout(t, `{}`)
 		file := filepath.Join(dir, c.file)
-		write(t, file, opening+`{`+others+`],`+rest+`}`+closing)
-		if b := installed(InstallOwns(dir, c.program)); !b.Changed || len(b.Taken) != 0 {
+		write(t, file, opening+`{`+others+earlier+`],`+rest+`}`+closing)
+		if b := installed(InstallOwns(dir, c.program)); !b.Changed || !slices.Equal(b.Taken, []Hook{{"PreToolUse", "satelle may-change"}}) {
 			t.Errorf("%s: it did %+v", c.program, b)
 		}
 		made := read(t, dir, c.file)
@@ -209,7 +211,7 @@ func TestInstallingTheOwnsHookKeepsEveryOtherHookAndSetting(t *testing.T) {
 			if b := installed(InstallBrief(dir, "claude", hasStatus)); len(b.Taken) != 1 || b.Taken[0].Event != "Stop" {
 				t.Errorf("install brief took away %+v", b.Taken)
 			}
-			if now := read(t, dir, claudeFile); strings.Count(now, "may-change") != 2 {
+			if now := read(t, dir, claudeFile); strings.Count(now, "may-change") != 1 {
 				t.Errorf("after install brief the settings are\n%s", now)
 			}
 		}

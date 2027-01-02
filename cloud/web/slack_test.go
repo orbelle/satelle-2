@@ -163,7 +163,6 @@ func TestWhoeverManagesConnectsAWorkspaceAndNamesItsChannels(t *testing.T) {
 	}
 
 	c := newChat(t)
-	withoutOldState(t, c.Owner)
 	seer, manager := c.member("bo", "seer"), c.member("mo", "manager")
 	c.sameAsNone(seer, "seer", slackAt)
 	if page := c.asksSlack(seer, "north", url.Values{"do": {"disconnect"}}); page.Status != http.StatusNotFound {

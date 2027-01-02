@@ -2,11 +2,8 @@ package whole
 
 import (
 	"bytes"
-	"encoding/json"
-	"errors"
 	"math"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 )
@@ -93,78 +90,6 @@ func TestTheFormOfAValueChangesWithItsFields(t *testing.T) {
 	type two struct{ Pieces map[string][]*part }
 	if Form(one{}) != Form(one{}) || Form(one{}) == Form(two{}) || Form(sample{}) == Form(full().Parts) {
 		t.Errorf("the forms are %q, %q", Form(one{}), Form(two{}))
-	}
-}
-
-func TestAValueOfAnotherFormIsReadByTheNamesOfItsFields(t *testing.T) {
-	type key struct{ A, B string }
-	at := time.Date(2026, 12, 29, 7, 50, 39, 0, time.UTC)
-	was, is := func() (any, *Layout) {
-		type story struct {
-			Gone  map[string][]*key
-			Title string
-			Kind  int
-			near  *story
-			Step  string
-			At    time.Time
-			Last  float64
-		}
-		type list struct {
-			Yes   bool
-			Of    map[key]*story
-			Kinds []int
-			Every []story
-			Raw   []byte
-			None  *story
-		}
-		one := story{Gone: map[string][]*key{"a": {{"b", "c"}, nil}}, Title: "Ode", Kind: 7, near: &story{Title: "near", Step: "code", Last: 1}, Step: "plan", At: at, Last: 2.5}
-		return list{true, map[key]*story{{"x", "y"}: &one, {}: nil}, []int{1, 2}, []story{one, {}}, []byte("raw"), nil}, LayoutOf(list{})
-	}()
-	type story struct {
-		Step  string
-		Fresh map[string]int
-		At    time.Time
-		Kind  string
-		Title string
-		near  *story
-	}
-	type list struct {
-		Every []story
-		Of    map[key]*story
-		Kinds []string
-		None  *story
-		Raw   []byte
-		Yes   bool
-	}
-	text, err := json.Marshal(is)
-	if err != nil {
-		t.Fatal(err)
-	}
-	layout := &Layout{}
-	if err := json.Unmarshal(text, layout); err != nil {
-		t.Fatal(err)
-	}
-	data, err := Write(was)
-	if err != nil {
-		t.Fatal(err)
-	}
-	one := story{Step: "plan", At: at, Title: "Ode", near: &story{Step: "code", Title: "near"}}
-	want := list{[]story{one, {}}, map[key]*story{{"x", "y"}: &one, {}: nil}, nil, nil, []byte("raw"), true}
-	var got list
-	if err := layout.Read(data, &got); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("%+v came back as %+v: %v", want, got, err)
-	}
-	for i := range data {
-		bad := slices.Clone(data)
-		bad[i] ^= 0x41
-		for how, data := range map[string][]byte{"cut": data[:i], "changed": bad} {
-			if layout.Read(data, &list{}) == nil {
-				t.Errorf("a value of another form that was %s at byte %d is read", how, i)
-			}
-		}
-	}
-	if err := layout.Read(data, &sample{}); !errors.Is(err, ErrDamaged) {
-		t.Errorf("a value that the other form does not know is read: %v", err)
 	}
 }
 

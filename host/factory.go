@@ -165,6 +165,10 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+
+	Swap float64 `toml:"-"`
+	Disk float64 `toml:"-"`
+	Load float64 `toml:"-"`
 }
 
 type Pressure struct {
@@ -218,6 +222,7 @@ type Factory struct {
 	targets sync.Map
 	turns   sync.Map
 	gitSaid gitSaid
+	git     *gitKeeper
 	configs readings[Config]
 	staffed readings[map[string]Agent]
 	tooled  readings[map[string]Tool]
@@ -230,6 +235,7 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	saidAt  atomic.Pointer[told]
 	talks   talks
 	asides  asides
 	abroad  otherAsks
@@ -247,6 +253,7 @@ type Factory struct {
 	fits     fits
 	program  program
 	gauge    gauge
+	overruns overruns
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
@@ -280,6 +287,7 @@ type Factory struct {
 	compared time.Time
 	stood    map[string]*stood
 	lent     *lent
+	seats    map[string]bool
 	called   bool
 	folded   engine.Running
 	took     bool
@@ -291,6 +299,7 @@ type Factory struct {
 	begun     begun
 	trusting  sync.Mutex
 	untrusted map[string]string
+	gathering gathering
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -368,8 +377,12 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 	return open(root, readsInTurn(ctx))
 }
 
+func newFactory(root string) *Factory {
+	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+}
+
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	f := newFactory(root)
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

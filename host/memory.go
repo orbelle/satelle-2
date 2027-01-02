@@ -14,7 +14,9 @@ import (
 	"syscall"
 
 	"github.com/pelletier/go-toml/v2"
+	"golang.org/x/sys/unix"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 )
 
@@ -40,6 +42,70 @@ func (m RunMemory) String() string {
 		text += "; " + m.Fault + ", and it does not count"
 	}
 	return text
+}
+
+const mountsFile = "mounts"
+
+var memoryKinds = []string{"tmpfs", "ramfs"}
+
+var fullOf = func(dir string) (percent float64, sized bool, err error) {
+	var s unix.Statfs_t
+	if err := unix.Statfs(dir, &s); err != nil || s.Blocks == 0 {
+		return 0, false, err
+	}
+	return 100 * float64(s.Blocks-s.Bfree) / float64(s.Blocks), true, nil
+}
+
+type mount struct{ at, kind string }
+
+func mounts() (all []mount, err error) {
+	data, err := os.ReadFile(filepath.Join(procDir, mountsFile))
+	if err != nil {
+		return nil, err
+	}
+	plain := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
+	for line := range strings.Lines(string(data)) {
+		if fields := strings.Fields(line); len(fields) > 2 {
+			all = append(all, mount{plain.Replace(fields[1]), fields[2]})
+		}
+	}
+	return all, nil
+}
+
+func mountOf(dir string, all []mount) (m mount) {
+	for _, o := range all {
+		if within := o.at == "/" || dir == o.at || strings.HasPrefix(dir, o.at+"/"); within && len(o.at) >= len(m.at) {
+			m = o
+		}
+	}
+	return m
+}
+
+func memoryDisk() (fullest cloud.Measure, has bool) {
+	all, err := mounts()
+	if err != nil {
+		return measured(cloud.MeasureDisk, 0, err), true
+	}
+	for _, dir := range []string{"/tmp", sharedMemory, os.TempDir()} {
+		dir, err := filepath.EvalSymlinks(dir)
+		if err != nil {
+			continue
+		}
+		m := mountOf(dir, all)
+		if !slices.Contains(memoryKinds, m.kind) {
+			continue
+		}
+		percent, sized, err := fullOf(m.at)
+		if err == nil && !sized {
+			continue
+		}
+		disk := measured(cloud.MeasureDisk, percent, err)
+		disk.Of = m.at
+		if !has || fullest.Fault != "" || disk.Fault == "" && disk.Value > fullest.Value {
+			fullest, has = disk, true
+		}
+	}
+	return fullest, has
 }
 
 type confined struct {
@@ -113,8 +179,7 @@ func (f *Factory) runMemory(c Config) (m RunMemory) {
 	return m
 }
 
-func (f *Factory) limited(through []string, c Config) []string {
-	limit := f.runMemory(c).Most
+func limited(through []string, limit int64) []string {
 	if limit == 0 {
 		return through
 	}

@@ -11,15 +11,15 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
-const invitationPath = "/invitation/"
-
 var errInvitation = cloud.Refuse(http.StatusNotFound, "This invitation is not good for you. It was used or taken back, it is older than %d days, or it is for another address than the one you are signed in with. Whoever invited you can make a new one.", int(store.InvitationLife.Hours()/24))
 
-func (view) InvitationPage(secret string) string { return invitationPath + url.PathEscape(secret) }
+func (view) InvitationPage(secret string) string {
+	return cloud.InvitationPath + url.PathEscape(secret)
+}
 
 func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
 	c, err := o.store.Members(ctx, sessionOf(ctx).ID, factory)
-	c.Mail = o.mail
+	c.Mail = o.mail != nil
 	c.Slack = o.slack != nil
 	c.GitHub = o.github != nil
 	return c, err
@@ -33,11 +33,20 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 	account := sessionOf(ctx).ID
 	switch c.Do {
 	case pages.DoInvite:
-		secret, err := o.store.Invite(ctx, account, factory, c.Address, c.Name, c.Role)
+		secret, err := o.store.Invite(ctx, account, factory, c.Address, c.Name, c.Role, o.mail != nil)
 		if err != nil {
 			return "", err
 		}
-		return o.base + invitationPath + secret, nil
+		return o.base + cloud.InvitationPath + secret, nil
+	case pages.DoAgain:
+		if o.mail == nil {
+			return "", cloud.Refuse(http.StatusConflict, "This server sends no mail. Give the link to the person yourself, or take the invitation back and make a new one.")
+		}
+		secret, err := o.mail.Again(ctx, account, factory, c.Invitation)
+		if err != nil {
+			return "", err
+		}
+		return o.base + cloud.InvitationPath + secret, nil
 	case pages.DoService:
 		return o.store.AddService(ctx, account, factory, c.Name, c.Role)
 	case pages.DoReader:
