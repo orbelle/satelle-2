@@ -434,6 +434,8 @@ func (w *world) places(n int) {
 	w.write(filepath.Join(w.stage, ".config/satelle/machine.toml"), fmt.Sprintf("items = %d\n", n))
 }
 
+const usesOfBoth = "\ncrowded uses memory not known and processors not known\nsingle uses memory not known and processors not known\nsatelle itself and what cannot be told apart: "
+
 func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -463,9 +465,8 @@ func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
 	})
 	for f, want := range map[*world]string{crowded: "this machine has 3 of at most 3, this factory holds 3 and others hold 0", single: "this machine has 3 of at most 3, this factory holds 0 and others hold 3"} {
 		other := map[*world]*world{crowded: single, single: crowded}[f]
-		uses := "\ncrowded uses memory not known and processors not known\nsingle uses memory not known and processors not known\nsatelle itself and what cannot be told apart: "
-		if out := f.ok("status"); !strings.Contains(out, want) || !strings.Contains(out, uses) || strings.Contains(out, other.factory) || strings.Contains(strings.Replace(out, uses, "", 1), filepath.Base(other.factory)) {
-			t.Errorf("status does not say %q and %q, or names the other factory elsewhere:\n%s", want, uses, out)
+		if out := f.ok("status"); !strings.Contains(out, want) || !strings.Contains(out, usesOfBoth) || strings.Contains(out, other.factory) || strings.Contains(strings.Replace(out, usesOfBoth, "", 1), filepath.Base(other.factory)) {
+			t.Errorf("status does not say %q and %q, or names the other factory elsewhere:\n%s", want, usesOfBoth, out)
 		}
 	}
 	before := order()
@@ -514,8 +515,8 @@ func TestAFactoryWithoutAPlaceBeginsWhenTheFirstRunOfABusyOneEnds(t *testing.T) 
 	said := regexp.MustCompile(`it has 1, this factory holds 0 and others hold 4; another factory holds the place, and the next one passes on by (\S+) at the latest; 0 other factories get theirs before`)
 	single.until("status says by when the next place passes on", func() bool { return said.MatchString(single.ok("status")) })
 	out := single.ok("status")
-	if strings.Contains(out, busy.factory) || strings.Contains(out, filepath.Base(busy.factory)) {
-		t.Errorf("status names the other factory:\n%s", out)
+	if !strings.Contains(out, usesOfBoth) || strings.Contains(out, busy.factory) || strings.Contains(strings.Replace(out, usesOfBoth, "", 1), filepath.Base(busy.factory)) {
+		t.Errorf("status does not say %q, or names the other factory elsewhere:\n%s", usesOfBoth, out)
 	}
 	by, err := time.Parse(time.RFC3339, said.FindStringSubmatch(out)[1])
 	if left := time.Until(by); err != nil || left < 110*time.Minute || left > 2*time.Hour+time.Second {
