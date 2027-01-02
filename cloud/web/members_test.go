@@ -532,9 +532,16 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 	if page := c.asks(c.ann, "north", url.Values{"do": {"invite"}, "address": {personOf("eve").Email}, "name": {"eve"}, "role": {"user"}}); !strings.Contains(page.Body, "Give this link to eve yourself, as no mail is sent.") {
 		t.Errorf("a server without mail does not say that the link is passed on by hand:\n%s", page.Body)
 	}
-	id, before := c.invitation("dee"), c.ann.Open(c.server+members).Body
-	if page := c.asks(c.ann, "north", url.Values{"do": {"again"}, "invitation": {id}}); page.Status != http.StatusConflict || !strings.Contains(page.Body, "This server sends no mail") || c.ann.Open(c.server+members).Body != before {
+	listed := func() string {
+		_, list, _ := strings.Cut(c.ann.Open(c.server+members).Body, "<h1>Members")
+		return regexp.MustCompile(`<time data-ago[^>]*>[^<]*</time>`).ReplaceAllString(list, "")
+	}
+	id, before := c.invitation("dee"), listed()
+	if page := c.asks(c.ann, "north", url.Values{"do": {"again"}, "invitation": {id}}); page.Status != http.StatusConflict || !strings.Contains(page.Body, "This server sends no mail") {
 		t.Errorf("a server without mail that is asked to send again answers %d:\n%s", page.Status, page.Body)
+	}
+	if now := listed(); now != before || !strings.Contains(before, `id="invitation-`+id+`"`) {
+		t.Errorf("a refused sending again changed the members or the invitations from:\n%s\nto:\n%s", before, now)
 	}
 	if done := c.asks(c.ann, "north", url.Values{"do": {"withdraw"}, "invitation": {id}}); done.Status != http.StatusSeeOther || strings.Contains(rows(), ">dee<") {
 		t.Errorf("the invitation is not taken back at once: %d", done.Status)
