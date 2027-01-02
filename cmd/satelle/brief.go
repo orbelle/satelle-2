@@ -21,6 +21,8 @@ const (
 
 const notRecorded = "Work that happens outside of Satelle is not recorded in it.\n"
 
+const listsLacking = "The list of what waits is missing here, because it could not be told in time: satelle status shows it.\n"
+
 const howToAsk = `
 A question to the operator is put with: satelle ask ITEM FILE
 It then stands under Actions, in satelle status and on the page of the factory, and its answer is kept with it. A question that is only in the chat of a session does not stand there.
@@ -52,37 +54,17 @@ func (c call) brief(here string) error {
 	if err != nil {
 		return err
 	}
-	f, err := host.OpenInTurn(c.ctx, root)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	if err := host.Ended(c.ctx); err != nil {
-		return err
-	}
-	f.Tells(warned)
-	by, err := f.Caller(c.ctx, "brief")
-	if by.Inside != "" {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if err := mayRead(f, ""); err != nil {
-		return err
-	}
-	s, err := f.Status(c.ctx)
-	if err != nil {
-		return err
-	}
-	words, err := f.SessionWords(c.ctx)
-	if err != nil {
+	b, err := host.BriefOf(c.ctx, root, c.opener, warned)
+	if b == nil || err != nil {
 		return err
 	}
 	if err := host.Ended(c.ctx); err != nil {
 		return err
 	}
-	brief := briefOf(s, root, words)
+	brief := briefOf(b.Status, root, b.Words)
+	if b.Lacks {
+		brief += "\n" + listsLacking
+	}
 	if program != "" {
 		input, err := io.ReadAll(c.in)
 		if err != nil {

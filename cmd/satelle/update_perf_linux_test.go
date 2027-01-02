@@ -52,9 +52,11 @@ func (w *world) grownBy(server *cloudStandIn, size int) (last uint64) {
 				more = ledger.Append(more, ledger.Event{At: head.At, Actor: "ann", ActorKind: ledger.KindPerson, Host: "before", Operation: engine.OpTagged, Subject: fmt.Sprintf("sto_%08d", i), Station: "last", Evidence: evidence})
 			}
 			w.must(store.Append(more[1:]))
-			server.mu.Lock()
-			server.events["long"] = append(server.events["long"], more[1:]...)
-			server.mu.Unlock()
+			if server != nil {
+				server.mu.Lock()
+				server.events["long"] = append(server.events["long"], more[1:]...)
+				server.mu.Unlock()
+			}
 			head = more[batch]
 		}
 		last = head.Sequence

@@ -1026,8 +1026,9 @@ the next serve; the newest 100 are kept.
 | `state.db is of another form: it has "...", and this program has "..."` | A version of satelle with [another form](#the-form-of-the-state) wrote it. Once after an update to such a version is usual where no serve runs, see [Take a new release](#take-a-new-release). When it comes again and again, two copies of satelle take turns in this factory. |
 | `state.db does not fit the ledger: ...` | The ledger was replaced by that of another machine, or a question with `after` goes on from an entry older than the state. |
 
-`join`, `worker`, `brief` and `query --follow` read the whole ledger each time, and
-never cause such a line. Nor do `serve` and `service run`, or a command that
+`join`, `worker` and `query --follow` read the whole ledger each time, and
+never cause such a line. Nor does `brief`, which
+never reads the whole ledger, see [Tell a session what waits](#tell-a-session-what-waits). Nor do `serve` and `service run`, or a command that
 uses the state, or that only writes it again after new entries. `role` reads
 neither the state nor the whole ledger.
 
@@ -1036,12 +1037,12 @@ factories together. Another one that cannot use the kept state waits for its
 turn without a word. Then it goes on from what was kept, or makes the state
 itself, so a line comes only for the command that made it.
 
-- `doctor`, `brief`, `query --follow`, `check` and the screen wait too, for they
+- `doctor`, `query --follow`, `check` and the screen wait too, for they
   read the whole ledger each time.
 - All of these also wait while a `serve`, `service run`, `join` or `worker` that
   has just started reads its ledger, and, when `serve` or `service run` has to make
   the state, until it is kept. When it ends before that, or cannot write it, one of them makes it.
-- `serve`, `service run`, `join` and `worker` wait for no command, and neither
+- `serve`, `service run`, `join`, `worker` and `brief` wait for no command, and neither
   does a command that can use the kept state.
 - `status` waits even with a kept state when the service runs another copy of
   satelle, for it then tries that copy on a copy of the whole ledger.
@@ -3983,6 +3984,14 @@ The brief has at most 8,000 characters. Each list says how many entries it has, 
 Entries that do not fit are counted at the end of their list, as in `and 12 more: satelle status`, and that command shows
 them.
 
+The brief ends within 5 seconds, also in a large factory. What waits is told from the state that Satelle keeps and the
+events after it. When the time is up before that is told, the brief leaves out those lists and the answers of other
+factories, and says in one line that the list of what waits is missing and that `satelle status` shows it. It does the
+same at once when [no kept state can be used](#when-a-command-made-the-state-again), because it never reads the whole
+ledger. All else is there either way, with the words of the factory and an open exception, and the command ends without
+an error. A server that does not answer within 1.5 seconds is not waited for, and the role of this machine is then the
+one that was last heard.
+
 It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
 
 `satelle init` installs this hook in a new factory, so that each session of Claude Code, of agy and of pi gets the brief.
@@ -5310,6 +5319,29 @@ revision c3e6ef43, and "after" is the change that brought this section.
 | | Before | After |
 |---|---|---|
 | from the update to the start of the next step | 86.7 s | 2.1 s, 7.1 s |
+
+### How soon a session has its brief
+
+`TestTheBriefOfALargeFactoryEndsInTime` (`cmd/satelle/brief_perf_linux_test.go`) makes a
+ledger of at least 1.4 GB as JSON with a kept state that fits it. It fails when
+`satelle brief` takes more than 5 seconds there or lacks what waits, or when it takes more
+than a second for the words of the factory without a kept state. It takes about two minutes
+and 2 GB of disk:
+
+```sh
+go test -tags perf -count=1 -timeout 30m -v -run TestTheBriefOfALargeFactoryEndsInTime ./cmd/satelle
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program too, on the same ledger.
+
+Measured on 2027-01-02 on one machine (Intel Xeon Platinum 8370C, 4 processors, Linux 6.12.121),
+with a ledger of 1.65 GB as JSON and 485,001 events, one run each. "Before" is revision eed3d8f2, and
+"after" is the change that brought this section.
+
+| | Before | After |
+|---|---|---|
+| `satelle brief` with a kept state | 24.86 s | 0.06 s |
+| `satelle brief` without a kept state, which then lacks what waits | not measured | 0.01 s |
 
 ### What serve takes around the script of a step
 

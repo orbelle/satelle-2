@@ -212,6 +212,7 @@ type Factory struct {
 	Version string
 	Carry   Carries
 	scratch string
+	patient time.Duration
 	exports string
 	Book    *engine.Book
 	store   *Store
@@ -371,10 +372,6 @@ func Open(root string) (*Factory, error) {
 		defer f.goesAhead()()
 		return readsAll(f, host)
 	})
-}
-
-func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
-	return open(root, readsInTurn(ctx))
 }
 
 func newFactory(root string) *Factory {

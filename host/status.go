@@ -152,17 +152,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
-		asked := time.Now()
-		hosts, err := f.askHosts(ctx, joined.Server, joined.Name)
-		if err == nil {
-			joined.Hosts = hosts
-		}
-		joined.Removed = client.Removed(err)
-		if !unanswered(err) {
-			joined.Away = nil
-		} else if joined.Away == nil {
-			joined.Away = &asked
-		}
+		f.asksFor(ctx, joined)
 	}
 	var said query.Told
 	var unbrought []Unbrought
@@ -304,6 +294,25 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		joined.Hosts = slices.DeleteFunc(slices.Clone(joined.Hosts), func(h cloud.Host) bool { return h.This })
 	}
 	return s, nil
+}
+
+func (f *Factory) asksFor(ctx context.Context, joined *Joined) {
+	if f.patient != 0 {
+		short, end := context.WithTimeout(ctx, f.patient)
+		defer end()
+		ctx = short
+	}
+	asked := time.Now()
+	hosts, err := f.askHosts(ctx, joined.Server, joined.Name)
+	if err == nil {
+		joined.Hosts = hosts
+	}
+	joined.Removed = client.Removed(err)
+	if !unanswered(err) {
+		joined.Away = nil
+	} else if joined.Away == nil {
+		joined.Away = &asked
+	}
 }
 
 func (s *Status) takes(of *query.Status) {

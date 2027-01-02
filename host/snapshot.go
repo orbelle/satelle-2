@@ -72,6 +72,7 @@ type snapshot struct {
 	by    *Opener
 	found stateHead
 	shelf *stateShelf
+	stays bool
 }
 
 type startState struct {
@@ -257,24 +258,8 @@ func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Fact
 		f.reads = &snapshot{by: by}
 		var last uint64
 		uses := func() (why, err error) {
-			if last, err = f.store.last(); err != nil {
-				return nil, err
-			}
-			s, why := openShelf(f.runtime(stateFile))
-			if why != nil {
-				return why, nil
-			}
-			f.reads.found = s.stateHead
-			if why = f.store.fits(s.stateHead, by.Form, last); why == nil {
-				why = f.asidesFrom(s)
-			}
-			if why != nil {
-				s.close()
-				return why, nil
-			}
-			f.reads.shelf = s
-			f.Book, err = f.restored(through(f.store), s, by, last, host, time.Now)
-			return nil, err
+			last, why, err = f.usesKept(by, through(f.store), host)
+			return why, err
 		}
 		return f.usesOrMakes(by.Ends, uses, func(why error) (err error) {
 			f.madeAgain(by, last, why)
@@ -285,6 +270,45 @@ func fromKept(root string, by *Opener, through func(*Store) engine.Store) (*Fact
 			return err
 		})
 	})
+}
+
+type noneKept struct{ why error }
+
+func (n noneKept) Error() string { return "no kept state can be used: " + n.why.Error() }
+
+func onlyKept(root string, by *Opener) (*Factory, error) {
+	return open(root, func(f *Factory, host string) error {
+		f.reads = &snapshot{by: by, stays: true}
+		_, why, err := f.usesKept(by, noWrites{f.store}, host)
+		if why != nil {
+			return noneKept{why}
+		}
+		if err == nil {
+			f.Book.Loses(func(why error) (func(), error) { return nil, noneKept{why} })
+		}
+		return err
+	})
+}
+
+func (f *Factory) usesKept(by *Opener, store engine.Store, host string) (last uint64, why, err error) {
+	if last, err = f.store.last(); err != nil {
+		return last, nil, err
+	}
+	s, why := openShelf(f.runtime(stateFile))
+	if why != nil {
+		return last, why, nil
+	}
+	f.reads.found = s.stateHead
+	if why = f.store.fits(s.stateHead, by.Form, last); why == nil {
+		why = f.asidesFrom(s)
+	}
+	if why != nil {
+		s.close()
+		return last, why, nil
+	}
+	f.reads.shelf = s
+	f.Book, err = f.restored(store, s, by, last, host, time.Now)
+	return last, nil, err
 }
 
 func (f *Factory) restored(store engine.Store, s *stateShelf, by *Opener, to uint64, host string, now func() time.Time) (*engine.Book, error) {
@@ -462,7 +486,7 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 
 func (f *Factory) keepState() error {
 	r := f.reads
-	if r == nil || Ended(r.by.Ends) != nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
+	if r == nil || r.stays || Ended(r.by.Ends) != nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
 		return nil
 	}
 	kept, aside, err := f.toKeep()

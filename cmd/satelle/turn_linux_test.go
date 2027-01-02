@@ -142,7 +142,7 @@ func TestOnlyOneCommandOfAUserReadsAWholeLedgerAtATime(t *testing.T) {
 	other := w.other()
 	stories := question(`"stories":{}`)
 	w.readsForever(whileEarly)
-	for _, args := range [][]string{{"doctor"}, {"brief"}, {"query", "--follow", stories}, {"status"}} {
+	for _, args := range [][]string{{"doctor"}, {"query", "--follow", stories}, {"status"}} {
 		if args[0] == "status" {
 			w.losesItsState()
 		}
@@ -152,7 +152,7 @@ func TestOnlyOneCommandOfAUserReadsAWholeLedgerAtATime(t *testing.T) {
 		other.wait(follows)
 		other.losesItsState()
 		doctor := other.starts("doctor")
-		rest := []*testutil.Program{other.starts("story", "ls"), other.starts("brief"), other.starts("check")}
+		rest := []*testutil.Program{other.starts("story", "ls"), other.starts("check")}
 		other.wait(append(rest, doctor, follows)...)
 		first.Alive()
 		first.Kill()
@@ -206,7 +206,7 @@ func TestACommandThatWaitsForItsTurnEndsSoon(t *testing.T) {
 	other.losesItsState()
 	t.Run("told", func(t *testing.T) {
 		for name, told := range toldToEnd {
-			for _, args := range [][]string{{"story", "ls"}, {"status"}, {"brief"}, {"doctor"}, {"query", stories}, {"query", "--follow", stories}, {"check"}, {"hold", id, "wait"}} {
+			for _, args := range [][]string{{"story", "ls"}, {"status"}, {"doctor"}, {"query", stories}, {"query", "--follow", stories}, {"check"}, {"hold", id, "wait"}} {
 				t.Run(name+" "+strings.Join(args, " "), func(t *testing.T) {
 					t.Parallel()
 					one := *other
