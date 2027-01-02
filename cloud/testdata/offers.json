@@ -159,7 +159,7 @@
     },
     "Full": "Full",
     "Given": "Short",
-    "HeldBack": "held back: short of memory: Load.Short.Why; it takes at most 23321 until 2027-01-01T08:22:05Z, because Load.Fewer.For.Item ran out of the limit of Load.Fewer.For.Limit of Load.Fewer.For.Of while other work ran here",
+    "HeldBack": "held back: short of memory: Load.Short.Why; it takes at most 23321 until 2027-01-01T08:22:05Z, because Load.Fewer.For.Item ran out of the limit of Load.Fewer.For.Limit of Load.Fewer.For.Of while other work ran here; whether its processor quota holds it back is not known: Load.Quota.Fault",
     "Lacks": [
       {
         "What": "Lacks key",
@@ -201,10 +201,25 @@
       ],
       "most": 9727,
       "number": 64863,
+      "quota": {
+        "fault": "Load.Quota.Fault",
+        "processors": 81283.5,
+        "share": 7915.5
+      },
       "short": {
         "measure": "Load.Short.Measure",
         "since": "2027-01-01T00:27:32Z",
         "why": "Load.Short.Why"
+      },
+      "uses": {
+        "here": {
+          "memory": 28313,
+          "processors": 3214.5
+        },
+        "others": {
+          "memory": 31373,
+          "processors": 11440.5
+        }
       },
       "why": "Load.Why"
     },
@@ -254,6 +269,7 @@
     }
   },
   "every field, of a machine that does not lead": {
+    "HeldBack": "held back: short of memory: Load.Short.Why; it takes at most 23321 until 2027-01-01T08:22:05Z, because Load.Fewer.For.Item ran out of the limit of Load.Fewer.For.Limit of Load.Fewer.For.Of while other work ran here",
     "Room": null
   },
   "every field, of a machine that does not serve": {

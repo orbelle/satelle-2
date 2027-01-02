@@ -42,6 +42,43 @@ type Load struct {
 	Short    *Shortage `json:"short,omitempty"`
 
 	Held []Shortage `json:"held,omitempty"`
+
+	Quota *Quota    `json:"quota,omitempty"`
+	Uses  *Division `json:"uses,omitempty"`
+}
+
+type Quota struct {
+	Processors float64  `json:"processors,omitempty"`
+	Share      *float64 `json:"share,omitempty"`
+	Fault      string   `json:"fault,omitempty"`
+}
+
+type Use struct {
+	Memory     *int64   `json:"memory,omitempty"`
+	Processors *float64 `json:"processors,omitempty"`
+}
+
+func (u Use) String() string {
+	memory, processors := "memory not known", "processors not known"
+	if u.Memory != nil {
+		memory = fmt.Sprintf("%d MB of memory", *u.Memory>>20)
+		if *u.Memory >= 1<<30 {
+			memory = fmt.Sprintf("%.1f GB of memory", float64(*u.Memory)/(1<<30))
+		}
+	}
+	if u.Processors != nil {
+		processors = fmt.Sprintf("%.1f processors", *u.Processors)
+	}
+	return memory + " and " + processors
+}
+
+type Division struct {
+	Here   Use `json:"here"`
+	Others Use `json:"others"`
+}
+
+func (d Division) String() string {
+	return fmt.Sprintf("this factory uses %s, and the others together %s", d.Here, d.Others)
 }
 
 type Fewer struct {
@@ -162,6 +199,20 @@ func (l Load) AndFewer(why string) string {
 		return why
 	}
 	return why + "; " + l.Fewer.String()
+}
+
+func (l Load) HeldByQuota() string {
+	switch {
+	case l.Quota == nil:
+		return ""
+	case l.Quota.Fault != "":
+		return "whether its processor quota holds it back is not known: " + l.Quota.Fault
+	}
+	share := "a share of the periods that is not known,"
+	if l.Quota.Share != nil {
+		share = fmt.Sprintf("%v%% of the periods", *l.Quota.Share)
+	}
+	return fmt.Sprintf("its processor quota held it back in %s since the measurement before (processors: %v)", share, l.Quota.Processors)
 }
 
 func (l Load) Takes() string {

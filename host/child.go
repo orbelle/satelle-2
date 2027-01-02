@@ -47,6 +47,7 @@ type child struct {
 	deadline time.Time
 	again    *startedWith
 	first    *engine.Report
+	uses     func(time.Duration)
 
 	mu     sync.Mutex
 	killed bool
@@ -131,9 +132,13 @@ func (c *child) until(at time.Time) {
 }
 
 func (c *child) reap() {
-	pid, err := syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil)
+	var used syscall.Rusage
+	pid, err := syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, &used)
 	for errors.Is(err, syscall.EINTR) {
-		pid, err = syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, nil)
+		pid, err = syscall.Wait4(c.pid, &c.status, syscall.WNOHANG, &used)
+	}
+	if err == nil && pid == c.pid && c.uses != nil {
+		c.uses(time.Duration(used.Utime.Nano() + used.Stime.Nano()))
 	}
 	c.exited, c.lost = err != nil || pid == c.pid, err != nil
 }

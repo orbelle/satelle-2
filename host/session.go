@@ -297,7 +297,7 @@ func (f *Factory) starts(ctx context.Context, c *child, program string, g *start
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c.file, c.answer.calls, c.doing = file, map[string]string{}, activity{Heard: time.Now()}
+	c.file, c.uses, c.answer.calls, c.doing = file, f.counts(file), map[string]string{}, activity{Heard: time.Now()}
 	if c.scratch, err = f.folder(file); err == nil {
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(c.scratch, ownFiles))
 		err = c.hears(f, out, faults)

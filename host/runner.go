@@ -553,7 +553,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	named := a
 	named.Command = filepath.Base(a.Command)
-	c := &child{file: file, scratch: scratch, attached: attached, signIn: signIn}
+	c := &child{file: file, scratch: scratch, attached: attached, signIn: signIn, uses: f.counts(file)}
 	cmd, out, err := commands.Command(context.Background(), named, scratch)
 	if err == nil {
 		defer out.Close()

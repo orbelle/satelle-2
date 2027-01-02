@@ -617,6 +617,50 @@ func TestStatusSaysTheTypeTheLoadAndTheLimitThatHoldsAMachineBack(t *testing.T) 
 	}
 }
 
+func TestStatusOfAMachineThatLeadsSaysHowOftenItsProcessorQuotaHeldItBack(t *testing.T) {
+	t.Parallel()
+	share := 19.0
+	const calm = "all is within the limits"
+	const holds = "its processor quota held it back in 19% of the periods since the measurement before (processors: 2)"
+	load := func(q cloud.Quota) *cloud.Load {
+		return &cloud.Load{Number: 2, Most: 2, Why: calm, Measures: []cloud.Measure{{Name: "cpu use", Value: 20}}, Quota: &q}
+	}
+	held := load(cloud.Quota{Processors: 2, Share: &share})
+	offer, err := json.Marshal(map[string]any{"load": held})
+	if err != nil {
+		t.Fatal(err)
+	}
+	of := func(here *cloud.Load, stories int, hosts ...cloud.Host) (s host.Status) {
+		s = busy()
+		s.Machine = here
+		if s.Joined.Hosts = hosts; len(hosts) == 0 {
+			s.Joined, s.Stories = nil, &host.Stories{Max: stories, Now: stories}
+		}
+		return s
+	}
+	here := func(prime bool) cloud.Host { return cloud.Host{ID: 1, Machine: "nut", This: true, Prime: prime} }
+	there := func(prime bool) cloud.Host {
+		return cloud.Host{ID: 2, Machine: "box", Serves: true, Prime: prime, Offer: offertest.Of(string(offer))}
+	}
+	for name, c := range map[string]struct {
+		s    host.Status
+		want string
+	}{
+		"alone":                       {of(held, 2), "cpu use 20%\n" + holds + "\n"},
+		"with no item":                {of(held, 0), "load: cpu use 20%\n" + holds + "\n"},
+		"that is prime":               {of(held, 2, here(true), there(false)), "cpu use 20%\n" + holds + "\n"},
+		"that is another one":         {of(nil, 2, here(false), there(true)), "takes 2 of 2 items at once: " + calm + "; cpu use 20%; " + holds},
+		"with a share not known":      {of(load(cloud.Quota{Processors: 1.5}), 2), "\nits processor quota held it back in a share of the periods that is not known, since the measurement before (processors: 1.5)\n"},
+		"with a quota not known":      {of(load(cloud.Quota{Fault: "it is torn"}), 2), "cpu use 20%\nwhether its processor quota holds it back is not known: it is torn\n"},
+		"no more, or that never did":  {of(held, 2, here(false), there(false)), ""},
+		"without a quota that counts": {of(&cloud.Load{Number: 2, Most: 2, Why: calm}, 2), ""},
+	} {
+		if text := printed(c.s); !strings.Contains(text, c.want) || c.want == "" && strings.Contains(text, "processor quota") {
+			t.Errorf("status of a machine that leads %s does not say %q:\n%s", name, c.want, text)
+		}
+	}
+}
+
 func TestStatusSaysWhyAMachineTakesNothing(t *testing.T) {
 	t.Parallel()
 	s := busy()

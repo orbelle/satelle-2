@@ -90,6 +90,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	if w.mark("") != narrow || w.mark("?all=1") == wide {
 		t.Error("a new reason of the load changes the mark of a page that does not show it, or not of one that does")
 	}
+	divided := nut
+	divided.Offer = offertest.Of(strings.Replace(offertest.Text(nut.Offer), `"why":`, `"uses":{"here":{"memory":1048576},"others":{}},"why":`, 1))
+	w.source.beat(divided, attic)
+	if w.mark("") != narrow || w.mark("?all=1") == wide {
+		t.Error("what a factory uses changes the mark of a page that does not show it, or not of one that does")
+	}
 	tagged := attic
 	tagged.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"tags":["a"]`)
 	w.source.beat(nut, tagged)

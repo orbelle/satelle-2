@@ -34,6 +34,9 @@ type places struct {
 	tell     func(string)
 	members  []*sharer
 	gauge    gauge
+	meter    meter
+	uses     map[string]cloud.Use
+	rest     cloud.Use
 	measures []cloud.Measure
 	at       time.Time
 	file     *ownLimits
@@ -98,8 +101,10 @@ type sharing struct {
 	Fault string `json:",omitempty"`
 	Held  map[string][]string
 	Waits map[string]map[string]string
-	Fewer *cloud.Fewer `json:",omitempty"`
-	Runs  []string     `json:",omitempty"`
+	Fewer *cloud.Fewer         `json:",omitempty"`
+	Runs  []string             `json:",omitempty"`
+	Uses  map[string]cloud.Use `json:",omitempty"`
+	Rest  *cloud.Use           `json:",omitempty"`
 }
 
 type Shared struct {
@@ -108,7 +113,14 @@ type Shared struct {
 	Here   int
 	Others int
 	Why    string
-	Fault  string `json:",omitempty"`
+	Fault  string     `json:",omitempty"`
+	Uses   []NamedUse `json:",omitempty"`
+	Rest   *cloud.Use `json:",omitempty"`
+}
+
+type NamedUse struct {
+	Name string
+	Use  cloud.Use
 }
 
 func (s Shared) String() string {
@@ -761,7 +773,7 @@ func (p *places) could(root string, now time.Time) (more, holds int, why string,
 	return more, m.count(), why, true
 }
 
-func (p *places) read(now time.Time) (measures []cloud.Measure, quota float64) {
+func (p *places) read(now time.Time) (measures []cloud.Measure, quota *cloud.Quota) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	measures = p.reads(now)
@@ -772,8 +784,48 @@ func (p *places) reads(now time.Time) []cloud.Measure {
 	if p.gauge.at.IsZero() || now.Sub(p.gauge.at) >= measuring {
 		p.gauge.at, p.measures = now, p.gauge.read()
 		p.gauge.notes(p.held())
+		p.divides(now)
 	}
 	return p.measures
+}
+
+func (p *places) divides(now time.Time) {
+	if len(p.members) < 2 {
+		p.meter.forget()
+		p.uses = nil
+		return
+	}
+	runs := map[string]map[string]int{}
+	for _, m := range p.members {
+		runs[m.root] = map[string]int{}
+		for _, file := range (&Factory{Root: m.root}).runningFiles() {
+			if isKept(file) && !strings.HasSuffix(file, ".part") {
+				runs[m.root][file] = groupIn(file).id
+			}
+		}
+	}
+	p.uses, p.rest = p.meter.read(now, os.Getpid(), runs)
+}
+
+func (p *places) usesNow() map[string]cloud.Use {
+	if len(p.members) < 2 || p.uses == nil {
+		return nil
+	}
+	now := map[string]cloud.Use{}
+	for _, m := range p.members {
+		now[m.root] = p.uses[m.root]
+	}
+	return now
+}
+
+func (p *places) divided(root string) *cloud.Division {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	uses := p.usesNow()
+	if uses == nil {
+		return nil
+	}
+	return divided(uses, root)
 }
 
 func (p *places) looks() {
@@ -830,7 +882,10 @@ func (p *places) keep(now time.Time) error {
 		p.last.Number, p.last.Most = p.number()
 	}
 	p.fewer = p.fewer.At(now)
-	s := sharing{Load: p.last, Fault: p.fault, Held: map[string][]string{}, Waits: map[string]map[string]string{}, Fewer: p.fewer}
+	s := sharing{Load: p.last, Fault: p.fault, Held: map[string][]string{}, Waits: map[string]map[string]string{}, Fewer: p.fewer, Uses: p.usesNow()}
+	if s.Uses != nil {
+		s.Rest = &p.rest
+	}
 	taken := 0
 	for _, m := range p.members {
 		taken += len(m.held)
@@ -1080,5 +1135,10 @@ func (f *Factory) shared() *Shared {
 			now.Others += len(items)
 		}
 	}
+	for _, root := range slices.Sorted(maps.Keys(s.Uses)) {
+		name, _ := nameIn(root)
+		now.Uses = append(now.Uses, NamedUse{cmp.Or(name, filepath.Base(root)), s.Uses[root]})
+	}
+	now.Rest = s.Rest
 	return now
 }

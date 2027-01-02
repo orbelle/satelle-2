@@ -468,7 +468,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 }
 
 func (p *process) child(f *Factory) (*child, error) {
-	c := &child{pid: p.ID, file: p.File, scratch: p.Scratch, attached: p.Attached, signIn: p.SignIn, session: p.Session, deadline: p.Deadline,
+	c := &child{pid: p.ID, file: p.File, uses: f.counts(p.File), scratch: p.Scratch, attached: p.Attached, signIn: p.SignIn, session: p.Session, deadline: p.Deadline,
 		late: p.Late, exited: p.Over, lost: p.Lost, status: syscall.WaitStatus(p.Status), spent: p.Memory}
 	if p.Agent == nil {
 		return c, nil

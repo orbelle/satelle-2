@@ -191,6 +191,9 @@ type (
 	Overran  = offers.Overran
 	Shortage = offers.Shortage
 	Measure  = offers.Measure
+	Quota    = offers.Quota
+	Use      = offers.Use
+	Division = offers.Division
 	Room     = offers.Room
 	Turn     = offers.Turn
 	Program  = offers.Program
@@ -552,23 +555,28 @@ func (h Host) HeldBack() string {
 	if l == nil {
 		return ""
 	}
-	if l.Short != nil {
-		return "held back: " + l.AndFewer(l.Short.String())
-	}
-	if len(l.Held) != 0 {
-		return "held back: " + l.AndFewer(l.HeldBy())
+	quota := ""
+	if h.Prime {
+		quota = l.HeldByQuota()
 	}
 	var by []string
 	switch {
+	case l.Short != nil:
+		by, full = append(by, "held back: "+l.AndFewer(l.Short.String())), ""
+	case len(l.Held) != 0:
+		by, full = append(by, "held back: "+l.AndFewer(l.HeldBy())), ""
 	case l.By != "":
 		by = append(by, "held back by "+l.By+": "+l.Why)
 	case l.Dynamic && l.Number == l.Most && len(l.Measures) != 0:
 		by = append(by, "dynamic: "+l.Why)
-	case full == "":
-		return "no limit holds it back: " + l.Why
+	case full == "" && (quota == "" || l.Quota.Fault != ""):
+		by = append(by, "no limit holds it back: "+l.Why)
 	}
 	if full != "" {
 		by = append(by, "held back: "+full)
+	}
+	if quota != "" {
+		by = append(by, quota)
 	}
 	return strings.Join(by, "; ")
 }

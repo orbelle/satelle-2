@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -199,6 +200,25 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 	s.Shared.Fault = "machine.toml: unknown key colour"
 	if text := printed(s); !strings.Contains(text, want+"; machine.toml: unknown key colour\n") {
 		t.Errorf("status does not say what is wrong with the file:\n%s", text)
+	}
+	if text := printed(s); strings.Contains(text, " uses ") || strings.Contains(text, "told apart") {
+		t.Errorf("status divides the use of a machine with one factory:\n%s", text)
+	}
+	use := func(megabytes int64, processors float64) cloud.Use {
+		megabytes <<= 20
+		return cloud.Use{Memory: &megabytes, Processors: &processors}
+	}
+	half := use(300, 0)
+	half.Processors = nil
+	s.Shared.Uses, s.Shared.Rest = []host.NamedUse{{Name: "second", Use: half}, {Name: "trial", Use: use(1331, 0.72)}}, &cloud.Use{}
+	uses := "\nsecond uses 300 MB of memory and processors not known\ntrial uses 1.3 GB of memory and 0.7 processors\nsatelle itself and what cannot be told apart: memory not known and processors not known\n"
+	if text := printed(s); !strings.Contains(text, uses) {
+		t.Errorf("status does not say %q:\n%s", uses, text)
+	}
+	s.Shared, s.Machine = nil, &cloud.Load{Uses: &cloud.Division{Here: use(1331, 0.72), Others: half}}
+	uses = "\nthis factory uses 1.3 GB of memory and 0.7 processors, and the others together 300 MB of memory and processors not known\n"
+	if text := printed(s); !strings.Contains(text, uses) {
+		t.Errorf("status of a factory that is kept apart does not say %q:\n%s", uses, text)
 	}
 }
 

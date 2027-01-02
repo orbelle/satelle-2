@@ -297,7 +297,7 @@ func (f *Factory) runsScript(ctx context.Context, dir string, base, env []string
 		return engine.Report{}, err
 	}
 	defer ended(file)
-	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: hidesIn(valueIn(env, ghSignIn)), Whole: whole, Work: func(string) string { return f.Root },
+	return engine.Commands{Args: args, Base: base, Env: env, Through: through, End: syscall.SIGTERM, Hide: hidesIn(valueIn(env, ghSignIn)), Whole: whole, Over: func(p *os.ProcessState) { f.counts(file)(timeOf(p)) }, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 

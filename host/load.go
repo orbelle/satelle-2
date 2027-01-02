@@ -318,8 +318,8 @@ type gauge struct {
 	mu        sync.Mutex
 	at        time.Time
 	busy, all float64
-	throttled map[string]float64
-	quota     float64
+	throttled map[string]map[string]float64
+	quota     *cloud.Quota
 	governor  governor
 	strained  time.Time
 	last      *cloud.Load
@@ -441,9 +441,7 @@ func (g *gauge) read() []cloud.Measure {
 	return found
 }
 
-func (g *gauge) throttling() (least float64) {
-	before := g.throttled
-	g.throttled = map[string]float64{}
+func controlGroups() (dirs []string) {
 	data, _ := os.ReadFile(filepath.Join(procDir, "self", "cgroup"))
 	for line := range strings.Lines(string(data)) {
 		group, ok := strings.CutPrefix(strings.TrimSpace(line), "0::")
@@ -451,46 +449,94 @@ func (g *gauge) throttling() (least float64) {
 			continue
 		}
 		for group = path.Join("/", group); ; group = path.Dir(group) {
-			dir := filepath.Join(cgroupDir, group)
-			if count, ok := throttledIn(dir); ok {
-				g.throttled[group] = count
-				had, known := before[group]
-				if quota := quotaOf(dir); known && count > had && quota > 0 && (least == 0 || quota < least) {
-					least = quota
-				}
-			}
-			if group == "/" {
+			if dirs = append(dirs, filepath.Join(cgroupDir, group)); group == "/" {
 				break
 			}
 		}
 	}
+	return dirs
+}
+
+func numbersIn(file string) (map[string]float64, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]float64{}
+	for line := range strings.Lines(string(data)) {
+		if fields := strings.Fields(line); len(fields) > 1 {
+			if n, err := strconv.ParseFloat(fields[1], 64); err == nil {
+				found[strings.TrimSuffix(fields[0], ":")] = n
+			}
+		}
+	}
+	return found, nil
+}
+
+func (g *gauge) throttling() (least *cloud.Quota) {
+	const throttled, periods = "nr_throttled", "nr_periods"
+	before, fault := g.throttled, ""
+	g.throttled = map[string]map[string]float64{}
+	for _, dir := range controlGroups() {
+		quota, err := quotaOf(dir)
+		if err != nil {
+			fault = err.Error()
+			continue
+		}
+		now, _ := numbersIn(filepath.Join(dir, "cpu.stat"))
+		count, counted := now[throttled]
+		if counted {
+			g.throttled[dir] = now
+		} else if quota != 0 {
+			fault = "how often its quota was used up cannot be read"
+		}
+		had, known := before[dir]
+		more := count - had[throttled]
+		if quota == 0 || !known || !counted || more <= 0 || least != nil && least.Processors <= quota {
+			continue
+		}
+		least = &cloud.Quota{Processors: quota}
+		if of := now[periods] - had[periods]; of >= more {
+			share := max(0.1, math.Round(1000*more/of)/10)
+			least.Share = &share
+		}
+	}
+	if least == nil && fault != "" {
+		return &cloud.Quota{Fault: fault}
+	}
 	return least
 }
 
-func throttledIn(dir string) (float64, bool) {
-	data, _ := os.ReadFile(filepath.Join(dir, "cpu.stat"))
-	for line := range strings.Lines(string(data)) {
-		if value, ok := strings.CutPrefix(line, "nr_throttled "); ok {
-			count, err := strconv.ParseUint(strings.TrimSpace(value), 10, 64)
-			return float64(count), err == nil
-		}
+func limitIn(dir, name string) (fields []string, err error) {
+	data, err := os.ReadFile(filepath.Join(dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
 	}
-	return 0, false
+	if fields = strings.Fields(string(data)); err == nil && len(fields) == 0 {
+		err = fmt.Errorf("%s of its control group is empty", name)
+	}
+	if err != nil || fields[0] == "max" {
+		return nil, err
+	}
+	return fields, nil
 }
 
-func quotaOf(dir string) float64 {
-	data, _ := os.ReadFile(filepath.Join(dir, "cpu.max"))
+func quotaOf(dir string) (float64, error) {
+	fields, err := limitIn(dir, "cpu.max")
+	if err != nil || fields == nil {
+		return 0, err
+	}
 	var quota, period uint64
-	if _, err := fmt.Sscan(string(data), &quota, &period); err != nil || period == 0 {
-		return 0
+	if _, err := fmt.Sscan(strings.Join(fields, " "), &quota, &period); err != nil || period == 0 {
+		return 0, errors.New("the processor quota of its control group cannot be understood")
 	}
-	return float64(quota) / float64(period)
+	return math.Round(100*float64(quota)/float64(period)) / 100, nil
 }
 
-func (l Limits) explained(load cloud.Load, quota float64) cloud.Load {
+func (l Limits) explained(load cloud.Load, quota *cloud.Quota) cloud.Load {
 	for _, m := range load.Measures {
-		if quota > 0 && m.Name == pressureOf("cpu") && l.past(m) != "" {
-			load.Why += fmt.Sprintf("; the processor quota of its service holds it back (processors: %v)", math.Round(quota*100)/100)
+		if quota != nil && quota.Fault == "" && m.Name == pressureOf("cpu") && l.past(m) != "" {
+			load.Why += fmt.Sprintf("; the processor quota of its service holds it back (processors: %v)", quota.Processors)
 		}
 	}
 	return load
@@ -531,37 +577,62 @@ func ticks() (busy, all float64, err error) {
 	return busy, all, nil
 }
 
-func meminfo() (map[string]float64, error) {
-	data, err := os.ReadFile(filepath.Join(procDir, "meminfo"))
-	if err != nil {
-		return nil, err
-	}
-	found := map[string]float64{}
-	for line := range strings.Lines(string(data)) {
-		name, value, _ := strings.Cut(line, ":")
-		if fields := strings.Fields(value); len(fields) != 0 {
-			if n, err := strconv.ParseFloat(fields[0], 64); err == nil {
-				found[name] = n
-			}
-		}
-	}
-	return found, nil
-}
-
 func unused() (float64, error) {
-	found, err := meminfo()
+	found, err := numbersIn(filepath.Join(procDir, "meminfo"))
 	if err != nil {
 		return 0, err
 	}
 	available, ok := found["MemAvailable"]
-	if !ok || found["MemTotal"] == 0 {
+	total := found["MemTotal"]
+	if !ok || total == 0 {
 		return 0, errors.New("the memory of this machine cannot be understood")
 	}
-	return 100 * available / found["MemTotal"], nil
+	least, limited := 100*available/total, false
+	for _, dir := range controlGroups() {
+		limit, left, err := roomIn(dir)
+		if err != nil {
+			return 0, err
+		}
+		if limit != 0 && limit < total {
+			if free := 100 * min(available, left) / limit; !limited || free < least {
+				least, limited = free, true
+			}
+		}
+	}
+	return least, nil
+}
+
+func roomIn(dir string) (limit, left float64, err error) {
+	const kilo = 1 << 10
+	fields, err := limitIn(dir, "memory.max")
+	if err != nil || fields == nil {
+		return 0, 0, err
+	}
+	limit, err = strconv.ParseFloat(fields[0], 64)
+	if err != nil || limit <= 0 {
+		return 0, 0, errors.New("the limit of memory of its control group cannot be understood")
+	}
+	text, err := os.ReadFile(filepath.Join(dir, "memory.current"))
+	if err != nil {
+		return 0, 0, err
+	}
+	used, err := strconv.ParseFloat(strings.TrimSpace(string(text)), 64)
+	if err != nil {
+		return 0, 0, errors.New("the memory that its control group uses cannot be understood")
+	}
+	held, err := numbersIn(filepath.Join(dir, "memory.stat"))
+	if err == nil && len(held) == 0 {
+		err = errors.New("what the kernel can drop of the memory of its control group cannot be understood")
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	used -= held["active_file"] + held["inactive_file"] + held["slab_reclaimable"]
+	return limit / kilo, max(0, limit-max(0, used)) / kilo, nil
 }
 
 func swapped() (m cloud.Measure, has bool) {
-	found, err := meminfo()
+	found, err := numbersIn(filepath.Join(procDir, "meminfo"))
 	if err != nil {
 		return measured(cloud.MeasureSwap, 0, err), true
 	}
@@ -624,7 +695,7 @@ func (f *Factory) recall(now time.Time) {
 	defer g.mu.Unlock()
 	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
 	g.held, g.before, g.strained = nil, nil, time.Time{}
-	g.throttled, g.quota = nil, 0
+	g.throttled, g.quota = nil, nil
 	g.short, g.eased = nil, time.Time{}
 	g.back, g.relaxed = nil, time.Time{}
 }
@@ -788,13 +859,14 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	}
 	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: len(held), begun: len(held)}
 	g, p, own := &f.gauge, f.pool(), &c.Machine.Limits
-	read := g.read
+	read, divided := g.read, dividedApart
 	if p != nil {
 		shared, quota := p.read(now)
 		read = func() []cloud.Measure {
 			g.quota = quota
 			return shared
 		}
+		divided = func() *cloud.Division { return p.divided(f.Root) }
 		b.crowded, b.shared = p.crowded(now)
 		var load *Limits
 		b.begun, b.settled, load = p.stands(f.Root)
@@ -826,7 +898,9 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	if b.idle = own.idle(measures); p == nil {
 		b.settled = g.settled(held)
 	}
-	return f.keepLoad(c.Machine.Limits.explained(g.governor.next(now, c.Machine.Limits, b, measures), g.quota))
+	load := c.Machine.Limits.explained(g.governor.next(now, c.Machine.Limits, b, measures), g.quota)
+	load.Quota, load.Uses = g.quota, divided()
+	return f.keepLoad(load)
 }
 
 func (f *Factory) loaded() *cloud.Load {

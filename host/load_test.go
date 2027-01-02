@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -69,6 +70,57 @@ func TestTheMeasuresOfAMachineAreRead(t *testing.T) {
 	must(t, os.Remove(filepath.Join(procDir, "meminfo")))
 	if got := g.read(); got[0].Fault == "" || got[1].Fault == "" {
 		t.Errorf("what cannot be read has a value: %+v", got)
+	}
+}
+
+func TestFreeMemoryIsMeasuredAgainstTheLimitOfTheControlGroup(t *testing.T) {
+	const own, above, much = "boxes/box/", "boxes/", "1024000000\n"
+	type files map[string]string
+	limited := func(dir, most, used, held string) files {
+		return files{dir + "memory.max": most, dir + "memory.current": used, dir + "memory.stat": held}
+	}
+	both := func(a, b files) files {
+		all := maps.Clone(a)
+		maps.Copy(all, b)
+		return all
+	}
+	for name, c := range map[string]struct {
+		available int
+		files     files
+		want      float64
+		fault     string
+	}{
+		"its own limit":                       {900, limited(own, "102400\n", "81920\n", "anon 81920\ninactive_file 0\n"), 20, ""},
+		"a limit above it":                    {900, limited(above, "204800\n", "102400\n", "anon 5\n"), 50, ""},
+		"the one that leaves less of two":     {900, both(limited(own, "102400\n", "51200\n", "anon 5\n"), limited(above, "204800\n", "184320\n", "anon 5\n")), 10, ""},
+		"what the kernel can drop":            {900, limited(own, "102400\n", "102400\n", "anon 10240\nactive_file 30720\ninactive_file 30720\nslab_reclaimable 10240\n"), 70, ""},
+		"a machine that has less free":        {30, limited(own, "102400\n", "10240\n", "anon 5\n"), 30, ""},
+		"a limit above that of the machine":   {900, limited(own, much, "1023000000\n", "anon 5\n"), 90, ""},
+		"no limit":                            {900, limited(own, "max\n", "81920\n", "anon 5\n"), 90, ""},
+		"no file":                             {900, nil, 90, ""},
+		"a limit that is not understood":      {900, limited(own, "much\n", "81920\n", "anon 5\n"), 0, "the limit of memory of its control group cannot be understood"},
+		"a use that is not understood":        {900, limited(own, "102400\n", "some\n", "anon 5\n"), 0, "the memory that its control group uses cannot be understood"},
+		"a use that cannot be read":           {900, files{own + "memory.max": "102400\n"}, 0, "no such file"},
+		"what can be dropped, not understood": {900, limited(own, "102400\n", "81920\n", "anon\n"), 0, "what the kernel can drop"},
+		"what can be dropped, not to be read": {900, files{own + "memory.max": "102400\n", own + "memory.current": "5\n"}, 0, "no such file"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			proc(t)
+			groups(t)
+			write(t, filepath.Join(procDir, "meminfo"), fmt.Sprintf("MemTotal: 1000 kB\nMemAvailable: %d kB\n", c.available))
+			write(t, filepath.Join(procDir, "self", "cgroup"), "0::/boxes/box\n")
+			write(t, filepath.Join(procDir, "pressure", "memory"), "some avg10=3.00 avg60=0.00 avg300=0.00 total=1\n")
+			for file, text := range c.files {
+				write(t, filepath.Join(cgroupDir, file), text)
+			}
+			got := (&gauge{}).read()
+			if free := got[1]; free.Value != c.want || !strings.Contains(free.Fault, c.fault) || (free.Fault == "") != (c.fault == "") {
+				t.Errorf("the free memory is %+v, and not %v%% %s", free, c.want, c.fault)
+			}
+			if got[3] != (cloud.Measure{Name: "memory pressure", Value: 3}) {
+				t.Errorf("the pressure is %+v", got[3])
+			}
+		})
 	}
 }
 
@@ -750,6 +802,20 @@ func TestAMachineIsShortOfMemoryFromTheMeasurementThatFindsItUntilAMinuteWithinI
 		})
 	}
 
+	proc(t)
+	groups(t)
+	write(t, filepath.Join(procDir, "self", "cgroup"), "0::/box\n")
+	for name, text := range map[string]string{"memory.max": "512000\n", "memory.current": "486400\n", "memory.stat": "anon 486400\n"} {
+		write(t, filepath.Join(cgroupDir, "box", name), text)
+	}
+	idle, at := newSmall(t), time.Now()
+	idle.apply()
+	idle.sets(hostname(), "max_stories=0")
+	idle.recall(at)
+	if got, want := (&member{trial: idle}).memory(at.Add(measuring), 90, 0), "free memory is 5% and the least is 10%"; got != want {
+		t.Errorf("a machine that takes no item is short by %q, and not %q", got, want)
+	}
+
 	write(t, filepath.Join(ownFolder(t), ownFile), "items = 3\n[load]\nmemory = 40\ndown = \"1m\"\nup = \"1m\"\n")
 	proc(t)
 	w := newSmall(t)
@@ -1014,7 +1080,7 @@ func quota(t *testing.T, most string) (throttled func(count int)) {
 }
 
 func throttles(count int) string {
-	return fmt.Sprintf("usage_usec 5\nnr_periods 100\nnr_throttled %d\nthrottled_usec 7\n", count)
+	return fmt.Sprintf("usage_usec 5\nnr_periods %d\nnr_throttled %d\nthrottled_usec 7\n", 100+8*count, count)
 }
 
 func holdsBack(processors float64) string {
@@ -1071,38 +1137,42 @@ func TestStatusNamesTheProcessorQuotaThatHoldsItsServiceBack(t *testing.T) {
 		at        func(round int) files
 		until     int
 		gives     float64
+		fault     string
 	}{
 		"its own quota": {10, 0, group, func(i int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(4 + i)}
-		}, rounds, 3},
+		}, rounds, 3, ""},
 		"a quota above it": {10, 0, group, func(i int) files {
 			return files{own + "cpu.max": "max 100000\n", own + "cpu.stat": throttles(0), above + "cpu.max": "150000 100000\n", above + "cpu.stat": throttles(i)}
-		}, rounds, 1.5},
+		}, rounds, 1.5, ""},
 		"the smaller of two": {10, 0, group, func(i int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i), above + "cpu.max": "200000 100000\n", above + "cpu.stat": throttles(i)}
-		}, rounds, 2},
+		}, rounds, 2, ""},
 		"beside a use of the cpu that is above its limit for longer": {100, 3, group, func(i int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i)}
-		}, rounds, 3},
+		}, rounds, 3, ""},
 		"a quota that throttles no more": {10, 0, group, func(i int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(4 + min(i, 3))}
-		}, 3, 3},
+		}, 3, 3, ""},
 		"a quota that throttled long ago": {10, 0, group, func(int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(9)}
-		}, 0, 0},
+		}, 0, 0, ""},
 		"no quota": {10, 0, group, func(i int) files {
 			return files{own + "cpu.max": "max 100000\n", own + "cpu.stat": throttles(i)}
-		}, 0, 0},
-		"files that are missing": {10, 0, group, func(int) files { return nil }, 0, 0},
+		}, 0, 0, ""},
+		"while the processors are calm": {10, rounds, group, func(i int) files {
+			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i)}
+		}, rounds, 3, ""},
+		"files that are missing": {10, 0, group, func(int) files { return nil }, 0, 0, ""},
 		"a quota that is not understood": {10, 0, group, func(i int) files {
 			return files{own + "cpu.max": "many\n", own + "cpu.stat": throttles(i)}
-		}, 0, 0},
+		}, 0, 0, "the processor quota of its control group cannot be understood"},
 		"a count that is not understood": {10, 0, group, func(int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": "nr_throttled often\n"}
-		}, 0, 0},
+		}, 0, 0, "how often its quota was used up cannot be read"},
 		"only groups of the first version": {10, 0, "4:cpu:/user.slice/satelle.service\n", func(i int) files {
 			return files{own + "cpu.max": "300000 100000\n", own + "cpu.stat": throttles(i)}
-		}, 0, 0},
+		}, 0, 0, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := shape{c.busy, c.hot}
@@ -1111,11 +1181,18 @@ func TestStatusNamesTheProcessorQuotaThatHoldsItsServiceBack(t *testing.T) {
 			}
 			want := slices.Clone(without[s])
 			got := measures(t, c.busy, c.hot, c.group, c.at)
-			if first, last := want[0].Number, want[len(want)-1].Number; first != 2 || last != 1 {
+			if first, last := want[0].Number, want[len(want)-1].Number; c.hot < rounds && (first != 2 || last != 1) {
 				t.Fatalf("the number goes from %d to %d, and not from 2 to 1", first, last)
 			}
 			for i := range want {
-				if round := i + 1; round >= c.hot && round <= c.until {
+				round := i + 1
+				if round <= c.until {
+					share := 12.5
+					want[i].Quota = &cloud.Quota{Processors: c.gives, Share: &share}
+				} else if c.fault != "" {
+					want[i].Quota = &cloud.Quota{Fault: c.fault}
+				}
+				if round >= c.hot && round <= c.until {
 					want[i].Why += holdsBack(c.gives)
 				}
 				if !reflect.DeepEqual(got[i], want[i]) {

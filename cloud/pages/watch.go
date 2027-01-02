@@ -139,7 +139,7 @@ func mark(seen Seen, all, less, late bool, now time.Time) string {
 		if all {
 			said = append(said, check, h.TakesLess(), h.HeldBack())
 			if l := h.Load(); l != nil {
-				said = append(said, l.Measured())
+				said = append(said, l.Measured(), l.Uses)
 			}
 		}
 	}

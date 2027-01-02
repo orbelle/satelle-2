@@ -2144,7 +2144,11 @@ Load has the rest in one line: the measures, and then which limit holds the mach
 pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`. For a machine whose load decides
 it says `dynamic: ` and the reason, which names the limit that it is past, or that all is within the limits. For one
 that swap, a memory disk or its load holds back it says `held back: ` and the measure, as in `held back: memory disk
-/tmp is 85% and the most is 80%`. Takes less names what else keeps it from work, such as a secret that cannot be read.
+/tmp is 85% and the most is 80%`. For the machine that leads Load also says that its processor quota held it back, and in
+what share of the periods. On a machine that works for more than one factory, Use says how much of it this factory uses,
+and how much the others use together: see
+[When a machine that leads is overloaded](MACHINES.md#when-a-machine-that-leads-is-overloaded). Takes less names what else
+keeps it from work, such as a secret that cannot be read.
 
 Check in the view has the same word as the tag `check:` of the table. For `passed` and `failed` it has the time of that check, once the machine
 has reported one, and a list of every part, the agents too: its name, `passed` or `failed`, and the reason that the machine
@@ -3854,7 +3858,8 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 - `SATELLE_MAX_STORIES` and the other limits count for each factory. They share no places: each goes by the load of the
   machine.
 - `docker exec CONTAINER satelle status` says for each factory, by its number and name, whether it is well, and if not, why.
-  The log says it whenever it changes, and names the factory before each line.
+  The log says it whenever it changes, and names the factory before each line. With two or more factories `satelle status`
+  also says how much memory and how many processors each of them uses, and on the last line what cannot be told apart.
 - `satelle worker --in N COMMAND` does a command in the factory with that number, such as
   `docker exec CONTAINER satelle worker --in 2 status`, or `story new FILE` with the full path of the file. The command
   runs in the clone of that factory, and can read and write only what that factory can.
@@ -3881,7 +3886,7 @@ factory with `satelle` either.
 - The processors, the memory, the disk and the ports.
 
 Divide the factories over several containers, on several boxes, when somebody asks for a separation that goes further than
-this, or when a machine that leads is overloaded. Satelle does not choose which factories share a box: whoever sets up the boxes does.
+this, or when [a machine that leads is overloaded](MACHINES.md#when-a-machine-that-leads-is-overloaded). Satelle does not choose which factories share a box: whoever sets up the boxes does.
 
 ### Whether a worker is well
 

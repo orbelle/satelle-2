@@ -58,7 +58,22 @@
         "why": "Load.Held.Why",
         "since": "2026-12-31T15:30:36Z"
       }
-    ]
+    ],
+    "quota": {
+      "processors": 81283.5,
+      "share": 7915.5,
+      "fault": "Load.Quota.Fault"
+    },
+    "uses": {
+      "here": {
+        "memory": 28313,
+        "processors": 3214.5
+      },
+      "others": {
+        "memory": 31373,
+        "processors": 11440.5
+      }
+    }
   },
   "places": [
     "Places"

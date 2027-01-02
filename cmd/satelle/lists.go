@@ -704,8 +704,20 @@ func head(s host.Status) []string {
 	case s.Serving:
 		lines = append(lines, "load: not measured yet")
 	}
+	if s.Machine != nil && leadsHere(s.Joined) && s.Machine.HeldByQuota() != "" {
+		lines = append(lines, s.Machine.HeldByQuota())
+	}
 	if s.Shared != nil {
 		lines = append(lines, s.Shared.String())
+	}
+	switch {
+	case s.Shared != nil && s.Shared.Rest != nil:
+		for _, of := range s.Shared.Uses {
+			lines = append(lines, of.Name+" uses "+of.Use.String())
+		}
+		lines = append(lines, restUses(*s.Shared.Rest))
+	case s.Machine != nil && s.Machine.Uses != nil:
+		lines = append(lines, s.Machine.Uses.String())
 	}
 	if s.RunMemory != nil {
 		lines = append(lines, s.RunMemory.String())
@@ -795,6 +807,14 @@ func notDone(p engine.Progress) string {
 		said += fmt.Sprintf(", longest without coming nearer to its end: %s, %s", p.Longest.ID, age(time.Since(p.Longest.Since)))
 	}
 	return said + fmt.Sprintf(", nothing moves: %d", p.Nothing)
+}
+
+func leadsHere(j *host.Joined) bool {
+	return j == nil || slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return h.This && h.Prime })
+}
+
+func restUses(u cloud.Use) string {
+	return "satelle itself and what cannot be told apart: " + u.String()
 }
 
 func ownStories(s host.Status) (of host.Stories, known bool) {
@@ -1626,6 +1646,9 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 			load = l.Measured()
 			if !known || of.Max != 0 || l.Short != nil || len(l.Held) != 0 {
 				load = heldBack(*l) + "; " + load
+			}
+			if quota := l.HeldByQuota(); h.Prime && quota != "" {
+				load += "; " + quota
 			}
 		}
 		ofType := ""

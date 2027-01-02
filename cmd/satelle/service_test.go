@@ -463,8 +463,9 @@ func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
 	})
 	for f, want := range map[*world]string{crowded: "this machine has 3 of at most 3, this factory holds 3 and others hold 0", single: "this machine has 3 of at most 3, this factory holds 0 and others hold 3"} {
 		other := map[*world]*world{crowded: single, single: crowded}[f]
-		if out := f.ok("status"); !strings.Contains(out, want) || strings.Contains(out, other.factory) || strings.Contains(out, filepath.Base(other.factory)) {
-			t.Errorf("status does not say %q, or names the other factory:\n%s", want, out)
+		uses := "\ncrowded uses memory not known and processors not known\nsingle uses memory not known and processors not known\nsatelle itself and what cannot be told apart: "
+		if out := f.ok("status"); !strings.Contains(out, want) || !strings.Contains(out, uses) || strings.Contains(out, other.factory) || strings.Contains(strings.Replace(out, uses, "", 1), filepath.Base(other.factory)) {
+			t.Errorf("status does not say %q and %q, or names the other factory elsewhere:\n%s", want, uses, out)
 		}
 	}
 	before := order()
