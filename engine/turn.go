@@ -25,6 +25,7 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 			after(v.step.stay(), since)
 		}
 		after(v.step.Limit, it.Since)
+		after(current.issueAfter(it), it.Quiet)
 		for _, set := range []*Set{current, v.set} {
 			after(set.Queues[v.step.Queue].Wait, it.Since)
 		}
@@ -53,6 +54,21 @@ func NextTurn(applied Applied, state State, now time.Time) (next time.Time) {
 			for part := range max(1, len(g.Agents)) {
 				waits(name, part)
 			}
+		}
+	}
+	for _, x := range state.Exceptions {
+		if x.Ended == nil {
+			turns(x.Until)
+		}
+	}
+	for name, s := range current.Schedules {
+		t := state.Schedules[name]
+		if t == nil || t.Held != nil {
+			continue
+		}
+		turns(s.comes(t, "", now))
+		for machine := range t.Runs {
+			turns(s.comes(t, machine, now))
 		}
 	}
 	for _, set := range applied.Sets {

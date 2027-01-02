@@ -19,6 +19,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	kept "github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -51,7 +52,9 @@ type source struct {
 	closed    string
 	staffed   bool
 	unfilled  bool
+	versions  int64
 	filling   func()
+	opening   func(context.Context) error
 	rights    []string
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
@@ -80,6 +83,7 @@ func (s *source) Access(ctx context.Context, factory string) pages.Access {
 	s.mu.Lock()
 	events := s.events[factory]
 	access.Cleared = slices.Clone(s.cleared[s.of(ctx)])
+	access.Stand = s.stand(events)
 	s.mu.Unlock()
 	switch {
 	case s.rights != nil:
@@ -92,6 +96,25 @@ func (s *source) Access(ctx context.Context, factory string) pages.Access {
 		}
 	}
 	return access
+}
+
+func (s *source) stand(events []ledger.Event) (stand kept.Stand) {
+	hosts, seen := slices.Clone(s.hosts), []time.Time{}
+	for i := range hosts {
+		seen, hosts[i].Seen = append(seen, hosts[i].Seen), time.Time{}
+	}
+	if n := len(events); n != 0 {
+		stand.Event, stand.Machines = events[n-1].Sequence, events[n-1].Hash
+	}
+	stand.Machines += fmt.Sprintf("%+v %+v %+v %t", hosts, s.acts, s.detached, s.unfilled)
+	stand.Seen, stand.Versions = fmt.Sprint(seen), s.versions
+	return stand
+}
+
+func (s *source) rises() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.versions++
 }
 
 func (s *source) HeldSender(context.Context, string, int64) (string, error) {

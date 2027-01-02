@@ -59,25 +59,32 @@ func TestBothReleasesShowEveryPageWithWhatEitherStoresWhileTheyRunTogether(t *te
 	m.works()
 	raised := 0
 	var ids []string
-	stores := func(release string) {
+	shows := func(when, id, title string) {
 		t.Helper()
-		title := "A story for " + release
-		id := m.raise(title, "Do it\nmake away made | changed")
-		raised++
-		ids = append(ids, id)
-		w.await("the event is stored by "+release, func() bool { return m.status().Joined.Unsent == 0 })
 		for of, server := range servers {
 			for _, path := range []string{"", "needs", "inbox", "machines", "agents", "performance", "workflows", "tasks", "status", "members", "stories?ended=1&q=" + id, "stories/" + id} {
 				page := w.browser.Open(server + "/f/trial/" + path)
 				text := shown(page.Body)
 				if page.Status != http.StatusOK || !strings.Contains(text, fmt.Sprintf("Stories %d ", raised)) || strings.Contains(text, "is behind") || strings.Contains(text, "being read") {
-					t.Errorf("after %s stored an event, /%s of %s answers %d and does not count %d stories:\n%s", release, path, of, page.Status, raised, text)
+					t.Errorf("%s, /%s of %s answers %d and does not count %d stories:\n%s", when, path, of, page.Status, raised, text)
 				}
 				if strings.Contains(path, id) && !strings.Contains(text, title) {
-					t.Errorf("after %s stored an event, /%s of %s does not show %q:\n%s", release, path, of, title, text)
+					t.Errorf("%s, /%s of %s does not show %q:\n%s", when, path, of, title, text)
 				}
 			}
 		}
+	}
+	last := ""
+	stores := func(release string) {
+		t.Helper()
+		if last != "" {
+			shows("before "+release+" stores an event", ids[len(ids)-1], last)
+		}
+		last = "A story for " + release
+		ids = append(ids, m.raise(last, "Do it\nmake away made | changed"))
+		raised++
+		w.await("the event is stored by "+release, func() bool { return m.status().Joined.Unsent == 0 })
+		shows("after "+release+" stored an event", ids[len(ids)-1], last)
 	}
 	w.await("the pages have read the factory", func() bool {
 		page := w.browser.Open(w.server + "/f/trial/workflows")

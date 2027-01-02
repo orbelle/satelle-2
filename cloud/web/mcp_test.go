@@ -655,8 +655,10 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 	t.Parallel()
 	l := newLarge(t, 10_000, 200)
 	_, token, _ := granted(t, l.server, l.browser)
+	changes := func() { cloudtest.Exec(t, l.Owner, "UPDATE cloud.live_sections SET version = version + 1") }
 	first := l.cost("/mcp", func() string { return l.call(token, "overview") })
 	l.fetch("/f/north/machines", "")
+	changes()
 	page := l.ask("/f/north/machines", routes["/f/north/machines"], "")
 	if !itself(page) {
 		t.Errorf("AC7: after a start the page answers %d:\n%s", page.status, page.body)
@@ -665,13 +667,16 @@ func TestAC7AToolCostsNoMoreThanItsPage(t *testing.T) {
 		t.Errorf("AC7: after a start the first answer read %d rows, and the page %d", first.rows, page.rows)
 	}
 	l.call(token, "overview")
+	changes()
 	if again := l.ask("/f/north/machines", routes["/f/north/machines"], ""); !itself(again) || again.rows != page.rows {
 		t.Errorf("AC7: a page after a tool answers %d and read %d rows, and before it %d:\n%s", again.status, again.rows, page.rows, again.body)
 	}
 	for _, tool := range slices.Sorted(maps.Keys(pagesOf)) {
+		changes()
 		got := l.cost("/mcp", func() string { return l.call(token, tool) })
 		least := cost{rows: 1 << 30, statements: 1 << 30}
 		for _, path := range pagesOf[tool] {
+			changes()
 			page := l.ask(path, routes[path], "")
 			if !itself(page) {
 				t.Errorf("AC7: %s answers %d:\n%s", path, page.status, page.body)
@@ -766,8 +771,8 @@ func TestAC8EachCallIsCounted(t *testing.T) {
 			t.Errorf("%d calls of read were %s, and not %d", got, outcome, want)
 		}
 	}
-	cloudtest.Exec(t, s.Server, "ALTER TABLE cloud.events RENAME TO gone")
-	if body := call(`{"name":"overview","arguments":{"factory":"north"}}`); !strings.Contains(body, "the service failed, and its log says why") || strings.Contains(body, "events") {
+	cloudtest.Exec(t, s.Server, "ALTER TABLE cloud.acts RENAME TO gone")
+	if body := call(`{"name":"overview","arguments":{"factory":"north"}}`); !strings.Contains(body, "the service failed, and its log says why") || strings.Contains(body, "acts") {
 		t.Errorf("AC8: a fault of the server is told as %s", body)
 	}
 	if said := s.Log.String(); !strings.Contains(said, "/mcp overview failed: ") {
@@ -776,7 +781,7 @@ func TestAC8EachCallIsCounted(t *testing.T) {
 	if faults := s.Report.Faults(); !slices.Contains(faults, cloud.Errors{Route: "/mcp", Shows: "SQLSTATE 42P01", Count: 1}) {
 		t.Errorf("the failed call is not among the errors: %+v", faults)
 	}
-	cloudtest.Exec(t, s.Server, "ALTER TABLE cloud.gone RENAME TO events")
+	cloudtest.Exec(t, s.Server, "ALTER TABLE cloud.gone RENAME TO acts")
 	waited := 0
 	for asked := 0; waited == 0 && asked < 5000; asked++ {
 		if strings.Contains(call(`{"name":"overview","arguments":{"factory":"north"}}`), "asks too often") {

@@ -295,7 +295,13 @@ func TestAWaitEndsWhenWhatWasAskedForChangesAndNotForAnotherChange(t *testing.T)
 		t.Fatalf("a change of another story ends the wait: %s", a.text)
 	case <-time.After(8 * time.Second):
 	}
+	if still := c.one(object{"factories": []string{"north"}, "parts": parts}); len(still.Parts["runs"].Rows) != 0 {
+		t.Fatalf("before the change the answer holds %+v", still)
+	}
 	c.begins("sto_1")
+	if now := c.one(object{"factories": []string{"north"}, "parts": parts}); len(now.Parts["runs"].Rows) != 1 {
+		t.Errorf("right after the change the answer holds %+v", now)
+	}
 	a := c.early(waits)
 	got := a.one(t)
 	if rows := got.Parts["runs"].Rows; len(rows) != 1 || rows[0]["item"] != "sto_1" || !slices.Equal(got.Unchanged, []string{"stories"}) {

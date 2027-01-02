@@ -68,7 +68,7 @@ func (s *Server) issue(ctx context.Context, spend, held, secret, client string, 
 
 func (s *Server) Client(ctx context.Context, token string) (c Client, a Account, err error) {
 	var all []reach
-	err = s.pool.QueryRow(ctx, `SELECT c.id, c.name, a.id, `+called+`, a.email, `+isOwner+`, `+reaching("a.id", calledMaker)+` FROM cloud.clients c JOIN cloud.accounts a ON a.id = c.account
+	err = s.pool.QueryRow(ctx, `SELECT c.id, c.name, a.id, `+called+`, a.email, `+isOwner+`, `+reaching("a.id", calledMaker, standing)+` FROM cloud.clients c JOIN cloud.accounts a ON a.id = c.account
 		WHERE c.token = $1 AND c.expires > now() AND (`+isOwner+` OR `+isMember+`)`, hash(token), s.owner.Email).Scan(&c.ID, &c.Name, &a.ID, &a.Principal, &a.Email, &a.Owner, &all)
 	a.reach(all)
 	return c, a, missing(err)

@@ -121,31 +121,18 @@ func (h *Pages) rowsOf(ctx context.Context, r *reading, room int) (used int, err
 	if err != nil {
 		return 0, err
 	}
-	question := r.Question
-	if question != nil {
-		some, rest := question.Splits()
-		if some != nil {
-			share := room
-			if rest != nil {
-				share = room * len(some.Asks()) / len(question.Asks())
-			}
-			if used, err = h.asks(ctx, r, f, some, own, share); err != nil {
-				return 0, err
-			}
-			question = rest
-		}
+	stand := access.Stand
+	if r.Question == nil || !slices.Contains(r.Question.Asks(), toolMachines) {
+		stand.Seen = ""
 	}
-	if question != nil || r.reply == nil {
-		at, err := h.of(ctx, f, false, func(f Factory, k *kept) (Answer, error) {
-			given, err := h.fills(r, k, question, own, room-used)
-			used += given
-			return Answer{}, err
-		})
-		if err != nil {
-			return used, err
-		}
-		r.Behind = strings.TrimSpace(r.Behind + " " + at.Behind)
+	v, err := h.shares.get(ctx, keyOf(access, f.ID, r.Question.Key(), r.Reading.After, own, room), stand, func(ctx context.Context) (made, error) {
+		return h.replies(ctx, f, r.Question, r.Reading.After, own, room)
+	})
+	if err != nil {
+		return 0, err
 	}
+	given := v.(replied)
+	r.reply, r.Behind, used = given.reply.Clone(), given.behind, given.used
 	r.Page, r.Last = h.site.Base+Address(f.ID), &query.Mark{}
 	if access.May(engine.RightSee) {
 		r.Last = &query.Mark{Event: r.reply.Event, Hash: query.Brand(r.reply.Hash)}
@@ -156,6 +143,44 @@ func (h *Pages) rowsOf(ctx context.Context, r *reading, room int) (used int, err
 	}
 	r.serves = len(r.reply.Parts)+len(r.Unchanged) != 0
 	return used, nil
+}
+
+type replied struct {
+	reply  *query.Reply
+	behind string
+	used   int
+}
+
+func (h *Pages) replies(ctx context.Context, f Factory, question *query.Question, after *query.Mark, own *string, room int) (m made, err error) {
+	r, used := &reading{Reading: Reading{After: after}}, 0
+	if m.stays = true; question != nil {
+		some, rest := question.Splits()
+		if some != nil {
+			share := room
+			if rest != nil {
+				share = room * len(some.Asks()) / len(question.Asks())
+			}
+			if used, m.turn, err = h.asks(ctx, r, f, some, own, share); err != nil {
+				return m, err
+			}
+			m.stays = r.Behind == ""
+		}
+		question = rest
+	}
+	if question != nil || r.reply == nil {
+		at, err := h.of(ctx, f, false, func(f Factory, k *kept) (Answer, error) {
+			given, err := h.fills(r, k, question, own, room-used)
+			used += given
+			m.turn, m.stays = sooner(m.turn, k.turns(nil, time.Now()), time.Time{}), m.stays && k.steady()
+			return Answer{}, err
+		})
+		if err != nil {
+			return m, err
+		}
+		r.Behind = strings.TrimSpace(r.Behind + " " + at.Behind)
+	}
+	m.turn, m.value = sooner(m.turn, r.reply.Turn, time.Time{}), replied{r.reply, r.Behind, used}
+	return m, nil
 }
 
 func (r *reading) narrows(access Access, name string) (own *string, err error) {
@@ -181,26 +206,27 @@ func (r *reading) narrows(access Access, name string) (own *string, err error) {
 	return &name, nil
 }
 
-func (h *Pages) asks(ctx context.Context, r *reading, f Factory, q *query.Question, own *string, room int) (used int, err error) {
+func (h *Pages) asks(ctx context.Context, r *reading, f Factory, q *query.Question, own *string, room int) (used int, turn time.Time, err error) {
 	l, err := h.source.Asked(ctx, f.ID, q, own)
 	if err != nil {
-		return 0, unfilled(err)
+		return 0, turn, unfilled(err)
 	}
 	defer l.Close()
 	hosts, err := h.source.HostsIn(l)
 	if err != nil {
-		return 0, err
+		return 0, turn, err
 	}
 	if r.reply, err = query.Begin(f.ID, r.After, l.Sequence, l.Hash, l.HashOf); err != nil {
-		return 0, err
+		return 0, turn, err
 	}
-	facts, err := l.Facts(q, hosts, own, time.Now())
+	now := time.Now()
+	facts, err := l.Facts(q, hosts, own, now)
 	if err != nil {
-		return 0, err
+		return 0, turn, err
 	}
 	used, err = r.reply.Answers(q, facts, room)
 	r.Behind = l.Lags("This list")
-	return used, err
+	return used, rested(hosts, now), err
 }
 
 func (r *reading) fails(part string, err error) {

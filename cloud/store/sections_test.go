@@ -1,11 +1,14 @@
 package store_test
 
 import (
+	"fmt"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
@@ -27,7 +30,7 @@ func sectionsOf(t *testing.T, conn *pgx.Conn, factory int64) map[string]raised {
 func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	t.Parallel()
 	s := open(t)
-	account, _ := s.ann(t)
+	account, session := s.ann(t)
 	ann := store.Account{ID: account, Principal: "ann"}
 	who, token := s.host(t, account), s.token(t, account, "")
 	leaves, err := s.hub.Who(t.Context(), token)
@@ -44,7 +47,7 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	beat(who)
 	beat(leaves)
 	conn := connect(t, s.Owner)
-	before := sectionsOf(t, conn, 1)
+	before, stood := sectionsOf(t, conn, 1), s.access(t, session).Stand
 	one, two := store.SectionOf(named(1)), store.SectionOf(named(2))
 	is := func(what string, event int64, rises, stays []string) {
 		t.Helper()
@@ -59,7 +62,11 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 				t.Errorf("after %s the section %s, which it does not change, is %+v, and was %+v", what, name, now[name], before[name])
 			}
 		}
-		before = now
+		stand := s.access(t, session).Stand
+		if stand.Event < stood.Event || uint64(event) > stand.Event || (stand.Versions > stood.Versions) != (len(rises) != 0) {
+			t.Errorf("after %s a sign-in stands at %+v, and stood at %+v", what, stand, stood)
+		}
+		before, stood = now, stand
 	}
 	all := []string{"active", "agents", "epics", "flows", "inbox", "machines", "members", "menu", "needs", "performance", "settings", "status", "stories", "tasks", "waits", one, two}
 
@@ -70,7 +77,21 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 
 	beat(who)
 	beat(leaves)
+	renewed := stood
 	is("calls that only renew their leases", 0, nil, all)
+	if stood.Seen == renewed.Seen || stood.Machines != renewed.Machines {
+		t.Errorf("after calls that only renew their leases a sign-in stands at %+v, and stood at %+v", stood, renewed)
+	}
+	for _, silent := range []time.Duration{store.Lease + time.Second, 11 * time.Minute} {
+		heard := stood
+		cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '%d seconds' WHERE host = %d", int(silent.Seconds()), leaves.Host))
+		if is("a silence of "+silent.String(), 0, nil, all); silent == store.Lease+time.Second && stood.Machines == heard.Machines {
+			t.Errorf("after a silence of %s a sign-in stands at %+v, and stood at %+v", silent, stood, heard)
+		}
+	}
+	beat(leaves)
+	beat(who)
+	is("calls after a silence", 0, []string{"machines"}, []string{"members", "epics", one, two})
 
 	must(t, s.server.Send(t.Context(), ann, "trial", cloud.Act{ID: "act_a", What: cloud.ActMove, About: named(2), To: "binned"}))
 	is("an act that is sent", 0, []string{"active", "stories", two}, []string{"members", "machines", one})
@@ -88,4 +109,7 @@ func TestASectionSaysThatItChangedByAnEventAndByAMachineThatGoes(t *testing.T) {
 	must(t, s.server.Clear(t.Context(), account, "trial", 1))
 	is("a member who clears a limit", 0, []string{"active", "needs"}, []string{"machines", "stories", one, two})
 
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.live_items SET tale = NULL")
+	must(t, s.server.Fill(t.Context(), store.Unfilled{Factory: 1, Filled: true}, func() {}))
+	is("what the release before did not write is filled", 0, all, nil)
 }

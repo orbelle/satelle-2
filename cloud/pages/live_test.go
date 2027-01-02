@@ -98,7 +98,7 @@ func TestTheListOfStoriesIsReadFromTheLiveRowsAlone(t *testing.T) {
 		{"category=prose", "All 20", nil},
 		{"category=verse", "All 220", nil},
 	} {
-		body := w.page(listed + "?" + c.query)
+		body := w.page(anew(listed + "?" + c.query))
 		got := entriesOf(body)
 		if c.first != nil && !slices.Equal(got, c.first) || c.first == nil && len(got) == 0 || len(got) > 100 {
 			t.Errorf("the list with %q shows %d stories: %q", c.query, len(got), got)
@@ -116,7 +116,7 @@ func TestAPageOfTheListTakesAsManyStatementsHoweverManyStoriesThereAre(t *testin
 		w := storiesOf(t, 60, stories-60)
 		for _, query := range []string{"", "ended=1", "ended=1&page=3", "ended=1&q=" + url.QueryEscape("mood:wet"), "ended=1&step=binned", "ended=1&item=s-sto_9"} {
 			w.source.held.items.asked()
-			w.page(listed + "?" + query)
+			w.page(anew(listed + "?" + query))
 			n := len(w.source.held.items.asked())
 			if was := took[query]; was != 0 && was != n {
 				t.Errorf("the list with %q takes %d statements with %d stories, and %d with a tenth", query, n, stories, was)
@@ -459,7 +459,7 @@ func TestAListWhoseLiveRowsCannotBeReadAnswersWithTheFault(t *testing.T) {
 	_, err := w.source.held.conn.Exec(t.Context(), `UPDATE cloud.live_items SET state = '{"Visit": "none"}' WHERE factory = $1`, w.source.held.of["fac_1"])
 	w.must(err)
 	for _, path := range []string{listed, listed + "?ended=1", listed + "?view=backlog"} {
-		if rec := w.get(path); rec.Code != http.StatusInternalServerError {
+		if rec := w.get(anew(path)); rec.Code != http.StatusInternalServerError {
 			t.Errorf("%s answers %d:\n%s", path, rec.Code, rec.Body)
 		}
 	}

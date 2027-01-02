@@ -367,6 +367,7 @@ func (s *Server) addsTales(ctx context.Context, factory int64) (more bool, err e
 		if b.Len() == 0 {
 			return nil
 		}
+		w.raised = append(w.raised, sections...)
 		keepsValues(b, factory, ids)
 		return w.tx.SendBatch(ctx, b).Close()
 	})

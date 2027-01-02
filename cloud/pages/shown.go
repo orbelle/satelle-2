@@ -1,7 +1,6 @@
 package pages
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"net/http"
@@ -67,11 +66,25 @@ type shownLine struct {
 	Title string
 }
 
-func (k *kept) turns(counts numbers, now time.Time) time.Time {
-	turn := engine.NextTurn(k.applied, k.state, now)
-	if len(counts.Ends) != 0 {
-		if first := counts.Ends[0].Add(day); turn.IsZero() || first.Before(turn) {
-			return first
+func (k *kept) turns(ends []time.Time, now time.Time) time.Time {
+	turn := sooner(engine.NextTurn(k.applied, k.state, now), rested(k.hosts, now), now)
+	for _, at := range ends {
+		turn = sooner(turn, at.Add(day), now)
+	}
+	return turn
+}
+
+func sooner(turn, at, now time.Time) time.Time {
+	if at.After(now) && (turn.IsZero() || at.Before(turn)) {
+		return at
+	}
+	return turn
+}
+
+func rested(hosts []cloud.Host, now time.Time) (turn time.Time) {
+	for _, h := range hosts {
+		for _, a := range h.Agents {
+			turn = sooner(turn, a.Until, now)
 		}
 	}
 	return turn
@@ -188,16 +201,9 @@ type group struct {
 	List              table
 }
 
-type current struct {
-	base   string
-	Groups []group
-}
+type current struct{ Groups []group }
 
-func (c current) here() string { return c.base }
-
-func active(k *kept, _ *http.Request) (string, any, bool) {
-	return "Active", current{base: k.to("")}, true
-}
+func active(*kept, *http.Request) (string, any, bool) { return "Active", current{}, true }
 
 func (p page) groups(rows map[string][]shownRow, q url.Values) (all []group) {
 	for i, l := range p.menu.Lanes {
@@ -245,7 +251,8 @@ func (p page) shows(s shownRow, away bool) row {
 	if r.Title.Href = p.link(r.path); r.ID.Href != "" {
 		r.ID.Href = r.Title.Href
 	}
-	r.ages(func(at time.Time) string { return age(p.now.Sub(at)) })
+	r.Under = slices.Clone(r.Under)
+	r.ages(ageAt)
 	if away {
 		r.Quiet = true
 		r.cues(cleared)
@@ -268,46 +275,30 @@ func actsOf(ids []string) (named []string) {
 	return named
 }
 
-func (h *Pages) now(k *kept, f Factory, factories []Factory, w http.ResponseWriter, r *http.Request, mark func(all, less, late bool, now time.Time) string) (body []byte, tag string, err error) {
-	p, ids := h.framed(k, f, factories, r), sentBy(r)
+func (p *page) active(one *piece, ids []string, refresh bool) (left []string, err error) {
 	here := addressed("", p.query)
-	p.from, p.now, p.sending = &here, time.Now(), actsOf(ids)
-	p.menu, p.tags = k.bar().of(p.access.Cleared), k.tagged()[""]
-	groups := p.groups(k.lanes(k.sent), p.query)
-	lines, sheet := map[string]shownLine{}, k.sheet()
-	for _, id := range p.sending {
-		if a, found := actOf(k.heard, id); found {
-			lines[id] = shownLine{sheet.sent(a), sheet.Title(a.About)}
-		}
-	}
-	var left []string
-	p.Layout.Title, p.Layout.Keep = "Active · "+f.Name, keptAs(w, r, "now")
-	p.Content = current{base: p.Base, Groups: groups}
-	refresh := r.Header.Get(Refreshes) != ""
-	if p.Lines, left = p.lines(ids, lines, refresh); refresh {
+	p.from, p.sending = &here, actsOf(ids)
+	p.Content = current{Groups: p.groups(one.rows, p.query)}
+	if p.Lines, left = p.lines(ids, one.lines, refresh); refresh {
 		left = ids
 	}
-	p.marks(mark, false, true)
-	if body, err = render("now", p); cmp.Or(err, k.broke) != nil {
-		return nil, "", cmp.Or(err, k.broke)
-	}
-	if !slices.Equal(ids, left) {
-		h.remember(w, f.ID, left)
-	}
-	return body, untimed(body, p.Mark), nil
+	body, err := draw("now", *p)
+	p.Section = htmlOf(body)
+	return left, err
 }
 
-func (p *page) menus() {
+func (p page) labelled() labels {
 	home := ""
 	var repository url.Values
 	if l, ok := p.Content.(*list); ok && l.repository() != "" {
 		home, repository = p.kept.home(l.repository()), url.Values{ofRepository.name(): {l.repository()}}
 	}
-	p.menu, p.tags = p.kept.bar().of(p.access.Cleared), p.kept.tagged()[home]
+	tags := p.kept.tagged()[home]
 	if repository != nil {
-		p.tags.all = slices.Clone(p.tags.all)
-		for i := range p.tags.all {
-			p.tags.all[i].Href += "&" + repository.Encode()
+		tags.all = slices.Clone(tags.all)
+		for i := range tags.all {
+			tags.all[i].Href += "&" + repository.Encode()
 		}
 	}
+	return tags
 }

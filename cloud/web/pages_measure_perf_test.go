@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -649,7 +650,7 @@ func (c *crowd) works(r *timed, m *measured) {
 	c.t.Helper()
 	before := c.used(r)
 	for range loadsAlone {
-		c.opens(m.path)
+		c.opens(m.path + "?load=" + rand.Text())
 	}
 	m.processor = c.used(r).since(before).processor / loadsAlone
 }
@@ -671,7 +672,7 @@ func (c *crowd) metrics() string {
 func (c *crowd) measure(r *timed, m *measured) {
 	c.t.Helper()
 	load := func() {
-		status, size, took, whole := c.opens(m.path)
+		status, size, took, whole := c.opens(m.path + "?load=" + rand.Text())
 		switch {
 		case status == 0 || status >= http.StatusInternalServerError:
 			m.late++

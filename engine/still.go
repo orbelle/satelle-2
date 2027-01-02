@@ -330,9 +330,12 @@ func (s *Set) forAll() Duration {
 }
 
 func (a Applied) late(it *Item, now time.Time) bool {
-	set := a.set(a.Current)
-	step := set.Workflows[it.Workflow].Steps[it.Step]
-	return ranOver(cmp.Or(step.IssueAfter, set.Queues[step.Queue].IssueAfter, set.forAll()), it.Quiet, now)
+	return ranOver(a.set(a.Current).issueAfter(it), it.Quiet, now)
+}
+
+func (s *Set) issueAfter(it *Item) Duration {
+	step := s.Workflows[it.Workflow].Steps[it.Step]
+	return cmp.Or(step.IssueAfter, s.Queues[step.Queue].IssueAfter, s.forAll())
 }
 
 func (d decider) how(id string) (says string, still bool) {

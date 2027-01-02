@@ -1,4 +1,4 @@
-.PHONY: build build-server dist dist-server dist-release test test-postgres shots pictures behaviours overlap measure-pages measure-live check
+.PHONY: build build-server dist dist-server dist-release test test-postgres shots pictures behaviours overlap measure-pages measure-open measure-live check
 .DEFAULT_GOAL := test
 
 LINE := $(shell sed -n 's/^satelle-hub\.version:[[:space:]]*//p' .version)
@@ -42,6 +42,10 @@ overlap:
 measure-pages:
 	@MEASURED_LEDGER="$(abspath $(LEDGER))" MEASURED_SERVER="$(abspath $(SERVER))" go run ./cmd/with-postgres go test -tags perf -count=1 -timeout 12h -v \
 		-run '^TestThePagesOfAFactoryAreMeasuredUnderTheCallsOfItsMachines$$' ./cloud/web
+
+measure-open:
+	@MEASURED_SERVER="$(abspath $(SERVER))" go run ./cmd/with-postgres go test -tags perf -count=1 -timeout 1h -v \
+		-run '^TestOpenPagesAreMeasuredBeforeAndAfter$$' ./cloud/web
 
 measure-live:
 	@MEASURED_LEDGER="$(abspath $(LEDGER))" go run ./cmd/with-postgres go test -tags perf -count=1 -timeout 1h -v \

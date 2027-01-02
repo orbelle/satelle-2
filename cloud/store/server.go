@@ -184,7 +184,7 @@ func (s *Server) Visits(ctx context.Context, session, factory string) (Account, 
 	if factory != "" {
 		args, seen = append(args, factory), visiting
 	}
-	err := s.pool.QueryRow(ctx, seen+"SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
+	err := s.pool.QueryRow(ctx, seen+"SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker, standing)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
 		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", args...).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared)
 	a.reach(all)
 	a.clears(cleared)

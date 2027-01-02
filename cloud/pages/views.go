@@ -604,6 +604,9 @@ func (p page) Views() []section {
 	if c, ok := p.Content.(interface{ here() string }); ok {
 		here = c.here()
 	}
+	if p.head != nil {
+		here = p.head.here
+	}
 	add := func(all []place, label, at, number string) []place {
 		one := place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here}
 		if at == atProcess {

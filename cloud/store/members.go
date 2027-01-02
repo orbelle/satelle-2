@@ -50,11 +50,29 @@ type Access struct {
 	Members []staff.Member
 	Out     map[string]bool
 	Cleared []uint64
+	Stand   Stand
 
 	id    int64
 	makes bool
 	crew  staff.Staff
 }
+
+type Stand struct {
+	Event    uint64
+	Versions int64
+	Machines string
+	Seen     string
+}
+
+var standing = "'Stand', (" + fmt.Sprintf(`SELECT json_build_object(
+	'Event', coalesce((SELECT sequence FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1), 0),
+	'Versions', coalesce((SELECT sum(version)::bigint FROM cloud.live_sections WHERE factory = f.id AND section = ANY('{%[1]s}'::text[])), 0),
+	'Machines', coalesce(md5(string_agg(concat_ws(' ', h.host, h.serves > clock_timestamp(), h.seen < clock_timestamp() - interval '%[2]d seconds', h.seen < clock_timestamp() - interval '%[3]d seconds' AND %[4]s,
+			coalesce(p.until > clock_timestamp(), false)), ',' ORDER BY h.host)
+		|| coalesce((array_agg(h.host ORDER BY coalesce(p.until > clock_timestamp(), false) DESC, h.seen DESC, h.host) FILTER (WHERE jsonb_typeof(h.agents) = 'array'))[1]::text, '')), ''),
+	'Seen', coalesce(md5(string_agg(concat_ws(' ', h.host, extract(epoch FROM h.seen)), ',' ORDER BY h.host)), ''))
+	FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory AND p.host = h.host
+	WHERE h.factory = f.id AND h.removed IS NULL`, strings.Join(sections, ","), int(Lease.Seconds()), int(forgotten.Seconds()), forWork) + ")"
 
 func (a Access) May(right string) bool { return slices.Contains(a.Rights, right) }
 
@@ -75,22 +93,23 @@ type reach struct {
 	Roles   map[string][]string
 	People  map[string][]string
 	Members []row
+	Stand   Stand
 }
 
-func reaching(account, maker string) string {
-	return `(SELECT coalesce(json_agg(` + reachOf(maker) + ` ORDER BY f.account <> ` + account + `, f.id), '[]')
+func reaching(account, maker string, more ...string) string {
+	return `(SELECT coalesce(json_agg(` + reachOf(maker, more...) + ` ORDER BY f.account <> ` + account + `, f.id), '[]')
 		FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id
 		WHERE -f.id = ` + account + ` OR f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
 }
 
-func reachOf(maker string) string {
+func reachOf(maker string, more ...string) string {
 	return `json_build_object('ID', f.id, 'Factory', f.name, 'Account', f.account, 'Maker', ` + maker + `, 'Roles', d.roles, 'People', d.people,
 		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL, 'Service', m.service, 'Reader', m.reader) ORDER BY m.joined, m.name)
-			FROM cloud.members m WHERE m.factory = f.id))`
+			FROM cloud.members m WHERE m.factory = f.id)` + strings.Join(append([]string{""}, more...), ", ") + `)`
 }
 
 func (r reach) access(account int64) (a Access, ok bool) {
-	a = Access{Factory: r.Factory, Maker: r.Account, Out: map[string]bool{}, id: r.ID}
+	a = Access{Factory: r.Factory, Maker: r.Account, Out: map[string]bool{}, Stand: r.Stand, id: r.ID}
 	maker := r.Maker
 	a.makes = !slices.ContainsFunc(r.Members, func(m row) bool { return m.Account == r.Account })
 	if a.makes {

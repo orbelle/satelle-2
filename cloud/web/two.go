@@ -487,6 +487,14 @@ func (t *toolbox) answers(ctx context.Context, readings []pages.Reading, q asked
 	mine, _ := ctx.Value(turnKey{}).(*place)
 	for {
 		seen, _ := t.pages.Looks(ctx, names)
+		now, account, err := t.store.Client(ctx, client.secret)
+		if errors.Is(err, cloud.ErrNotFound) {
+			return nil, cloud.Refuse(http.StatusUnauthorized, "This client is not signed in any more.")
+		}
+		if err != nil {
+			return nil, err
+		}
+		ctx = context.WithValue(ctx, sessionKey{}, &session{Account: account, client: now, secret: client.secret})
 		all, err := read(ctx)
 		if err != nil {
 			return nil, err
@@ -516,14 +524,6 @@ func (t *toolbox) answers(ctx context.Context, readings []pages.Reading, q asked
 		if mine != nil && !mine.take(ctx) {
 			return nil, cloud.Refuse(http.StatusServiceUnavailable, "The server is busy. Ask again in a few seconds with the same after, and nothing is missed.")
 		}
-		now, account, err := t.store.Client(ctx, client.secret)
-		if errors.Is(err, cloud.ErrNotFound) {
-			return nil, cloud.Refuse(http.StatusUnauthorized, "This client is not signed in any more.")
-		}
-		if err != nil {
-			return nil, err
-		}
-		ctx = context.WithValue(ctx, sessionKey{}, &session{Account: account, client: now, secret: client.secret})
 	}
 }
 

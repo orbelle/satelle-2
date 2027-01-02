@@ -19,7 +19,9 @@ func TestAnEventIsOnTheNextLoadOfEveryPageAndInTheNextAnswer(t *testing.T) {
 	w.page(home)
 	answers := func(a pages.Answer, err error) string {
 		t.Helper()
-		w.must(err)
+		if err != nil {
+			return err.Error()
+		}
 		data, err := json.Marshal(a.Data)
 		w.must(err)
 		return string(data)
@@ -28,7 +30,7 @@ func TestAnEventIsOnTheNextLoadOfEveryPageAndInTheNextAnswer(t *testing.T) {
 	story := func(id string) func() string {
 		return func() string { return answers(p.Story(ctx, "fac_1", id, 1, 1, 1)) }
 	}
-	page := func(path string) func() string { return func() string { return words(w.page(path)) } }
+	page := func(path string) func() string { return func() string { return words(w.lands(path).Body.String()) } }
 	past := "the ink of nobody"
 	for _, does := range []struct {
 		what string
@@ -62,6 +64,11 @@ func TestAnEventIsOnTheNextLoadOfEveryPageAndInTheNextAnswer(t *testing.T) {
 		},
 			map[string][]func() string{"passed": {page(tasks + "/workflow-sweeping")}}},
 	} {
+		for _, all := range does.says {
+			for _, before := range all {
+				before()
+			}
+		}
 		does.do()
 		for want, all := range does.says {
 			for i, says := range all {
@@ -120,8 +127,16 @@ func followsNoEvent(t *testing.T) {
 	load("with a machine", "Machines 1", true)
 	w.source.beat(nut, box)
 	load("when a machine comes", "Machines 2", true)
+	lists := func(when string, is bool) {
+		t.Helper()
+		if body := words(w.get("/f/fac_1/machines").Body.String()); strings.Contains(body, "m7 box") != is {
+			t.Errorf("%s the list of machines shows it: %t\n%s", when, !is, body)
+		}
+	}
+	lists("when a machine comes", true)
 	w.source.beat(nut)
 	load("when a machine goes", "Machines 1", true)
+	lists("when a machine goes", false)
 	load("before the answer", "Which ink", true)
 	w.source.mu.Lock()
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActReply, About: "sto_6", For: question, Answer: "1", Reason: "so", Made: time.Now()}}
@@ -137,7 +152,9 @@ func followsNoEvent(t *testing.T) {
 	ask := between(w.page("/f/"), `data-ask="`, `"`)
 	marked := w.get(ask).Body.String()
 	load("with a wait that goes on", "agent_wait", false)
-	time.Sleep(time.Hour)
+	time.Sleep(time.Hour - 300*time.Millisecond)
+	load("just before the limit passes", "queue monday holds 2", true)
+	time.Sleep(300 * time.Millisecond)
 	load("when the limit has passed", "queue monday holds 1", true)
 	if w.get(ask).Body.String() == marked {
 		t.Error("a list of factories that is open is not told that a limit has passed")

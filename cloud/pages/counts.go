@@ -75,7 +75,7 @@ func (h *Pages) countsNow(ctx context.Context, s store.Stamp) counted {
 	cleared, now := k.cleared, time.Now()
 	k.cleared = nil
 	n := k.counts(now)
-	c.Turn, c.Fault, c.numbers = k.turns(n, now), k.broke != nil, n.of(cleared)
+	c.Turn, c.Fault, c.numbers = k.turns(n.Ends, now), k.broke != nil, n.of(cleared)
 	if k.live.Behind() {
 		c.Behind = k.live.Sequence + 1
 	}

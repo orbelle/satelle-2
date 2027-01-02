@@ -59,6 +59,9 @@ func sought(path, words string) string {
 }
 
 func (p page) Sought() string {
+	if p.head != nil {
+		return p.head.words
+	}
 	if l, ok := p.Content.(*list); ok {
 		return l.Words
 	}

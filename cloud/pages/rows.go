@@ -567,7 +567,7 @@ func (p page) agent(h cloud.Host, on cloud.Agent, standIn string) field {
 	}
 	if !on.Checked.IsZero() {
 		f.Text += ", checked"
-		f.At, f.Age = on.Checked, age(p.now.Sub(on.Checked))
+		f.At, f.Age = on.Checked, ageAt(on.Checked)
 	}
 	return f
 }
@@ -575,7 +575,7 @@ func (p page) agent(h cloud.Host, on cloud.Agent, standIn string) field {
 func (p page) age(at time.Time) cell {
 	c := cell{Text: none}
 	if !at.IsZero() {
-		c.Text, c.Ago, c.Age = "", at, age(p.now.Sub(at))
+		c.Text, c.Ago, c.Age = "", at, ageAt(at)
 	}
 	return c
 }

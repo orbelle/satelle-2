@@ -30,6 +30,8 @@ const (
 	sizeBrief  = 160
 	sizeName   = 60
 	tagsShown  = 5
+
+	toolMachines = "machines"
 )
 
 type Answer struct {
@@ -377,12 +379,26 @@ func (h *Pages) of(ctx context.Context, f Factory, dated bool, do func(f Factory
 	return a, cmp.Or(err, k.broke)
 }
 
-func (h *Pages) listing(ctx context.Context, factory string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
+func (h *Pages) tells(ctx context.Context, factory string, dated bool, asked []any, do func(ctx context.Context, f Factory, k *kept) (Answer, error)) (Answer, error) {
 	f, err := h.find(ctx, factory, engine.RightSee)
 	if err != nil {
 		return Answer{}, err
 	}
-	return h.of(ctx, f, false, do)
+	access := h.source.Access(ctx, f.ID)
+	stand := access.Stand
+	if asked[0] != toolMachines {
+		stand.Seen = ""
+	}
+	v, err := h.shares.get(ctx, keyOf(access, f.ID, asked, access.Cleared), stand, func(ctx context.Context) (m made, err error) {
+		m.value, err = h.of(ctx, f, dated, func(f Factory, k *kept) (Answer, error) {
+			a, err := do(ctx, f, k)
+			m.turn, m.stays = k.turns(nil, time.Now()), k.steady()
+			return a, err
+		})
+		return m, err
+	})
+	a, _ := v.(Answer)
+	return a, err
 }
 
 func asking(ctx context.Context, item string, q url.Values) *http.Request {
@@ -490,7 +506,7 @@ func queueOf(l line) QueueAnswer {
 }
 
 func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold, next, above, wishes int) (Answer, error) {
-	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
+	return h.tells(ctx, factory, true, []any{"overview", runs, waits, person, held, queues, groups, orchestrator, hold, next, above, wishes}, func(_ context.Context, f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
 			Applied:      k.status.Applied,
 			Intake:       k.status.Intake,
@@ -609,7 +625,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 	if h.only(ctx, factory) {
 		return h.ownStories(ctx, factory, by, page)
 	}
-	return h.listing(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+	return h.tells(ctx, factory, false, []any{"stories", by, page}, func(ctx context.Context, _ Factory, k *kept) (Answer, error) {
 		q, err := by.query()
 		if err != nil {
 			return Answer{}, err
@@ -637,7 +653,8 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 	if h.only(ctx, factory) {
 		return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) { return Answer{Page: cloud.StoryAt(id), Data: r.answer(true)}, nil })
 	}
-	return h.read(ctx, factory, engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
+	client, person := h.source.Who(ctx, factory)
+	return h.tells(ctx, factory, true, []any{"story", id, gates, events, carries, h.source.Account(ctx), client, person}, func(ctx context.Context, _ Factory, k *kept) (Answer, error) {
 		q := url.Values{"page": {outer(events, perDetail, rows)}, "carried": {outer(carries, perList, some)}}
 		t, err := k.tell(ctx, id, q)
 		if err != nil {
@@ -689,7 +706,7 @@ func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) 
 }
 
 func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, tasks int) (Answer, error) {
-	return h.listing(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+	return h.tells(ctx, factory, false, []any{"releases", queues, carries, tasks}, func(ctx context.Context, f Factory, k *kept) (Answer, error) {
 		type held struct {
 			queue, item string
 			page        int
@@ -794,7 +811,7 @@ func statesOf(hosts []cloud.Host, now time.Time) (all []stateOn) {
 func (s stateOn) of() string { return fmt.Sprintf("agent %s %d", s.Name, s.host) }
 
 func (h *Pages) Machines(ctx context.Context, factory string, page, agents, schedules int) (Answer, error) {
-	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
+	return h.tells(ctx, factory, true, []any{toolMachines, page, agents, schedules}, func(_ context.Context, f Factory, k *kept) (Answer, error) {
 		a := MachinesAnswer{
 			Machines: pick(machines(k.hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
 				of := m.of()
@@ -834,7 +851,7 @@ func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Ans
 	if h.only(ctx, factory) {
 		return h.ownText(ctx, factory, id, of, from)
 	}
-	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (Answer, error) {
+	return h.tells(ctx, factory, true, []any{"text", id, of, from}, func(ctx context.Context, f Factory, k *kept) (Answer, error) {
 		page, whole, err := k.whole(ctx, id, of)
 		if err != nil {
 			return Answer{}, err

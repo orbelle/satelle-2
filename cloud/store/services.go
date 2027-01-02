@@ -122,7 +122,7 @@ func (s *Server) Read(ctx context.Context, key string) (secret, factory string, 
 
 func (s *Server) Reading(ctx context.Context, secret string) (a Account, err error) {
 	var all []reach
-	err = s.pool.QueryRow(ctx, "SELECT m.account, m.name, "+reaching("m.account", calledMaker)+` FROM cloud.readings r JOIN cloud.members m ON m.key = r.key AND m.reader AND m.ended IS NULL
+	err = s.pool.QueryRow(ctx, "SELECT m.account, m.name, "+reaching("m.account", calledMaker, standing)+` FROM cloud.readings r JOIN cloud.members m ON m.key = r.key AND m.reader AND m.ended IS NULL
 		WHERE r.hash = $1 AND r.expires > now()`, hash(secret)).Scan(&a.ID, &a.Principal, &all)
 	a.Access = accesses(all, a.ID)
 	return a, missing(err)

@@ -174,7 +174,8 @@ The other tables:
 | `cloud.forms`: `form`, `layout`, `since` | nothing needs it. It served only to read bytes of another release and to say when they were deleted, and there are no such bytes |
 
 A set of workflows and a revision never change, so a copy may hold them in memory once it has read them, up to a fixed
-number, and need not ask whether they still hold. It holds nothing else of a factory.
+number, and need not ask whether they still hold. Besides, it holds the [sections](#what-a-copy-keeps-of-sections) that it worked out
+in the last second, and nothing else of a factory: neither items nor the ledger.
 
 Two things are kept although the ledger has them:
 
@@ -253,7 +254,7 @@ On Fly it will be longer. With the live rows an event needs up to two more round
 
 ## What is next and why something waits
 
-This is worked out **at a load**, from the live rows of the open items, by `Decide`, `Holding` and `WhatNext` in `engine`. The
+This is worked out **at a load**, or for the loads of one second together, from the live rows of the open items, by `Decide`, `Holding` and `WhatNext` in `engine`. The
 numbers of the menu and of the list of factories come from the same function.
 
 | | 20,000 stories, 104 items open | real ledger, 213 items open |
@@ -295,8 +296,8 @@ Reasons for the load:
 
 - **The lock.** Stored with the event, the factory would be locked 36 ms longer at the median. That alone is above the limit.
 - **The processor.** Stored, the busiest hour costs 95 s of processor, whether anybody looks or not. A load costs 57 ms, so
-  storing is cheaper only above about 1,700 loads an hour. Short of that many, sto_e668fa87 has loads that come together
-  share one result.
+  storing is cheaper only above about 1,700 loads an hour. Loads that come together
+  [share one result](#what-a-copy-keeps-of-sections).
 - **It would be wrong.** The result also depends on the clock, on machines that come and go and on acts that wait. None of
   these is an event, so a stored result would need the loop again.
 
@@ -481,11 +482,41 @@ While copies of the release before run, a change by them that is no event raises
 What changes by time alone, such as a lease that runs out, has no writer. A section is given out with the moment at which it
 next changes by itself, and is asked for again then.
 
+### What a copy keeps of sections
+
+A section that many ask for within one second is worked out once. Each copy of `satelle-server` keeps in its memory what it has worked out: the
+part of a page below its head, and the answer of a tool to an AI client. It is `shares` in `cloud/pages/share.go`.
+
+| | |
+|---|---|
+| For how long | at most one second from the moment at which the work on it began |
+| How much | at most 16 MiB of a copy, for all factories. The oldest section goes first, and one that is larger than that is not kept |
+| For whom | for whoever asks for the same address with the same rights. A page with a form or with what one person may do is kept for that person and their sign-in alone: a story, an act, a question, a task, the process, the list Actions and the view of one thing. The members, GitHub, Slack and an issue are not kept |
+| While it is worked out | whoever asks waits for that result. The work goes on when the one who began it breaks off, and ends when nobody waits any more |
+| What is not kept | a fault, a page that is behind or not filled yet, and the answer to a form that was sent |
+
+It holds no items and nothing of the ledger.
+
+The statement that checks the sign-in also reads how the factory stands, so it costs no statement of its own. A section is given out only when the
+factory stands as it did when the work on it began:
+
+- the number of the last event, which is another one as soon as an event is stored, through whichever copy or service;
+- the sum of the versions of its sections, which every act, every machine that comes or goes and every change of a member raises;
+- which machines are there, serve, lead and are silent, by the clock of the database;
+- for the machines, the status and the view of one thing also when each machine was heard last, since they show it. So these are worked out anew after each call of
+  a machine.
+
+The rights come from the same statement, so a change of them holds for the next request. And a section ends at the moment at which something in it changes by
+the time, as `NextTurn` in `engine/turn.go` works it out: a limit, a schedule, an exception or an item that is at rest. An age, as in "3m ago", is put in
+when a page is given out.
+
+Two things can be up to one second old: the load of the last day, and what is left of an `agent_wait` in the text of a reason.
+
 | Story | What it builds on |
 |---|---|
 | sto_022d61a0 | one function works out a section, from rows in the database and from the local state on a machine |
 | sto_a541c921 | a refresh sends the versions that the page has, and fetches the sections with another one |
-| sto_e668fa87 | a copy keeps a section under its name, its version and the rights of the asker. It is not used after the moment at which it changes by itself |
+| sto_541089e1, which is done, in place of sto_e668fa87 | [a copy keeps a section](#what-a-copy-keeps-of-sections) for one second at most, for whoever has the same rights. It is not used after the next change, nor after the moment at which it changes by itself |
 | sto_6ebea44d | a copy listens for the notice where the address gives it a session of its own. It finds that out by a notice to itself, so there is no setting. Else it looks at `live_sections` |
 
 **Open for sto_6ebea44d.** Its AC6 wants news within 3 seconds also through a pooler, and its AC9 allows a copy one look in 30

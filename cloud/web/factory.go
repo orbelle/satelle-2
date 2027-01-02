@@ -137,7 +137,7 @@ func (o source) Account(ctx context.Context) string {
 
 func (o source) Access(ctx context.Context, factory string) pages.Access {
 	a := sessionOf(ctx).In(factory)
-	return pages.Access{Name: a.Name, Rights: a.Rights, Members: a.Members, Out: a.Out, Cleared: a.Cleared}
+	return pages.Access{Name: a.Name, Rights: a.Rights, Members: a.Members, Out: a.Out, Cleared: a.Cleared, Stand: a.Stand}
 }
 
 func (o source) SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error {

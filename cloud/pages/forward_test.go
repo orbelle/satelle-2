@@ -279,6 +279,7 @@ func (w *world) newestLack(most int) {
 		_, err := w.source.held.conn.Exec(w.t.Context(), do, w.source.held.of["fac_1"])
 		w.must(err)
 	}
+	w.source.rises()
 }
 
 func TestEveryPageShowsTheSameBeforeAndAfterItsLiveRowsAreFilled(t *testing.T) {
@@ -417,6 +418,6 @@ func TestAnEventThatArrivesWhileAPageReadsIsLeftToTheNextPage(t *testing.T) {
 	w := filled(t)
 	w.page(listed + "/sto_1")
 	w.source.settles = func() { w.must(w.book.Describe("sto_1", "prose", nil, patron)) }
-	w.has("the first page", words(w.page(listed+"/sto_1")), "category :verse")
+	w.has("the first page", words(w.page(anew(listed+"/sto_1"))), "category :verse")
 	w.has("the next page", words(w.page(listed+"/sto_1")), "category :prose")
 }

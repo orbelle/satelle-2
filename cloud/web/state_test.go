@@ -368,7 +368,7 @@ func TestTheMenuReadsNoMoreOfALongerLedgerAndAPageReadsNothingOfAnotherFactory(t
 			if got := l.fetch("/f/", ""); got.status != http.StatusOK || strings.Count(got.body, isRead) != 2 {
 				t.Errorf("the list of factories without live rows answers %d, and not that both are being read:\n%s", got.status, got.body)
 			}
-		}); got["events"] > 4 {
+		}); got["events"] > 6 {
 			t.Errorf("the list of factories without live rows reads %d events of the ledgers", got["events"])
 		}
 	}

@@ -307,7 +307,13 @@ func (s *source) Asked(ctx context.Context, factory string, q *query.Question, o
 func (s *source) opened(ctx context.Context, factory string, whole bool) (id int64, err error) {
 	s.mu.Lock()
 	s.states++
+	opening := s.opening
 	s.mu.Unlock()
+	if opening != nil {
+		if err := opening(ctx); err != nil {
+			return 0, err
+		}
+	}
 	if id, err = s.holds(factory); err != nil {
 		return 0, err
 	}
@@ -405,6 +411,7 @@ func (s *source) stores(factory int64) error {
 }
 
 func (s *source) settled(ctx context.Context) error {
+	defer s.rises()
 	s.mu.Lock()
 	var names []string
 	for _, f := range s.factories {
@@ -484,10 +491,20 @@ func (w *world) crowds(from, to int) {
 
 func (w *world) statements(path string, person ...string) int {
 	w.t.Helper()
-	w.pageOf(append(person, "ann")[0], path)
+	w.pageOf(append(person, "ann")[0], anew(path))
 	w.source.held.items.asked()
-	w.pageOf(append(person, "ann")[0], path)
+	w.pageOf(append(person, "ann")[0], anew(path))
 	return len(w.source.held.items.asked())
+}
+
+var askings atomic.Int64
+
+func anew(path string) string {
+	sign := "?"
+	if strings.Contains(path, "?") {
+		sign = "&"
+	}
+	return fmt.Sprint(path, sign, "load=", askings.Add(1))
 }
 
 func TestNoPageTakesMoreStatementsForMoreRowsTagsOrNames(t *testing.T) {

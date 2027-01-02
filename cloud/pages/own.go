@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -20,6 +21,7 @@ type Access struct {
 	Members []staff.Member
 	Out     map[string]bool
 	Cleared []uint64
+	Stand   store.Stand
 }
 
 func (a Access) May(right string) bool { return slices.Contains(a.Rights, right) }
@@ -140,7 +142,15 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 				return Answer{}, err
 			}
 			o.Layout.Title, o.Layout.Keep = title+" · "+f.Name, keptAs(w, r, template)
-			body, err = render(template, o)
+			shown := template
+			if !strings.HasPrefix(shown, "own") {
+				section, err := draw(template, o)
+				if err != nil {
+					return Answer{}, err
+				}
+				o.Section, shown = htmlOf(section), "page"
+			}
+			body, err = render(shown, o)
 			return Answer{}, err
 		})
 		if far := (underway{}); errors.As(err, &far) {

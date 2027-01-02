@@ -5740,6 +5740,22 @@ What the limits of the server rest on:
 - The database has no limit and is on the same machine. The way to a database
   elsewhere comes on top, once for each statement.
 
+### What many open pages cost
+
+`make measure-open` loads Active, the list of stories, an open story and the overview of an AI client 1, 10 and 50 times
+each second, for 6 seconds each, with the server on one processor. For each it prints the answers, the statements and the time on
+the processor. The ledger is made up, with 1900 ended and 60 open stories. It takes about two minutes, and needs
+Linux with `taskset` and [Postgres or Docker](#prerequisites).
+
+To compare with another commit, build its `satelle-server` into a folder and name that folder:
+
+```sh
+make measure-open
+make measure-open SERVER=FOLDER
+```
+
+More than 1000 ms of the processor for a second of loads means that the server did not keep up. A load with "No answer" was refused, because the server was busy.
+
 ### Whether the built server bears a factory of real size
 
 `sh scripts/real-size.sh` builds `satelle-server` and `satelle-hub` from the

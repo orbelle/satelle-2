@@ -235,7 +235,7 @@ func TestAPageReadsTheNamesOfFilesOnlyOfStoriesWhoseGatesGoByThem(t *testing.T) 
 	w.source.reopens(t, address)
 	for _, when := range []string{"just after a start", "later"} {
 		sent.Take()
-		w.page(listed)
+		w.page(anew(listed))
 		rows := fmt.Sprintf("%s", sent.Take())
 		for id, file := range files {
 			if came := strings.Contains(rows, file); came != (id != "sto_leaf") {
@@ -276,6 +276,7 @@ func TestAPageWorksOutOnlyTheUnfilledRowThatItShowsAndTheFillingReadsOnlyTheEven
 		factory := w.source.held.of["fac_1"]
 		_, err := w.source.held.conn.Exec(t.Context(), "UPDATE cloud.live_items SET (tale, visited, stood, checked, breached, talks, written_by) = (NULL, NULL, NULL, NULL, NULL, NULL, 45) WHERE factory = $1 AND id IN ('sto_1', 'sto_2')", factory)
 		w.must(err)
+		w.source.rises()
 		replayed := func() (at string) {
 			t.Helper()
 			w.must(w.source.held.conn.QueryRow(t.Context(), "SELECT filled::text || coalesce((SELECT began::text FROM cloud.replays WHERE factory = $1), '') FROM cloud.live WHERE factory = $1", factory).Scan(&at))

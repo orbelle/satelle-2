@@ -67,6 +67,40 @@ func (q *Question) Splits() (some, rest *Question) {
 	return some, rest
 }
 
+func (q *Question) Key() string {
+	if q == nil {
+		return ""
+	}
+	type where struct {
+		Field        string
+		One          []any
+		Min, Max     any
+		Older, Newer *time.Duration
+	}
+	type asked struct {
+		Part             string
+		Where            []where
+		Give             []int
+		Inner            [][]string
+		Chosen           bool
+		Order            []string
+		Most, Skip, From int
+	}
+	var all []asked
+	for _, a := range q.asks {
+		of := asked{a.part.name, nil, a.give, a.inner, a.chosen, nil, a.most, a.skip, a.from}
+		for _, c := range a.where {
+			of.Where = append(of.Where, where{a.part.fields[c.field].name, c.one, c.min, c.max, c.older, c.newer})
+		}
+		for _, o := range a.order {
+			of.Order = append(of.Order, fmt.Sprint(o.field, o.down))
+		}
+		all = append(all, of)
+	}
+	key, _ := json.Marshal([]any{all, fmt.Sprint(q.size), q.After})
+	return string(key)
+}
+
 var ofNoItem = []string{"machines", "applied", Versions, "record"}
 
 func (q *Question) Items(parts ...string) (ids []string, all bool) {
@@ -122,6 +156,13 @@ func Begin(factory string, after *Mark, event uint64, hash string, hashOf func(e
 		}
 	}
 	return r, nil
+}
+
+func (r *Reply) Clone() *Reply {
+	of := *r
+	of.Parts, of.Sums = maps.Clone(r.Parts), maps.Clone(r.Sums)
+	of.Unchanged = slices.Clone(r.Unchanged)
+	return &of
 }
 
 func (r *Reply) News(name, sum string) bool {

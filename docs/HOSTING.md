@@ -144,10 +144,17 @@ Update the hub with each release, after the server. Whoever still runs one servi
 - It keeps no data on its machine and can run as several copies. Every page of a factory, every answer to an AI client and to a
   service, and the page of a person who may only follow their own requests are read from [the live rows](#the-live-rows), with the
   ledger, and the tables of machines, acts and members. The live rows are derived from the ledger, so they need no backup.
-- Nothing of a page is stored or kept in memory between two loads. What is next, what waits and the numbers are worked out at
-  each load, with the rules of the engine, from the rows of the open items. So a load shows the last event that is stored, and
-  what a machine, an act, a member or the time has changed. It takes as many statements and reads as many rows with 20,000
-  stories as with 2,000. A page reads the text, the revisions and the history only of the items that it shows.
+- What is next, what waits and the numbers are worked out from the rows of the open items when somebody asks, with the rules of the
+  engine, and nothing of a page is stored. It takes as many statements and reads as many rows with 20,000 stories as with 2,000. A page
+  reads the text, the revisions and the history only of the items that it shows.
+- **A section that several ask for within a second is worked out once.** Each copy keeps in memory what it has worked out of a page, or
+  for an AI client, for at most one second. Whoever asks while it is being worked out waits for that one result. It goes only to those with
+  the same rights, and what has a form or is meant for one person only to that person. It takes at most 16 MiB of a copy in all, and the
+  oldest goes first. Neither items nor the ledger are kept. A fault is not kept.
+- **Every change ends it at once**, on every copy: an event, an act, a machine that comes or goes, a member, and the moment at which
+  something of it changes by the time, such as a limit that passes. The check of the sign-in, which each request makes, reads how
+  the factory stands, in the same statement as before. So a load shows the last event that was stored, and what was sent a moment ago.
+  [How a change is seen](LIVE.md#how-a-change-is-seen) has the details.
 - No program works beside the pages to bring something up to date. Once a minute each copy asks with one statement whether a live
   row lacks something, such as a column that a new release brought, and [fills it](#the-live-rows). That statement reads nothing
   of the ledger. The metrics count this work as the route `fill`.
@@ -380,7 +387,8 @@ To go back, take the setting out and start every copy. It works at once, because
 
 Every page of a factory, and every answer to a machine, an AI client or a service, is read from live rows: tables of columns and `jsonb`
 that Postgres filters, searches and counts, a page of at most 100 stories at a time. What is next, the menu of every page and the numbers
-in the list of factories are worked out at each load from the live rows of the open items. A text or a patch is read from the ledger, by
+in the list of factories are worked out from the live rows of the open items when somebody asks. A copy keeps
+the result for at most one second, and no longer than until the next change. A text or a patch is read from the ledger, by
 the number of its event. [Live rows](LIVE.md) says why, and which page reads what.
 
 | Table | One row for | What it holds |

@@ -129,6 +129,13 @@ func (s Schedule) next(t *Timetable, machine string) time.Time {
 	return s.after(from, first)
 }
 
+func (s Schedule) comes(t *Timetable, machine string, now time.Time) time.Time {
+	if open := t.of(machine).Open; open != nil && len(open.Because) == 0 {
+		return s.after(now, open.Began)
+	}
+	return s.next(t, machine)
+}
+
 func (s Schedule) machines(serving []string) []string {
 	if s.On == OnFactory {
 		return []string{""}
@@ -564,10 +571,7 @@ func Schedules(applied Applied, state State, now time.Time, there, gone []string
 			runs := t.of(m)
 			row := Scheduled{Name: name, Workflow: s.Workflow, When: s.String(), On: s.On, Machine: m, Running: runs.Open, Last: runs.Last, Held: t.Held}
 			if t.Held == nil {
-				row.Next = s.next(t, m)
-				if runs.Open != nil && len(runs.Open.Because) == 0 {
-					row.Next = s.after(now, runs.Open.Began)
-				}
+				row.Next = s.comes(t, m, now)
 			}
 			all = append(all, row)
 		}

@@ -107,7 +107,7 @@ func TestALongReasonIsWholeOnlyInTheOpenedEventAC4(t *testing.T) {
 func (w *world) reads(path string) int {
 	w.t.Helper()
 	w.source.held.items.asked()
-	w.page(path)
+	w.page(anew(path))
 	return w.source.held.items.reads()
 }
 
@@ -145,6 +145,7 @@ func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) 
 	w.hides(listed+"/sto_2", unread)
 	w.shows(listed+"/sto_3", "Compliance")
 	w.source.held.items.unread = []string{"sto_2", "sto_3", fmt.Sprint(action)}
+	w.source.rises()
 	w.shows(listed+"/sto_2", "Ode", "worthy", "it does not scan", unread)
 	w.shows(listed+"/sto_3", "Lost ode", "printed", unread)
 	w.hides(listed+"/sto_3", "Compliance")
@@ -158,6 +159,7 @@ func TestAnItemWhoseHistoryCannotBeReadSaysSoAndTheOtherPagesWork(t *testing.T) 
 		t.Errorf("an AI client is told %v", err)
 	}
 	w.source.held.items.unread = nil
+	w.source.rises()
 	w.hides(listed+"/sto_2", unread)
 	w.shows(listed+"/sto_3", "Compliance")
 }

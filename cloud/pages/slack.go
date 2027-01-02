@@ -90,7 +90,7 @@ func (h *Pages) lists(w http.ResponseWriter, r *http.Request, template, title, a
 
 func (h *Pages) shows(w http.ResponseWriter, r *http.Request, template, title string, content any) {
 	if h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightSee) {
-		h.page(template, func(*kept, *http.Request) (string, any, bool) { return title, content, true })(w, r)
+		h.answers(template, func(*kept, *http.Request) (string, any, bool) { return title, content, true }, false)(w, r)
 		return
 	}
 	h.own(template, engine.RightManage, func(o *owned, r *http.Request, _ *kept, _ string) (string, error) {

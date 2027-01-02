@@ -64,7 +64,7 @@ func (s *Server) Checking(ctx context.Context, secret string) (Account, error) {
 	a := Account{Principal: aCheck}
 	var factory int64
 	var all []reach
-	err := s.pool.QueryRow(ctx, "SELECT s.factory, "+reaching("-s.factory", calledMaker)+" FROM cloud.check_sessions s WHERE s.hash = $1 AND s.expires > now()", hash(secret)).Scan(&factory, &all)
+	err := s.pool.QueryRow(ctx, "SELECT s.factory, "+reaching("-s.factory", calledMaker, standing)+" FROM cloud.check_sessions s WHERE s.hash = $1 AND s.expires > now()", hash(secret)).Scan(&factory, &all)
 	a.ID = checkOf(factory)
 	a.Access = accesses(all, a.ID)
 	return a, missing(err)
