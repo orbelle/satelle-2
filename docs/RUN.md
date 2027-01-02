@@ -183,7 +183,7 @@ A story at which nothing runs has no worktree on any machine. On the prime
 
 ```sh
 satelle worktree sto_1                                  # your shell, in the worktree of the story
-satelle worktree sto_1 git log --oneline -5             # or one command in it
+satelle worktree sto_1 git status                       # or one command in it
 ```
 
 makes it, at the revision of the story, and leaves it alone until the shell or the command has ended. An item without a
