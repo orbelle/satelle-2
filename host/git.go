@@ -23,6 +23,7 @@ type tree struct {
 	index   string
 	env     []string
 	holds   *os.File
+	own     bool
 }
 
 func (t tree) git(ctx context.Context, args ...string) (string, error) {
@@ -36,6 +37,11 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 	}
 	if err := ctx.Err(); err != nil {
 		return "", gitFault(fmt.Sprintf("git %s in %s: %s", args[0], t.dir, err))
+	}
+	if !t.own && slices.Contains([]string{"fetch", "push", "ls-remote"}, args[0]) {
+		if err := changedAt(ctx, t.dir); err != nil {
+			return "", err
+		}
 	}
 	whole, kill := context.WithCancel(context.WithoutCancel(ctx))
 	defer kill()

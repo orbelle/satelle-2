@@ -141,6 +141,8 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	f.clearing(tell)(ctx)
 	f.takeOver(ctx, before, mine, unread, tell)
+	defer f.leavesOrigins()
+	f.takesOrigins(ctx)
 	if c, err := f.Config(ctx); err == nil {
 		if err := f.settle(c); err != nil {
 			tell("the number of items that this machine begins with cannot be written: " + err.Error())
@@ -252,6 +254,7 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 				tell("the load of this machine is not known: " + err.Error())
 			}
 		}},
+		{looking, func(ctx context.Context) { f.looksAtOrigins(ctx, beside) }},
 		{every, f.keepingPlaces(tell)},
 		{every, func(ctx context.Context) { f.answersFetches(ctx, tell, beside) }},
 		{every, func(ctx context.Context) {

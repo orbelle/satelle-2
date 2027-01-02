@@ -59,7 +59,8 @@ that it lacks and why: see [Check a machine](#check-a-machine). "agents not work
 names each agent that fails, on which machine and why. It keeps only its own work
 from that machine. "machines lack"
 names what else a machine cannot use, such as a secret or a repository other than
-that of the factory, and why. "agents kept from
+that of the factory, and why. A repository whose address was changed is there until it is right again:
+see [What an agent cannot change unseen](SUBSTRATE.md#what-an-agent-cannot-change-unseen-in-the-repository-that-its-worktree-shares). "agents kept from
 secrets" there says what the machine does not allow for that, and stops no work: see
 [What keeps a secret from an agent](MACHINES.md#what-keeps-a-secret-from-an-agent).
 When git fails in
@@ -1194,7 +1195,8 @@ other than that of the factory failed.
 - **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
-  lacks and why, or says that the check has not ended. An agent that fails is under "agents not working", with its machine,
+  lacks and why, or says that the check has not ended. The repository of the factory is a part, also when its address was
+  changed while work ran there. An agent that fails is under "agents not working", with its machine,
   and a repository other than that of the factory is under "machines lack", also while the check has passed.
 - The page Machines shows the result of each machine as the tag `check:` under its name, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.

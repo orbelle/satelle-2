@@ -709,16 +709,19 @@ func TestTheNextPrimeWaitsForAResultWhoseCommitIsStillOnItsWay(t *testing.T) {
 			s := newSite(t, cloudtest.Migrated(t))
 			fl := outageOf(s, "")
 			fl.ready()
+			link := filepath.Join(t.TempDir(), "origin.git")
+			must(t, os.Symlink(fl.bare, link))
+			git(t, fl.hosts[c.away].child, "remote", "set-url", "origin", link)
 			fl.works(fl.hosts[0], "sto_1")
 			a, b := fl.handsBack()
-			git(t, fl.hosts[c.away].child, "remote", "set-url", "origin", fl.bare+".gone")
+			leadsTo(t, link, fl.bare+".gone")
 			a.opens("sto_1")
 			a.until("its work has ended", func() bool { return c.held(a) })
 			time.Sleep(again + 4*every)
 			if b.ended("sto_1") || b.lapsedAs("sto_1", "") != 0 {
 				t.Errorf("the next prime did not wait: %+v", b.did("sto_1", engine.OpLapsed))
 			}
-			git(t, fl.hosts[c.away].child, "remote", "set-url", "origin", fl.bare)
+			leadsTo(t, link, fl.bare)
 			b.until("the result is taken", func() bool { return b.ended("sto_1") })
 			fl.begins("sto_1", 1)
 			if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" || b.lapsedAs("sto_1", endless) != 0 {

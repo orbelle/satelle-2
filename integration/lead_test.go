@@ -2,6 +2,7 @@ package integration
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -270,6 +271,14 @@ func TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing(t *testing.T)
 	w := newWorld(t)
 	w.serveThePages()
 	first := w.leads(w.newer, "items = 1\nstandstill_after = \"10s\"")
+	link := filepath.Join(w.remotes, "pushed.git")
+	leadsTo := func(name string) {
+		if err := errors.Join(os.Symlink(filepath.Join(w.remotes, name), link+".next"), os.Rename(link+".next", link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	leadsTo("trial.git")
+	git(t, first.factory, "config", "remote.origin.pushurl", link)
 	goOn := w.pauses("first")
 	running := first.raise("running", "Do it\nmake running made | changed")
 	w.await("the story runs on the machine that leads", func() bool { return first.status().workers() == 1 })
@@ -279,7 +288,7 @@ func TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing(t *testing.T)
 		return len(hosts) == 2 && hosts[0].Serves && hosts[1].Serves
 	})
 
-	git(t, first.factory, "config", "remote.origin.pushurl", filepath.Join(w.remotes, "gone.git"))
+	leadsTo("gone.git")
 	waiting := first.raise("waiting", "Do it\nmake waiting made | changed")
 	stands := func(m *machine) bool {
 		return slices.ContainsFunc(m.status().Troubles, func(t struct{ Title string }) bool { return strings.HasPrefix(t.Title, "nothing starts: ") })
@@ -290,7 +299,7 @@ func TestAFactoryGoesOnUnderAnotherMachineWhenItsLeadStartsNothing(t *testing.T)
 		s := second.status()
 		return slices.ContainsFunc(s.Runs, func(r struct{ Item, Step, Worker string }) bool { return r.Item == waiting }) && !stands(second)
 	})
-	git(t, first.factory, "config", "--unset", "remote.origin.pushurl")
+	leadsTo("trial.git")
 	goOn()
 	w.await("both stories end", func() bool { return second.ended(running, waiting) })
 

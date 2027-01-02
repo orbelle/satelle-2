@@ -473,7 +473,7 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 			if err != nil && begun != "" {
 				return errors.New(begun)
 			}
-			return err
+			return cmp.Or(err, f.originFault(r))
 		})
 		look(remoteOf(name), accessGood, pause, func() error {
 			remote, err := r.remote(ctx)

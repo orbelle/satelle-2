@@ -2,6 +2,7 @@ package host
 
 import (
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,10 +16,14 @@ import (
 
 const judges = "test -e made-$SATELLE_ITEM\necho $SATELLE_REVISION >> $stage/judged-$SATELLE_ITEM\n"
 
-func (s *site) busyPrime() (fl *fleet, a, b *member) {
+func (s *site) busyPrime(before ...func(fl *fleet, b *member)) (fl *fleet, a, b *member) {
 	s.t.Helper()
 	flow := strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\ngates = [\"seen\"]\n", 1)
 	fl, a, b = s.handing("", map[string]string{"small.toml": flow, "rules.toml": seen}, map[string]string{"hold": perHost, "look": judges})
+	b.pushesThrough(fl.bare)
+	for _, do := range before {
+		do(fl, b)
+	}
 	fl.works(a, "sto_busy")
 	fl.works(b, "sto_1")
 	return fl, a, b
@@ -52,13 +57,32 @@ func (m *member) names(id string, wants func(Unbrought) bool) (u Unbrought) {
 
 func (m *member) head(id string) string { return git(m.t, m.workDir(id), "rev-parse", "HEAD") }
 
+func (m *member) pushesThrough(bare string) {
+	m.t.Helper()
+	link := filepath.Join(m.t.TempDir(), "pushed.git")
+	must(m.t, os.Symlink(bare, link))
+	git(m.t, m.child, "remote", "set-url", "--push", "origin", link)
+}
+
+func (m *member) pushesTo(bare string) {
+	leadsTo(m.t, git(m.t, m.child, "config", "remote.origin.pushurl"), bare)
+}
+
+func leadsTo(t *testing.T, link, bare string) {
+	t.Helper()
+	must(t, os.Symlink(bare, link+".next"))
+	must(t, os.Rename(link+".next", link))
+}
+
 func (m *member) isRefused() (mended func()) {
 	m.t.Helper()
+	was, err := os.Readlink(git(m.t, m.child, "config", "remote.origin.pushurl"))
+	must(m.t, err)
 	bare := filepath.Join(m.t.TempDir(), "refuses.git")
 	git(m.t, m.child, "clone", "--quiet", "--bare", m.child, bare)
 	refusesPushes(m.t, bare, "the token was replaced")
-	git(m.t, m.child, "remote", "set-url", "--push", "origin", bare)
-	return func() { git(m.t, m.child, "config", "--unset", "remote.origin.pushurl") }
+	m.pushesTo(bare)
+	return func() { m.pushesTo(was) }
 }
 
 func (fl *fleet) appliesUnseen(m *member) (commit string, comes func()) {
@@ -120,10 +144,11 @@ func TestTheStoryGoesOnFromTheCommitOfAMachineWhosePushWasRefused(t *testing.T) 
 func TestTheStoryGoesOnFromTheCommitOfAMachineThatGotNoGitToken(t *testing.T) {
 	g := givesTokens(t)
 	waitsForToken(t, time.Second)
-	fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime()
-	git(t, fl.bare, "config", "http.receivepack", "true")
-	address := g.serves(filepath.Dir(fl.bare), func(string, *http.Request) {})
-	git(t, b.child, "remote", "set-url", "--push", "origin", address+"/"+filepath.Base(fl.bare))
+	fl, a, b := newSite(t, cloudtest.Migrated(t)).busyPrime(func(fl *fleet, b *member) {
+		git(t, fl.bare, "config", "http.receivepack", "true")
+		address := g.serves(filepath.Dir(fl.bare), func(string, *http.Request) {})
+		git(t, b.child, "remote", "set-url", "--push", "origin", address+"/"+filepath.Base(fl.bare))
+	})
 	why := "GitHub gave no token, and the log of the server names the status"
 	g.why.Store(&why)
 	b.opens("sto_1")
@@ -164,6 +189,7 @@ func TestWorkWithoutAPlaceWaitsForItsPushLongerThanForItsResult(t *testing.T) {
 	fl := s.fleet(2, "", map[string]string{"small.toml": light, "rules.toml": seen}, map[string]string{"hold": perHost, "look": judges})
 	fl.ready()
 	a, b := fl.hosts[0], fl.hosts[1]
+	b.pushesThrough(fl.bare)
 	fl.works(a, "sto_busy")
 	fl.works(b, "sto_1")
 	mended := b.isRefused()

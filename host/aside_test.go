@@ -82,6 +82,7 @@ func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	fl := outageOf(s, "")
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
+	a.pushesThrough(fl.bare)
 	fl.works(a, "sto_1")
 	a.sentAll()
 	var mu sync.Mutex
@@ -104,7 +105,7 @@ func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	}
 	a.asked.Store(&asked)
 	s.cutsOffPrime(a)
-	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
+	a.pushesTo(fl.bare + ".gone")
 	a.opens("sto_1")
 	s.endsCutOff(a, "sto_1")
 	s.namesAnother(b)
@@ -117,7 +118,7 @@ func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	if early != 0 || len(b.asidesOf()) != 0 {
 		t.Fatalf("AC3: a file is named %d times before its commit is at the git remote, and the ledger holds %+v", early, b.asidesOf())
 	}
-	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
+	a.pushesTo(fl.bare)
 	b.until("its results are taken", func() bool { return b.ended("sto_1") })
 	said := b.asidesOf()
 	mu.Lock()
@@ -306,12 +307,13 @@ func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	fl.t.Helper()
 	a, b = fl.hosts[0], fl.hosts[1]
 	fl.ready()
+	a.pushesThrough(fl.bare)
 	fl.works(a, "sto_1")
 	fl.works(b, "sto_2")
 	a.sentAll()
 	fl.cutsOffPrime(a)
 	if keeps {
-		git(fl.t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
+		a.pushesTo(fl.bare + ".gone")
 	}
 	a.opens("sto_1")
 	fl.endsCutOff(a, "sto_1")
@@ -337,7 +339,7 @@ func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *tes
 			if keeps {
 				time.Sleep(again + 4*every)
 				fl.begins("sto_1", 1)
-				git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
+				a.pushesTo(fl.bare)
 			}
 			a.until("the result is taken", func() bool { return a.ended("sto_1") })
 			fl.begins("sto_1", 1)

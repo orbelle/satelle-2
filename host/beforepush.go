@@ -414,7 +414,7 @@ func (j *prejudging) resets(ctx context.Context, ref string) error {
 
 func (p place) keptHere(ctx context.Context) (facts []fact, err error) {
 	for _, kind := range []struct{ name, refs string }{
-		{"commits that a gate stopped before the push, kept only on this machine", stoppedRefs},
+		{"commits that were stopped before the push, kept only on this machine", stoppedRefs},
 		{"commits that no gate has judged before the push, kept only on this machine", unjudgedRefs},
 	} {
 		out, err := p.git(ctx, "for-each-ref", "--format=%(refname)", kind.refs+p.id+"/")

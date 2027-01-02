@@ -131,6 +131,22 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	defer free()
 	defer c.f.countsBeside(ctx, h, a)()
+	if err := c.f.enters(ctx, a); err != nil {
+		if !h.goes(after) {
+			return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+		}
+		why := veil(err.Error())
+		if a.Kind == engine.KindCheck {
+			return engine.Report{Verdict: engine.Cannot, Reason: why}
+		}
+		return engine.Report{Verdict: engine.Cannot, Reason: why, Barred: true, Lost: why}
+	}
+	was := a.Revision
+	r := c.works(ctx, h, a, &was)
+	return c.f.departs(ctx, a, was, r, true)
+}
+
+func (c counted) works(ctx context.Context, h *hand, a engine.Action, from *engine.Revision) engine.Report {
 	if h.at() == nil {
 		ctx = c.f.asksOthers(ctx, a)
 	}
@@ -139,6 +155,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
 	was := a.Revision
+	*from = was
 	if err == nil && a.Gate != "" && !gateAgain(a) && h.at() == nil {
 		if r := c.f.strays(ctx, a); r.Barred {
 			if !h.goes(after) {

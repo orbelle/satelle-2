@@ -36,6 +36,9 @@ func (f *Factory) Fetch(ctx context.Context, factory bool) error {
 	if err != nil {
 		return err
 	}
+	if err := f.unchanged(ctx, r); err != nil {
+		return err
+	}
 	remote, err := r.remote(ctx)
 	if factory {
 		remote, err = f.remote(ctx)
@@ -56,6 +59,9 @@ func (f *Factory) Fetch(ctx context.Context, factory bool) error {
 	}
 	defer asks.Close()
 	if err := f.awaitsFetch(ctx, at); err != nil {
+		return err
+	}
+	if err := f.unchanged(ctx, r); err != nil {
 		return err
 	}
 	return r.takes(ctx, at+fetchHeld, remote)
@@ -203,6 +209,9 @@ func (f *Factory) fetchesFor(ctx context.Context, into string, pid int, asked []
 	if err != nil {
 		return err
 	}
+	if err := f.unchanged(ctx, r); err != nil {
+		return err
+	}
 	address, err := f.addressOf(ctx, item, r)
 	if err != nil {
 		return err
@@ -234,6 +243,11 @@ func (f *Factory) fetchesFor(ctx context.Context, into string, pid int, asked []
 		return fmt.Errorf("git on this machine puts another address in the place of %s, and nothing is fetched from there: take url.NAME.insteadOf out of its settings", address)
 	}
 	_, err = held.git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", address, "+refs/heads/*:refs/heads/*")
+	if err != nil {
+		return err
+	}
+	heads, err := held.git(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/")
+	f.fetchedRight(r, strings.Fields(heads))
 	return err
 }
 

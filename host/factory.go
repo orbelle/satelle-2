@@ -301,6 +301,7 @@ type Factory struct {
 	trusting  sync.Mutex
 	untrusted map[string]string
 	gathering gathering
+	origins   sharedOrigins
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")

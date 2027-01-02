@@ -118,7 +118,7 @@ container" in RUN.md.
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. The machines do so one at a time. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the hub, from the moment the hub answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime once the one that was prime has not been heard for 1 minute. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.work_grace` | How long the work of a machine that the hub does not hear is kept, from when it was last heard, before the prime starts it again. Without it that is 5 minutes; with `0s` it is started again when the lease of 20 seconds ends. See "When the hub does not answer" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
-| `machine.push_wait` | How long a machine keeps trying to bring over the work of a step that has ended, when the git server refuses its push, when `satelle-server` gives no git token for it or when it cannot fetch the applied commit of the factory, counted from the end of the work. Without it that is 30 minutes. It is never less than 2 minutes, also with `0s`. See "Which machine a step goes to". A program from before this key cannot read it, as with `machine.follow_prime`. |
+| `machine.push_wait` | How long a machine keeps trying to bring over the work of a step that has ended, when the git server refuses its push, when `satelle-server` gives no git token for it, when it cannot fetch the applied commit of the factory, or when the remote does not say whether a [ref that moved](#what-an-agent-cannot-change-unseen-in-the-repository-that-its-worktree-shares) is right, counted from the end of the work. Without it that is 30 minutes. It is never less than 2 minutes, also with `0s`. See "Which machine a step goes to". A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.quiet_after` | How long nothing comes from what runs before the screen of `satelle` says that it is quiet, and for how long. Without it that is 5 minutes; `0s` is refused. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.room_after` | How long an item that is ready may find no machine with a free place before the list Actions has the limit `short of room`. Without the key there is no such limit; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "What holds the factory back" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.standstill_after` | How long nothing may start, though work is ready and a machine has a free place for it, before the list Actions has the blocker `nothing starts`. A machine that has itself led for that long in such a time passes the lead on. Without it that is 5 minutes; `0s` is refused. See "What holds the factory back" in RUN.md. Set it only once every machine and the server run a release that knows it: a program from before this key cannot read it, as with `machine.follow_prime`. |
@@ -3391,6 +3391,45 @@ git merge origin/main
   of a step may call it too. Outside a step it is refused.
 - What the agent merges beyond `SATELLE_BASE_COMMIT` can count as written in the step, so `steps.NAME.writes` has to cover it.
 - Every machine that runs the script needs a release that knows the command.
+
+### What an agent cannot change unseen in the repository that its worktree shares
+
+The worktrees of all stories of a repository on a machine belong to one checkout. They share its `config` and its refs
+under `refs/remotes`. So what one agent changes there would decide where every other story fetches from and pushes to.
+While a step or a gate runs in a repository, `satelle serve` compares both when the run begins, every 2 seconds, and when
+it ends. This needs no protection of the operating system. It looks at:
+
+- the address: `remote.NAME.url` and `remote.NAME.pushurl`, `remote.pushDefault`, the `remote` and `pushRemote` of the
+  target branch, and each `url.NAME.insteadOf` and `url.NAME.pushInsteadOf`, also in a file that the config includes. A
+  remote that is added or removed is a change too.
+- each ref under `refs/remotes` that moved. Its commit has to be at the remote that it is named after, at its address for
+  fetches or for pushes. This holds also when the address is as before.
+
+What follows from a change:
+
+- Satelle notes it for each run that is in the repository at that time, writes it to its log, and puts the address and the
+  refs back. Other settings stay.
+- None of these runs passes. The reason names each setting or ref, with what it was and what it became. A user, a password
+  and what follows a `?` in an address are left out.
+- When no other run of the factory was on the machine, the step has failed, or the gate could not be done, and the reason
+  names the item. Otherwise it is not known which run did it: the attempts are lost, begin again and count as no failure.
+- What a step had committed is kept on that machine as `refs/satelle/stopped/ITEM/...`, which the reason names, and the
+  branch goes back to the revision before. The next agent is told of it. A history that holds that commit does not pass.
+- When the remote does not answer, it is not known whether a ref is right. The run waits for it as long as
+  `machine.push_wait`, and then its attempt is lost in the same way.
+
+When Satelle cannot put it back, for example because a `config.lock` was left, no run begins in that repository on that
+machine, and Satelle fetches and pushes nothing there. `satelle fetch` is refused too. `satelle status` names the
+repository, what differs and what ends the wait under "machines lack", or under "machine check not passed" when it is the
+repository of the factory, which all work needs. It goes on by itself as soon as the address and the refs are right again,
+whether Satelle or somebody else put them right.
+
+- `git fetch` from the right address, `satelle fetch`, a push, and settings of a branch of one's own change nothing for
+  the run.
+- A fetched branch that is deleted or force-pushed at the remote before Satelle has looked cannot be shown to be right,
+  so it counts as a change.
+- To change an address, do it while no step or gate works in the repository. What stands when the next run begins is taken
+  as right. While one works there, Satelle puts the old address back.
 
 ## A title for a task
 
