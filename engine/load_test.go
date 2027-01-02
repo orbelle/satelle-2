@@ -726,6 +726,36 @@ func TestOnlyAGateWithACommandIsMarkedHeavy(t *testing.T) {
 	}
 }
 
+func TestOnlyAScriptCanSayThatItOnlyReads(t *testing.T) {
+	const (
+		step   = ": it has only_reads, and only of a command is that said: an agent without writes only reads"
+		commit = ": it has only_reads and writes, and a command that only reads leaves no commit"
+		gate   = ": it has only_reads, and only of a gate with a command or an ask is that said: every other gate only reads"
+	)
+	for _, c := range []struct{ file, at, more, want string }{
+		{"delivery.toml", "steps.pr", "", ""},
+		{"delivery.toml", "steps.pr", "\nwrites = [\"docs\"]", "workflow delivery, step pr" + commit},
+		{"delivery.toml", "steps.code", "", "workflow delivery, step code" + step},
+		{"factory.toml", "gates.vet", "", ""},
+		{"factory.toml", "gates.legal", "", ""},
+		{"factory.toml", "gates.review", "", "gate review" + gate},
+		{"factory.toml", "gates.owner", "", "gate owner" + gate},
+	} {
+		at := "[" + c.at + "]"
+		set, got := loaded(t, edited(t, c.file, at, at+"\nonly_reads = true"+c.more)), ""
+		kind, name, _ := strings.Cut(c.at, ".")
+		if kind == "steps" && !set.Workflows["delivery"].Steps[name].OnlyReads || kind == "gates" && !set.Gates[name].OnlyReads {
+			t.Errorf("%s: the key is not read", c.at)
+		}
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
+			t.Errorf("%s: %q, want %q", c.at, got, c.want)
+		}
+	}
+}
+
 func TestCheckRefusesEvidenceThatAReviewCannotBeGiven(t *testing.T) {
 	const (
 		form   = "gate plan-review: evidence holds %q, which is not steps.NAME or gates.NAME"

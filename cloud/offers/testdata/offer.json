@@ -258,6 +258,7 @@
         "passed": true,
         "narrow": true,
         "due": true,
+        "reads": true,
         "why": "Check.Parts.Why",
         "at": "2026-12-31T22:23:30Z"
       }

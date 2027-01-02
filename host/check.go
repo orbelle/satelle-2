@@ -27,7 +27,6 @@ const (
 	checkFile      = "check.json"
 	asksFolder     = "asks"
 	offPath        = " is not on the PATH"
-	takesNoPush    = " takes no push: "
 	ofScripts      = "script "
 	ofCheck        = "check "
 	ofShown        = "shown check "
@@ -136,9 +135,13 @@ func (f *Factory) sourceNow() string {
 
 func (f *Factory) checkNow() *cloud.Check {
 	source, lacks := f.sourceNow(), f.commandLacksHere()
+	push := map[string]bool{}
+	for _, name := range f.able.untried() {
+		push[readOf(name)] = f.needsPush(name)
+	}
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	c := f.able.check(source, time.Now())
+	c := f.able.check(source, push, time.Now())
 	for i, p := range c.Parts {
 		name, _ := strings.CutPrefix(p.Name, cloud.OfAgent)
 		if why := lacks[commandsOf(name)]; why != "" && p.Passed && p.Name == agentOf(name) {
@@ -148,7 +151,7 @@ func (f *Factory) checkNow() *cloud.Check {
 	return c
 }
 
-func (a *able) check(source string, now time.Time) *cloud.Check {
+func (a *able) check(source string, push map[string]bool, now time.Time) *cloud.Check {
 	c := &cloud.Check{State: cloud.CheckRuns, Answered: a.answered()}
 	if a.parts == nil {
 		return c
@@ -159,12 +162,12 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 		if ok && found.none {
 			continue
 		}
-		p := cloud.Part{Name: need, Passed: ok, Due: !ok || !now.Before(found.until), Why: found.said, At: found.at}
+		p := cloud.Part{Name: need, Passed: ok, Due: !ok || push[need] || !now.Before(found.until), Reads: found.reads, Why: found.said, At: found.at}
 		if name, is := checkIn(need); is {
 			p.Name, p.Narrow = name, true
 		}
 		if ok && found.fault != "" {
-			p.Passed, p.Narrow, p.Why = false, a.narrow(need, found.fault), found.fault+a.instead(need)
+			p.Passed, p.Narrow, p.Why = false, a.narrow(need, found), found.fault+a.instead(need)
 			failed = failed || !p.Narrow
 		}
 		if found.fault == "" && !found.late.IsZero() {
@@ -190,15 +193,15 @@ func (a *able) check(source string, now time.Time) *cloud.Check {
 	return c
 }
 
-func (a *able) narrow(need, fault string) bool {
-	if _, named := checkIn(need); named || strings.HasPrefix(need, cloud.OfAgent) {
+func (a *able) narrow(need string, found finding) bool {
+	if _, named := checkIn(need); named || found.reads && a.spare[need] || strings.HasPrefix(need, cloud.OfAgent) {
 		return true
 	}
 	if slices.ContainsFunc(a.others, func(name string) bool { return slices.Contains(repositoryParts(name), need) }) {
 		return true
 	}
 	for name, t := range a.tools {
-		if toolOf(name, t.Version) == need && t.gone(name, fault) {
+		if toolOf(name, t.Version) == need && t.gone(name, found.fault) {
 			return len(usersOf(t.program(name), a.agents)) != 0
 		}
 	}
@@ -341,6 +344,9 @@ type learning struct {
 	config Config
 	agents map[string]Agent
 	known  map[string]bool
+	others []string
+	tries  map[string]bool
+	spare  map[string]bool
 	all    sync.WaitGroup
 }
 
@@ -400,7 +406,12 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	number, _ := f.allows(c)
 	f.able.may(number)
 	f.able.lists(source, many, all, tools)
-	l, began := &learning{config: c, agents: agents, known: map[string]bool{}}, time.Now()
+	l, began := &learning{config: c, agents: agents, known: map[string]bool{}, others: others, tries: map[string]bool{}, spare: map[string]bool{}}, time.Now()
+	for name := range c.Repositories {
+		needed := f.needsPush(name)
+		l.tries[name] = needed || f.pushedBefore(name)
+		l.spare[remoteOf(name)] = l.tries[name] && !needed
+	}
 	idle := f.able.rests(self.TakesNone())
 	var later []func()
 	look := func(need string, good, bad time.Duration, do func() error) {
@@ -436,7 +447,7 @@ func (f *Factory) looks(ctx context.Context) (*learning, error) {
 	if many && !self.TakesNone() {
 		f.learnTrials(ctx, c, agents, look)
 	}
-	f.able.keepOnly(l.known, parts, began)
+	f.able.keepOnly(l, parts, began)
 	for _, do := range later {
 		l.all.Go(do)
 	}
@@ -475,7 +486,11 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 			}
 			return err
 		})
-		look(remoteOf(name), accessGood, pause, func() error {
+		need := readOf(name)
+		if l.tries[name] {
+			need = remoteOf(name)
+		}
+		look(need, accessGood, pause, func() error {
 			remote, err := r.remote(ctx)
 			switch {
 			case err != nil && begun != "":
@@ -485,7 +500,10 @@ func (f *Factory) lookAtParts(ctx context.Context, l *learning, tools map[string
 			case err != nil:
 				return err
 			}
-			return r.lets(ctx, remote)
+			if !l.tries[name] {
+				return r.gives(ctx, remote)
+			}
+			return r.lets(ctx, remote, l.spare[need] || slices.Contains(l.others, name))
 		})
 	}
 	if c.Machine.Check != "" {

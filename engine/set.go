@@ -157,6 +157,7 @@ type Step struct {
 	Command    string
 	Prime      bool     `json:",omitempty"`
 	NoPlace    bool     `toml:"no_place" json:",omitempty"`
+	OnlyReads  bool     `toml:"only_reads" json:",omitempty"`
 	Trials     int      `json:",omitempty"`
 	Labels     []string `toml:"-" json:",omitempty"`
 	LabelWait  Duration `toml:"-" json:",omitempty"`
@@ -247,6 +248,7 @@ type Gate struct {
 	Apart       bool     `json:",omitempty"`
 	Heavy       bool     `json:",omitempty"`
 	NoPlace     bool     `toml:"no_place" json:",omitempty"`
+	OnlyReads   bool     `toml:"only_reads" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string

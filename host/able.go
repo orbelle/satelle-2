@@ -34,6 +34,7 @@ const (
 	setApart  = cloud.KeptApart
 	holdsRun  = "limit of memory of a run"
 	ofTool    = "tool "
+	toRead    = ", to read"
 	lacksFile = "lacks.json"
 )
 
@@ -41,6 +42,7 @@ func agentOf(name string) string      { return cloud.OfAgent + name }
 func secretOf(name string) string     { return cloud.OfSecret + name }
 func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return cloud.OfRemote + name }
+func readOf(name string) string       { return remoteOf(name) + toRead }
 
 type finding struct {
 	at    time.Time
@@ -49,6 +51,7 @@ type finding struct {
 	fault string
 	none  bool
 	tool  bool
+	reads bool
 	late  time.Time
 	slow  string
 	said  string
@@ -78,6 +81,8 @@ type able struct {
 	agents map[string]Agent
 	tools  map[string]Tool
 	others []string
+	tries  map[string]bool
+	spare  map[string]bool
 	passed bool
 	many   bool
 	asking map[string]time.Time
@@ -99,8 +104,14 @@ func (a *able) offer(load *cloud.Load) offer {
 		case strings.HasPrefix(need, ofShown), found.none && !a.many:
 		case found.fault != "":
 			o.Lacks[need] = found.fault
+			if found.reads {
+				o.Has = append(o.Has, need+toRead)
+			}
 		default:
 			o.Has = append(o.Has, need)
+			if strings.HasPrefix(need, cloud.OfRemote) && !strings.HasSuffix(need, toRead) {
+				o.Has = append(o.Has, need+toRead)
+			}
 		}
 	}
 	for need, s := range a.stuck {
@@ -188,8 +199,28 @@ func (a *able) misses(need string) bool {
 func (a *able) cannotReach(name string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	found := a.found[remoteOf(name)]
-	return found.fault != "" && !found.none
+	return slices.ContainsFunc([]string{remoteOf(name), readOf(name)}, func(need string) bool {
+		found := a.found[need]
+		return found.fault != "" && !found.none
+	})
+}
+
+func (a *able) neverPushes(name string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	tries, looked := a.tries[name]
+	return looked && (!tries || a.found[remoteOf(name)].reads)
+}
+
+func (a *able) untried() (names []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for name, tries := range a.tries {
+		if !tries {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 func (a *able) reads(names []string) bool {
@@ -341,7 +372,7 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	case err != nil:
 		now.again, now.until = ended.Add(bad), ended.Add(bad)
 		now.fault, now.none = veil(err.Error()), errors.As(err, new(noRemote))
-		now.tool = lacksOnlyTool(err)
+		now.tool, now.reads = lacksOnlyTool(err), errors.As(err, new(takesNoPush))
 	}
 	a.found[need] = now
 }
@@ -382,13 +413,13 @@ func (a *able) unreadSecrets() (names []string) {
 
 type learner func(need string, good, bad time.Duration, do func() error)
 
-func (a *able) keepOnly(known map[string]bool, parts []string, began time.Time) {
+func (a *able) keepOnly(l *learning, parts []string, began time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	maps.DeleteFunc(a.found, func(need string, was finding) bool {
-		return !known[need] && !(was.lacksSecret(need) && was.at.After(began))
+		return !l.known[need] && !(was.lacksSecret(need) && was.at.After(began))
 	})
-	a.parts = parts
+	a.parts, a.tries, a.spare = parts, l.tries, l.spare
 }
 
 func (r Repository) gives(ctx context.Context, remote string) error {
@@ -400,14 +431,29 @@ func (r Repository) gives(ctx context.Context, remote string) error {
 	return nil
 }
 
-func (r Repository) lets(ctx context.Context, remote string) error {
+type takesNoPush struct {
+	remote string
+	reads  bool
+	cause  error
+}
+
+func (t takesNoPush) Error() string {
+	if t.reads {
+		return fmt.Sprintf("the remote %s takes no push, and it can be read: only work that pushes is kept away: %v", t.remote, t.cause)
+	}
+	return fmt.Sprintf("the remote %s takes no push: %v", t.remote, t.cause)
+}
+
+func (t takesNoPush) Unwrap() error { return t.cause }
+
+func (r Repository) lets(ctx context.Context, remote string, narrow bool) error {
 	if err := r.gives(ctx, remote); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, gitLimit())
 	defer cancel()
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
-		return fmt.Errorf("the remote %s%s%w", remote, takesNoPush, err)
+		return takesNoPush{remote, narrow, err}
 	}
 	return nil
 }

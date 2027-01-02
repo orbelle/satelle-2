@@ -234,6 +234,7 @@ type Factory struct {
 	role    role
 	tenure  tenure
 	checks  map[string]int
+	readers map[string]int
 	kept    sync.Mutex
 	told    told
 	saidAt  atomic.Pointer[told]
@@ -351,7 +352,7 @@ func mainCheckout(root string) string {
 }
 
 func Look(ctx context.Context, root, exports string) (*Factory, error) {
-	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, readers: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
 		return nil, cmp.Or(f.lacksLedger(), errNothingApplied)
@@ -384,7 +385,7 @@ func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
 }
 
 func newFactory(root string) *Factory {
-	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
+	return &Factory{Root: root, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}, readers: map[string]int{}, share: share{tasks: map[int64]*task{}}, hearing: noticeLine{woken: make(chan struct{}, 1)}, able: able{found: map[string]finding{}}}
 }
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {

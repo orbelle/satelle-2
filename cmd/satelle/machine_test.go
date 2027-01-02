@@ -83,6 +83,19 @@ func TestMachineCheckPrintsEachPart(t *testing.T) {
 	w.git(moon, "clone", "--quiet", "--bare", moon, bare)
 	w.ok("machine", "check", machine)
 	w.until("status names the remote no longer", func() bool { return !names() && !waits() })
+	w.git(moon, "remote", "set-url", "--push", "origin", bare+".away")
+	const reads = "the remote origin takes no push, and it can be read: only work that pushes is kept away: "
+	out = w.ok("machine", "check", machine)
+	if !strings.Contains(lines(out), "\n"+remote+": failed: "+reads) || !strings.HasSuffix(out, "the machine check of "+machine+" has passed") {
+		t.Errorf("of a remote that can only be read it says:\n%s", out)
+	}
+	w.until("status names the remote that takes no push", names)
+	if text := w.ok("status"); !regexp.MustCompile(`(?m)machines lack\n(  .*\n)* +this machine +` + remote + ` +` + reads).MatchString(text) {
+		t.Errorf("status does not say that only work that pushes is kept away:\n%s", text)
+	}
+	w.git(moon, "remote", "set-url", "--push", "origin", bare)
+	w.ok("machine", "check", machine)
+	w.until("status names the remote no longer once it takes a push", func() bool { return !names() })
 	w.script(w.stage+"/bad", "")
 	out, err = w.run("machine", "check", machine)
 	if err == nil || !strings.Contains(lines(out), "\nscript fit: failed: no database here\n") || !strings.Contains(lines(out), "\nrepository child: passed\n") ||

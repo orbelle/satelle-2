@@ -21,6 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host/placing"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -608,14 +609,19 @@ func (w *trial) takesNoPush(dir, bare string) {
 	refuse.Store(&push)
 }
 
-func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItAndSaysWhy(t *testing.T) {
+func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItThatPushesAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	m := s.lone(nil, begun{})
-	m.onlyReads(m.remote(""))
+	m := s.lone(map[string]string{
+		"workflows/looks.toml": "name = \"looks\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nonly_reads = true\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[[workflows.rule]]\ncategory = \"look\"\nworkflow = \"looks\"\n" + onlyRule,
+	}, begun{})
+	bare := m.remote("")
+	m.onlyReads(bare)
+	tip := lands(t, bare, "main", "landed")
 	m.serve()
 	m.raise("sto_1")
-	const reads = "the remote origin takes no push"
+	const reads = "the remote origin takes no push, and it can be read: only work that pushes is kept away: "
 	m.waits("sto_1", "it has not got a git remote of repository child: "+reads)
 	m.lacking("a git remote of repository child: " + reads)
 	m.until("the hub tells the others", func() bool {
@@ -626,7 +632,20 @@ func TestAMachineThatOnlyReadsARepositoryGetsNoWorkOfItAndSaysWhy(t *testing.T) 
 		})
 	})
 	if len(m.did("sto_1", engine.OpStarted)) != 0 {
-		t.Error("a machine that only reads was given work")
+		t.Error("a machine that only reads was given work that pushes")
+	}
+	applied, err := m.Book.Applied()
+	must(t, err)
+	c, err := m.Config(t.Context())
+	must(t, err)
+	must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Category: "look", Repository: "child"}, ann))
+	looks := engine.Action{Item: "sto_2", Workflow: "looks", Version: applied.Current, Step: "first", Kind: engine.KindCommand}
+	if d, _ := placing.Decide(m.fromFiles(t.Context(), c, nil, true, looks)); d.Who == "" {
+		t.Errorf("status says that work which only reads waits because %q", d.Why)
+	}
+	m.until("the story that only reads ends", func() bool { return m.ended("sto_2") })
+	if it := m.itemNow("sto_2"); it.Revision.ID != tip || len(m.did("sto_2", engine.OpLapsed)) != 0 {
+		t.Errorf("it ended at %s and not at %s, and lapsed %d times", it.Revision.ID, tip, len(m.did("sto_2", engine.OpLapsed)))
 	}
 }
 

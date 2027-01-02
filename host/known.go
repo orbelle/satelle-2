@@ -115,13 +115,13 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 	who := f.workerAt(h)
 	m := placing.Machine{Host: h, Offer: o, Said: said, Worker: who}
 	m.Needs = func(a engine.Action) placing.Needed {
-		return placing.Needed{Said: f.needsAt(ctx, h, a, w.Repository)}
+		return placing.Needed{Said: f.needsAt(ctx, h, o, a, w.Repository)}
 	}
 	m.Missing = func() []string {
 		if _, is, parts := placing.Withheld(o.Check); is == wanting {
 			return parts
 		}
-		return append(slices.DeleteFunc(missingIn(o, f.needsAt(ctx, h, w.Action, w.Repository)), isWord), f.missingCommands(ctx, o, w.Action)...)
+		return append(slices.DeleteFunc(missingIn(o, f.needsAt(ctx, h, o, w.Action, w.Repository)), isWord), f.missingCommands(ctx, o, w.Action)...)
 	}
 	m.Knows = func(r placing.Rule, a engine.Action) (k placing.Answer) {
 		switch r {
@@ -172,7 +172,7 @@ func (f *Factory) machineFor(ctx context.Context, c Config, w placing.Work, h cl
 func (f *Factory) single(ctx context.Context, c Config, w placing.Work, o offer, said bool) placing.Machine {
 	m := f.machineFor(ctx, c, w, cloud.Host{This: true}, o, said, nil)
 	knows, needed := m.Knows, func(a engine.Action) []string {
-		return slices.Concat(repositoryParts(w.Repository), f.secretsFor(c, a), f.equipmentFor(ctx, c, a))
+		return slices.Concat(f.repositoryNeeds(o, a, w.Repository), f.secretsFor(c, a), f.equipmentFor(ctx, c, a))
 	}
 	m.Needs = func(a engine.Action) placing.Needed {
 		_, err := f.target(a.Item)
@@ -235,6 +235,11 @@ func (f *Factory) fromFiles(ctx context.Context, c Config, lacks error, serving 
 		o.Check = cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns})
 		for _, l := range f.lacking() {
 			o.Lacks[l.What] = l.Why
+		}
+		for _, p := range o.Check.Parts {
+			if p.Reads {
+				o.Has = append(o.Has, p.Name+toRead)
+			}
 		}
 	}
 	m := f.single(ctx, c, w, o, serving)

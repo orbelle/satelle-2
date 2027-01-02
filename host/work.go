@@ -299,6 +299,14 @@ type look struct {
 }
 
 func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, error) {
+	if it, err := f.item(id); err == nil {
+		f.mu.Lock()
+		reading := f.readers[id+" "+it.Revision.ID] != 0
+		f.mu.Unlock()
+		if reading {
+			return it.Revision, nil
+		}
+	}
 	r, err := f.look(ctx, id, false)
 	return r, Veiled(err)
 }

@@ -164,6 +164,12 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 		}
 	}
+	reads := c.f.onlyReads(a)
+	if reads && a.Gate != "" {
+		of := a.Item + " " + a.Revision.ID
+		c.f.tally(c.f.readers, of, 1)
+		defer c.f.tally(c.f.readers, of, -1)
+	}
 	var r engine.Report
 	if err == nil {
 		r, err = c.do(ctx, a)
@@ -186,6 +192,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred, Tags: r.Tags}
+	}
+	if reads && !unjudged && r.Lost == "" && c.f.refusedIn(h, a, r) == "" {
+		r = c.f.holdsToReading(ctx, a, r)
 	}
 	if unjudged {
 		r.Now = &was
@@ -234,6 +243,34 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		r.Along[i].Reason = veil(r.Along[i].Reason)
 	}
 	return r
+}
+
+func (f *Factory) holdsToReading(ctx context.Context, a engine.Action, r engine.Report) engine.Report {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.ready() {
+		return r
+	}
+	to := a.Revision
+	if to.ID == "" {
+		to.ID = p.ref(ctx, p.base())
+		to.Base = to.ID
+	}
+	free := f.steady(p.id)
+	stands, err := p.stands(ctx)
+	free()
+	it, unknown := f.item(a.Item)
+	if errors.Join(err, unknown) != nil || stands == "" || stands == to.ID || stands == it.Revision.ID || a.Gate == "" && stands == p.ref(ctx, p.remoteTip()) {
+		return r
+	}
+	key := "steps." + a.Step + ".only_reads"
+	if a.Gate != "" {
+		key = "gates." + a.Gate + ".only_reads"
+	}
+	why := fmt.Sprintf("it left %s %s, and %s says that it only reads: its work does not count", p.kind(), stands, key)
+	if err := f.headBack(ctx, a, to); err != nil {
+		why += fmt.Sprintf("; and the worktree is not put back to %s: %v", to.ID, err)
+	}
+	return engine.Report{Verdict: engine.Cannot, Reason: why, Barred: true, Now: &to}
 }
 
 func (f *Factory) count(id string, by int) { f.tally(f.live, id, by) }

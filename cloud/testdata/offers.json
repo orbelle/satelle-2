@@ -152,6 +152,7 @@
           "name": "Check.Parts.Name",
           "narrow": true,
           "passed": true,
+          "reads": true,
           "why": "Check.Parts.Why"
         }
       ],
