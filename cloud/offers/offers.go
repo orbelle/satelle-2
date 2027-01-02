@@ -120,6 +120,8 @@ func written(offer any) (Received, error) {
 	return Received{&received{text: text}}, nil
 }
 
+func Unread(text []byte) Received { return Received{&received{text: text}} }
+
 func (r Received) IsZero() bool { return r.received == nil }
 
 func (r Received) MarshalJSON() ([]byte, error) {
