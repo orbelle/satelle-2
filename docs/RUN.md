@@ -4111,7 +4111,7 @@ anew, or when a new action or message on it waits. What the session was told is 
 To install it, run [`satelle install hooks`](#install-the-hooks-of-satelle) in the checkout and commit
 `.claude/settings.json`. `satelle init` does so in a new factory. Each of them brings it with all other hooks.
 
-To take it out, remove the entry that calls `satelle may-stop` under `Stop` in `.claude/settings.json`, and commit the
+To take it out, remove the entry with `may-stop` in its `command` under `Stop` in `.claude/settings.json`, and commit the
 file. A later `satelle install hooks` brings it back.
 
 - `agy`, `pi` and `grok` have no such hook. `grok` reads the hooks of `claude`, and is let go by this one.
