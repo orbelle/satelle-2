@@ -51,16 +51,15 @@ func (f *Factory) noteTroubles(ctx context.Context, hosts []cloud.Host) error {
 		found = find.Troubles(state.Troubles, f.nowhere(state.Troubles, due, words), due)
 	})
 	late, sure := f.hiring.trouble()
-	if late != nil {
-		found = append(found, *late)
-	}
+	found = append(found, late...)
 	for i := range found {
 		for _, text := range []*string{&found[i].Title, &found[i].Follows, &found[i].Reason} {
 			*text = veil(*text)
 		}
 	}
 	return f.Book.Troubled(found, func(of engine.Trouble) bool {
-		return find.Stays(of) || of.Key == query.TroubleStandstill || of.Key == query.TroublePool && !sure || of.Key == query.TroubleRoom && c.Machine.RoomAfter != nil && now.Sub(t.led) < time.Duration(*c.Machine.RoomAfter)
+		_, kept := query.OfPool(of)
+		return find.Stays(of) || of.Key == query.TroubleStandstill || (kept || of.Key == query.TroublePool) && !sure || of.Key == query.TroubleRoom && c.Machine.RoomAfter != nil && now.Sub(t.led) < time.Duration(*c.Machine.RoomAfter)
 	}, satelle)
 }
 

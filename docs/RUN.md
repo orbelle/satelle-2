@@ -3076,6 +3076,11 @@ Some are for the whole factory or for a place in it:
 - `full`: stories wait to get in at a step that is full.
 - `pool`: a machine that takes the place of another in [the pool](SUBSTRATE.md#a-pool-of-machines) has not joined and passed
   its machine check within `pool.idle`. No further machine of the pool is replaced until it has.
+- `pool: NAME was not replaced`: a machine of [the pool](SUBSTRATE.md#a-pool-of-machines) had its turn to be replaced, nothing
+  ran there for longer than `pool.idle`, and it was neither replaced nor stopped. It takes work again. The reason says what
+  kept it, such as what it holds that was not sent, or a call of the script that failed or still ran. It is for the
+  orchestrator, and there is one for each such machine. It ends by itself once the machine is replaced or stopped, or is
+  no longer due.
 - `nothing moves it`: the item has nothing that moves it next, such as a hold with neither a time nor a story, or a
   parked step that waits for nobody or that no route leaves.
 - `each waits for the other`: the named items wait for each other in a circle, by holds, by the tag of `depends` or by both.

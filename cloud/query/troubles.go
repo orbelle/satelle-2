@@ -29,6 +29,7 @@ const (
 	ofAwaited = "awaits-"
 	ofCircle  = "circle-"
 	ofLate    = "late-"
+	ofPool    = "pool-"
 )
 
 type Nowhere struct {
@@ -39,6 +40,15 @@ type Nowhere struct {
 func LackOf(t engine.Trouble) (need string, is bool) { return strings.CutPrefix(t.Key, ofLack) }
 
 func LackKey(need string) string { return ofLack + need }
+
+func PoolKey(host int64) string { return fmt.Sprintf("%s%d", ofPool, host) }
+
+func OfPool(t engine.Trouble) (h cloud.Host, is bool) {
+	if !strings.HasPrefix(t.Key, ofPool) || len(t.Machines) == 0 {
+		return h, false
+	}
+	return cloud.Recorded(t.Machines[0])
+}
 
 func IsOfStep(t engine.Trouble) bool { return strings.HasPrefix(t.Key, ofStep) }
 
@@ -609,6 +619,8 @@ func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
 		return "Nothing is started, though work is ready and places are free.", ""
 	case TroublePool:
 		return "The machine that takes the place of another in the pool has not joined.", "It is mended once it has joined and passed its machine check."
+	case ofPool:
+		return strings.Join(machines, ", ") + " was not replaced, though it had its turn.", "It is mended once it is replaced or stopped, or is no longer due."
 	case ofStep:
 		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
 	case ofFull:

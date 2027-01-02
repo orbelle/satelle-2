@@ -1130,6 +1130,11 @@ that has taken the new release by `machine.follow_prime` is replaced too, and st
 
 - One machine has its turn at a time: first those that the list names, and then the others, each by name. The others that are
   due take work as before.
+- No machine gets or keeps its turn while `replace` cannot be called: while no machine that serves can read the secret or the
+  server does not answer, and in the pause after a refused replacement. All that are due then take work as before.
+- From the refusal of a start until a start passes or none is wanted any more, a machine that works has no turn either, and
+  takes new work. One that is due gets its turn once nothing runs there and it holds nothing that was not sent. Any other
+  that is due and idle by then can be replaced too, when the one at its turn cannot be.
 - The machine at its turn is given nothing new, and what runs on it goes on to its end. `replace` is called once nothing runs
   there and the machine has said since then that it holds nothing that was not sent: no commit, no entry of the ledger, no
   story, note, refusal or exception. What it cannot read counts as not sent, and `satelle status` names it.
@@ -1138,8 +1143,13 @@ that has taken the new release by `machine.follow_prime` is replaced too, and st
 - The next one has its turn when the new machine has joined and passed its machine check. When that takes longer than
   `pool.idle`, the list Actions has one limit for the orchestrator that names the new machine, and no further one is replaced
   until it has joined.
-- When the script refuses, the machine takes work again and is tried again after a pause that grows to 5 minutes. Starts and
-  stops go on meanwhile.
+- When nothing has run on the machine at its turn for longer than `pool.idle`, and it is neither replaced nor stopped then,
+  it takes work again, and the next one that is due has its turn. The list Actions has one limit for the orchestrator that
+  names the machine and says why it was not replaced, such as what it still holds. While it is due, it gets its turn again
+  only when `replace` can be called at once. The limit ends by itself once the machine is replaced or stopped, or is no
+  longer due.
+- When the script refuses a replacement, the machine takes work again and is tried again after a pause that grows to 5
+  minutes. Starts and stops go on meanwhile.
 - The prime is not replaced while it is prime, nor is the machine that runs the script, one that is not heard, or one that the
   list does not name.
 - A script from before `replace` refuses the call. Give it that call, or set `pool.follow_prime = false`.
@@ -1151,7 +1161,10 @@ What holds for all calls:
   A new prime first waits until no call that the one before asked for can still begin or run.
 - When Satelle cannot tell what waits or which machine is idle, for example because the hub does not answer or the list
   failed, it starts and stops nothing.
-- After a failure it tries again after 5 seconds, and then after a pause that grows to 5 minutes.
+- After a failure it tries again after 5 seconds, and then after a pause that grows to 5 minutes. Starts, stops, replacements
+  and lists each have a pause of their own. So while a refused start waits for its next try, machines are still listed,
+  stopped and replaced, and that changes nothing of when the start is tried again. Only a list that failed holds back
+  everything else, for without it Satelle cannot tell what is there.
 - `satelle log` has `pool.called` for each start, stop and replacement before it runs, with the role or the machine and the reason, and
   `pool.answered` after it, with what the script answered. A list is not in the ledger.
   It also has `pool.joined` for each machine of the pool that joined, with the release that the prime ran then, and

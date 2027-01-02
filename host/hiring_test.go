@@ -550,7 +550,7 @@ func TestANewPrimeWaitsForWhatTheOneBeforeMayStillHaveAskedFor(t *testing.T) {
 	for name, c := range map[string]struct{ act, says, ledger, then string }{
 		"it ran the stop":             {engine.PoolStop, "said", "stopped builder-1", ""},
 		"it never had the stop":       {engine.PoolStop, "follows", "not called: it is not heard", ""},
-		"it is not heard any more":    {engine.PoolStop, "nothing", "did not answer in", ""},
+		"it is not heard any more":    {engine.PoolStop, "nothing", "did not answer in", "list"},
 		"it ran the replacement":      {engine.PoolReplace, "said", "stopped builder-1", ""},
 		"it never had it":             {engine.PoolReplace, "follows", "not called: it is not heard", ""},
 		"it is lost with what it ran": {engine.PoolReplace, "nothing", "did not answer in", "list"},
@@ -1056,7 +1056,7 @@ func TestTheNumbersOfAPoolFollowFromWhatWaitsAndWhatIsThere(t *testing.T) {
 	}
 	turns := func(since time.Time) hired {
 		m := of("one", joinedNow, false, since)
-		m.due, m.turn = "its image is old", true
+		m.due, m.turn, m.may = "its image is old", true, true
 		return m
 	}
 	unheard := turns(long)
@@ -1093,6 +1093,8 @@ func TestTheNumbersOfAPoolFollowFromWhatWaitsAndWhatIsThere(t *testing.T) {
 		"one at its turn rests":            {four, []hired{turns(short)}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
 		"one at its turn rested for long":  {four, []hired{turns(long)}, nil, map[string][3]int{"builder": {0, 1, 0}}, "stop one"},
 		"one at its turn is stopped first": {map[string][2]int{"builder": {1, 4}}, []hired{of("two", joinedNow, false, long.Add(-time.Hour)), turns(long)}, nil, map[string][3]int{"builder": {0, 2, 1}}, "stop one"},
+		"a start and the turn of another":  {map[string][2]int{"builder": {1, 1}, "tester": {0, 1}}, []hired{turns(short)}, []need{{roles: []string{"tester"}}}, map[string][3]int{"builder": {0, 1, 1}, "tester": {1, 0, 1}}, "start tester, replace one"},
+		"a start and one that is idle":     {map[string][2]int{"builder": {0, 1}, "tester": {0, 1}}, []hired{of("one", joinedNow, false, long)}, []need{{roles: []string{"tester"}}}, map[string][3]int{"builder": {0, 1, 0}, "tester": {1, 0, 1}}, "start tester, stop one"},
 		"no more than the fewest are idle": {map[string][2]int{"builder": {1, 4}}, []hired{of("one", joinedNow, false, long)}, nil, map[string][3]int{"builder": {0, 1, 1}}, ""},
 	} {
 		rows, due := reckon(roles(c.numbers), c.all, c.needs, time.Minute, now)
@@ -1100,12 +1102,430 @@ func TestTheNumbersOfAPoolFollowFromWhatWaitsAndWhatIsThere(t *testing.T) {
 		for _, r := range rows {
 			got[r.Role] = [3]int{r.Waiting, r.There, r.Wanted}
 		}
-		said := ""
-		if due != nil {
-			said = due.Act + " " + due.Object()
+		var calls []string
+		for _, call := range due {
+			calls = append(calls, call.Act+" "+call.Object())
 		}
+		said := strings.Join(calls, ", ")
 		if !maps.Equal(got, c.want) || said != c.due {
 			t.Errorf("%s: waiting, there and wanted are %v and %q is due, and not %v and %q", what, got, said, c.want, c.due)
 		}
 	}
+}
+
+type pools struct {
+	*trial
+	config  Config
+	from    time.Time
+	names   []string
+	says    map[string]offer
+	roles   string
+	list    []poolMachine
+	refuses map[string]string
+	holds   string
+	asked   string
+	said    *poolSaid
+	gets    map[string]string
+	status  *PoolStatus
+}
+
+const isOld = "its image is old"
+
+func newPools(t *testing.T, idle, roles string, machines ...poolMachine) *pools {
+	t.Helper()
+	w := newSmall(t)
+	w.edit(configFile, "[machine]", fmt.Sprintf("[secrets.ONE]\ncommand = \"small\"\n[pool]\ncommand = \"small\"\nsecret = \"ONE\"\nidle = %q\ntime = \"100h\"\n[machine]", idle))
+	w.put(map[string]string{
+		machinesFile:           "max_stories = 4\n[machines.nut]\ncan_run = [\"orchestrator\"]\n",
+		"workflows/heavy.toml": fmt.Sprintf(onlyFirst, "heavy", "command = \"small\""),
+		"workflows/rules.toml": "[can_run.roles]\norchestrator = []\nbuilder = [\"small\"]\ntester = [\"heavy\"]\npacker = []\n[[workflows.rule]]\nworkflow = \"small\"\n",
+	})
+	w.begun.CanRun = []string{"orchestrator"}
+	w.holdsAll(repositoryOf("child"), remoteOf("child"))
+	p := &pools{trial: w, from: time.Now(), roles: roles, list: machines, refuses: map[string]string{}, gets: map[string]string{},
+		names: []string{"a-runner"}, says: map[string]offer{"a-runner": {Has: []string{secretOf("ONE")}, CanRun: []string{"packer"}}}}
+	for _, m := range machines {
+		p.names = append(p.names, m.Name)
+		p.says[m.Name] = offer{CanRun: []string{m.Role}}
+	}
+	config, err := w.Config(t.Context())
+	must(t, err)
+	p.config = config
+	w.hiring.begins(true, 1)
+	return p
+}
+
+func (p *pools) changes(name string, change func(*offer)) {
+	o := p.says[name]
+	change(&o)
+	p.says[name] = o
+}
+
+func (p *pools) hears(at time.Time) {
+	p.t.Helper()
+	hosts := []cloud.Host{{ID: 1, Machine: "nut", This: true, Prime: true, Serves: true, Seen: at}}
+	for i, name := range p.names {
+		o := p.says[name]
+		o.Items, o.Has = 4, append([]string{repositoryOf("child"), remoteOf("child")}, o.Has...)
+		if name == "a-runner" {
+			o.Pool = &poolOffer{Led: p.hiring.led, Said: p.said}
+		}
+		text, err := offerText(o)
+		must(p.t, err)
+		hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: name, Serves: !o.Stops, Seen: at, Offer: text})
+	}
+	p.role.know(hosts)
+	must(p.t, p.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
+}
+
+func (p *pools) gives() {
+	p.t.Helper()
+	due, err := p.Book.Due()
+	must(p.t, err)
+	for _, a := range due {
+		if !a.Works() {
+			continue
+		}
+		who, why, full := p.assign(p.t.Context(), a)
+		p.notesMachineless(p.t.Context(), a, who, why, full)
+		if who != "" {
+			p.gets[a.Item] = who
+			must(p.t, p.Book.Do(a, satelle, who))
+		}
+	}
+}
+
+func (p *pools) answers(ask *poolAsk) {
+	p.t.Helper()
+	p.said = &poolSaid{ID: ask.ID, Verdict: engine.Passed, Text: "done"}
+	at := slices.IndexFunc(p.list, func(m poolMachine) bool { return m.Name == ask.Object })
+	switch why := p.refuses[ask.Act]; {
+	case why != "":
+		p.said.Verdict, p.said.Text = engine.Failed, why
+	case ask.Act == engine.PoolList:
+		text, err := json.Marshal(p.list)
+		must(p.t, err)
+		p.said.Text = fmt.Sprintf(`{"roles":%s,"used":"","machines":%s}`, p.roles, text)
+	case ask.Act == engine.PoolStart:
+		p.list = append(p.list, poolMachine{Name: ask.Object + "-new", Role: ask.Object})
+	case ask.Act == engine.PoolStop:
+		p.changes(ask.Object, func(o *offer) { o.Stops = true })
+		p.list = slices.Delete(p.list, at, at+1)
+	case ask.Act == engine.PoolReplace:
+		p.changes(ask.Object, func(o *offer) { o.Stops = true })
+		p.said.Text = ask.Object + "-next"
+		p.list[at] = poolMachine{Name: p.said.Text, Role: p.list[at].Role}
+	}
+}
+
+func (p *pools) at(second int, want ...string) {
+	p.t.Helper()
+	at := p.from.Add(time.Duration(second) * time.Second)
+	var calls []string
+	for range 20 {
+		p.hears(at)
+		p.gives()
+		var ask *poolAsk
+		ask, p.status = p.leadsPool(p.config, at)
+		if ask == nil && p.status.Call == "" {
+			break
+		}
+		if ask == nil {
+			continue
+		}
+		if ask.Act != engine.PoolList && ask.ID != p.asked {
+			calls, p.asked = append(calls, ask.String()), ask.ID
+		}
+		if ask.Act == p.holds {
+			break
+		}
+		p.answers(ask)
+	}
+	if !slices.Equal(calls, want) {
+		p.t.Fatalf("after %d s the command is asked to %q, and not to %q: %+v", second, calls, want, p.status)
+	}
+}
+
+func (p *pools) raise(id, workflow string) {
+	p.t.Helper()
+	must(p.t, p.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
+	must(p.t, p.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
+	p.pushes(id, "made")
+}
+
+func (p *pools) ends(ids ...string) {
+	p.t.Helper()
+	for _, a := range p.Book.Begun(func(a engine.Action) bool { return slices.Contains(ids, a.Item) }) {
+		must(p.t, p.Book.Finish(a.Answer(engine.Passed, ""), satelle))
+	}
+}
+
+func (p *pools) got(id, want string) {
+	p.t.Helper()
+	if who := p.gets[id]; who != want {
+		p.t.Fatalf("%s was given to %q, and not to %q: %+v", id, who, want, p.status)
+	}
+}
+
+func (p *pools) kept() (found []engine.Trouble) {
+	p.t.Helper()
+	p.able.looked, p.troubles.last = true, time.Time{}
+	must(p.t, p.noteTroubles(p.t.Context(), p.role.known()))
+	p.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, o := range state.Troubles {
+			if _, is := query.OfPool(o); is {
+				found = append(found, o)
+			}
+		}
+	})
+	return found
+}
+
+func TestWhileStartsAreRefusedADueMachineWorksOnAndIsReplacedOnceItIsIdle(t *testing.T) {
+	t.Parallel()
+	const fewest, more = `{"builder":{"fewest":1,"most":1},"tester":{"fewest":0,"most":1}}`, `{"builder":{"fewest":0,"most":2},"tester":{"fewest":0,"most":1}}`
+	old := poolMachine{"builder-1", "builder", isOld}
+	begins := func(t *testing.T, roles string, others ...poolMachine) *pools {
+		p := newPools(t, "1h", roles, append([]poolMachine{old}, others...)...)
+		p.refuses[engine.PoolStart] = "there is no room"
+		p.raise("sto_1", "small")
+		p.hears(p.from)
+		p.gives()
+		p.got("sto_1", "host 3")
+		p.raise("sto_heavy", "heavy")
+		for _, o := range others {
+			p.changes(o.Name, func(o *offer) { o.Does = []Doing{{What: "it packs"}} })
+		}
+		p.at(0, "start tester")
+		return p
+	}
+	tries := func(p *pools) {
+		p.at(4)
+		p.at(5, "start tester")
+		p.raise("sto_2", "small")
+		p.at(14)
+		p.got("sto_2", "host 3")
+		p.at(15, "start tester")
+		p.ends("sto_1", "sto_2")
+	}
+	for name, c := range map[string]struct {
+		roles  string
+		others []poolMachine
+		then   func(p *pools)
+	}{
+		"its role has no more than its fewest": {roles: fewest, then: func(p *pools) {
+			p.at(16)
+			p.at(17, "replace builder-1")
+		}},
+		"an item waits that it could do": {roles: more, then: func(p *pools) {
+			p.at(16)
+			p.at(17)
+			p.raise("sto_3", "small")
+			p.at(18, "replace builder-1")
+			p.got("sto_3", "")
+		}},
+		"another rests at its turn": {roles: strings.Replace(more, "{", `{"packer":{"fewest":1,"most":1},`, 1), others: []poolMachine{{"packer-1", "packer", isOld}}, then: func(p *pools) {
+			p.at(16)
+			p.changes("packer-1", func(o *offer) { o.Does = nil })
+			p.at(17)
+			p.at(18, "replace packer-1")
+		}},
+		"it holds something unsent": {roles: fewest, then: func(p *pools) {
+			p.changes("builder-1", func(o *offer) { o.Unsent = "a commit" })
+			p.at(16)
+			p.at(17)
+			p.raise("sto_3", "small")
+			p.at(18)
+			p.got("sto_3", "host 3")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := begins(t, c.roles, c.others...)
+			tries(p)
+			c.then(p)
+			p.at(34)
+			p.at(35, "start tester")
+			p.at(74)
+			p.at(75, "start tester")
+		})
+	}
+	for name, ends := range map[string]func(p *pools){
+		"a start passes": func(p *pools) { clear(p.refuses); p.at(5, "start tester") },
+		"none is wanted more": func(p *pools) {
+			p.roles = strings.Replace(fewest, `"tester":{"fewest":0,"most":1}`, `"tester":{"fewest":0,"most":0}`, 1)
+			p.at(5, "start tester")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := begins(t, fewest)
+			p.raise("sto_2", "small")
+			p.at(4)
+			p.got("sto_2", "host 3")
+			ends(p)
+			p.at(6)
+			p.raise("sto_3", "small")
+			p.at(7)
+			p.got("sto_3", "")
+		})
+	}
+}
+
+func TestARefusedStartHoldsNoStopBackAndKeepsItsPauses(t *testing.T) {
+	t.Parallel()
+	for name, refused := range map[string]bool{"the stop passes": false, "the stop is refused": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPools(t, "20s", `{"builder":{"fewest":0,"most":2},"tester":{"fewest":0,"most":1}}`, poolMachine{Name: "builder-1", Role: "builder"})
+			p.refuses[engine.PoolStart] = "there is no room"
+			p.raise("sto_heavy", "heavy")
+			p.at(0, "start tester")
+			p.at(5, "start tester")
+			p.at(15, "start tester")
+			p.at(19)
+			if refused {
+				p.refuses[engine.PoolStop] = "it is held"
+			}
+			p.at(20, "stop builder-1")
+			p.at(24)
+			if refused {
+				p.at(25, "stop builder-1")
+				p.at(34)
+				p.at(35, "start tester", "stop builder-1")
+				p.at(55, "stop builder-1")
+			} else {
+				p.at(34)
+				p.at(35, "start tester")
+			}
+			p.at(74)
+			p.at(75, "start tester")
+		})
+	}
+}
+
+func TestADueMachineTakesWorkWhileTheCommandOfThePoolCannotBeCalled(t *testing.T) {
+	t.Parallel()
+	p := newPools(t, "1h", `{"builder":{"fewest":1,"most":1}}`, poolMachine{"builder-1", "builder", isOld})
+	p.hears(p.from)
+	p.raise("sto_1", "small")
+	p.at(0)
+	p.got("sto_1", "host 3")
+	p.raise("sto_2", "small")
+	p.at(1)
+	p.got("sto_2", "")
+	p.changes("a-runner", func(o *offer) { o.Has = nil })
+	p.at(2)
+	p.at(3)
+	p.got("sto_2", "host 3")
+	p.changes("a-runner", func(o *offer) { o.Has = []string{secretOf("ONE")} })
+	p.at(4)
+	p.raise("sto_3", "small")
+	p.at(5)
+	p.got("sto_3", "")
+}
+
+func TestAMachineLeftIdleAtItsTurnTakesWorkAgainAndOneLimitSaysWhy(t *testing.T) {
+	t.Parallel()
+	const fewest, more = `{"builder":{"fewest":1,"most":1},"tester":{"fewest":0,"most":1}}`, `{"builder":{"fewest":0,"most":1},"tester":{"fewest":0,"most":1}}`
+	begins := func(t *testing.T) *pools {
+		p := newPools(t, "20s", fewest, poolMachine{"builder-1", "builder", isOld})
+		p.at(0)
+		return p
+	}
+	isKept := func(p *pools, why string) {
+		p.t.Helper()
+		if found := p.kept(); len(found) != 1 || found[0].Kind != engine.KindLimit || found[0].Whose() != engine.ForOrchestrator || found[0].Title != "pool: builder-1 was not replaced" || !slices.Equal(found[0].Machines, []string{"builder-1 (host 3)"}) || !strings.Contains(found[0].Reason, why) {
+			p.t.Fatalf("the limits are %+v, and not one that says %q", found, why)
+		}
+	}
+	takesAgain := func(p *pools, why string) {
+		p.t.Helper()
+		p.at(20)
+		p.got("sto_1", "")
+		if found := p.kept(); len(found) != 0 {
+			p.t.Fatalf("before its time there is %+v", found)
+		}
+		p.at(21)
+		p.at(22)
+		p.got("sto_1", "host 3")
+		isKept(p, why)
+	}
+	for name, c := range map[string]struct {
+		keeps func(p *pools)
+		why   string
+	}{
+		"the list fails": {func(p *pools) {
+			p.refuses[engine.PoolList] = "it cannot be reached"
+			p.at(15)
+			p.raise("sto_1", "small")
+		}, "the call list failed: it cannot be reached"},
+		"another call runs": {func(p *pools) {
+			p.holds = engine.PoolStart
+			p.raise("sto_heavy", "heavy")
+			p.at(15, "start tester")
+			p.raise("sto_1", "small")
+		}, "the call start tester still runs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := begins(t)
+			c.keeps(p)
+			takesAgain(p, c.why)
+		})
+	}
+	for name, ends := range map[string]func(p *pools){
+		"it is replaced": func(p *pools) {
+			p.at(45)
+			p.at(46, "replace builder-1")
+		},
+		"it is stopped": func(p *pools) {
+			p.roles = more
+			p.at(106)
+			p.raise("sto_3", "small")
+			p.at(107)
+			p.got("sto_3", "host 3")
+			p.ends("sto_3")
+			p.at(108)
+			isKept(p, "a commit")
+			p.at(128, "stop builder-1")
+		},
+		"it is no longer due": func(p *pools) {
+			p.list[0].Replace = ""
+			p.roles = more
+			p.at(106)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPools(t, "20s", fewest, poolMachine{"builder-1", "builder", isOld})
+			p.changes("builder-1", func(o *offer) { o.Unsent = "a commit" })
+			p.at(0)
+			p.raise("sto_1", "small")
+			takesAgain(p, "a commit")
+			p.ends("sto_1")
+			p.beginsPool(true, 2)
+			isKept(p, "a commit")
+			p.raise("sto_2", "small")
+			p.at(43)
+			p.got("sto_2", "host 3")
+			p.at(44)
+			isKept(p, "a commit")
+			p.changes("builder-1", func(o *offer) { o.Unsent = "" })
+			p.ends("sto_2")
+			ends(p)
+			if found := p.kept(); len(found) != 0 {
+				t.Errorf("the limit is still there: %+v", found)
+			}
+		})
+	}
+	t.Run("it is replaced in time", func(t *testing.T) {
+		t.Parallel()
+		p := begins(t)
+		p.at(1, "replace builder-1")
+		p.at(30)
+		if found := p.kept(); len(found) != 0 {
+			t.Errorf("there is %+v", found)
+		}
+	})
 }
