@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const (
@@ -152,6 +154,9 @@ func sharesMemory(pids string, then []string) error {
 		_, err := os.Stdin.Read(make([]byte, 1))
 		return err
 	}
+	if err := unix.Prctl(unix.PR_SET_PDEATHSIG, uintptr(unix.SIGKILL), 0, 0, 0); err != nil {
+		return err
+	}
 	if _, err := unix.Mmap(-1, 0, own, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_PRIVATE|unix.MAP_ANON|unix.MAP_POPULATE); err != nil {
 		return err
 	}
@@ -232,25 +237,26 @@ func TestARunIsEndedForWhatItsProcessesTakeTogetherAndNotForWhatTheyShare(t *tes
 		"1": {"sh", "-c", `echo $$ >> "$0"; { head -c 300M /dev/zero; sleep 300; } | tail > /dev/null`},
 	} {
 		at := t.TempDir()
+		testutil.Reap(t, at)
 		write(t, filepath.Join(at, "ps"), "#!/bin/sh\nmkdir \"$0-has-answered\" || exec sleep 300\nexec "+ps+" \"$@\"\n")
 		must(t, os.Chmod(filepath.Join(at, "ps"), 0o755))
 		pids, kept := filepath.Join(at, "pids"), filepath.Join(at, "script-x"+byKeeper)
 		if then != nil {
 			then = append(then, pids)
 		}
-		ctx, cancel := context.WithTimeout(t.Context(), patience)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, os.Args[0], append([]string{Keeping, fmt.Sprintf("%s%d", ofMemory, sharesBelow), kept, os.Args[0], sharesIt, pids}, then...)...)
+		cmd := exec.Command(os.Args[0], append([]string{Keeping, fmt.Sprintf("%s%d", ofMemory, sharesBelow), kept, os.Args[0], sharesIt, pids}, then...)...)
 		cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool {
 			return strings.HasPrefix(e, "XDG_RUNTIME_DIR=") || strings.HasPrefix(e, "DBUS_")
 		}), listsNone+"="+lists, "PATH="+at+":"+os.Getenv("PATH"))
-		said, _ := cmd.Output()
+		p := testutil.Start(t, cmd)
+		testutil.Await(t, fmt.Sprintf("the run with %v ends", then), p.Ended, p.Said)
+		err, said := p.Wait(), p.Said()
 		code, spent, started := 3, int64(0), 5
 		if then != nil {
 			code, spent, started = signals+9, sharesBelow, 6
 		}
-		if got := cmd.ProcessState.ExitCode(); got != code || spentIn(kept) != spent || string(said) != "all of it\n" {
-			t.Errorf("with %v it ends with %d and not %d, spent %d and said %q", then, got, code, spentIn(kept), said)
+		if got := cmd.ProcessState.ExitCode(); got != code || spentIn(kept) != spent || said != "all of it\n" {
+			t.Errorf("with %v it ends with %d and not %d (%v), spent %d and said %q", then, got, code, err, spentIn(kept), said)
 		}
 		if ran := pidsIn(t, pids); len(ran) != started || !allDead(ran) {
 			t.Errorf("with %v something is not dead: %v", then, ran)

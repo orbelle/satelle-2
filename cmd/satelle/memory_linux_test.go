@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestARunAboveItsMemoryEndsAloneAndGoesWhereATimeLimitLeads(t *testing.T) {
@@ -39,6 +40,7 @@ func endsAlone(t *testing.T, serve, beside func(*world)) {
 		"workflows/rules.toml", "[[workflows.rule]]\ncategory = \"script\"\nworkflow = \"script\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 		"machines.toml", "max_stories = 8\nrun_memory = \"128M\"\n",
 		"agents.toml", "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"claude\"\nlimit = \"5m\"\n")
+	testutil.Reap(t, filepath.Dir(f.stage))
 	const does = ". \"$STAGE/does-$SATELLE_ITEM\"\n"
 	f.script(f.path("scripts/small"), does)
 	f.commit(f.factory, "Do what each story says")
