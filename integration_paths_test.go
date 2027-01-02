@@ -44,6 +44,7 @@ var paths = []string{
 	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
 	"TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn",
 	"TestAReaderOpensTheLivePagesOfAFactoryUntilItIsTakenOut",
+	"TestAServerGetsAnotherAddressAndItsMachinesAndLinksGoOn",
 	"TestASignedInPersonOpensTheMainPagesOfALargeFactoryWithinTheirLimits",
 	"TestAStepWaitsForTheWordThatItsMachineHasChanged",
 	"TestAStoryGetsAMachineOfThePoolThatIsStoppedAfterIt",
