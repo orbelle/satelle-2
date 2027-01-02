@@ -1237,7 +1237,7 @@ type Invitation struct {
 func (i Invitation) Mailed() string {
 	switch i.State {
 	case "":
-		return "not mailed"
+		return NotMailed
 	case staff.Bounced:
 		return "came back"
 	}
@@ -1248,6 +1248,9 @@ const (
 	InvitationInvite   = "invite"
 	InvitationAgain    = "again"
 	InvitationWithdraw = "withdraw"
+
+	NotMailed = "not mailed"
+	SendSure  = `Send "sure": true`
 )
 
 type AskInvitations struct {

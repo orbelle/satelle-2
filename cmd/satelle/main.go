@@ -207,6 +207,14 @@ Then satelle help start prints the page that leads an agent from nothing to the 
                                     where the page Members of FACTORY allows that and you have the right change
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
+  invitation new ADDRESS NAME --role ROLE [--sure]
+                                    with the right manage: invite the person with that address to this factory, where
+                                    the others see NAME; it prints the link, only this once, and whether it is mailed;
+                                    --sure says that a role with the right manage is meant
+  invitation ls                     list the open invitations: the ID, address, name and role of each, who invited, until
+                                    when it holds and what became of its mail
+  invitation again ID               mail an open invitation again, and print its new link; the one before ends
+  invitation withdraw ID            end an open invitation, and its link
   worker MACHINE [--trust] [--tools]
                                     make the machine with that ssh name a worker of this factory, or mend one: the
                                     program, factory, repositories, sign-in, join and service, and a check of each
@@ -636,7 +644,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "action", "schedule", "message", "process", "machine", "finding", "exception", "install"}
+var groups = []string{"story", "key", "invitation", "service", "action", "schedule", "message", "process", "machine", "finding", "exception", "install"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -668,6 +676,11 @@ var outside = map[string]func(call, string) error{
 	"role":            call.role,
 	installBrief:      call.installBrief,
 	installOwns:       call.installOwns,
+
+	"invitation new":      call.invitationNew,
+	"invitation ls":       call.invitationList,
+	"invitation again":    call.invitationAgain,
+	"invitation withdraw": call.invitationWithdraw,
 }
 
 var onlyRead = []string{"story ls", "story show", "status", "log", "attachment", "machine tools", "fetch", "github"}

@@ -2549,6 +2549,16 @@ What the page refuses is refused here with the same reason. Whoever may only `se
 `manage` is missing. A key for one factory reaches only the invitations of that factory. A machine that is signed in only
 for work lists them, when its person has the right `manage`, and changes nothing.
 
+In the folder of a joined factory, `satelle` makes the same call with the sign-in of the machine; a program uses `satelle invitation ls --json`.
+
+```sh
+satelle invitation new bo@example.com bo --role user
+satelle invitation new di@example.com di --role admin --sure
+satelle invitation ls
+satelle invitation again 12
+satelle invitation withdraw 12
+```
+
 ## Connect a factory to GitHub
 
 When the server has [the GitHub App](HOSTING.md#github), whoever has the right `manage` says which

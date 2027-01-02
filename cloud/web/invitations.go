@@ -47,7 +47,7 @@ func (w *web) changesInvitations(ctx context.Context, who store.Holder, asked cl
 		return told, nil
 	}
 	if asked.Do == cloud.InvitationInvite && !asked.Sure && slices.Contains(crew.Rights[asked.Role], staff.Manage) {
-		return told, cloud.Refuse(http.StatusConflict, `the role %s has the right %s: whoever has it can invite people, change the role of everybody and take everybody out. Nobody was invited. Send "sure": true if this is meant`, asked.Role, staff.Manage)
+		return told, cloud.Refuse(http.StatusConflict, `the role %s has the right %s: whoever has it can invite people, change the role of everybody and take everybody out. Nobody was invited. %s if this is meant`, asked.Role, staff.Manage, cloud.SendSure)
 	}
 	told.Link, err = w.changesCrew(ctx, who.ID, asked.Factory, cloud.CrewChange{Do: asked.Do, Name: asked.Name, Role: asked.Role, Address: asked.Address, Invitation: asked.Invitation})
 	return told, err

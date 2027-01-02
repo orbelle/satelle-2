@@ -54,6 +54,8 @@ type cloudStandIn struct {
 	gitHub      func(cloud.AskGitHub) (cloud.GitHubTold, error)
 	askedGitHub []cloud.AskGitHub
 
+	invites func(cloud.AskInvitations) (cloud.InvitationsTold, error)
+
 	answers http.Handler
 	named   string
 	reached map[string]int
@@ -162,6 +164,16 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		s.askedGitHub = append(s.askedGitHub, ask)
 		return s.gitHub(ask)
+	})
+	of("POST "+cloud.InvitationsPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		var ask cloud.AskInvitations
+		if err := json.NewDecoder(r.Body).Decode(&ask); err != nil {
+			return nil, err
+		}
+		if s.invites == nil {
+			return nil, cloud.Refuse(http.StatusNotFound, "there is nothing here")
+		}
+		return s.invites(ask)
 	})
 	of("GET "+cloud.HeadPath, func(_ *http.Request, _ *cloud.Host, factory string) (any, error) { return s.head(factory), nil })
 	of("GET "+cloud.EventsPath, func(r *http.Request, _ *cloud.Host, factory string) (any, error) {
