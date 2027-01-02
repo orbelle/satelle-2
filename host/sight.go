@@ -39,7 +39,9 @@ type chosen struct {
 
 type lack struct {
 	machineless
-	sat *placing.Decision
+	sat  *placing.Decision
+	why  string
+	full []string
 }
 
 func (k *alike) decision() *decided[chosen] {
@@ -49,8 +51,8 @@ func (k *alike) decision() *decided[chosen] {
 	return &k.choice
 }
 
-func (k *alike) lack() *decided[lack] {
-	if k == nil {
+func (k *alike) lack(why string, full []string) *decided[lack] {
+	if k == nil || k.lacks.is && (k.lacks.value.why != why || !slices.Equal(k.lacks.value.full, full)) {
 		return nil
 	}
 	return &k.lacks

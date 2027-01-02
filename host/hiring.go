@@ -328,10 +328,12 @@ func (f *Factory) notesLack(ctx context.Context, a engine.Action, who, why strin
 	if err != nil || c.Pool == nil || !a.Works() {
 		return
 	}
-	got := onceFor(ctx, f, a, s.lack(), func(ctx context.Context) (l lack) {
-		if who != "" {
-			return l
-		}
+	if who != "" {
+		f.hiring.notes(pieceOf(a), machineless{visit: a.Visit})
+		return
+	}
+	got := onceFor(ctx, f, a, s.lack(why, full), func(ctx context.Context) lack {
+		l := lack{why: why, full: full}
 		if l.waits, l.sat = f.waitsForMachine(ctx, c, a, why, full); l.waits {
 			f.crew(false, func(c query.Crew) { l.roles, _, _ = c.Applied.RolesWith(a.Workflow, a.Gate) })
 			l.may = f.mayAt(ctx, c, a)
