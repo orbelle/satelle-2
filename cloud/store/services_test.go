@@ -3,8 +3,10 @@ package store_test
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -41,6 +43,55 @@ func TestAnAlertWaitsForAPrimeThatKnowsIt(t *testing.T) {
 	}
 	if b.Questions = true; !asked(b) {
 		t.Error("a prime that knows questions is given none")
+	}
+}
+
+func TestAWordWaitsForAPrimeThatKnowsWordsAndEndsAtItsTime(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	key, err := d.server.AddService(t.Context(), d.ann.ID, "trial", "monitor", "user")
+	must(t, err)
+	monitor, err := d.server.Service(t.Context(), key)
+	must(t, err)
+	tells := func(mark string, ends time.Time) string {
+		t.Helper()
+		a := cloud.Act{ID: cloud.WordOf("monitor", mark), What: cloud.ActWord, Word: &cloud.Word{Mark: mark, Ends: ends.UTC(), From: "machine hall"}, Story: &cloud.Story{Title: "The lamp", Text: "It is new."}}
+		wait, err := d.server.Word(t.Context(), monitor, a)
+		must(t, err)
+		if wait != 0 {
+			t.Errorf("the word %s has to wait %s", mark, wait)
+		}
+		return a.ID
+	}
+	stays := tells("stays", time.Now().Add(time.Hour))
+	tells("over", time.Now().Add(-time.Second))
+
+	b := cloud.Knowing()
+	b.Acts, b.Term = true, d.term
+	given := func() (words []string) {
+		t.Helper()
+		for _, a := range d.with(t, d.prime, b).Acts {
+			if a.What == cloud.ActWord {
+				words = append(words, a.ID)
+			}
+		}
+		return words
+	}
+	if got := given(); len(got) != 0 {
+		t.Errorf("a prime that does not know words is given %q", got)
+	}
+	b.Kinds = append(b.Kinds, cloud.ActWord)
+	for range 2 {
+		if got := given(); !slices.Equal(got, []string{stays}) {
+			t.Errorf("a prime that knows words is given %q, and not %s alone", got, stays)
+		}
+	}
+	if shown, err := d.server.Acts(t.Context(), d.ann.ID, "trial", stays, ""); err != nil || len(shown) != 0 {
+		t.Errorf("a person is shown the word as %+v %v", shown, err)
+	}
+	cloudtest.Exec(t, d.Owner, `UPDATE cloud.acts SET act = jsonb_set(act, '{word,ends}', '"2026-05-05T09:00:00Z"') WHERE act->'word' IS NOT NULL`)
+	if got := given(); len(got) != 0 {
+		t.Errorf("after its end a prime is given %q", got)
 	}
 }
 

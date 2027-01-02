@@ -154,6 +154,10 @@ func (o source) Post(ctx context.Context, head uint64, place func([]cloud.Act, b
 	return o.store.Post(ctx, sessionOf(ctx).service, head, place)
 }
 
+func (o source) Word(ctx context.Context, a cloud.Act) (time.Duration, error) {
+	return o.store.Word(ctx, sessionOf(ctx).service, a)
+}
+
 func (o source) Posts(ctx context.Context, request string) ([]cloud.Act, error) {
 	return o.store.Posts(ctx, sessionOf(ctx).service, request)
 }

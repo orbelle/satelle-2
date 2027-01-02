@@ -253,6 +253,10 @@ func (s *source) Post(context.Context, uint64, func([]cloud.Act, bool) (cloud.Ac
 	return "", 0, errors.New("nobody posts here")
 }
 
+func (s *source) Word(context.Context, cloud.Act) (time.Duration, error) {
+	return 0, errors.New("nobody posts here")
+}
+
 func (s *source) Posts(context.Context, string) ([]cloud.Act, error) { return nil, nil }
 
 func (s *source) TakeBackFor(ctx context.Context, factory, act string) error {

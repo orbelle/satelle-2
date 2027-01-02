@@ -21,6 +21,7 @@ const (
 	placedAt  = "coalesce(e.event::json->>'Subject', a.subject)"
 	landed    = "LEFT JOIN cloud.events e ON e.factory = a.factory AND e.sequence = a.event"
 	isStart   = "a.act->'alert'->>'fresh' = a.subject AND a.act->'alert'->'notice' IS NULL"
+	isWord    = "a.act->>'what' = '" + cloud.ActWord + "'"
 	ofTheHour = "a.made > clock_timestamp() - interval '1 hour'"
 )
 
@@ -139,8 +140,8 @@ func (s *Server) Service(ctx context.Context, key string) (of Service, err error
 
 type Place func(held []cloud.Act, notice bool) (cloud.Act, error)
 
-func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place) (request string, wait time.Duration, err error) {
-	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+func (s *Server) posting(ctx context.Context, by Service, do func(tx pgx.Tx, factory int64) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('service', $1))", by.ID); err != nil {
 			return err
 		}
@@ -151,6 +152,22 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 		if _, err := tx.Exec(ctx, visited, factory, by.ID); err != nil {
 			return err
 		}
+		return do(tx, factory)
+	})
+}
+
+func full(ctx context.Context, tx pgx.Tx, factory int64, by Service) (wait time.Duration, err error) {
+	var left float64
+	err = tx.QueryRow(ctx, "SELECT extract(epoch FROM a.made + interval '1 hour' - clock_timestamp()) FROM cloud.acts a WHERE a.factory = $1 AND a.account = $2 AND "+ofTheHour+" AND ("+isStart+" OR "+isWord+
+		") ORDER BY a.made DESC OFFSET $3 LIMIT 1", factory, by.ID, StartsAnHour-1).Scan(&left)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return 0, nil
+	}
+	return max(time.Duration(left*float64(time.Second)), 1), err
+}
+
+func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place) (request string, wait time.Duration, err error) {
+	err = s.posting(ctx, by, func(tx pgx.Tx, factory int64) error {
 		rows, err := tx.Query(ctx, "SELECT "+actColumns+", "+placedAt+" FROM cloud.acts a "+landed+`
 			WHERE a.factory = $1 AND a.account = $2 AND (a.event IS NULL OR a.event > $3 AND e.event::json->>'Operation' <> $4)`, factory, by.ID, int64(head), cloud.OpRefused)
 		held, err := collectActs(rows, err, func(a *cloud.Act) any { return &a.About })
@@ -166,12 +183,10 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 			return nil
 		}
 		if a.About == a.Alert.Fresh {
-			var left float64
-			err := tx.QueryRow(ctx, "SELECT extract(epoch FROM a.made + interval '1 hour' - clock_timestamp()) FROM cloud.acts a WHERE a.factory = $1 AND a.account = $2 AND "+ofTheHour+" AND "+isStart+
-				" ORDER BY a.made DESC OFFSET $3 LIMIT 1", factory, by.ID, StartsAnHour-1).Scan(&left)
-			switch {
-			case err == nil:
-				wait = time.Duration(left * float64(time.Second))
+			if wait, err = full(ctx, tx, factory, by); err != nil {
+				return err
+			}
+			if wait != 0 {
 				if a, err = place(held, true); err != nil {
 					return err
 				}
@@ -183,8 +198,6 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 				if !errors.Is(err, pgx.ErrNoRows) {
 					return err
 				}
-			case !errors.Is(err, pgx.ErrNoRows):
-				return err
 			}
 		}
 		request = a.About
@@ -199,6 +212,27 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 		return raisesAll(ctx, tx, factory)
 	})
 	return request, wait, err
+}
+
+func (s *Server) Word(ctx context.Context, by Service, a cloud.Act) (wait time.Duration, err error) {
+	text, err := json.Marshal(a)
+	if err != nil {
+		return 0, err
+	}
+	err = s.posting(ctx, by, func(tx pgx.Tx, factory int64) error {
+		var taken bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.acts WHERE factory = $1 AND id = $2)", factory, a.ID).Scan(&taken); err != nil || taken {
+			return err
+		}
+		if wait, err = full(ctx, tx, factory, by); err != nil || wait != 0 {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, '', $5)", factory, a.ID, by.ID, by.Principal, string(text)); err != nil {
+			return err
+		}
+		return raisesAll(ctx, tx, factory)
+	})
+	return wait, err
 }
 
 func (s *Server) Posts(ctx context.Context, by Service, request string) ([]cloud.Act, error) {

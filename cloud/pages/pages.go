@@ -62,6 +62,7 @@ type Source interface {
 	GitHub(ctx context.Context, factory string) (cloud.GitHubLink, error)
 	ChangeGitHub(ctx context.Context, factory string, c cloud.GitHubChange) error
 	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
+	Word(ctx context.Context, a cloud.Act) (wait time.Duration, err error)
 	Posts(ctx context.Context, request string) ([]cloud.Act, error)
 	Issue(ctx context.Context, factory, id string) (cloud.Issue, error)
 	Clear(ctx context.Context, factory string, event uint64) error

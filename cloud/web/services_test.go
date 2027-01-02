@@ -168,6 +168,29 @@ func (c *club) opensNothingElse(key string) {
 
 var full = cloud.Post{Title: "The disk is full", Text: "95 %", Mark: "disk", Link: "https://watch.example/1"}
 
+func wordOf(mark string) cloud.Post {
+	return cloud.Post{Title: "Version 2 is out", Text: "Version 1 stays.", Kind: cloud.KindWord, Mark: mark, Ends: time.Now().Add(6 * time.Hour).Round(time.Second).UTC(), From: "machine hall, role user, program notes"}
+}
+
+func (c *club) tells(key string, p cloud.Post) {
+	c.t.Helper()
+	if s := c.posts(key, p); s.status != http.StatusOK || strings.TrimSpace(s.body) != `{"taken":true}` {
+		c.t.Errorf("a word is answered %d %s", s.status, s.body)
+	}
+}
+
+func (c *club) words() []cloud.Act {
+	c.t.Helper()
+	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
+	if err == nil {
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Kinds: []string{cloud.ActWord}})
+	}
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return n.Acts
+}
+
 func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
@@ -295,6 +318,11 @@ func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
 		change(&p)
 		return encoded(t, p)
 	}
+	word := func(change func(*cloud.Post)) string {
+		p := wordOf("word")
+		change(&p)
+		return encoded(t, p)
+	}
 	for name, one := range map[string]struct {
 		body   string
 		status int
@@ -313,6 +341,15 @@ func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
 		"another link":           {with(func(p *cloud.Post) { p.Link = "javascript:alert(1)" }), http.StatusBadRequest, "link"},
 		"resolved with no mark":  {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindResolved, "" }), http.StatusBadRequest, "mark"},
 		"a question of no mark":  {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindQuestion, "" }), http.StatusBadRequest, "mark"},
+		"a word of no mark":      {word(func(p *cloud.Post) { p.Mark = "" }), http.StatusBadRequest, "mark"},
+		"a word of no end":       {word(func(p *cloud.Post) { p.Ends = time.Time{} }), http.StatusBadRequest, "needs ends"},
+		"a word that is over":    {word(func(p *cloud.Post) { p.Ends = time.Now().Add(-time.Second) }), http.StatusBadRequest, "ends is over"},
+		"a word that never ends": {word(func(p *cloud.Post) { p.Ends = time.Date(9999, 12, 31, 23, 0, 0, 0, time.FixedZone("", -10*60*60)) }), http.StatusBadRequest, "year 9999"},
+		"an end that is no time": {`{"title":"a","text":"b","kind":"word","mark":"c","ends":"soon","from":"d"}`, http.StatusBadRequest, "ends a time such as"},
+		"a word from nowhere":    {word(func(p *cloud.Post) { p.From = "" }), http.StatusBadRequest, "from is one line"},
+		"a word from two lines":  {word(func(p *cloud.Post) { p.From = "a\nb" }), http.StatusBadRequest, "from is one line"},
+		"an alert with an end":   {with(func(p *cloud.Post) { p.Ends = time.Now().Add(time.Hour) }), http.StatusBadRequest, "ends and from"},
+		"an alert with a from":   {with(func(p *cloud.Post) { p.From = "a" }), http.StatusBadRequest, "ends and from"},
 		"resolved of no request": {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindResolved, "other" }), http.StatusNotFound, "no request has this mark"},
 		"the longest text":       {with(func(p *cloud.Post) { p.Text = strings.Repeat("a", 100<<10) }), http.StatusOK, ""},
 		"one byte more":          {with(func(p *cloud.Post) { p.Text = strings.Repeat("a", 100<<10+1) }), http.StatusRequestEntityTooLarge, "102400 bytes"},
@@ -335,13 +372,17 @@ func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
 	set.Roles = map[string][]string{"patron": {}, "user": {"follow"}, "admin": staff.Rights()}
 	set.Requests = nil
 	c.north.applies(&set)
-	if s := c.posts(key, full); s.status != http.StatusForbidden || !strings.Contains(s.Fault, "ask") {
-		t.Errorf("a service whose role lost the right is answered %d %q", s.status, s.Fault)
+	for _, p := range []cloud.Post{full, wordOf("word")} {
+		if s := c.posts(key, p); s.status != http.StatusForbidden || !strings.Contains(s.Fault, "ask") {
+			t.Errorf("a service whose role lost the right is answered %d %q", s.status, s.Fault)
+		}
 	}
 	set.Roles["user"] = []string{"ask", "follow"}
 	c.north.applies(&set)
-	if s := c.posts(key, full); s.status != http.StatusConflict || !strings.Contains(s.Fault, "names no workflow for requests") {
-		t.Errorf("a factory that takes no requests answers %d %q", s.status, s.Fault)
+	for _, p := range []cloud.Post{full, wordOf("word")} {
+		if s := c.posts(key, p); s.status != http.StatusConflict || !strings.Contains(s.Fault, "names no workflow for requests") {
+			t.Errorf("a factory that takes no requests answers %d %q", s.status, s.Fault)
+		}
 	}
 	if s := c.posts(key, asks); s.status != http.StatusOK || s.Request != asked {
 		t.Errorf("a factory that takes no requests answers a question that was asked before %d %+v", s.status, s)
@@ -613,4 +654,89 @@ func TestAServiceReadsTheAnswersToItsRequestAndNothingElseOfTheFactory(t *testin
 	if s := c.reads(key, id); s.status != http.StatusUnauthorized || len(s.Messages) != 0 {
 		t.Errorf("a service that was taken out reads %d %s", s.status, s.body)
 	}
+}
+
+func TestAWordIsTakenOnceAndTouchesNoRequest(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key, other := c.service("monitor", "user"), c.service("sensor", "user")
+	asks := cloud.Post{Title: "Which disk?", Text: "May it be cleared?", Kind: cloud.KindQuestion, Mark: full.Mark}
+	alert, question := c.posted(key, full), c.posted(key, asks)
+	c.carriesOut()
+	before, asked := len(c.north.kept), c.reads(key, question).body
+
+	said, theirs := wordOf(full.Mark), wordOf(full.Mark)
+	said.Link, theirs.From = "https://watch.example/2", "monitor"
+	c.tells(key, said)
+	c.tells(key, said)
+	c.tells(other, theirs)
+	c.carriesOut()
+	if n := len(c.north.kept) - before; n != 0 {
+		t.Errorf("the words added %d events", n)
+	}
+	if s := c.reads(key, alert); s.Count != 1 {
+		t.Errorf("after a word with its mark the alert is read as %+v", s)
+	}
+	if s := c.reads(key, question); s.body != asked {
+		t.Errorf("after a word with its mark the question is read as %s, and not as %s", s.body, asked)
+	}
+
+	given := c.words()
+	if len(given) != 2 {
+		t.Fatalf("the words of two services are handed on as %+v", given)
+	}
+	for i, want := range []struct {
+		by   string
+		post cloud.Post
+	}{{"monitor", said}, {"sensor", theirs}} {
+		a, p := given[i], want.post
+		if a.What != cloud.ActWord || a.By != want.by || a.About != "" || a.Alert != nil || a.Word == nil || a.Story == nil ||
+			*a.Word != (cloud.Word{Mark: p.Mark, Ends: p.Ends, From: p.From}) || a.Story.Title != p.Title || a.Story.Text != p.Text || a.Story.Link != p.Link {
+			t.Errorf("the word %+v of %s is handed on as %+v %+v %+v", p, want.by, a, a.Word, a.Story)
+		}
+	}
+	for _, a := range given {
+		c.north.must(c.north.book.Note(cloud.OpRefused, "", map[string]string{"What": a.What}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
+	}
+	c.north.send()
+	c.tells(key, said)
+	if again := c.words(); len(again) != 0 {
+		t.Errorf("a word that was carried out and posted again is handed on as %+v", again)
+	}
+
+	c.tells(key, wordOf("lamp"))
+	lamp := full
+	lamp.Mark = "lamp"
+	if id := c.posted(key, lamp); id == alert || id == question || c.posted(key, lamp) != id {
+		t.Errorf("an alert with the mark of a word is in %s", id)
+	}
+}
+
+func TestWordsAndRequestsOfAServiceShareOneLimit(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key := c.service("monitor", "user")
+	fault := func(n int) cloud.Post { return cloud.Post{Title: "Fault", Text: "a", Mark: fmt.Sprint(n)} }
+	for n := range store.StartsAnHour - 1 {
+		c.posted(key, fault(n))
+	}
+	first, next := wordOf("first"), wordOf("next")
+	c.tells(key, first)
+	if s := c.posts(key, next); s.status != http.StatusTooManyRequests || s.Request != "" || strings.Contains(s.body, "taken") || !strings.Contains(s.Fault, "was not kept") ||
+		s.Wait < 3000 || s.Wait > 3600 || s.header.Get("Retry-After") != fmt.Sprint(s.Wait) {
+		t.Errorf("a word above the limit is answered %d %s", s.status, s.body)
+	}
+	c.tells(key, first)
+	c.carriesOut()
+	if page := c.ann.Open(c.server + "/f/north/inbox"); !strings.Contains(page.Body, "Fault") || strings.Contains(page.Body, "posts too much") {
+		t.Errorf("after a word above the limit the inbox shows\n%s", page.Body)
+	}
+	if s := c.posts(key, fault(store.StartsAnHour)); s.status != http.StatusTooManyRequests || s.Request == "" {
+		t.Errorf("an alert above the limit is answered %d %s", s.status, s.body)
+	}
+	if given := c.words(); len(given) != 1 || given[0].Word.Mark != first.Mark {
+		t.Errorf("the words that are handed on are %+v", given)
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.acts SET made = made - interval '1 hour'")
+	c.tells(key, next)
 }

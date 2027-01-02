@@ -158,6 +158,11 @@ func DetachOf(act string, n int) string {
 	return "act_" + hex.EncodeToString(sum[:16])
 }
 
+func WordOf(service, mark string) string {
+	sum := sha256.Sum256([]byte(ActWord + "\x00" + service + "\x00" + mark))
+	return "act_" + hex.EncodeToString(sum[:16])
+}
+
 type Detached struct {
 	Act  string
 	N    int
@@ -706,6 +711,7 @@ type Act struct {
 	Reason string `json:"reason,omitempty"`
 	Story  *Story `json:"story,omitempty"`
 	Alert  *Alert `json:"alert,omitempty"`
+	Word   *Word  `json:"word,omitempty"`
 	Code   *Code  `json:"code,omitempty"`
 	Key    *Key   `json:"key,omitempty"`
 
@@ -752,22 +758,33 @@ const (
 	KindAlert    = "alert"
 	KindResolved = "resolved"
 	KindQuestion = "question"
+	KindWord     = "word"
 
 	TextMost = 100 << 10
 	lineMost = 255
 	linkMost = 2048
+	yearMost = 9999
 )
 
+type Word struct {
+	Mark string    `json:"mark"`
+	Ends time.Time `json:"ends"`
+	From string    `json:"from"`
+}
+
 type Post struct {
-	Title string `json:"title"`
-	Text  string `json:"text"`
-	Kind  string `json:"kind,omitempty"`
-	Mark  string `json:"mark,omitempty"`
-	Link  string `json:"link,omitempty"`
+	Title string    `json:"title"`
+	Text  string    `json:"text"`
+	Kind  string    `json:"kind,omitempty"`
+	Mark  string    `json:"mark,omitempty"`
+	Link  string    `json:"link,omitempty"`
+	Ends  time.Time `json:"ends,omitzero"`
+	From  string    `json:"from,omitempty"`
 }
 
 type Posted struct {
-	Request string `json:"request"`
+	Request string `json:"request,omitempty"`
+	Taken   bool   `json:"taken,omitempty"`
 	Fault   string `json:"fault,omitempty"`
 	Wait    int    `json:"wait_seconds,omitempty"`
 }
@@ -781,8 +798,8 @@ func oneLine(text string) bool {
 func (p Post) Fault() error {
 	wrong := func(format string, args ...any) error { return Refuse(http.StatusBadRequest, format, args...) }
 	switch {
-	case p.Kind != "" && p.Kind != KindAlert && p.Kind != KindResolved && p.Kind != KindQuestion:
-		return wrong("kind is %s, %s or %s", KindAlert, KindResolved, KindQuestion)
+	case p.Kind != "" && p.Kind != KindAlert && p.Kind != KindResolved && p.Kind != KindQuestion && p.Kind != KindWord:
+		return wrong("kind is %s, %s, %s or %s", KindAlert, KindResolved, KindQuestion, KindWord)
 	case !oneLine(p.Title):
 		return wrong("title is one line of 1 to %d bytes", lineMost)
 	case strings.TrimSpace(p.Text) == "" || !sound([]string{p.Text}):
@@ -793,8 +810,18 @@ func (p Post) Fault() error {
 		return wrong("mark is one line of 1 to %d bytes", lineMost)
 	case p.Mark == "" && p.Kind == KindResolved:
 		return wrong("a post of the kind %s needs the mark of the fault", KindResolved)
-	case p.Mark == "" && p.Kind == KindQuestion:
-		return wrong("a post of the kind %s needs a mark of its own", KindQuestion)
+	case p.Mark == "" && (p.Kind == KindQuestion || p.Kind == KindWord):
+		return wrong("a post of the kind %s needs a mark of its own", p.Kind)
+	case p.Kind != KindWord && (!p.Ends.IsZero() || p.From != ""):
+		return wrong("ends and from are only for a post of the kind %s", KindWord)
+	case p.Kind == KindWord && p.Ends.IsZero():
+		return wrong("a post of the kind %s needs ends, the time at which it ends", KindWord)
+	case p.Kind == KindWord && !p.Ends.After(time.Now()):
+		return wrong("ends is over: the time at which a post of the kind %s ends is still to come", KindWord)
+	case p.Kind == KindWord && p.Ends.UTC().Year() > yearMost:
+		return wrong("ends is at the latest in the year %d", yearMost)
+	case p.Kind == KindWord && !oneLine(p.From):
+		return wrong("from is one line of 1 to %d bytes that says from which machine, role and program a post of the kind %s came", lineMost, KindWord)
 	}
 	if p.Link == "" {
 		return nil

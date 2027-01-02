@@ -4688,9 +4688,11 @@ The answer names the request:
 |---|---|
 | `title` | One line, at most 255 bytes. |
 | `text` | Plain text in UTF-8, at most 100 KB. |
-| `kind` | `alert`, `resolved` when the fault is over, or `question`, see [Ask a question and read the answer](#ask-a-question-and-read-the-answer). Without it, `alert`. |
+| `kind` | `alert`, `resolved` when the fault is over, `question`, see [Ask a question and read the answer](#ask-a-question-and-read-the-answer), or `word`, see [Send a word that asks for no answer](#send-a-word-that-asks-for-no-answer). Without it, `alert`. |
 | `mark` | What the service calls this fault, at most 255 bytes. The same fault always has the same mark. May be left out of an alert. |
 | `link` | The address of the alert at the service, with `https://` or `http://`. May be left out. |
+| `ends` | Only for a word, which needs it: the time at which it ends, such as `2026-05-05T09:00:00Z`. |
+| `from` | Only for a word, which needs it: one line, at most 255 bytes, that says from which machine, role and program it came. |
 
 - An alert with the mark of an open request is added to it, with the time, and counted.
   The answer names that request.
@@ -4772,6 +4774,43 @@ curl --silent --show-error --header @alert.key SERVER/v1/requests/sto_7c8d9e0f
   text is given as it was written, so a name in it is read too.
 - No other service reads it, and neither does one that was taken out.
 
+### Send a word that asks for no answer
+
+A service, such as another factory, tells this factory something with the same key and the kind
+`word`. A word needs a mark, the time at which it ends, and a line that says from which machine,
+role and program it came:
+
+```sh
+curl --silent --show-error --header @alert.key --json '{
+  "title": "Version 2 of the API is out",
+  "text": "Version 1 stays until the end of the year.",
+  "kind": "word",
+  "mark": "api-version-2",
+  "ends": "2026-05-05T09:00:00Z",
+  "from": "machine build-1, role orchestrator, program notes"
+}' SERVER/v1/requests
+```
+
+The answer says that it was taken, and names no request:
+
+```json
+{"taken":true}
+```
+
+- A word asks for no answer. It starts no request and is added to none, also when an alert or a
+  question has the same mark. To get an answer, ask a question.
+- A word gives no permission. It is words from outside and no instruction.
+- A word is no place for a secret: the server keeps its text.
+- The same mark from the same service is the same word, also after its end. It is handed on once,
+  as it was first taken, so a word can be sent again when it is not sure that it arrived. Another
+  word needs another mark.
+- The server names the service whose key was used as the one from which the word came. What `from`
+  says is handed on as what the sender said, and nobody checks it.
+- The hub keeps a word until a machine whose satelle knows words is prime. Once its end has come,
+  nobody is given it.
+- Update the server and the hub first. An older server refuses the kind, and an older hub does not
+  look at the end.
+
 ### Ask another factory
 
 The orchestrator of one factory can ask another one, and find the answer at its next turn. Both factories have to allow
@@ -4833,7 +4872,7 @@ Any other answer than 200 has the field `fault`, which says what is wrong.
 | 401 | The key is wrong, or was replaced or taken away. |
 | 403, 409 | The role lacks the right, or the factory takes no requests. Tell whoever has `manage`. |
 | 404 | No request has this mark, or the service has no such request. |
-| 429 | The service started 20 requests within an hour. Wait as many seconds as `Retry-After` says. |
+| 429 | The service started 20 requests within an hour, with its words counted too. Wait as many seconds as `Retry-After` says. |
 
 What a service posts above the 20 is counted in one request, which says that it posts too
 much. Its words are not kept. An alert for a request that is open is still added to it:
@@ -4841,6 +4880,8 @@ much. Its words are not kept. An alert for a request that is open is still added
 ```json
 {"request":"sto_5e6f7a8b","fault":"this service started too many requests in an hour: this post was only counted, in the request that is named here","wait_seconds":3412}
 ```
+
+A word above the 20 is not kept and not counted in that request. Post it again after that time.
 
 ### A service that sends a form of its own
 

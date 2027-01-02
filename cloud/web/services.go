@@ -54,7 +54,7 @@ func (w *web) post(out http.ResponseWriter, r *http.Request, factory string) err
 		return cloud.Refuse(http.StatusBadRequest, "the post is not in UTF-8")
 	}
 	if err := d.Decode(&p); err != nil {
-		return cloud.Refuse(http.StatusBadRequest, "the post is not one JSON object with title, text, kind, mark and link, each a text: %v", err)
+		return cloud.Refuse(http.StatusBadRequest, "the post is not one JSON object with title, text, kind, mark, link, ends and from, each a text, and ends a time such as 2026-05-05T09:00:00Z: %v", err)
 	}
 	if err := p.Fault(); err != nil {
 		return err
@@ -64,13 +64,16 @@ func (w *web) post(out http.ResponseWriter, r *http.Request, factory string) err
 		return err
 	}
 	if wait == 0 {
-		service.Write(out, http.StatusOK, cloud.Posted{Request: request})
+		service.Write(out, http.StatusOK, cloud.Posted{Request: request, Taken: p.Kind == cloud.KindWord})
 		return nil
 	}
 	left := int(math.Ceil(wait.Seconds()))
 	out.Header().Set("Retry-After", strconv.Itoa(left))
-	service.Write(out, http.StatusTooManyRequests, cloud.Posted{Request: request, Wait: left,
-		Fault: "this service started too many requests in an hour: this post was only counted, in the request that is named here"})
+	fault := "this service started too many requests in an hour: this post was only counted, in the request that is named here"
+	if p.Kind == cloud.KindWord {
+		fault = "this service posted as much in an hour as a service may: this word was not kept, so post it again after that time"
+	}
+	service.Write(out, http.StatusTooManyRequests, cloud.Posted{Request: request, Wait: left, Fault: fault})
 	return nil
 }
 

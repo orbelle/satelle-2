@@ -41,6 +41,7 @@ const (
 	ActKey         = "key"
 	ActIssue       = "issue"
 	ActDetach      = "detach"
+	ActWord        = "word"
 )
 
 const (

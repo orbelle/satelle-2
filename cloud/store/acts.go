@@ -19,7 +19,7 @@ import (
 const (
 	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by, a.back"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
-	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "')"
+	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "') AND coalesce((a.act->'word'->>'ends')::timestamptz > clock_timestamp(), true)"
 	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
 )
 
@@ -235,7 +235,7 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 }
 
 func notOwn() string {
-	var names []string
+	names := []string{"'" + cloud.ActWord + "'"}
 	for _, k := range cloud.Kinds {
 		if !k.Own {
 			names = append(names, "'"+k.Name+"'")

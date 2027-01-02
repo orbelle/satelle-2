@@ -103,6 +103,11 @@ func (h *Pages) Post(ctx context.Context, factory string, p cloud.Post) (request
 			return Answer{}, errTakesNone
 		}
 		name := h.who(ctx, f.ID)
+		if p.Kind == cloud.KindWord {
+			wait, err = h.source.Word(ctx, cloud.Act{ID: cloud.WordOf(name, p.Mark), What: cloud.ActWord,
+				Word: &cloud.Word{Mark: p.Mark, Ends: p.Ends.UTC(), From: p.From}, Story: &cloud.Story{Title: p.Title, Text: p.Text, Link: p.Link}})
+			return Answer{}, err
+		}
 		request, wait, err = h.source.Post(ctx, k.head, func(held []cloud.Act, notice bool) (cloud.Act, error) { return k.place(name, p, held, notice) })
 		return Answer{}, err
 	})
