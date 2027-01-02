@@ -12,7 +12,8 @@ import (
 	"github.com/orbelle/satelle/v2/host/factory"
 )
 
-const rolesOfTrial = `[can_run.roles]
+const (
+	rolesOfTrial = `[can_run.roles]
 lead = ["release"]
 worker = ["article"]
 smith = ["delivery", "substrate", { gate = "vet" }]
@@ -23,14 +24,14 @@ lead = "Keeps the queue short."
 smith = "Builds what a story asks for."
 
 [depends]`
-
-const machinesOfTrial = `max_stories = 4
+	machinesOfTrial = `max_stories = 4
 [machines.desk]
 can_run = ["lead", "smith"]
 [machines.barn]
 can_run = ["lead"]
 alias = "b"
 `
+)
 
 func (w *world) roles(args ...string) (said string, told factory.RolesTold) {
 	w.t.Helper()

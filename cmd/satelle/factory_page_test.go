@@ -15,15 +15,13 @@ import (
 
 const mostWords = 1200
 
-var fileOnThePage = regexp.MustCompile("(?ms)^`([^`\n]+)`\n\n```[a-z]*\n(.*?)^```\n")
-
-var commandsOfIt = regexp.MustCompile("(?ms)^```sh\n(git init.*?)satelle serve\n```\n")
-
-var linkOnThePage = regexp.MustCompile(`\]\(([^)\s]+)\)`)
-
-var headingOfAny = regexp.MustCompile(`(?m)^#+ (.+)$`)
-
-var notInAnAnchor = regexp.MustCompile(`[^a-z0-9 _-]`)
+var (
+	fileOnThePage = regexp.MustCompile("(?ms)^`([^`\n]+)`\n\n```[a-z]*\n(.*?)^```\n")
+	commandsOfIt  = regexp.MustCompile("(?ms)^```sh\n(git init.*?)satelle serve\n```\n")
+	linkOnThePage = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	headingOfAny  = regexp.MustCompile(`(?m)^#+ (.+)$`)
+	notInAnAnchor = regexp.MustCompile(`[^a-z0-9 _-]`)
+)
 
 func TestTheFirstPageIsShort(t *testing.T) {
 	t.Parallel()

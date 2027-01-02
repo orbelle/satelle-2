@@ -14,6 +14,39 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
+func growsTwice(by string) string {
+	holds := "{ head -c " + by + " /dev/zero; sleep 600; } | tail > /dev/null"
+	return `echo $$ >> "$STAGE/pids-$SATELLE_ITEM"
+setsid sh -c 'echo $$ >> "$STAGE/pids-$SATELLE_ITEM"
+` + holds + `' &
+` + holds + "\n"
+}
+
+func (w *world) lastResult(id string, of int) (r engine.Result) {
+	w.t.Helper()
+	all := w.entries(id, "finished")
+	if len(all) != of {
+		w.t.Fatalf("%s has the results %+v", id, all)
+	}
+	w.must(json.Unmarshal(all[of-1].Evidence, &r))
+	return r
+}
+
+func (w *world) endedBothOf(id string) {
+	w.t.Helper()
+	pids := strings.Fields(w.read("pids-" + id))
+	if len(pids) != 2 {
+		w.t.Errorf("%s started %v", id, pids)
+	}
+	for _, text := range pids {
+		pid, err := strconv.Atoi(text)
+		w.must(err)
+		if syscall.Kill(pid, 0) == nil {
+			w.t.Errorf("process %d of %s is not ended", pid, id)
+		}
+	}
+}
+
 func TestARunAboveItsMemoryEndsAloneAndGoesWhereATimeLimitLeads(t *testing.T) {
 	t.Parallel()
 	if managerGroup("memory") == "" {
@@ -178,39 +211,6 @@ func holdsWithoutSystemd(t *testing.T, flow, machines, shown string) {
 		}
 		if when == "beside serve" {
 			f.stop()
-		}
-	}
-}
-
-func growsTwice(by string) string {
-	holds := "{ head -c " + by + " /dev/zero; sleep 600; } | tail > /dev/null"
-	return `echo $$ >> "$STAGE/pids-$SATELLE_ITEM"
-setsid sh -c 'echo $$ >> "$STAGE/pids-$SATELLE_ITEM"
-` + holds + `' &
-` + holds + "\n"
-}
-
-func (w *world) lastResult(id string, of int) (r engine.Result) {
-	w.t.Helper()
-	all := w.entries(id, "finished")
-	if len(all) != of {
-		w.t.Fatalf("%s has the results %+v", id, all)
-	}
-	w.must(json.Unmarshal(all[of-1].Evidence, &r))
-	return r
-}
-
-func (w *world) endedBothOf(id string) {
-	w.t.Helper()
-	pids := strings.Fields(w.read("pids-" + id))
-	if len(pids) != 2 {
-		w.t.Errorf("%s started %v", id, pids)
-	}
-	for _, text := range pids {
-		pid, err := strconv.Atoi(text)
-		w.must(err)
-		if syscall.Kill(pid, 0) == nil {
-			w.t.Errorf("process %d of %s is not ended", pid, id)
 		}
 	}
 }
