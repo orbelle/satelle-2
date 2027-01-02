@@ -228,7 +228,7 @@ func TestDoctorNamesABrokenRepositoryBranchAndAgent(t *testing.T) {
 	}
 	w.must(os.WriteFile(w.path("runtime/ledger.db"), []byte("this is no ledger, and it is long enough to look at"), 0o644))
 	os.Remove(w.path("runtime/ledger.db-wal"))
-	if out, _ = w.run("doctor"); !strings.Contains(out, "fault  ledger: ") {
+	if out, _ = w.run("doctor"); !strings.Contains(out, "fault  ledger: ") || !strings.Contains(out, "\nnot looked at: the work (the ledger cannot be read)") || strings.Contains(out, "nothing is applied") {
 		t.Errorf("doctor does not see a broken ledger:\n%s", out)
 	}
 }

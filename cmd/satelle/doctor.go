@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -59,11 +60,11 @@ func (c call) diagnosis(findings []host.Finding) {
 	var missed []string
 	for _, n := range findings {
 		if n.Missed {
-			missed = append(missed, n.What)
+			missed = append(missed, n.What+" ("+cmp.Or(n.Note, "no answer in time")+")")
 		}
 	}
 	if len(missed) != 0 {
-		c.say("not looked at in time: %s", strings.Join(missed, ", "))
+		c.say("not looked at: %s", strings.Join(missed, ", "))
 	}
 }
 

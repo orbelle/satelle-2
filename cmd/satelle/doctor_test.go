@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/host"
 )
@@ -138,6 +139,34 @@ func TestDoctorAnswersInThreePartsAndNamesTheStandstillsOfStatus(t *testing.T) {
 	for _, command := range []string{"help", "brief"} {
 		if out := w.ok(command); !regexp.MustCompile(`(?i)begin (here when something is wrong|with: satelle doctor)`).MatchString(out) {
 			t.Errorf("%s does not say where to begin:\n%s", command, out)
+		}
+	}
+}
+
+func TestDoctorCountsOnOneLineWhatTheAgentCanDoNothingAbout(t *testing.T) {
+	t.Parallel()
+	flow := "workflows/delivery.toml"
+	w := newWorld(t, flow, "[steps.blocked]\n", "[steps.asked]\nperson = \"owner\"\npass = \"done\"\nfail = \"blocked\"\n\n[[route]]\nfrom = [\"*\"]\nto = \"asked\"\n\n[steps.blocked]\n")
+	w.install()
+	w.limit("coder-model", fmt.Sprint(time.Now().Add(time.Hour).Unix()))
+	w.ok("hold", w.story("Later", "a text"), "--until", "2099-01-01T10:00", "not", "yet")
+	for _, title := range []string{"One", "Two"} {
+		w.ok("move", w.story(title, "a text"), "asked", "it is so")
+	}
+	out := w.ok("doctor")
+	if want := "\nnothing to do about: 1 agent at the limit, 1 item waits for a time, 2 items wait for somebody outside"; !strings.HasSuffix(out, want) || strings.Count(out, "nothing to do about") != 1 {
+		t.Errorf("doctor does not say %q once:\n%s", want, out)
+	}
+}
+
+func TestDoctorSaysThatWithoutGitTheFilesAreNotLookedAt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.env = append(w.env, "PATH="+filepath.Join(w.stage, "bin"))
+	out, err := w.run("doctor")
+	for _, want := range []string{"\nfault  git: ", "\nthe files of the factory: nothing wrong was found, and not all of it was looked at\n", "\nnot looked at: the files of the factory (that needs git)"} {
+		if err == nil || !strings.Contains(out, want) {
+			t.Errorf("%v: doctor does not say %q:\n%s", err, want, out)
 		}
 	}
 }

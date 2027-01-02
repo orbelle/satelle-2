@@ -486,10 +486,10 @@ func (d *doctor) joined(ctx context.Context) {
 		answers = d.service(ctx, cloud.HubName, s.Hub, asksAll)
 	}
 	if !answers {
-		d.missed("sign-in")
+		d.missed("sign-in", "it needs an answer of "+s.Hub)
 		return
 	}
-	_, err = s.Head(ctx, j.Name)
+	_, err = s.HeadAsSignedIn(ctx, j.Name)
 	fix := asksAll
 	switch {
 	case client.Status(err) == http.StatusUnauthorized:

@@ -93,12 +93,13 @@ you to fill in. Run the command, and then `satelle doctor` again.
 
 - `note` is something to know that is no fault.
 - `nothing to do about` counts the agents at their limit and the items that wait for a time or for a person.
-- `not looked at in time` names what took too long. That is no fault. A ledger without a kept state, as after an update, is
+- `not looked at` names what doctor could not look at, each with why: it took too long, or it needs something that is
+  missing or does not answer. That is no fault. A ledger without a kept state, as after an update, is
   read whole, which can take longer than doctor waits: `satelle status` makes the state.
 - With a kept state, doctor checks the hashes of the ledger from that state on, and not those before it.
 - It ends with an error when it names a fault, and without one otherwise.
 - With `--json` each entry has `Part`: `machine`, `files` or `work`. What works is listed there too. An entry on the work has
-  the IDs in `Items`. `Waits` marks what is only counted, and `Missed` what was not looked at in time.
+  the IDs in `Items`. `Waits` marks what is only counted, and `Missed` what was not looked at.
 
 ### Start from a factory that works
 

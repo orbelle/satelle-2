@@ -194,8 +194,9 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 }
 
 const (
-	headNever = -1
-	allNever  = -2
+	headNever  = -1
+	allNever   = -2
+	headBreaks = -3
 )
 
 func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
@@ -204,6 +205,9 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 			if head == allNever || head == headNever && r.URL.Path == cloud.HeadPath {
 				<-r.Context().Done()
 				return
+			}
+			if head == headBreaks && r.URL.Path == cloud.HeadPath {
+				panic(http.ErrAbortHandler)
 			}
 			if head > 0 && r.URL.Path == cloud.HeadPath {
 				w.WriteHeader(head)
@@ -242,16 +246,24 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 		{"the hub fails", true, true, true, true, "", http.StatusBadGateway},
 		{"the hub answers only that it is well", true, true, true, true, "", headNever},
 		{"the hub answers nothing", true, true, true, true, "", allNever},
+		{"the hub has moved and breaks off", true, true, true, true, "", headBreaks},
 	} {
 		config := t.TempDir()
 		t.Setenv("XDG_CONFIG_HOME", config)
 		hub := service(cloud.HubName, c.database, "", c.head)
 		server := service(cloud.ServerName, true, cmp.Or(c.names, hub.URL), 0)
 		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
+		var kept []byte
+		signIn := filepath.Join(config, "satelle", "sign-ins", url.PathEscape(server.URL)+".json")
 		if c.signed {
-			kept, err := json.Marshal(client.SignIn{Server: server.URL, Hub: hub.URL, Principal: "ann", Token: "a-token"})
+			at := hub.URL
+			if c.head == headBreaks {
+				at = "https://before.example"
+			}
+			var err error
+			kept, err = json.Marshal(client.SignIn{Server: server.URL, Hub: at, Principal: "ann", Token: "a-token"})
 			must(t, err)
-			write(t, filepath.Join(config, "satelle", "sign-ins", url.PathEscape(server.URL)+".json"), string(kept))
+			write(t, signIn, string(kept))
 		}
 		login := "satelle login " + server.URL
 		want := map[string]string{cloud.ServerName: "", cloud.HubName: "", "sign-in": ""}
@@ -278,7 +290,7 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 			want["sign-in"] = login
 		case http.StatusNotFound:
 			want["sign-in"] = "satelle join " + server.URL
-		case http.StatusBadGateway, headNever:
+		case http.StatusBadGateway, headNever, headBreaks:
 			want["sign-in"] = "satelle services"
 		case allNever:
 			want[cloud.HubName] = "satelle services"
@@ -297,6 +309,9 @@ func TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt(t *testing.T) {
 					t.Errorf("%s: %+v", c.name, f)
 				}
 			}
+		}
+		if c.signed && read(t, filepath.Dir(signIn), filepath.Base(signIn)) != string(kept) {
+			t.Errorf("%s: doctor changed the sign-in", c.name)
 		}
 		if !maps.Equal(got, want) {
 			t.Errorf("%s: doctor names %q and not %q", c.name, got, want)

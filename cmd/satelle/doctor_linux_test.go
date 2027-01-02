@@ -46,7 +46,7 @@ func (w *world) tellsOf(s silence, out string, err error) {
 	if err == nil || !strings.Contains(out, "it answers too slowly or not at all") || strings.Contains(out, "satelle login") {
 		w.t.Errorf("%v: of a server that does not answer doctor says\n%s", err, out)
 	}
-	_, missed, _ := strings.Cut(out, "\nnot looked at in time: ")
+	_, missed, _ := strings.Cut(out, "\nnot looked at: ")
 	for _, what := range s.missed {
 		if !strings.Contains(missed, what) || strings.Contains(out, "fault  "+what) {
 			w.t.Errorf("doctor does not say that %s was not looked at:\n%s", what, out)

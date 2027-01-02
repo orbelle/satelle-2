@@ -458,7 +458,7 @@ func TestDoctorFindsNoFaultWhenTheReleasesDoNotAnswer(t *testing.T) {
 	w := newOlderWorld(t)
 	w.install()
 	w.env = append(w.env, "SATELLE_RELEASE_BASE="+nowhere)
-	if out := w.ok("doctor"); !strings.Contains(out, "\nnot looked at in time: release") {
+	if out := w.ok("doctor"); !strings.Contains(out, "\nnot looked at: release (whether a newer one is there is not known: ") {
 		t.Errorf("doctor says\n%s", out)
 	}
 	w.refused("nothing is changed", "update")

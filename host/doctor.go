@@ -107,7 +107,9 @@ func (d *doctor) ends() {
 	d.over = true
 }
 
-func (d *doctor) missed(what string) { d.add(Finding{What: what, Works: true, Missed: true}) }
+func (d *doctor) missed(what, why string) {
+	d.add(Finding{What: what, Works: true, Missed: true, Note: veil(why)})
+}
 
 func (d *doctor) found(what string, err error, fix string) bool {
 	n := Finding{What: what, Works: err == nil}
@@ -189,10 +191,15 @@ func (d *doctor) factory(ctx context.Context) {
 		return
 	}
 	d.looked("ledger")
-	if whole {
-		d.looked(lookedWork)
+	if !whole {
+		d.part = PartWork
+		d.missed(lookedWork, "the ledger cannot be read")
+		d.part = PartFiles
 	}
+	d.looked(lookedWork)
 	if _, err := exec.LookPath("git"); err != nil {
+		d.missed(lookedFiles, "that needs git")
+		d.looked(lookedFiles)
 		return
 	}
 	head := d.f.tree().commit(ctx, "HEAD")
@@ -201,10 +208,13 @@ func (d *doctor) factory(ctx context.Context) {
 		d.looked(lookedFiles)
 		return
 	}
-	if source == "" {
+	switch {
+	case !whole:
+		source = head
+	case source == "":
 		d.found("applied", errors.New("nothing is applied"), "satelle apply")
 		source = head
-	} else {
+	default:
 		d.inForce = true
 		d.applied(ctx, source, head)
 		d.brings()
@@ -588,7 +598,7 @@ func (d *doctor) ask(ctx context.Context) []Finding {
 		case <-late:
 		}
 		if !answered {
-			by.missed(a.what)
+			by.missed(a.what, "")
 			continue
 		}
 		n := resultOf(a.name, a.agent, r, time.Now())

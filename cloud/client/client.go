@@ -197,14 +197,7 @@ func (s SignIn) ask(ctx context.Context, name, method, address string, body, int
 }
 
 func (s SignIn) hub(ctx context.Context, method, path string, q url.Values, body, into any) error {
-	asks := func() error {
-		name := cloud.HubName
-		if s.Hub == s.Server {
-			name = cloud.ServerName
-		}
-		return s.ask(ctx, name, method, s.Hub+path+"?"+q.Encode(), body, into)
-	}
-	err := asks()
+	err := s.atHub(ctx, method, path, q, body, into)
 	if err == nil || Status(err) != 0 || s.Hub == s.Server {
 		return err
 	}
@@ -213,7 +206,15 @@ func (s SignIn) hub(ctx context.Context, method, path string, q url.Values, body
 		return err
 	}
 	s.Hub = now.Hub
-	return asks()
+	return s.atHub(ctx, method, path, q, body, into)
+}
+
+func (s SignIn) atHub(ctx context.Context, method, path string, q url.Values, body, into any) error {
+	name := cloud.HubName
+	if s.Hub == s.Server {
+		name = cloud.ServerName
+	}
+	return s.ask(ctx, name, method, s.Hub+path+"?"+q.Encode(), body, into)
 }
 
 func HubOf(ctx context.Context, server string) (hub string, err error) {
@@ -262,6 +263,11 @@ func (s SignIn) Join(ctx context.Context, factory string, first ledger.Event, do
 
 func (s SignIn) Head(ctx context.Context, factory string) (head cloud.Head, err error) {
 	err = s.hub(ctx, http.MethodGet, cloud.HeadPath, of(factory), nil, &head)
+	return head, err
+}
+
+func (s SignIn) HeadAsSignedIn(ctx context.Context, factory string) (head cloud.Head, err error) {
+	err = s.atHub(ctx, http.MethodGet, cloud.HeadPath, of(factory), nil, &head)
 	return head, err
 }
 
