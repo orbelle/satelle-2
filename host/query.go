@@ -63,6 +63,19 @@ type inquiry struct {
 }
 
 func Query(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
+	err := fromHere(ctx, root, by, question, goes, tell)
+	var lacks NotWhole
+	switch {
+	case !errors.As(err, &lacks):
+		return err
+	case question.After != nil || goes.Follow || goes.Wait != nil:
+		lacks.What = "a question that goes on from an earlier answer, or with --follow or --wait,"
+		return lacks
+	}
+	return queryPulled(ctx, root, question, tell)
+}
+
+func fromHere(ctx context.Context, root string, by *Opener, question *query.Question, goes Going, tell func([]byte) error) error {
 	if !question.NeedsState() && !goes.Follow && goes.Wait == nil {
 		return fromLedger(ctx, root, question, tell)
 	}
@@ -196,6 +209,11 @@ func QueryServer(ctx context.Context, root string, question []byte, tell func([]
 		return err
 	}
 	f, _, applied, err := withoutState(root)
+	if errors.As(err, new(NotWhole)) {
+		if f, err = Pull(ctx, root, nil); err == nil {
+			applied = f.pull.book.Applied
+		}
+	}
 	if err != nil {
 		return err
 	}

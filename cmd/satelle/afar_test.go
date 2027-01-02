@@ -327,6 +327,27 @@ func TestAMachineSignedInForWorkRefusesACommandAndSendsNothing(t *testing.T) {
 	}
 }
 
+func argsOfPrime(theirs string) (about, none map[string][]string) {
+	about = map[string][]string{
+		"story revise": {"ID", "one.toml"}, "story tag": {"ID", "--add", "big"}, "story contributor": {"ID", "add", "nobody"},
+		"hand-in":      {"ID", "--repository", "child", "--branch", "b", "--commit", "c"},
+		"process take": {"ID"}, "process decline": {"ID", "why"}, "move": {"ID", "nowhere", "why"}, "hold": {"ID", "why"}, "unhold": {"ID"},
+		"answer": {"ID", "owner", "yes", "why"}, "ask": {"ID", "one.toml"}, "raise": {"blocker", "--story", "ID", "No ink"},
+		"explain": {"1", "--story", "ID", "why"}, "message tell": {"ID", "Look"}, "message write": {"ID", "Look"},
+		"message receive": {"ID", "--way", "mail", "--id", "1", "--from", "cy", "Look"},
+		"machine changed": {"nut", "ID", "why"},
+	}
+	none = map[string][]string{
+		"apply": {},
+		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
+		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
+		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
+		"lead": {"machine 2"}, "start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
+		"exception begin": {"child", "--for", "1h", "why"}, "exception end": {"all of it"},
+	}
+	return about, none
+}
+
 func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[depends]")
@@ -352,23 +373,7 @@ func TestEachCommandNamesTheStoriesThatAMachineOfAContributorMayChange(t *testin
 	}
 	const machine = "the machine that asks"
 	only := machine + " changes only stories that bo contributes to, and " + other + " is none"
-	about := map[string][]string{
-		"story revise": {"ID", "one.toml"}, "story tag": {"ID", "--add", "big"}, "story contributor": {"ID", "add", "nobody"},
-		"hand-in":      {"ID", "--repository", "child", "--branch", "b", "--commit", "c"},
-		"process take": {"ID"}, "process decline": {"ID", "why"}, "move": {"ID", "nowhere", "why"}, "hold": {"ID", "why"}, "unhold": {"ID"},
-		"answer": {"ID", "owner", "yes", "why"}, "ask": {"ID", "one.toml"}, "raise": {"blocker", "--story", "ID", "No ink"},
-		"explain": {"1", "--story", "ID", "why"}, "message tell": {"ID", "Look"}, "message write": {"ID", "Look"},
-		"message receive": {"ID", "--way", "mail", "--id", "1", "--from", "cy", "Look"},
-		"machine changed": {"nut", "ID", "why"},
-	}
-	none := map[string][]string{
-		"apply": {},
-		"order": {theirs}, "finding settle": {"1", "why"}, "begin": {theirs}, "leave": {theirs}, "reply": {"1", "done"}, "take-back": {"1"}, "seen": {"1"},
-		"action pass": {"1", "why"}, "action withdraw": {"1", "why"}, "action resolve": {"1", "why"},
-		"message ask": {"north", "Why"}, "message read": {"1"}, "message answer": {"1", "why"}, "message decline": {"1", "--affects", "all", "why"}, "message take": {"mail"}, "message sent": {"1"}, "message delivered": {"1"}, "message failed": {"1", "why"},
-		"lead": {"machine 2"}, "start": {"release"}, "setting": {"max_stories=2", "why"}, "schedule start": {"nightly"}, "schedule hold": {"nightly", "why"}, "schedule unhold": {"nightly"},
-		"exception begin": {"child", "--for", "1h", "why"}, "exception end": {"all of it"},
-	}
+	about, none := argsOfPrime(theirs)
 	for _, act := range ofPrime {
 		if act == "story new" || act == "request" {
 			continue

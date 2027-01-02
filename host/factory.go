@@ -217,6 +217,7 @@ type Factory struct {
 	store   *Store
 	reads   *snapshot
 	start   startState
+	pull    *pull
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
@@ -353,13 +354,13 @@ func Look(ctx context.Context, root, exports string) (*Factory, error) {
 	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string][]engine.Action{}, checks: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
-		return nil, errNothingApplied
+		return nil, cmp.Or(f.lacksLedger(), errNothingApplied)
 	}
 	store, err := openStore(path, "ro")
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store, readsInTurn(ctx))
+	return f.opened(store, onlyWhole(readsInTurn(ctx)))
 }
 
 func readsAll(f *Factory, host string) (err error) {
@@ -368,10 +369,14 @@ func readsAll(f *Factory, host string) (err error) {
 }
 
 func Open(root string) (*Factory, error) {
-	return open(root, func(f *Factory, host string) error {
-		defer f.goesAhead()()
-		return readsAll(f, host)
-	})
+	return open(root, readsAhead)
+}
+
+func OpenToJoin(root string) (*Factory, error) { return newFactory(root).storesIn(readsAhead) }
+
+func readsAhead(f *Factory, host string) error {
+	defer f.goesAhead()()
+	return readsAll(f, host)
 }
 
 func OpenInTurn(ctx context.Context, root string) (*Factory, error) {
@@ -384,6 +389,15 @@ func newFactory(root string) *Factory {
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
 	f := newFactory(root)
+	if !exists(f.runtime("ledger.db")) {
+		if err := f.lacksLedger(); err != nil {
+			return nil, err
+		}
+	}
+	return f.storesIn(onlyWhole(read))
+}
+
+func (f *Factory) storesIn(read func(f *Factory, host string) error) (*Factory, error) {
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

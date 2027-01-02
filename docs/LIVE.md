@@ -502,7 +502,7 @@ server and without one:
 - with a server also `joined.json`, what the hub said last, such as the other machines. `satelle serve` brings new
   events into `ledger.db`.
 
-`satelle query --server` has the hub read live rows, and no other command does. `satelle services` asks only how far they are behind. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
+`satelle query --server` has the hub read live rows. So do the commands of a machine that does not hold the whole ledger, as [RUN.md](RUN.md#on-a-machine-without-the-whole-ledger) lists them, and no other command does. `satelle services` asks only how far they are behind. Live rows do not come to a machine. So for sto_1f039227 the shared thing is the function
 that works out a section, and not the store. `state.db` keeps its bytes and its form, so `internal/whole` stays, with what
 the machines need of it.
 

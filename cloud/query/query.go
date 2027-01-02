@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const Version = 1
@@ -51,6 +52,7 @@ type Question struct {
 	After *Mark
 	asks  []ask
 	size  size
+	said  map[string]json.RawMessage
 }
 
 type ask struct {
@@ -118,7 +120,42 @@ func opened(data []byte, parts []part) (q *Question, asked map[string]json.RawMe
 	if len(asked) == 0 {
 		return nil, nil, fmt.Errorf("the question names no part: the parts are %s", strings.Join(names, ", "))
 	}
+	q.said = asked
 	return q, asked, nil
+}
+
+type OnePart struct {
+	*Question
+	Part    string
+	Where   map[string]json.RawMessage
+	Order   []string
+	Most    int
+	ByID    bool
+	Span    ledger.Span
+	Numbers []uint64
+	Items   []string
+}
+
+func (q *Question) ByPart() (all []OnePart, err error) {
+	for _, a := range q.asks {
+		one := OnePart{Question: &Question{asks: []ask{a}}, Part: a.part.name, ByID: a.byID()}
+		if err := json.Unmarshal(q.said[a.part.name], &one); err != nil {
+			return nil, err
+		}
+		if a.part.stream {
+			one.Span = a.span()
+			for _, id := range a.namesOf("id") {
+				one.Numbers = append(one.Numbers, uint64(max(id.(int64), 0)))
+			}
+		}
+		for _, of := range []string{"item", a.part.needs} {
+			for _, id := range a.namesOf(of) {
+				one.Items = append(one.Items, id.(string))
+			}
+		}
+		all = append(all, one)
+	}
+	return all, nil
 }
 
 func (q *Question) take(asked map[string]json.RawMessage, parts []part, keys ...string) error {

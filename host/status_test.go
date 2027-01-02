@@ -1132,64 +1132,71 @@ func (m *member) agreesWithTheServer(when string, want ...string) {
 	})
 }
 
+func sharedTrial(t *testing.T, parallel string) (a, b *member, stage string) {
+	t.Helper()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	stage = t.TempDir()
+	bare := filepath.Join(t.TempDir(), "child.git")
+	git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+	git(t, w.child, "remote", "add", "origin", bare)
+	at := filepath.Join(w.Root, folder)
+	write(t, filepath.Join(at, configFile), "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n[people]\nann = []\n[parallel]\n"+parallel)
+	write(t, filepath.Join(at, "workflows", "small.toml"), twoSteps+"[[route]]\nfrom = [\"first\"]\nto = \"last\"\n")
+	write(t, filepath.Join(at, "workflows", "rules.toml"), seen+"[requests]\nworkflow = \"small\"\n")
+	write(t, filepath.Join(at, "workflows", "tidy.toml"), tidy+"on = \"factory\"\n")
+	for script, does := range map[string]string{"hold": hold, "look": "true\n", "tidy": tidies} {
+		write(t, filepath.Join(at, "scripts", script), "#!/bin/sh\nset -eu\nstage="+stage+"\n"+does)
+		must(t, os.Chmod(filepath.Join(at, "scripts", script), 0o755))
+	}
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Shared")
+	w.apply()
+	for _, id := range []string{"sto_held", "sto_asks", "sto_over", "sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
+		must(t, w.Book.Create(id, engine.Created{Title: "Title of " + id, Repository: "child"}, ann))
+	}
+	must(t, w.Hold("sto_held", "", time.Time{}, "it has to wait", conductor))
+	_, err := w.Book.TellWith("sto_held", "How long does it wait?", []ledger.Attachment{attachmentOf("clock.png", "a clock")}, ann)
+	must(t, err)
+	_, err = w.Book.ReceiveMessage("sto_held", engine.Message{From: "eve", To: "ann", Way: "mail", WayID: "1", Text: "Hello"}, satelle)
+	must(t, err)
+	_, err = w.Book.Ask("sto_asks", engine.Call{Kind: "decide", Title: "Which", Reason: "it costs money",
+		Options: []engine.Option{{Title: "red", Follows: "it is dear"}, {Title: "blue", Follows: "it is slow", Recommended: true}}}, conductor)
+	must(t, err)
+	must(t, w.Book.Note(OpAside, "", setAside{Host: "nut (host 9)", File: "one", Events: 2, Results: []outcome{
+		{Item: "sto_aside", Step: "first", Event: "evt_waits"}, {Item: "sto_1", Step: "first", Event: "evt_lost"}}}, satelle))
+	must(t, w.Book.Note(OpNotTaken, "sto_1", notTaken{Item: "sto_1", Step: "first", Host: "nut (host 9)", Event: "evt_lost", Reason: "it was finished before"}, satelle))
+
+	_, err = w.Book.TellWith("sto_over", "Was it worth it?", []ledger.Attachment{attachmentOf("bill.png", "a bill")}, ann)
+	must(t, err)
+	must(t, w.Book.Move("sto_over", "last", "", "it is not needed", ann))
+	must(t, w.Book.CarryException(engine.NewException{ID: "exc_1", Request: "sto_exempt", Repository: "child", Reason: "it is down", At: time.Now(), Until: time.Now().Add(time.Hour)}, ann))
+
+	must(t, w.takeSettings(t.Context()))
+	must(t, w.notePace(t.Context()))
+	w.sets(hostname(), "machine_type=dedicated", "machine_tags=b")
+	w.sets("", "heavy_gates=2")
+	write(t, filepath.Join(at, machinesFile), "max_stories = 2\nheavy_gates = 1\n")
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Heavy gates")
+	w.apply()
+
+	a, b = s.member(w, false), s.member(w.clone(), false)
+	a.begun.Tags = []string{"machine:container"}
+	git(t, b.child, "remote", "set-url", "origin", bare)
+	_, err = a.Join(t.Context(), a.server, "")
+	must(t, err)
+	must(t, a.send(t.Context()))
+	_, err = b.Join(t.Context(), b.server, "")
+	must(t, err)
+	return a, b, stage
+}
+
 func TestTheServerSaysOfTheFactoryWhatStatusSays(t *testing.T) {
 	t.Parallel()
 	for name, parallel := range map[string]string{"with a hard limit": "limit = 1\n", "without one": "history = \"2d\"\n"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSite(t, cloudtest.Migrated(t))
-			w, stage := newSmall(t), t.TempDir()
-			bare := filepath.Join(t.TempDir(), "child.git")
-			git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
-			git(t, w.child, "remote", "add", "origin", bare)
-			at := filepath.Join(w.Root, folder)
-			write(t, filepath.Join(at, configFile), "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n[people]\nann = []\n[parallel]\n"+parallel)
-			write(t, filepath.Join(at, "workflows", "small.toml"), twoSteps+"[[route]]\nfrom = [\"first\"]\nto = \"last\"\n")
-			write(t, filepath.Join(at, "workflows", "rules.toml"), seen+"[requests]\nworkflow = \"small\"\n")
-			write(t, filepath.Join(at, "workflows", "tidy.toml"), tidy+"on = \"factory\"\n")
-			for script, does := range map[string]string{"hold": hold, "look": "true\n", "tidy": tidies} {
-				write(t, filepath.Join(at, "scripts", script), "#!/bin/sh\nset -eu\nstage="+stage+"\n"+does)
-				must(t, os.Chmod(filepath.Join(at, "scripts", script), 0o755))
-			}
-			git(t, w.Root, "add", "--all")
-			git(t, w.Root, "commit", "--quiet", "-m", "Shared")
-			w.apply()
-			for _, id := range []string{"sto_held", "sto_asks", "sto_over", "sto_aside", "sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
-				must(t, w.Book.Create(id, engine.Created{Title: "Title of " + id, Repository: "child"}, ann))
-			}
-			must(t, w.Hold("sto_held", "", time.Time{}, "it has to wait", conductor))
-			_, err := w.Book.TellWith("sto_held", "How long does it wait?", []ledger.Attachment{attachmentOf("clock.png", "a clock")}, ann)
-			must(t, err)
-			_, err = w.Book.ReceiveMessage("sto_held", engine.Message{From: "eve", To: "ann", Way: "mail", WayID: "1", Text: "Hello"}, satelle)
-			must(t, err)
-			_, err = w.Book.Ask("sto_asks", engine.Call{Kind: "decide", Title: "Which", Reason: "it costs money",
-				Options: []engine.Option{{Title: "red", Follows: "it is dear"}, {Title: "blue", Follows: "it is slow", Recommended: true}}}, conductor)
-			must(t, err)
-			must(t, w.Book.Note(OpAside, "", setAside{Host: "nut (host 9)", File: "one", Events: 2, Results: []outcome{
-				{Item: "sto_aside", Step: "first", Event: "evt_waits"}, {Item: "sto_1", Step: "first", Event: "evt_lost"}}}, satelle))
-			must(t, w.Book.Note(OpNotTaken, "sto_1", notTaken{Item: "sto_1", Step: "first", Host: "nut (host 9)", Event: "evt_lost", Reason: "it was finished before"}, satelle))
-
-			_, err = w.Book.TellWith("sto_over", "Was it worth it?", []ledger.Attachment{attachmentOf("bill.png", "a bill")}, ann)
-			must(t, err)
-			must(t, w.Book.Move("sto_over", "last", "", "it is not needed", ann))
-			must(t, w.Book.CarryException(engine.NewException{ID: "exc_1", Request: "sto_exempt", Repository: "child", Reason: "it is down", At: time.Now(), Until: time.Now().Add(time.Hour)}, ann))
-
-			must(t, w.takeSettings(t.Context()))
-			must(t, w.notePace(t.Context()))
-			w.sets(hostname(), "machine_type=dedicated", "machine_tags=b")
-			w.sets("", "heavy_gates=2")
-			write(t, filepath.Join(at, machinesFile), "max_stories = 2\nheavy_gates = 1\n")
-			git(t, w.Root, "commit", "--quiet", "--all", "-m", "Heavy gates")
-			w.apply()
-
-			a, b := s.member(w, false), s.member(w.clone(), false)
-			a.begun.Tags = []string{"machine:container"}
-			git(t, b.child, "remote", "set-url", "origin", bare)
-			_, err = a.Join(t.Context(), a.server, "")
-			must(t, err)
-			must(t, a.send(t.Context()))
-			_, err = b.Join(t.Context(), b.server, "")
-			must(t, err)
+			a, b, stage := sharedTrial(t, parallel)
 			everywhere := []string{"applied", "commit", "on_hold", "actions", "schedules", "joined", "person", "wishes", "attached", "messages", "exceptions", "settings", "progress", "ended_settings"}
 			b.agreesWithTheServer("while no machine serves", append(everywhere, "waits")...)
 

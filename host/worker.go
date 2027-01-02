@@ -494,7 +494,7 @@ func (w *newWorker) factory(ctx context.Context) error {
 			return w.stops(what, push, w.Push)
 		}
 	}
-	if w.f, err = Open(root); err != nil {
+	if w.f, err = OpenToJoin(root); err != nil {
 		return w.stops(what, err, w.again())
 	}
 	w.f.Tells(func(said string) { w.ok("address", said) })
