@@ -297,7 +297,8 @@ func TestWhatASessionThatWasAskedOnceMoreLeftGoes(t *testing.T) {
 		ended <- w.answerOf(t.Context(), Agent{Program: "claude", Limit: engine.Duration(time.Minute)}, s, nil)
 	}()
 	testutil.Until(t, 20*time.Millisecond, "the session is asked", func() bool {
-		return strings.Contains(read(t, os.Getenv("STAGE"), "notes"), "again claude "+item+" ")
+		notes, _ := os.ReadFile(filepath.Join(os.Getenv("STAGE"), "notes"))
+		return strings.Contains(string(notes), "again claude "+item+" ")
 	}, func() string { return "" })
 	before := filesOf(t, home)
 	if said := w.dropsLeft(week); len(said) != 0 || len(namedIn(before, s.id)) < 4 || !maps.Equal(before, filesOf(t, home)) {
