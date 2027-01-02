@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -263,7 +264,7 @@ func (w *world) saysOfAgents(what string) {
 	w.until("an action says what an agent can read there", func() bool { return says.MatchString(w.openToAgents().Follows) })
 }
 
-func TestAMachineWithoutLandlockIsAnActionOnlyWhileItsWorkHasASecret(t *testing.T) {
+func TestAMachineWithoutLandlockIsAnActionOnlyWhileItsWorkHasASecretAndCallsAnAgent(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
@@ -297,7 +298,26 @@ func TestAMachineWithoutLandlockIsAnActionOnlyWhileItsWorkHasASecret(t *testing.
 		t.Errorf("without a secret in its work the action is %+v, and status lists %+v", found, w.status().Lacks)
 	}
 	image("secrets = [\"IMAGES\"]\n")
-	w.saysOfAgents("an agent can read the environment of a script, a step or a gate with a secret that runs beside it")
+	const beside = "an agent can read the environment of a script, a step or a gate with a secret that runs beside it"
+	w.saysOfAgents(beside)
+	name, err := os.Hostname()
+	w.must(err)
+	set, err := engine.Load(w.path("workflows"))
+	w.must(err)
+	delete(set.Workflows, "image")
+	w.write(w.path("workflows/roles.toml"), "[can_run.roles]\nlead = [\"image\"]\nworker = [\""+strings.Join(slices.Sorted(maps.Keys(set.Workflows)), "\", \"")+"\"]\n")
+	runs := func(roles string) {
+		w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\ncan_run = [%s]\n", name, roles))
+		w.commit(w.factory, "The roles of this machine")
+		w.ok("apply")
+	}
+	runs(`"lead"`)
+	w.until("the action ends with the last role that calls an agent", func() bool { return w.openToAgents().ID == 0 })
+	if !lacks() {
+		t.Errorf("where no role calls an agent status lists %+v", w.status().Lacks)
+	}
+	runs(`"lead", "worker"`)
+	w.saysOfAgents(beside)
 	image("")
 	w.until("the action ends with the step that has the secret", func() bool { return w.openToAgents().ID == 0 })
 	if !lacks() {

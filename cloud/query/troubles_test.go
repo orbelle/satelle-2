@@ -542,6 +542,17 @@ func namesONE(_ *engine.Set, way *engine.Workflow) {
 	way.Steps["open"] = engine.Step{Command: "open", Secrets: []string{"ONE"}}
 }
 
+func scriptsOfRoles(set *engine.Set, way *engine.Workflow) {
+	namesONE(set, way)
+	set.CanRun = &engine.CanRun{Roles: []string{"smith", "clerk"}, Workflows: map[string][]string{"smith": {"way"}, "clerk": {"other"}}}
+	set.Workflows["other"] = engine.Workflow{Steps: map[string]engine.Step{"write": {Agent: "scribe"}}}
+}
+
+func agentOfRoles(set *engine.Set, way *engine.Workflow) {
+	scriptsOfRoles(set, way)
+	way.Steps["write"] = engine.Step{Agent: "scribe"}
+}
+
 func TestAMissingSecretIsAnActionOnlyForMachinesWhoseWorkNamesIt(t *testing.T) {
 	t.Parallel()
 	const old, reads, silent = `{"lacks":{"secret ONE":"it is old"}}`, `{"has":["secret ONE"]}`, `{}`
@@ -649,6 +660,7 @@ func TestAMachineThatCannotKeepAgentsApartIsAnActionThatSaysWhatCanBeRead(t *tes
 		reads, cannot, untried = `},"has":["secret ONE"]`, `,"secret ONE":"it is old"}`, `}`
 		beside                 = " an agent can read the environment of a script, a step or a gate with a secret that runs beside it"
 		script, agent          = " a script can read satelle serve", " an agent can read satelle serve"
+		smith, both            = reads + `,"can_run":["smith"]`, reads + `,"can_run":["smith","clerk"]`
 	)
 	desk := func(why, more string) cloud.Host { return hostWith(1, "desk", openBy(why, more)) }
 	idle := desk(noLandlock, reads)
@@ -664,6 +676,14 @@ func TestAMachineThatCannotKeepAgentsApartIsAnActionThatSaysWhatCanBeRead(t *tes
 		"only Landlock on a machine that is given no secret":  {change: namesONE, hosts: []cloud.Host{idle}},
 		"a secret that the only machine did not try":          {change: namesONE, hosts: []cloud.Host{desk(noLandlock, untried)}, want: "No work stops; on m1" + beside},
 		"a secret that one of two has not said it can read":   {change: namesONE, hosts: []cloud.Host{desk(noLandlock, untried), hostWith(2, "nut", "{}")}},
+		"only Landlock where the roles call no agent":         {change: scriptsOfRoles, hosts: []cloud.Host{desk(noLandlock, smith)}},
+		"only Landlock where a step of its role has an agent": {change: agentOfRoles, hosts: []cloud.Host{desk(noLandlock, smith)}, want: "No work stops; on m1" + beside},
+		"only Landlock where a second role calls an agent":    {change: scriptsOfRoles, hosts: []cloud.Host{desk(noLandlock, both)}, want: "No work stops; on m1" + beside},
+		"only Landlock on a machine without roles":            {change: scriptsOfRoles, hosts: []cloud.Host{desk(noLandlock, reads)}, want: "No work stops; on m1" + beside},
+		"only Landlock where one of two calls an agent":       {change: scriptsOfRoles, hosts: []cloud.Host{desk(noLandlock, smith), hostWith(2, "nut", openBy(noLandlock, both))}, want: "No work stops; on m2" + beside},
+		"only the call where the roles call no agent":         {change: scriptsOfRoles, hosts: []cloud.Host{desk(noDumpable, smith)}, want: "No work stops; on m1" + script},
+		"only the mode where the roles call no agent":         {change: scriptsOfRoles, hosts: []cloud.Host{desk(noMode, smith)}, want: "No work stops; on m1" + script},
+		"Landlock and the call where the roles call no agent": {change: scriptsOfRoles, hosts: []cloud.Host{desk(noDumpable+"\n"+noLandlock, smith)}, want: "No work stops; on m1" + beside + "; on m1" + agent},
 		"no new rights can be ruled out":                      {hosts: []cloud.Host{desk("prctl(PR_SET_NO_NEW_PRIVS): operation not permitted", untried)}},
 		"only the call that hides serve":                      {hosts: []cloud.Host{desk(noDumpable, untried)}, want: "No work stops; on m1" + script},
 		"only the mode of the program":                        {hosts: []cloud.Host{desk(noMode, untried)}, want: "No work stops; on m1" + script},
@@ -701,6 +721,8 @@ func TestAnOpenActionWithoutAGroundEndsAlsoWhileItsMachineIsAway(t *testing.T) {
 		"Landlock where the secret cannot be read": {change: namesONE, need: cloud.KeptApart, desk: both, nut: both},
 		"a secret that a step names":               {change: namesONE, need: "secret ONE", desk: `{"has":["secret ONE"]}`, nut: both, away: true, stays: true},
 		"Landlock where the secret is read":        {change: namesONE, need: cloud.KeptApart, desk: `{"has":["agents kept from secrets"]}`, nut: openBy(noLandlock, reads), away: true, stays: true},
+		"Landlock where the roles call no agent":   {change: scriptsOfRoles, need: cloud.KeptApart, desk: `{"has":["agents kept from secrets"]}`, nut: openBy(noLandlock, reads+`,"can_run":["smith"]`)},
+		"Landlock where a role calls an agent":     {change: agentOfRoles, need: cloud.KeptApart, desk: `{"has":["agents kept from secrets"]}`, nut: openBy(noLandlock, reads+`,"can_run":["smith"]`), away: true, stays: true},
 		"Landlock before the secret was tried":     {change: namesONE, need: cloud.KeptApart, desk: `{"has":["agents kept from secrets"]}`, nut: openBy(noLandlock, "}"), stays: true},
 	} {
 		for _, away := range []bool{false, true} {

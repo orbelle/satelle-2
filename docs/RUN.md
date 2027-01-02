@@ -2882,8 +2882,9 @@ the machines, and the stories that it stops or slows.
   - A secret that a machine lacks beyond that is no action. It stands only under "machines lack" in `satelle status`.
 - `agents kept from secrets: missing` stops no work, and says so. It is raised for a machine on which one of these holds,
   and says which:
-  - Landlock is refused, and the work of the machine names a secret that it can read: an agent there can read the environment
-    of a script, a step or a gate with a secret that runs beside it.
+  - Landlock is refused, the work of the machine names a secret that it can read, and it has
+    [work that calls an agent](SUBSTRATE.md#which-machine-a-step-goes-to) or has no roles: an agent there can read the
+    environment of a script, a step or a gate with a secret that runs beside it.
   - `prctl(PR_SET_DUMPABLE)` or the mode of the program file is refused, whatever its work is: a script there can read
     `satelle serve`. Where Landlock is refused too, an agent can.
 - When the roles of a machine or the applied workflows change, both begin or end by themselves, without a restart.
