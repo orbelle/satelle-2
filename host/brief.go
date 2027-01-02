@@ -8,17 +8,17 @@ import (
 
 const sessionWords = 4000
 
-func (f *Factory) SessionWords(ctx context.Context) (string, error) {
+func (f *Factory) SessionWords(ctx context.Context) (words string, set bool, err error) {
 	c, err := f.Config(ctx)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	dir, err := f.substrate(ctx, c.source)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	words, err := skillText(dir, c.Session.Skill)
-	return veil(words), err
+	words, err = skillText(dir, c.Session.Skill)
+	return veil(words), c.Session.Skill != "", err
 }
 
 func BriefLacks(dir string) (notes []string) {

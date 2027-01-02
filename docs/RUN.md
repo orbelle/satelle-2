@@ -3971,10 +3971,12 @@ in its chat. `satelle brief` prints what it needs to know:
 
 - the name of the factory and its folder,
 - that work that happens outside of Satelle is not recorded in it,
+- that what is only said in a chat, a decision of the operator too, is not kept in the factory,
 - how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
   answers,
 - which role this machine has, and that [`satelle role`](#ask-what-the-roles-are) says what the roles are for,
-- the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
+- the words of the factory, by `session.skill` in [The files of a factory](SUBSTRATE.md), or, while the applied
+  `satelle.toml` does not set that key, that nothing there says what the factory is for or how a session works in it,
 - what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer,
 - which [exception](#open-an-exception-for-an-outage) is open, or has ended without words on what was changed,
 - which answers of other factories are not marked as read, see [Ask another factory](#ask-another-factory).

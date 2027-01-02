@@ -131,6 +131,9 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 			t.Errorf("of %d it shows %d and counts %s:\n%s", total, shown, lists[i][3], lists[i][0])
 		}
 	}
+	if n := utf8.RuneCountInString(briefOf(many, "/factory", noWords)); n > 8000 {
+		t.Errorf("without words of the factory the brief has %d characters", n)
+	}
 	if said = briefOf(status(2, 1), "/factory", ""); strings.Contains(said, " more: ") || strings.Count(said, "\n- sto_") != 3 {
 		t.Errorf("of a few the brief says\n%s", said)
 	}
@@ -139,9 +142,10 @@ func TestABriefThatIsTooLongCountsTheRestAndNamesTheCommand(t *testing.T) {
 func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\n\nA question to the operator is put with: "
+	recorded := ", in " + w.factory + "\nWork that happens outside of Satelle is not recorded in it.\nWhat is only said in a chat, a decision of the operator too, is not kept in the factory.\n\nA question to the operator is put with: "
+	lacks := "\nNothing here says what this factory is for or how a session works in it: the applied satelle.toml sets no session.skill.\n"
 	without := w.brief(w.factory)
-	if !strings.Contains(without, recorded) {
+	if !strings.Contains(without, recorded) || !strings.Contains(without, lacks) {
 		t.Errorf("without words of the factory the brief is\n%s", without)
 	}
 	w.write(w.path("skills/session.md"), "Ask before a deploy.\nThen wait.\n")
@@ -151,8 +155,14 @@ func TestTheWordsOfAFactoryAreInTheBriefOnceTheyAreApplied(t *testing.T) {
 		t.Errorf("before it is applied the brief became\n%s", said)
 	}
 	w.ok("apply")
-	if said := w.brief(w.factory); strings.Replace(said, "\nAsk before a deploy.\nThen wait.\n", "", 1) != without || said == without || !strings.Contains(said, recorded) {
+	if said := w.brief(w.factory); said != strings.Replace(without, lacks, "\nAsk before a deploy.\nThen wait.\n", 1) {
 		t.Errorf("once applied the brief is\n%s", said)
+	}
+	w.write(w.path("skills/session.md"), "\n")
+	w.commit(w.factory, "No words for a session")
+	w.ok("apply")
+	if said := w.brief(w.factory); said != strings.Replace(without, lacks, "", 1) {
+		t.Errorf("with a skill that says nothing the brief is\n%s", said)
 	}
 }
 

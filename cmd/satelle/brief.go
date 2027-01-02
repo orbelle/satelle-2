@@ -19,7 +19,11 @@ const (
 	briefRow     = 300
 )
 
-const notRecorded = "Work that happens outside of Satelle is not recorded in it.\n"
+const notRecorded = `Work that happens outside of Satelle is not recorded in it.
+What is only said in a chat, a decision of the operator too, is not kept in the factory.
+`
+
+const noWords = "Nothing here says what this factory is for or how a session works in it: the applied satelle.toml sets no session.skill."
 
 const howToAsk = `
 A question to the operator is put with: satelle ask ITEM FILE
@@ -75,9 +79,12 @@ func (c call) brief(here string) error {
 	if err != nil {
 		return err
 	}
-	words, err := f.SessionWords(c.ctx)
+	words, set, err := f.SessionWords(c.ctx)
 	if err != nil {
 		return err
+	}
+	if !set {
+		words = noWords
 	}
 	if err := host.Ended(c.ctx); err != nil {
 		return err
