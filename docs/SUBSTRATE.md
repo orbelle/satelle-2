@@ -90,7 +90,7 @@ container" in RUN.md.
   too, right after the apply and with its commit as the reason. It names only those that ended, and is not there when none
   did.
 - `satelle status` lists each value that is not the usual one, with who set it and when.
-- A machine that does not reach the server goes on with the last ones that it had.
+- A machine that does not reach the hub goes on with the last ones that it had.
 - **Taken over from the files.** They were once keys of `satelle.toml` and `machines.toml`. The first
   prime with a program that knows running settings takes over what the applied files say, once, and the ledger holds that
   as `running.taken`. Until then the files hold. After that such a key has no effect, also in a later commit, and
@@ -1124,7 +1124,7 @@ What holds for all calls:
 - The script runs once at a time: on the prime when that can read the secret, and else on another machine that serves and
   can. While there is none, nothing is started or stopped, and `satelle status` says so.
   A new prime first waits until no call that the one before asked for can still begin or run.
-- When Satelle cannot tell what waits or which machine is idle, for example because the server does not answer or the list
+- When Satelle cannot tell what waits or which machine is idle, for example because the hub does not answer or the list
   failed, it starts and stops nothing.
 - After a failure it tries again after 5 seconds, and then after a pause that grows to 5 minutes.
 - `satelle log` has `pool.called` for each start, stop and replacement before it runs, with the role or the machine and the reason, and
@@ -2192,7 +2192,7 @@ When a run is due:
   under way. So has one that has left the list of machines, see [Sign a machine in](RUN.md#sign-a-machine-in). That is
   not a failure. The machine has a run again when it serves again.
 
-With a server, a run begins only when the server holds the record that it was made. So a machine that is cut off starts
+With a server, a run begins only when the hub holds the record that it was made. So a machine that is cut off starts
 none that the next prime would make again.
 
 **Nothing to do.** The script of the first step writes `nothing` on the first line of the file `SATELLE_ANSWER` and
@@ -2551,7 +2551,7 @@ limit.
 
 When it fails there is no room. The story is not lost and not sent back: it waits at its step, and keeps the move that was
 asked for. The gate is asked again when one of the facts has changed, for example when a story finished, and not before.
-A story that was let in is not judged again. An answer that was given in an outage of the server counts only when the
+A story that was let in is not judged again. An answer that was given in an outage of the hub counts only when the
 facts are still the same.
 
 One story is judged at a time, in the order of `satelle order ID...`, and then the oldest first. Stories in the order that

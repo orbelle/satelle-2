@@ -192,7 +192,7 @@ func TestChangesThatWaitForOneFactoryKeepNobodyElseWaiting(t *testing.T) {
 }
 
 func TestTheServerOpensConnectionsOnlyForPeopleAndForTheState(t *testing.T) {
-	d, _, at, b, machine := few(t, 1, func(*http.Request) {})
+	d, work, at, b, machine := few(t, 1, func(*http.Request) {})
 	holder, err := pgx.Connect(t.Context(), d.Owner)
 	if err != nil {
 		t.Fatal(err)
@@ -241,6 +241,29 @@ func TestTheServerOpensConnectionsOnlyForPeopleAndForTheState(t *testing.T) {
 		defer resp.Body.Close()
 		if n := opened(""); n > people+state {
 			t.Errorf("after %s the server has %d connections, and %d are for people and %d for the state", path, n, people, state)
+		}
+	}
+	if _, err := holder.Exec(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	waiting.Wait()
+	if n := opened(""); n != people+state {
+		t.Fatalf("%d connections are open once the pages are answered, and another one shows only when it is more than %d", n, people+state)
+	}
+	for name, does := range map[string]func() error{
+		"asking whether its database answers": func() error {
+			_, err := work.Known(patient)
+			return err
+		},
+		"telling how it does": func() error {
+			return work.Tell(patient, cloud.Copy{Health: cloud.Health{Name: cloud.ServerName}, ID: "box"})
+		},
+	} {
+		if err := does(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if n := opened(""); n > people+state {
+			t.Errorf("after %s the server has %d connections, and %d are for people and %d for the state", name, n, people, state)
 		}
 	}
 }

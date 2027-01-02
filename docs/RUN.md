@@ -267,7 +267,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   client, the agent of a step and a script cannot use them.
 - `--for NUMBER` names the message as the cause of what is done, also to another story than the one that the message is
   about, and before or after the answer. It gives no right that is missing, and is refused for a message that was
-  declined. With it, `story new` and `story revise` are not kept for later while the server is away: run them again
+  declined. With it, `story new` and `story revise` are not kept for later while the hub is away: run them again
   when it answers. These commands take it:
 
   ```sh
@@ -379,7 +379,7 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
   `satelle` and names the agent, and its gate where it was one.
 - A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
 - It works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
-  is not kept for later while the server is away.
+  is not kept for later while the hub is away.
 
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
 ledger with a record that it does not know. Releases up to 2.3.378 take no reason and refuse every tag that a `when` names.
@@ -399,7 +399,7 @@ satelle story contributor sto_1 remove bo
 - A contributor of the story does it, or whoever has the right `change`. It prints who contributes now.
 - The page of the story does the same under Contributors, and Mine in the list of stories shows your own.
 - The command works on [any joined machine](#give-a-command-on-any-machine) where a person is signed in. It
-  is not kept for later while the server is away.
+  is not kept for later while the hub is away.
 
 ## When something reached the branch without a story
 
@@ -527,7 +527,7 @@ satelle hold sto_1 "wait for the ink"
   not known because the prime had it already: look in `satelle log` before you give it again.
 - It ends with 75 when the time ran out and it is never carried out, so that trying again is safe.
 - A command is carried out once, also when another machine becomes prime meanwhile. Given again, it is a new one.
-- Update the server first, and then every machine that can be prime. Until then the command ends at once and says which of
+- Update the hub first, and then every machine that can be prime. Until then the command ends at once and says which of
   the two has to be updated, and nothing is changed.
 
 ## Sign a machine in
@@ -591,7 +591,7 @@ says it without the question, as a script has to:
   Its commands [work on any joined machine](#give-a-command-on-any-machine) where that
   person is signed in. Satelle can say
   [whether one is there](#whether-an-orchestrator-session-is-there).
-- Update the server before the machines, and every machine that does `lead` before
+- Update the hub before the machines, and every machine that does `lead` before
   one joins to do `own` or `watch`: a prime from before does not see such a machine,
   and gives it nothing.
 
@@ -661,7 +661,7 @@ satelle login URL --key --key-from "read-secret nut"
   signs machines in for that factory, and they reach no other. Several may
   use it at once. While one of them is prime, it leads the factory.
 - A machine that signed in with such a key leaves the list of machines
-  by itself when the server has not seen it for 10 minutes, and is then no limit any more. It is
+  by itself when the hub has not seen it for 10 minutes, and is then no limit any more. It is
   back in the list, and gets work, as soon as it is seen, without a new join. What it
   worked on starts again as with any machine that stops, and the stories and the log still name it.
 - A machine that a person signed in, also with `satelle login --device`, stays in the
@@ -907,7 +907,7 @@ confirm. You need the right `manage`.
 
 - It leaves every list of machines, the actions about it end, and it gets no more work of
   this factory. What it worked on starts again on another machine at once.
-- When it still runs, the server refuses it, and `satelle status` there says that it
+- When it still runs, the hub refuses it, and `satelle status` there says that it
   was removed.
 - The machine that is the lead and answers cannot be removed. Stop its serve, or run
   `satelle hand-back` there, and remove it once it is not the lead any more.
@@ -2358,7 +2358,7 @@ satelle hand-in sto_1f0c2a9b --repository house --branch lamp \
 
 The same command adds code to a request that has none. It is for whoever raised the request and may `ask`, and for
 whoever may `change`. An AI client uses the act `hand_in`. A script can put code into a new request and does not hand it
-in later. While the server is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
+in later. While the hub is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
 
 ### Ask by mail
 
@@ -3151,7 +3151,7 @@ satelle attachment 431 "the door.png" door.png
 - Secrets are taken out of the name, but nobody searches the content. When a picture shows a key or a password, take the
   picture away and change the key: an agent may have read it.
 
-Update every machine of the factory first, and the server after that. Each machine tells the server that it knows
+Update every machine of the factory first, and the server after that. Each machine tells the hub that it knows
 attachments, so that the server can refuse to send any to one that does not. An older machine reads a ledger with
 attachments, but shows none, gives its work none, and does not know that one was taken away. A ledger without
 attachments is read as before.
@@ -3732,7 +3732,7 @@ secret, and nothing can be changed through the port.
 | `cloning` | 200 | It clones the factory. |
 | `joining` | 200 | It joins the factory. |
 | `installing` | 200 | It clones the repositories and installs the tools. |
-| `working` | 200 | It does its work, also when there is none or the server is away. |
+| `working` | 200 | It does its work, also when there is none or the hub is away. |
 | `stopping` | 200 | From the signal to stop until it has ended. |
 | `signed out` | 503 | The server refuses the sign-in of the worker, which gets no more work. |
 | `standing still` | 503 | `satelle serve` has not turned for 10 minutes. |
@@ -4090,7 +4090,7 @@ satelle exception end "Set the memory of the shop to 1 GB"
   and with which words. A command stands there as `owns.toml` writes it, and never with its arguments. That it ran means
   that the hook let it through: how it ended is not known.
 - `satelle status` and `satelle brief` show it with its repository, its reason and its end.
-- It works without the server too: see [When the hub does not answer](#when-the-hub-does-not-answer).
+- It works without the hub too: see [When the hub does not answer](#when-the-hub-does-not-answer).
 
 ## Whether an orchestrator session is there
 
@@ -4203,7 +4203,7 @@ renews. A factory of one machine works on without the hub, unless that machine
 is a worker in a container: it keeps to its lease as if there were others.
 
 - What runs on any machine goes on to its end, and its result counts when the
-  server answers again. The time without a prime counts against no limit.
+  hub answers again. The time without a prime counts against no limit.
 - The prime starts new work until its lease ends. After that nothing new starts
   until the hub names a prime.
 - When only the prime is not heard, and the hub answers the others, no other machine is named for 1 minute from
@@ -4916,7 +4916,7 @@ satelle update
   | this release | one that names form 2 | The new program takes over what runs. |
   | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
 
-- For [commands from any machine](#give-a-command-on-any-machine), update the server first and
+- For [commands from any machine](#give-a-command-on-any-machine), update the hub first and
   then every machine that can be prime.
 - With several machines, each changes its program by itself, whether it is prime
   or stands by, and keeps the work that it was given.
