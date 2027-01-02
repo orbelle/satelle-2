@@ -5,10 +5,12 @@ package host
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -100,11 +102,7 @@ func TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead(t *testing.T) {
 		t.Errorf("it has not taken over:\n%s", b.said.String())
 	}
 	t.Setenv("PATH", path)
-	for id, revision := range revisions {
-		p, err := b.place(t.Context(), id)
-		must(t, err)
-		if err := b.hasWork(t.Context(), p, revision); err != nil {
-			t.Error(err)
-		}
+	if missing := b.filesMissing(t.Context(), slices.Collect(maps.Keys(revisions))); len(missing) != 0 {
+		t.Errorf("neither it nor the git remote has the files of %v", missing)
 	}
 }

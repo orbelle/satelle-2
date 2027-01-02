@@ -276,6 +276,9 @@ type Factory struct {
 
 	at       sync.Map
 	stays    sync.Map
+	rested   sync.Map
+	empty    atomic.Pointer[string]
+	listed   listing
 	pushed   sync.Map
 	got      sync.Map
 	absent   sync.Map

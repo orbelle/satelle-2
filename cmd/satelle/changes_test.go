@@ -434,7 +434,7 @@ func TestAChangeRecordsPrintsAndRefusesTheSameFromAKeptStateAsFromTheWholeLedger
 			t.Errorf("from a kept state\n%s\nand from the whole ledger\n%s", a, b)
 		}
 	}
-	if missing := whole.notRun(ran); !slices.Equal(slices.Sorted(slices.Values(missing)), []string{"finding new", "hand-back", installAutomode, "lead", "machine check", "process ls"}) {
+	if missing := whole.notRun(ran); !slices.Equal(slices.Sorted(slices.Values(missing)), []string{"finding new", "hand-back", installAutomode, "lead", "machine check", "process ls", "worktree"}) {
 		t.Errorf("no run of these commands recorded something: %q", missing)
 	}
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -140,24 +141,23 @@ func TestAYesStandsUntilTheFilesItWasAskedAboutChangeOtherwise(t *testing.T) {
 		})
 	}
 	commits := func(name, text string) string {
-		dir := w.path("runtime/work/" + id)
-		data, _ := os.ReadFile(filepath.Join(dir, name))
-		w.write(filepath.Join(dir, name), string(data)+text)
-		w.commit(dir, "By hand")
-		return w.git(dir, "rev-parse", "HEAD")
+		out := w.ok("worktree", id, "/bin/sh", "-c", "printf '"+text+"' >> "+name+" && git add --all && git commit --quiet -m 'By hand' && git rev-parse HEAD")
+		return strings.TrimSpace(out)
 	}
 	first := w.action(id)
-	asked := w.git(w.path("runtime/work/"+id), "rev-parse", "HEAD")
+	var now shown
+	w.json(&now, "story", "show", id)
+	asked := now.Revision
 	w.ok("reply", fmt.Sprint(first.ID), "yes", "it is safe")
 	waitsForTheEditor(asked)
-	waitsForTheEditor(commits("notes", "a word\n"))
+	waitsForTheEditor(commits("notes", `a word\n`))
 	if open := w.status().Actions; len(open) != 0 {
 		t.Errorf("the owner is asked again: %+v", open)
 	}
 	w.contains(w.ok("story", "show", id), "it is safe; stands from answer ", "revision "+asked)
 	w.logs(id, "stood owner", "for revision "+asked+" at ")
 
-	commits("tests/one.sh", "true\n")
+	commits("tests/one.sh", `true\n`)
 	again := w.action(id)
 	if again.ID == first.ID || again.Title != "May "+id+" change tests/one.sh?" {
 		t.Errorf("it asks %+v", again)
@@ -169,6 +169,57 @@ func TestAYesStandsUntilTheFilesItWasAskedAboutChangeOtherwise(t *testing.T) {
 	})
 	w.ok("answer", id, "editor", "yes", "well said")
 	w.at("done", id)
+	w.stop()
+}
+
+func TestAPersonGetsTheWorktreeOfAStoryAtRest(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	pause := filepath.Join(w.stage, "pause-after")
+	w.write(pause, "")
+	id, other := w.story("Part one", part("one", "1", "2")), w.story("Part two", part("two", "1", "2"))
+	for _, held := range []string{id, other} {
+		w.ok("hold", held, "by hand")
+	}
+	w.serve()
+	revision := func() string {
+		var now shown
+		w.json(&now, "story", "show", id)
+		return now.Revision
+	}
+	w.until("its revision is recorded", func() bool { return revision() != "" })
+	dir, begun, open := w.path("runtime/work/"+id), filepath.Join(w.stage, "begun"), filepath.Join(w.stage, "open")
+	gone := func(dir string) func() bool {
+		return func() bool { _, err := os.Stat(dir); return errors.Is(err, os.ErrNotExist) }
+	}
+	if !gone(dir)() {
+		t.Error("it has a worktree though nothing runs at it")
+	}
+	hand := w.command("worktree", id, "/bin/sh", "-c", "touch '"+begun+"'; while [ ! -e '"+open+"' ]; do sleep 0.1; done; echo by hand > notes && git add notes && git commit --quiet -m 'By hand'")
+	w.must(hand.Start())
+	t.Cleanup(func() { w.write(open, ""); hand.Wait() })
+	w.until("the command works in the worktree", func() bool { return !gone(begun)() })
+	w.refused("another satelle worktree "+id+" runs", "worktree", id, "true")
+	w.ok("worktree", other, "true")
+	w.until("the worktree of the other story goes", gone(w.path("runtime/work/"+other)))
+	if gone(dir)() {
+		t.Error("its worktree went while a person worked in it")
+	}
+	w.write(open, "")
+	w.must(hand.Wait())
+	made := w.git(w.child, "rev-parse", "satelle/"+id)
+	if said := w.git(w.child, "log", "-1", "--format=%s", made); said != "By hand" {
+		t.Errorf("the last commit of it is %q", said)
+	}
+	w.until("the ledger has the commit", func() bool { return revision() == made })
+	w.until("its worktree goes", gone(dir))
+
+	w.ok("unhold", id)
+	w.until("its agent works", func() bool { return !gone(filepath.Join(dir, "parts/one"))() })
+	w.refused("work on "+id+" runs", "worktree", id, "true")
+	w.must(os.Remove(pause))
+	w.at("done", id)
+	w.refused(id+" has ended", "worktree", id, "true")
 	w.stop()
 }
 

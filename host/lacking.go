@@ -73,3 +73,12 @@ func (f *Factory) givenBack(of refusal, r engine.Report) {
 		f.gaveBack.Store(of, back{time.Now().Add(unwelcome), r.Lost})
 	}
 }
+
+func (f *Factory) takesAgain(item string) {
+	f.gaveBack.Range(func(of, _ any) bool {
+		if of.(refusal).item == item {
+			f.gaveBack.Delete(of)
+		}
+		return true
+	})
+}

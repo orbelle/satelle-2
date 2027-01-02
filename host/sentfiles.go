@@ -1,11 +1,12 @@
 package host
 
 import (
-	"cmp"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,33 @@ func (t tree) copies(ctx context.Context, from, ref, to string) error {
 	return err
 }
 
+func (f *Factory) stores(ctx context.Context, t tree) error {
+	args := []string{"init", "--quiet"}
+	if !exists(filepath.Join(t.gitDir, "HEAD")) {
+		none, err := f.noFiles(ctx)
+		if err != nil {
+			return err
+		}
+		format := "sha1"
+		if len(none) == 2*sha256.Size {
+			format = "sha256"
+		}
+		args = append(args, "--object-format="+format)
+	}
+	if err := os.MkdirAll(t.gitDir, 0o755); err != nil {
+		return err
+	}
+	_, err := t.git(ctx, args...)
+	return err
+}
+
+func (p place) filesCommit(ctx context.Context, files string) (string, error) {
+	t := p.stored()
+	t.env = sameCommit
+	commit, err := t.feed(ctx, "The files of "+p.id+"\n", "commit-tree", files)
+	return strings.TrimSpace(commit), err
+}
+
 func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
 	remote, err := f.filesRemote(ctx)
 	if err != nil || remote == "" {
@@ -50,13 +78,11 @@ func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	p.tree = p.stored()
-	p.env = sameCommit
-	commit, err := p.feed(ctx, "The files of "+p.id+"\n", "commit-tree", files)
+	commit, err := p.filesCommit(ctx, files)
 	if err != nil {
 		return err
 	}
-	commit = strings.TrimSpace(commit)
+	p.tree = p.stored()
 	ref, free := f.carrying(ctx, p)
 	defer free()
 	if _, err := p.git(ctx, "update-ref", ref, commit); err != nil {
@@ -70,35 +96,111 @@ func (f *Factory) sendFiles(ctx context.Context, p place, files string) error {
 }
 
 func (f *Factory) fetchFiles(ctx context.Context, p place, files string) error {
+	missing := f.hasWork(ctx, p, files)
+	if missing == nil {
+		return nil
+	}
 	remote, err := f.filesRemote(ctx)
 	if err != nil {
 		return err
 	}
-	if f.hasWork(ctx, p, files) == nil {
-		return nil
-	}
-	if p, err = f.made(ctx, p.id); err != nil {
-		return err
+	if remote == "" {
+		return missing
 	}
 	p.tree = p.stored()
+	f.making.Lock()
+	err = f.stores(ctx, p.tree)
+	f.making.Unlock()
+	if err != nil {
+		return err
+	}
 	asked, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
 	ref, free := f.carrying(ctx, p)
 	defer free()
-	if err := f.tree().copies(asked, remote, shared(p.id, files), ref); err != nil {
+	if err = f.copiesShared(asked, remote, p.id, files, ref); err == nil {
+		err = p.copies(asked, f.Root, ref, ref)
+	}
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() == nil {
+		f.pushed.Delete(shared(p.id, files))
+		f.got.Delete(p.id)
+		f.paused.Delete(shared(p.id, files))
+	}
+	return fmt.Errorf("the files of %s at %s cannot be fetched from the git remote %s of the factory: %w", p.id, files, remote, err)
+}
+
+func (f *Factory) copiesShared(ctx context.Context, remote, id, files, ref string) error {
+	if err := f.tree().copies(ctx, remote, shared(id, files), ref); err != nil {
 		return err
 	}
-	if err := p.copies(asked, f.Root, ref, ref); err != nil {
-		return err
-	}
-	if got := p.ref(ctx, ref+"^{tree}"); got != files {
-		return fmt.Errorf("%s of the remote %s holds %s and not the files %s", shared(p.id, files), remote, got, files)
+	if got := f.tree().ref(ctx, ref+"^{tree}"); got != files {
+		return fmt.Errorf("%s of the remote %s holds %s and not the files %s", shared(id, files), remote, got, files)
 	}
 	return nil
 }
 
+func (f *Factory) comesFromRemote(ctx context.Context, p place) bool {
+	if p.hasCommits() {
+		return false
+	}
+	remote, err := f.filesRemote(ctx)
+	return err == nil && remote != ""
+}
+
+type listing struct {
+	mu    sync.Mutex
+	at    time.Time
+	there map[string]string
+	err   error
+}
+
+func (f *Factory) remoteFiles(ctx context.Context, most time.Duration) (there map[string]string, kept bool, err error) {
+	remote, err := f.filesRemote(ctx)
+	if err != nil || remote == "" {
+		return nil, false, err
+	}
+	l := &f.listed
+	l.mu.Lock()
+	if !l.at.IsZero() && time.Since(l.at) < most {
+		defer l.mu.Unlock()
+		return l.there, true, l.err
+	}
+	l.mu.Unlock()
+	began := time.Now()
+	there, err = f.tree().allShared(ctx, remote)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.at.Before(began) {
+		l.at, l.there, l.err = began, there, err
+	}
+	return there, true, err
+}
+
+func (f *Factory) filesAway(ctx context.Context, a engine.Action) (why string) {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || p.hasCommits() || f.hasWork(ctx, p, a.Revision.ID) == nil {
+		return ""
+	}
+	asked, cancel := context.WithTimeout(ctx, answering)
+	defer cancel()
+	there, kept, err := f.remoteFiles(asked, swept)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("the files of %s at %s cannot be fetched from the git remote of the factory: %v", a.Item, a.Revision.ID, err)
+	case kept && there[shared(p.id, a.Revision.ID)] == "":
+		return fmt.Sprintf("neither this machine nor the git remote of the factory has the files of %s at %s", a.Item, a.Revision.ID)
+	}
+	return ""
+}
+
 func (f *Factory) syncFiles(ctx context.Context, p place, files string) error {
 	if f.hasWork(ctx, p, files) == nil {
+		if !exists(p.gitDir) {
+			return nil
+		}
 		return f.sendFiles(ctx, p, files)
 	}
 	return f.fetchFiles(ctx, p, files)
@@ -180,68 +282,31 @@ func (f *Factory) laysOut(ctx context.Context, p place, to string) error {
 
 func (f *Factory) refills(ctx context.Context, p place) error {
 	it, err := f.item(p.id)
-	if err != nil || it.Revision.ID == "" || f.hasWork(ctx, p, it.Revision.ID) != nil {
-		return err
-	}
-	if err := p.unlock(ctx); err != nil {
+	if err != nil || it.Revision.ID == "" {
 		return err
 	}
 	_, files, _, err := p.folder()
 	if err != nil {
 		return err
 	}
+	if missing := f.hasWork(ctx, p, it.Revision.ID); missing != nil {
+		if files != 0 {
+			return nil
+		}
+		return missing
+	}
+	if err := p.unlock(ctx); err != nil {
+		return err
+	}
 	if files != 0 {
-		return f.laysOut(ctx, p, it.Revision.ID)
+		err = f.laysOut(ctx, p, it.Revision.ID)
+	} else {
+		_, err = p.git(ctx, "read-tree", "--reset", "-u", it.Revision.ID)
 	}
-	_, err = p.git(ctx, "read-tree", "--reset", "-u", it.Revision.ID)
-	return err
-}
-
-const removed = ".gone"
-
-func (f *Factory) tidyFiles(ctx context.Context, p place) error {
-	f.making.Lock()
-	defer f.making.Unlock()
-	defer f.steady(p.id)()
-	last, over := f.ended(p.id)
-	if !over || f.working(p.id) {
-		return nil
-	}
-	mark, files, holdsGit, err := p.folder()
 	if err != nil {
 		return err
 	}
-	if holdsGit {
-		return errors.New("it holds a git repository, whose files are in no revision")
-	}
-	if files != 0 {
-		if at, ok := f.stays.Load(p.id); ok && at == mark+last {
-			return nil
-		}
-		holds, err := p.files(ctx)
-		if err != nil {
-			return err
-		}
-		if holds != last {
-			if mark != "" {
-				f.stays.Store(p.id, mark+last)
-			}
-			return fmt.Errorf("it holds something else than revision %s, at which the item ended", cmp.Or(last, "none"))
-		}
-	}
-	for _, path := range []string{p.dir + ".ready", p.known()} {
-		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
-	for _, of := range []*sync.Map{&f.at, &f.seen, &f.stays} {
-		of.Delete(p.id)
-	}
-	gone := p.dir + removed
-	if err := errors.Join(os.RemoveAll(gone), os.Rename(p.dir, gone)); err != nil {
-		return err
-	}
-	return os.RemoveAll(gone)
+	return f.marksMade(ctx, p, it.Revision.ID)
 }
 
 func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
@@ -258,7 +323,11 @@ func (f *Factory) filesWait(ctx context.Context, a engine.Action) string {
 	if !f.hasPushed(a.Item, a.Revision.ID) {
 		return fmt.Sprintf("the files of %s at %.12s are not known to be at the git remote of the factory yet", a.Item, a.Revision.ID)
 	}
-	if at, ok := f.at.Load(a.Item); !ok || at.(aligned).revision != a.Revision.ID {
+	p, err := f.place(ctx, a.Item)
+	if err != nil {
+		return err.Error()
+	}
+	if at, ok := f.at.Load(a.Item); p.ready() && (!ok || at.(aligned).revision != a.Revision.ID) {
 		return fmt.Sprintf("the files of %s are not yet those of %.12s on this machine", a.Item, a.Revision.ID)
 	}
 	return ""
@@ -270,22 +339,44 @@ func (f *Factory) shareFiles(ctx context.Context, tell func(string), beside func
 		return
 	}
 	_, prime := f.role.may()
+	var round []saved
 	for _, s := range f.unsettled() {
 		p, err := f.place(ctx, s.id)
 		if err != nil || p.hasCommits() {
 			continue
 		}
 		s.place = p
-		if f.hasWork(ctx, p, s.revision) != nil && !prime {
+		if s.held = f.hasWork(ctx, p, s.revision) == nil; !s.held && !prime {
 			f.paused.Store(s.ref(), time.Now().Add(again))
 			continue
 		}
 		f.paused.Store(s.ref(), time.Now().Add(bringing))
-		beside(func() {
-			err := f.syncFiles(ctx, p, s.revision)
+		round = append(round, s)
+	}
+	if len(round) != 0 {
+		beside(func() { f.shareFilesRound(ctx, round, tell, beside) })
+	}
+}
+
+func (f *Factory) shareFilesRound(ctx context.Context, round []saved, tell func(string), beside func(func())) {
+	there, _, err := f.remoteFiles(ctx, 0)
+	for _, s := range round {
+		switch {
+		case err != nil:
 			f.paused.Store(s.ref(), time.Now().Add(pause))
 			f.sharedNow(ctx, s, err, false, tell)
-		})
+		case there[s.ref()] != "" && (s.held || !s.ready()):
+			f.sharedNow(ctx, s, nil, false, tell)
+		case s.held || there[s.ref()] != "":
+			beside(func() {
+				err := f.syncFiles(ctx, s.place, s.revision)
+				f.paused.Store(s.ref(), time.Now().Add(pause))
+				f.sharedNow(ctx, s, err, false, tell)
+			})
+		default:
+			f.paused.Store(s.ref(), time.Now().Add(pause))
+			f.sharedNow(ctx, s, errors.New("neither this machine nor the git remote has it"), true, tell)
+		}
 	}
 }
 

@@ -143,11 +143,16 @@ A story takes over a single file:
 
 1. Read the change. A script that you take over will run on your machines.
 2. Raise a story that names the file and says why your factory wants it.
-3. In the worktree of the story, at the top of the repository, apply the change and commit it. The gates of your factory
-   judge it as any other change.
+3. Put the story on hold, open its worktree with [`satelle worktree`](#change-the-files-of-a-story-by-hand), apply the
+   change and commit it there, and take the story off hold. The gates of your factory judge it as any other change.
 
 ```sh
-satelle newer .satelle/skills/plan.md | git apply
+satelle hold sto_1 "I take over a file"
+satelle worktree sto_1
+satelle newer .satelle/skills/plan.md | git apply       # in the shell that this opens
+git commit -am "Take over the plan skill"
+exit
+satelle unhold sto_1
 ```
 
 Where the file was changed here too, `git apply` can refuse. Then `git apply --reject` applies the parts that fit and
@@ -171,6 +176,25 @@ and by a story. Leave `folder` out when `.satelle` is at the top of the source. 
 - With the newest commit it has only what comes later. Where the two differed at that commit already is not listed.
 
 [The files of a factory](SUBSTRATE.md) has the three keys.
+
+### Change the files of a story by hand
+
+A story at which nothing runs has no worktree on any machine. On the prime
+
+```sh
+satelle worktree sto_1                                  # your shell, in the worktree of the story
+satelle worktree sto_1 git log --oneline -5             # or one command in it
+```
+
+makes it, at the revision of the story, and leaves it alone until the shell or the command has ended. An item without a
+repository has a folder of files there. The command is refused while work on the story runs, so put the story on hold first:
+else its next step can begin in the files that you change.
+
+- What you commit is the next revision of the story, and its gates judge it. Without a repository each change of the files
+  counts, and there is nothing to commit.
+- A worktree with changes that you did not commit stays on the machine. Commit them before the story goes on: a script
+  starts from what is committed, and takes away what is not.
+- Afterwards the worktree goes by itself, and the commit stays on the branch `satelle/sto_1` of the repository.
 
 ### When only a story applies the substrate
 
@@ -644,6 +668,8 @@ says it without the question, as a script has to:
     answer, these items wait, and `satelle status` says why. Whoever can read the
     remote can read the files.
   - In a factory without a git remote the files stay on the machine that did the work.
+  - Between two runs the files are at the remote alone: see
+    [when a machine holds the folder](SUBSTRATE.md#what-a-script-is-given).
   - Bring every machine that can be prime to a release that does this. One from before
     neither sends nor fetches these files.
 - A machine that holds the commit which the ledger names for an open item pushes
@@ -5316,7 +5342,7 @@ revision c3e6ef43, and "after" is the change that brought this section.
 `TestServeTakesAtMostFiveSecondsAroundTheScriptOfAStepWithALongLedger`
 (`cmd/satelle/around_perf_linux_test.go`) runs `satelle serve` for two factories, one
 with a ledger of 120,000 events and one with 240,000, both made by the test. Each
-has 150 open items with files, and 100 of them have a commit in a worktree. It then
+has 150 open items with files that were made with `satelle worktree`, and 100 of them have a commit. It then
 runs steps with `command` and `no_place`, and compares the times from started to
 finished in the ledger with those that the script notes. It fails when, at the median,
 
@@ -5368,7 +5394,7 @@ and its remotes are folders, so a real fetch takes longer than this.
 
 `TestAMachineThatBecomesPrimeWithFullProcessorsKeepsTheLead`
 (`takeover_perf_test.go`) lets a machine become prime with 32 open stories
-whose files it has to put back, while busy loops fill the processors, 2.5 for each
+whose files only the git remote has, while busy loops fill the processors, 2.5 for each
 one that the test may use. The hub has to name it under the same number for five
 minutes. By default each git process of that machine waits one second first, since
 full processors alone did not lose the lead. `TAKEOVER_GIT_WAIT` sets that wait, and

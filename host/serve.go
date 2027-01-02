@@ -532,7 +532,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		return why, false
 	}
 	if p, err := f.place(ctx, a.Item); err == nil {
-		if err := f.hasWork(ctx, p, a.Revision.ID); err != nil {
+		if err := f.hasWork(ctx, p, a.Revision.ID); err != nil && !f.comesFromRemote(ctx, p) {
 			return err.Error(), false
 		}
 	}

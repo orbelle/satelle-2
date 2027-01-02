@@ -79,6 +79,22 @@ func (f *Factory) filesAlone(a engine.Action) (free func()) {
 	}
 }
 
+func (f *Factory) readies(ctx context.Context, a engine.Action) error {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || p.ready() {
+		return ctx.Err()
+	}
+	if p.hasCommits() {
+		if _, alone := p.repository.remote(ctx); alone == nil {
+			if err := f.fetched(ctx, p, p.id, a.Revision.ID); err != nil {
+				return fmt.Errorf("the work of %s goes on from %s, which this machine does not hold: %w", p.id, a.Revision.ID, err)
+			}
+		}
+	}
+	_, err = f.made(ctx, a.Item)
+	return err
+}
+
 func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
 	defer f.filesAlone(a)()
 	was := a.Revision.ID
@@ -135,6 +151,15 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		ctx = c.f.asksOthers(ctx, a)
 	}
 	var err error
+	if h.at() == nil {
+		if err := c.f.readies(ctx, a); err != nil {
+			if !h.goes(after) {
+				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+			}
+			why := veil(err.Error())
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
@@ -763,7 +788,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Ag
 	for _, c := range a.Carries {
 		carries = append(carries, c.Item+" at "+c.Revision.ID)
 	}
-	paths, err := s.changed(ctx, s.item.Revision)
+	paths, err := s.changed(ctx, s.tree, s.item.Revision)
 	if err != nil {
 		return s, agent, made, err
 	}

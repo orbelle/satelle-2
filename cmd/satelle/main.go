@@ -90,6 +90,11 @@ Read first what a factory is made of and how it works, on one short page: satell
                                     TIME, such as 2026-12-24T15:00, and else when it is taken off
   unhold ID [--for NUMBER] [REASON]
                                     take a story off hold; it goes on at the same step
+  worktree ID [COMMAND...]          for a person who changes files by hand: run COMMAND, or your shell, in the folder that
+                                    holds the files of an open story, which is made when it is not there, and stays at
+                                    least until COMMAND ends; what you commit there is the next revision of the story,
+                                    and what you do not commit stays in the folder; it is refused while work on the
+                                    story runs, and on a machine that is not the prime
   order ID... [--for NUMBER]        put open stories in an order, at whatever step they are: the next free place goes
                                     to the first of them that is ready and that the machine may take, before all other
                                     work, urgent work too, and so does room at the step where stories wait; what runs is
@@ -481,7 +486,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 func endsSoon(name string) bool {
 	_, does := commands[name]
-	return does && name != "serve" || name == "query" || name == "brief" || name == "role"
+	return does && name != "serve" && name != "worktree" || name == "query" || name == "brief" || name == "role"
 }
 
 func (c call) endedByForce() (done func()) {
@@ -687,6 +692,7 @@ var commands = map[string]command{
 	"move":              {2, -1, call.move},
 	"hold":              {2, -1, call.hold},
 	"unhold":            {1, -1, call.unhold},
+	"worktree":          {1, -1, call.worktree},
 	"order":             {1, -1, call.order},
 	"answer":            {4, -1, call.answer},
 	"ask":               {2, 2, call.ask},

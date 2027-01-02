@@ -458,7 +458,8 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 		return why, false
 	}
 	a.Agent = name
-	return f.room(ctx, a)
+	why, full = f.room(ctx, a)
+	return cmp.Or(why, f.filesAway(ctx, a)), full
 }
 
 func (f *Factory) needHolds(ctx context.Context, c Config, a engine.Action) string {

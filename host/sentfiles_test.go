@@ -2,15 +2,20 @@ package host
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestAResultWhoseFilesCannotBeSentDoesNotCount(t *testing.T) {
@@ -170,4 +175,244 @@ func (m *member) lastOn(id, step string) (who string) {
 		}
 	}
 	return who
+}
+
+const resting = "name = \"small\"\nstart = \"wait\"\n[steps.wait]\n[steps.last]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"last\"\n"
+
+func liesIn(t *testing.T, dir string) (names []string) {
+	t.Helper()
+	found, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	for _, e := range found {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestAMachineThatBeginsToLeadMakesNoFolderForItemsAtRest(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": resting})
+	w.published()
+	bare := w.upstream("origin", "main")
+	a, b := s.pairOf(w)
+	git(t, b.Root, "remote", "set-url", "origin", git(t, a.Root, "remote", "get-url", "origin"))
+	git(t, b.child, "remote", "set-url", "origin", bare)
+	files := git(t, a.Root, "rev-parse", "HEAD:"+folder)
+	kept, base := git(t, a.Root, "commit-tree", files, "-m", "files"), git(t, a.child, "rev-parse", "main")
+	made := git(t, a.child, "commit-tree", base+"^{tree}", "-p", base, "-m", "made")
+	const items = 60
+	var ids, ofFiles, ofWork []string
+	for i := range items {
+		id, repository, r := fmt.Sprintf("sto_%d", i), "", engine.Revision{ID: files}
+		if i%2 == 0 {
+			repository, r = "child", engine.Revision{ID: made, Base: base}
+		}
+		must(t, a.Book.Create(id, engine.Created{Title: id, Repository: repository}, ann))
+		if i >= items/6 {
+			must(t, a.Book.Revise(id, r, ann))
+			if i%2 == 0 {
+				ofWork = append(ofWork, made+":"+shared(id, made))
+			} else {
+				ofFiles = append(ofFiles, kept+":"+shared(id, files))
+			}
+		}
+		ids = append(ids, id)
+	}
+	git(t, a.Root, append([]string{"push", "--quiet", "origin"}, ofFiles...)...)
+	git(t, a.child, append([]string{"push", "--quiet", "origin"}, ofWork...)...)
+	a.serve()
+	a.says("this machine is prime under number")
+	a.sentAll()
+	b.serve()
+	b.until("it has the ledger", func() bool { it, err := b.item(ids[items-1]); return err == nil && it.Revision.ID != "" })
+	a.stop()
+	b.says("this machine is prime under number")
+	b.until("the work of each item is known to be at the remote", func() bool {
+		return !slices.ContainsFunc(ids, func(id string) bool {
+			it, err := b.item(id)
+			must(t, err)
+			at, _ := b.got.Load(id)
+			return it.Revision.ID == "" || at != it.Revision.ID
+		})
+	})
+	if missing := b.filesMissing(t.Context(), ids); len(missing) != 0 {
+		t.Errorf("it says that these lack their files: %v", missing)
+	}
+	for _, m := range []*member{a, b} {
+		if work, stored := liesIn(t, m.runtime("work")), liesIn(t, m.runtime("files")); len(work)+len(stored) != 0 {
+			t.Errorf("for items at which nothing runs there are %v and %v", work, stored)
+		}
+	}
+}
+
+func TestWhatOnlyThisMachineHoldsStaysWhenItsItemRests(t *testing.T) {
+	t.Parallel()
+	const id = "sto_1"
+	type changed struct {
+		*trial
+		place
+		now engine.Revision
+	}
+	aside := func(ref func(id string) string) func(c changed) []string {
+		return func(c changed) []string {
+			write(c.t, filepath.Join(c.dir, "aside"), "x\n")
+			made := ""
+			if c.hasCommits() {
+				made = c.trial.commit(c.place, "aside")
+				git(c.t, c.dir, "reset", "--quiet", "--hard", c.now.ID)
+			} else {
+				made = c.revision(id).ID
+				must(c.t, os.Remove(filepath.Join(c.dir, "aside")))
+			}
+			_, err := c.place.git(c.t.Context(), "update-ref", ref(made), made)
+			must(c.t, err)
+			return []string{made}
+		}
+	}
+	left := aside(func(made string) string { return place{id: id}.left(made) })
+	stopped := aside(func(made string) string { return stoppedRef(id, "first", "seen", made) })
+	unjudged := aside(func(made string) string { return unjudgedRef(id, "first", made) })
+	uncommitted := func(c changed) []string {
+		write(c.t, filepath.Join(c.dir, "more"), "x\n")
+		return nil
+	}
+	nothing := func(changed) []string { return nil }
+	for what, c := range map[string]struct {
+		repository           string
+		remote               bool
+		change               func(changed) []string
+		folder, stored, sent bool
+	}{
+		"a worktree with a file that is not committed": {"child", true, uncommitted, true, false, false},
+		"a commit that the remote does not have":       {"child", true, nothing, false, false, false},
+		"a commit without a remote":                    {"child", false, nothing, false, false, false},
+		"a commit that a reset left":                   {"child", true, left, false, false, false},
+		"a commit that a gate stopped":                 {"child", true, stopped, false, false, false},
+		"a commit that nobody judged":                  {"child", true, unjudged, false, false, false},
+		"files of which all is at the remote":          {"", true, nothing, false, false, true},
+		"files that the remote does not have yet":      {"", true, nothing, false, false, false},
+		"files with one that is not recorded":          {"", true, uncommitted, true, true, true},
+		"files of which some were put aside":           {"", true, left, false, true, true},
+		"files that a gate stopped":                    {"", true, stopped, false, true, true},
+		"files that nobody judged":                     {"", true, unjudged, false, true, true},
+		"files without a remote":                       {"", false, nothing, false, true, false},
+		"files whose remote does not answer as they would": {"", true, func(c changed) []string {
+			at := git(c.t, c.Root, "remote", "get-url", "origin")
+			must(c.t, os.Rename(at, at+".away"))
+			return nil
+		}, false, true, true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.put(map[string]string{"workflows/small.toml": resting})
+			w.apply()
+			if c.remote {
+				w.published()
+				w.upstream("origin", "main")
+			}
+			p := w.story(id, c.repository)
+			write(t, filepath.Join(p.dir, "paper"), "x\n")
+			if c.repository != "" {
+				w.commit(p, "paper")
+			}
+			now := w.recorded(id)
+			w.revision(id)
+			if c.sent {
+				must(t, w.sendFiles(t.Context(), p, now.ID))
+			}
+			holds := append(c.change(changed{w, p, now}), now.ID)
+			tell := once(func(string) {})
+			w.tidy(t.Context(), tell)
+			w.tidy(t.Context(), tell)
+			if exists(p.dir) != c.folder {
+				t.Errorf("its folder is there: %t", exists(p.dir))
+			}
+			if c.repository == "" && exists(p.gitDir) != c.stored {
+				t.Errorf("its git folder is there: %t", exists(p.gitDir))
+			}
+			at := p.gitDir
+			if c.repository != "" {
+				at = w.child
+			} else if !c.stored {
+				at = git(t, w.Root, "remote", "get-url", "origin")
+			}
+			reached := git(t, at, "for-each-ref", "--format=%(objectname) %(tree)")
+			for _, made := range holds {
+				if !strings.Contains(reached, made) {
+					t.Errorf("no ref in %s holds %s", at, made)
+				}
+			}
+			if what == "files whose remote does not answer as they would" {
+				return
+			}
+			_, err := w.made(t.Context(), id)
+			must(t, err)
+			if read(t, p.dir, "paper") != "x\n" || c.folder && !exists(filepath.Join(p.dir, "more")) {
+				t.Error("its folder lacks a file when it is made again")
+			}
+		})
+	}
+}
+
+func TestAnItemWhoseFilesCannotBeFetchedWaitsAndGoesOnByItself(t *testing.T) {
+	t.Parallel()
+	for what, does := range map[string]string{"a step": "command = \"small\"\n", "a gate": "gates = [\"seen\"]\n"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			const id = "sto_1"
+			ran := filepath.Join(t.TempDir(), "ran")
+			m := alone(t, map[string]string{
+				"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\n" + does + "pass = \"last\"\n[steps.last]\nend = true\n",
+				"workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n[gates.seen]\ncommand = \"small\"\n",
+				"scripts/small":        "#!/bin/sh\ncat paper >> " + ran + "\n",
+			})
+			m.apply()
+			m.published()
+			bare := git(t, m.Root, "remote", "get-url", "origin")
+			p := m.story(id, "")
+			write(t, filepath.Join(p.dir, "paper"), "x\n")
+			files := m.recorded(id).ID
+			session := engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+			must(t, m.Hold(id, "", time.Time{}, "it rests", session))
+			m.serve()
+			m.until("its check passes", func() bool { return m.checkNow().State == cloud.CheckPassed })
+			m.until("nothing of it is on the machine", func() bool { return !exists(p.dir) && !exists(p.gitDir) && m.hasPushed(id, files) })
+			must(t, os.Rename(bare, bare+".away"))
+			must(t, m.Unhold(id, "go on", session))
+			lapsed := func() (why string) {
+				for _, e := range m.events0() {
+					if e.Subject == id && e.Operation == engine.OpLapsed {
+						why = e.Evidence
+					}
+				}
+				return why
+			}
+			m.until("its run is given back", func() bool { return lapsed() != "" })
+			if why := lapsed(); !strings.Contains(why, "the files of "+id+" at "+files+" cannot be fetched from the git remote origin") {
+				t.Errorf("the reason is %s", why)
+			}
+			m.until("status says what it waits for", func() bool {
+				now, err := m.Status(t.Context())
+				must(t, err)
+				if len(now.Actions) != 0 {
+					t.Fatalf("a person is asked: %+v", now.Actions)
+				}
+				return len(now.Waits) == 1 && strings.Contains(now.Waits[0].What, files[:12]) && strings.Contains(now.Waits[0].What, "remote")
+			})
+			if it, err := m.item(id); err != nil || exists(ran) || it.Step != "first" || len(it.Failures) != 0 {
+				t.Errorf("it did not wait: %+v %v", it, err)
+			}
+			must(t, os.Rename(bare+".away", bare))
+			m.gaveBack.Clear()
+			m.until("the item ends", func() bool { return m.ended(id) })
+			if got := read(t, filepath.Dir(ran), "ran"); got != "x\n" {
+				t.Errorf("it ran with %q", got)
+			}
+		})
+	}
 }

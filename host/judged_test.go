@@ -58,13 +58,42 @@ func TestTheQuestionShowsTheLinesThatDifferFromTheLastYes(t *testing.T) {
 func TestThePersonOfAGateSeesTheFilesOfAnItemWithoutCommits(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
+	w.published()
 	p := w.story("sto_1", "")
-	write(t, filepath.Join(p.dir, "ode", "first"), "rain\n")
 	write(t, filepath.Join(p.dir, "list"), "a\n")
-	w.recorded("sto_1")
-	change, err := w.Factory.judged(t.Context(), "sto_1")
-	must(t, err)
-	if len(change.Files) != 2 || change.Cannot != "" || change.Files[0].Path != "list" || change.Files[1].Path != "ode/first" || !strings.Contains(change.Files[1].Text, "\n+rain") {
-		t.Errorf("the person sees %+v", change)
+	was := w.recorded("sto_1")
+	must(t, w.sendFiles(t.Context(), p, was.ID))
+	write(t, filepath.Join(p.dir, "ode", "first"), "rain\n")
+	now := w.recorded("sto_1")
+	last := engine.LastYes{Yes: engine.Yes{Outcome: engine.Outcome{Revision: was}}, More: []string{"ode/first"}}
+	last.Event = 7
+	a := engine.Action{Item: "sto_1", Revision: now, Last: &last}
+	sees := func(when string) {
+		t.Helper()
+		change, err := w.Factory.judged(t.Context(), "sto_1")
+		must(t, err)
+		if len(change.Files) != 2 || change.Cannot != "" || change.Files[0].Path != "list" || change.Files[1].Path != "ode/first" || !strings.Contains(change.Files[1].Text, "\n+rain") {
+			t.Errorf("%s the person sees %+v", when, change)
+		}
+		if said := w.shows(t.Context(), a); !strings.Contains(said, "+rain") {
+			t.Errorf("%s the lines that differ are %q", when, said)
+		}
+	}
+	sees("with its folder there")
+	remote := git(t, w.Root, "remote", "get-url", "origin")
+	git(t, w.Root, "remote", "remove", "origin")
+	w.putAway("sto_1")
+	sees("without its folder")
+	if !exists(p.gitDir) || exists(p.dir) {
+		t.Fatal("its git folder is gone, or its folder is back")
+	}
+	git(t, w.Root, "remote", "add", "origin", remote)
+	w.putAway("sto_1")
+	if exists(p.gitDir) {
+		t.Fatal("its git folder stays with all of it at the remote")
+	}
+	sees("with its files at the remote alone")
+	if exists(p.gitDir) || exists(p.dir) || git(t, w.Root, "for-each-ref", "refs/satelle/files/") != "" {
+		t.Error("to show it left something on the machine")
 	}
 }

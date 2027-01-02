@@ -142,6 +142,8 @@ func TestAStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
 	if got := w.revision("sto_1").ID; got != commit {
 		t.Errorf("it is at %s and not at %s", got, commit)
 	}
+	_, err := w.made(t.Context(), "sto_1")
+	must(t, err)
 	if _, err := os.Stat(filepath.Join(p.dir, "work")); err != nil {
 		t.Error(err)
 	}
@@ -168,6 +170,8 @@ func TestAnItemWithoutCommitsThatComesBackHasItsFiles(t *testing.T) {
 		if got := w.revision("sto_1"); got.ID != made.ID {
 			t.Errorf("%s it is at %s and not at %s", when, got.ID, made.ID)
 		}
+		_, err := w.made(t.Context(), "sto_1")
+		must(t, err)
 		about, err := os.Stat(tool)
 		must(t, err)
 		if read(t, p.dir, "parts/paper") != "written\n" || about.Mode().Perm()&0o100 == 0 {

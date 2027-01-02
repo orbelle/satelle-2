@@ -282,6 +282,12 @@ func (s *share) keeps(all []Unheard) {
 	s.unheard = all
 }
 
+func (s *share) handles(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.hands, func(h *hand) bool { return h.action.Item == id })
+}
+
 func (s *share) kept() []Unheard {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -620,7 +626,7 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 }
 
 func (f *Factory) goesBack(ctx context.Context, p place, a engine.Action) {
-	if a.Revision.ID == "" {
+	if a.Revision.ID == "" || !p.ready() {
 		return
 	}
 	if err := f.returns(ctx, p, a.Revision); err != nil {

@@ -80,6 +80,15 @@ func (it *Item) keeps(r Revision) {
 	it.revisions = append(it.revisions, Revision{ID: r.ID, Base: r.Base, Change: r.Change})
 }
 
+func (it *Item) Recorded() (ids []string) {
+	for _, r := range append(slices.Clone(it.revisions), it.Revision) {
+		if r.ID != "" && !slices.Contains(ids, r.ID) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
+}
+
 func (it *Item) brings() Brings { return Brings{it.ID, slices.Clone(it.revisions)} }
 
 func (f *folder) lands(it *Item, operation string) {

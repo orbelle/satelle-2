@@ -466,7 +466,7 @@ func (f *Factory) headBack(ctx context.Context, a engine.Action, to engine.Revis
 	if a.Kind == engine.KindCold || to.ID == "" {
 		return nil
 	}
-	p, err := f.place(ctx, a.Item)
+	p, err := f.made(ctx, a.Item)
 	if err != nil {
 		return err
 	}
@@ -610,19 +610,22 @@ func (f *Factory) elsewhere(p place, at string) (bool, error) {
 }
 
 func (f *Factory) leaves(ctx context.Context, p place, to string) error {
-	tips := []string{p.commit(ctx, "HEAD"), p.commit(ctx, "refs/heads/"+p.branch())}
+	return f.keepsTips(ctx, p.tree, p, []string{p.commit(ctx, "HEAD"), p.commit(ctx, "refs/heads/"+p.branch())}, to)
+}
+
+func (f *Factory) keepsTips(ctx context.Context, t tree, p place, tips []string, to string) error {
 	for _, tip := range slices.Compact(tips) {
 		if tip == "" {
 			continue
 		}
-		alone, err := p.line(ctx, "rev-list", "--max-count=1", tip, "--not", to, "--exclude=refs/heads/"+p.branch(), "--exclude=refs/satelle/*/"+p.id, "--glob=refs/*")
+		alone, err := t.line(ctx, "rev-list", "--max-count=1", tip, "--not", to, "--exclude=refs/heads/"+p.branch(), "--exclude=refs/satelle/*/"+p.id, "--glob=refs/*")
 		if err != nil {
 			return err
 		}
 		if alone == "" {
 			continue
 		}
-		if _, err := p.git(ctx, "update-ref", p.left(tip), tip); err != nil {
+		if _, err := t.git(ctx, "update-ref", p.left(tip), tip); err != nil {
 			return err
 		}
 		f.tell(fmt.Sprintf("the worktree of %s is reset to %s of the ledger, and commit %s that it leaves is kept as %s", p.id, to, tip, p.left(tip)))
@@ -823,6 +826,7 @@ func (f *Factory) overdueWork(due []engine.Action) (ids []string) {
 }
 
 func (f *Factory) filesMissing(ctx context.Context, ids []string) (missing []string) {
+	var lacks []string
 	for _, id := range ids {
 		p, err := f.place(ctx, id)
 		if err != nil || p.hasCommits() {
@@ -830,11 +834,22 @@ func (f *Factory) filesMissing(ctx context.Context, ids []string) (missing []str
 		}
 		it, err := f.item(id)
 		if err == nil && f.hasWork(ctx, p, it.Revision.ID) != nil {
-			missing = append(missing, id)
+			lacks = append(lacks, id)
 		}
 	}
-	if ctx.Err() != nil {
+	if len(lacks) == 0 || ctx.Err() != nil {
 		return nil
+	}
+	asked, cancel := context.WithTimeout(ctx, answering)
+	defer cancel()
+	there, kept, err := f.remoteFiles(asked, swept)
+	if err != nil || ctx.Err() != nil {
+		return nil
+	}
+	for _, id := range lacks {
+		if it, err := f.item(id); err == nil && (!kept || there[shared(id, it.Revision.ID)] == "") {
+			missing = append(missing, id)
+		}
 	}
 	return missing
 }

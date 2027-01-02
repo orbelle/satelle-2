@@ -122,12 +122,30 @@ func (f *Factory) placeBy(id string, c Config) (place, error) {
 
 func (f *Factory) workDir(id string) string { return f.runtime("work", id) }
 
+func (f *Factory) noFiles(ctx context.Context) (string, error) {
+	if known := f.empty.Load(); known != nil {
+		return *known, nil
+	}
+	id, err := f.tree().line(ctx, "hash-object", "-t", "tree", "--stdin")
+	if err == nil {
+		f.empty.Store(&id)
+	}
+	return id, err
+}
+
 func (f *Factory) hasWork(ctx context.Context, p place, revision string) error {
 	at := p.stored()
 	if p.hasCommits() {
 		at = p.repository.tree()
 	}
-	if revision == "" || f.gitSaid.holds(at, revision, func() bool {
+	there := p.hasCommits() || exists(p.gitDir)
+	if revision != "" && !there {
+		none, err := f.noFiles(ctx)
+		if err != nil || revision == none {
+			return err
+		}
+	}
+	if revision == "" || there && f.gitSaid.holds(at, revision, func() bool {
 		_, err := at.git(ctx, "cat-file", "-e", revision)
 		return err == nil
 	}) {
@@ -141,6 +159,15 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	if err != nil {
 		return p, err
 	}
+	if !p.hasCommits() && !p.ready() {
+		it, err := f.item(id)
+		if err != nil {
+			return p, err
+		}
+		if err := f.fetchFiles(ctx, p, it.Revision.ID); err != nil && !exists(p.dir) {
+			return p, err
+		}
+	}
 	f.making.Lock()
 	defer f.making.Unlock()
 	if p.ready() {
@@ -150,6 +177,9 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	if p.hasCommits() {
 		f.notes(ctx, worktreeOf(id, p.name), stuck{item: id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
 			_, err := f.made(ctx, id)
+			if err == nil {
+				f.takesAgain(id)
+			}
 			return err
 		}}, err)
 	}
@@ -184,10 +214,10 @@ func (f *Factory) makes(ctx context.Context, p place) error {
 		}
 	}
 	if !p.hasCommits() {
-		if err := errors.Join(os.MkdirAll(p.dir, 0o755), os.MkdirAll(p.gitDir, 0o755)); err != nil {
+		if err := os.MkdirAll(p.dir, 0o755); err != nil {
 			return err
 		}
-		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
+		if err := f.stores(ctx, p.tree); err != nil {
 			return err
 		}
 		if err := f.refills(ctx, p); err != nil {
@@ -216,8 +246,9 @@ func (f *Factory) makes(ctx context.Context, p place) error {
 	if err != nil {
 		return err
 	}
+	crosses := !p.follows(ctx)
 	if child.ref(ctx, p.base()) == "" {
-		if !p.follows(ctx) {
+		if crosses {
 			if err := p.follow(ctx); err != nil {
 				return err
 			}
@@ -225,9 +256,14 @@ func (f *Factory) makes(ctx context.Context, p place) error {
 		if _, err := child.git(ctx, "update-ref", p.base(), tip); err != nil {
 			return err
 		}
+		crosses = false
 	}
 	if child.ref(ctx, "refs/heads/"+p.branch()) == "" {
 		if _, err := child.git(ctx, "branch", "--no-track", p.branch(), cmp.Or(it.Revision.ID, p.base())); err != nil {
+			return err
+		}
+	} else if it.Revision.ID != "" {
+		if err := f.branchTo(ctx, child, p, it.Revision.ID); err != nil {
 			return err
 		}
 	}
@@ -238,10 +274,42 @@ func (f *Factory) makes(ctx context.Context, p place) error {
 	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
 		return errors.Join(err, l.clear(context.WithoutCancel(ctx)))
 	}
+	if it.Revision.ID != "" {
+		if err := p.rebase(ctx, it.Revision.Base); err != nil {
+			return err
+		}
+		if crosses {
+			if err := p.crosses(ctx); err != nil {
+				return err
+			}
+		}
+		if err := f.marksMade(ctx, p, it.Revision.ID); err != nil {
+			return err
+		}
+	}
 	if err := writeFile(ready, p.name+"\n"); err != nil {
 		return err
 	}
 	return l.empty()
+}
+
+func (f *Factory) marksMade(ctx context.Context, p place, revision string) error {
+	return f.mark(ctx, p, f.lastAt(ctx, p), aligned{revision, f.settled(p.id)}, true)
+}
+
+func (f *Factory) branchTo(ctx context.Context, t tree, p place, to string) error {
+	branch := "refs/heads/" + p.branch()
+	at := t.commit(ctx, branch)
+	if at == to {
+		return ctx.Err()
+	}
+	if at != "" {
+		if err := errors.Join(f.keepsTips(ctx, t, p, []string{at}, to), t.drop(ctx, "refs/satelle/start/"+p.id+"/")); err != nil {
+			return err
+		}
+	}
+	_, err := t.git(ctx, "update-ref", branch, to)
+	return err
 }
 
 func (p place) tip(ctx context.Context) (string, error) {
@@ -304,7 +372,7 @@ func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, err
 }
 
 func (f *Factory) look(ctx context.Context, id string, own bool) (engine.Revision, error) {
-	p, err := f.made(ctx, id)
+	p, err := f.place(ctx, id)
 	if err != nil {
 		return engine.Revision{}, err
 	}
@@ -312,6 +380,9 @@ func (f *Factory) look(ctx context.Context, id string, own bool) (engine.Revisio
 	it, err := f.item(id)
 	if err != nil {
 		return engine.Revision{}, err
+	}
+	if !p.ready() {
+		return f.atRest(ctx, p, it.Revision)
 	}
 	missing := f.hasWork(ctx, p, it.Revision.ID)
 	if missing != nil && p.hasCommits() {
@@ -386,6 +457,18 @@ func (f *Factory) look(ctx context.Context, id string, own bool) (engine.Revisio
 	r.Paths = names(list)
 	r.Files = byPath(diff, len(r.Paths))
 	return keep(r)
+}
+
+func (f *Factory) atRest(ctx context.Context, p place, r engine.Revision) (engine.Revision, error) {
+	if r.ID != "" {
+		return r, nil
+	}
+	if !p.hasCommits() {
+		none, err := f.noFiles(ctx)
+		return engine.Revision{ID: none, Paths: []string{}}, err
+	}
+	tip, err := p.tip(ctx)
+	return engine.Revision{ID: tip, Base: tip, Paths: []string{}}, err
 }
 
 func (t tree) within(ctx context.Context, older, newer string) bool {
@@ -576,45 +659,4 @@ func covers(patterns []string, path string) bool {
 		glob := globs.Replace(regexp.QuoteMeta(pattern))
 		return regexp.MustCompile("(?s)^" + glob + "(/.*)?$").MatchString(path)
 	})
-}
-
-func (f *Factory) tidy(ctx context.Context, tell func(string)) {
-	found, _ := os.ReadDir(f.runtime("work"))
-	for _, dir := range found {
-		id := dir.Name()
-		if of, left := strings.CutSuffix(id, removed); left {
-			if err := os.RemoveAll(f.workDir(id)); err != nil {
-				tell(fmt.Sprintf("the folder of %s stays: %v", of, err))
-			}
-			continue
-		}
-		if _, over := f.ended(id); !over || f.working(id) {
-			continue
-		}
-		p, err := f.place(ctx, id)
-		if err != nil {
-			tell(fmt.Sprintf("the worktree of %s stays: %v", id, err))
-			continue
-		}
-		if !p.hasCommits() {
-			if err := f.tidyFiles(ctx, p); err != nil {
-				tell(fmt.Sprintf("the folder of %s stays: %v", id, err))
-			}
-			continue
-		}
-		f.making.Lock()
-		for _, refs := range []string{p.left(""), judgedRefs + id + "/", stoppedRefs + id + "/", unjudgedRefs + id + "/"} {
-			err = cmp.Or(err, p.repository.tree().drop(ctx, refs))
-		}
-		if err == nil {
-			_, err = p.repository.tree().git(ctx, "worktree", "remove", p.dir)
-		}
-		if err != nil {
-			tell(fmt.Sprintf("the worktree of %s stays: %v", id, err))
-		} else {
-			os.Remove(p.dir + ".ready")
-			os.Remove(p.known())
-		}
-		f.making.Unlock()
-	}
 }

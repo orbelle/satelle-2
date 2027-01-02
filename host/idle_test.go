@@ -306,7 +306,6 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 	for i := range items {
 		id := fmt.Sprintf("sto_%d", i)
 		must(t, w.Book.Create(id, engine.Created{Title: id}, ann))
-		write(t, filepath.Join(w.workDir(id), "paper"), id+"\n")
 		ids <- id
 	}
 	close(ids)
@@ -314,7 +313,14 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 	for range 8 {
 		all.Go(func() {
 			for id := range ids {
-				r, err := w.Revision(t.Context(), id)
+				p, err := w.made(t.Context(), id)
+				if err == nil {
+					err = os.WriteFile(filepath.Join(p.dir, "paper"), []byte(id+"\n"), 0o644)
+				}
+				var r engine.Revision
+				if err == nil {
+					r, err = w.Revision(t.Context(), id)
+				}
 				if err == nil {
 					err = w.Book.Revise(id, r, satelle)
 				}
@@ -327,7 +333,13 @@ func TestALookAtFiveHundredOpenItemsWithoutCommitsStartsNoGit(t *testing.T) {
 	all.Wait()
 	turn, err := w.shift(t.Context(), os.Args[0], "2.0.0", func(s string) { t.Log(s) })
 	must(t, err)
-	startsNone(t, started, func() { must(t, turn.loop.Settle(t.Context())) })
+	looks := func() { must(t, turn.loop.Settle(t.Context())) }
+	startsNone(t, started, looks)
+	w.tidy(t.Context(), func(s string) { t.Error(s) })
+	if left, err := filepath.Glob(w.workDir("*")); err != nil || len(left) != 0 {
+		t.Errorf("these folders stay: %v %v", left, err)
+	}
+	startsNone(t, started, looks)
 	for i := range items {
 		if it, err := w.item(fmt.Sprintf("sto_%d", i)); err != nil || it.Ended || it.Revision.ID == "" {
 			t.Fatalf("it is not open with its revision: %+v %v", it, err)

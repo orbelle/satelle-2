@@ -65,17 +65,11 @@ func (w *world) opens() (events int) {
 	w.serve()
 	w.t.Cleanup(w.kill)
 	for i, id := range ids {
-		dir := w.path("runtime/work/" + id)
-		w.until("the folder of "+id+" is made", func() bool {
-			said, err := os.ReadFile(dir + ".ready")
-			return err == nil && len(said) != 0
-		})
-		for n := range 5 {
-			w.write(filepath.Join(dir, fmt.Sprintf("paper%d", n)), id+"\n")
-		}
+		does := "for n in 0 1 2 3 4; do echo " + id + " > paper$n; done"
 		if i%3 != 0 {
-			w.commit(dir, "Papers")
+			does += "; git add --all && git commit --quiet -m Papers"
 		}
+		w.ok("worktree", id, "/bin/sh", "-c", does)
 	}
 	for _, id := range ids {
 		w.until("the files of "+id+" are recorded", func() bool {

@@ -39,7 +39,7 @@ one machine and joins no server needs neither the sign-in nor a git remote.
 | `/bin/sh` and `ps` | `ps` must know `-o lstart=`, which some small systems leave out. Linux must have `/proc`. Without these no step and no gate can be started. |
 | Certificates | The usual certificate authorities, for https to the server, to git and for downloads. |
 | A user | One with a home folder that it can write, and a temporary folder on a disk, see "Memory and disk" below. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
-| A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. The temporary folders of the runs need room on a disk too, see "Memory and disk" below. |
+| A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories, a worktree for each item at which something runs there, and those that hold work that is nowhere else. The temporary folders of the runs need room on a disk too, see "Memory and disk" below. |
 | Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; or a key. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
 | Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither for the git server of its factory when it is given `SATELLE_GIT_TOKEN`, or when the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
 | Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
@@ -51,8 +51,10 @@ not started so, the variable does nothing for git: give git its access yourself.
 
 **Memory and disk.** Measured are the figures under [What loads a machine](#what-loads-a-machine), and the size of the
 worker image, see [In a container service](RUN.md#in-a-container-service). The least memory and the least disk that a
-machine needs were not measured. The clones, the tools, a worktree for each item at once, and what the agents and the
-commands use come on top of the image.
+machine needs were not measured. The clones, the tools, a worktree for each item at which something runs at once, and what
+the agents and the commands use come on top of the image. An item that waits needs no worktree, on the prime neither: see
+[What a script is given](SUBSTRATE.md#what-a-script-is-given), which says when a machine holds one, when it goes, and what
+makes it stay.
 
 Each run of a step or a gate has a [temporary folder](SUBSTRATE.md#what-a-script-is-given) of its own, which is removed
 when it ends. It is on the disk of the temporary folder of `satelle serve`. When that one is in memory, it is on that of
@@ -237,7 +239,8 @@ A checkout or a worktree of Satelle has a folder of its own in `projects` of cla
 `agent-host/projects` of grok. It goes when the checkout or worktree is gone and the last session in it is removed, and only
 when nobody else has a session or a prompt there. A reader on grok starts in a folder of its own, `start` in the folder of its
 run, which goes in the same way as a checkout. The files in `agent-host/projects` of grok name no session, so they stay
-for as long as the worktree does. In the folder of the factory and in a repository they always stay.
+for as long as the worktree does, which goes when nothing of its item runs. In the folder of the factory and in a
+repository they always stay.
 
 **What stays because it cannot be told whose it is:**
 

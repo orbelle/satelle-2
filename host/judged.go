@@ -40,14 +40,12 @@ func (f *Factory) judged(ctx context.Context, id string) (change Judged, err err
 	if p.hasCommits() && len(it.Revision.Paths) == 0 {
 		return Judged{Cannot: fmt.Sprintf("revision %s changes no file", it.Revision.ID)}, nil
 	}
-	if err := f.hasWork(ctx, p, it.Revision.ID); err != nil {
+	at, free, err := f.shownIn(ctx, p, it.Revision.ID)
+	if err != nil {
 		return change, err
 	}
-	at := p.tree
-	if p.hasCommits() {
-		at = p.repository.tree()
-	}
-	if it.Revision.Paths, err = p.changed(ctx, it.Revision); err != nil {
+	defer free()
+	if it.Revision.Paths, err = p.changed(ctx, at, it.Revision); err != nil {
 		return change, err
 	}
 	if len(it.Revision.Paths) == 0 {
@@ -56,11 +54,52 @@ func (f *Factory) judged(ctx context.Context, id string) (change Judged, err err
 	return at.byFile(ctx, it.Revision)
 }
 
-func (p place) changed(ctx context.Context, r engine.Revision) ([]string, error) {
+func (f *Factory) shownIn(ctx context.Context, p place, revisions ...string) (at tree, free func(), err error) {
+	var frees []func()
+	free = func() {
+		for _, let := range frees {
+			let()
+		}
+	}
+	at, own := f.tree(), exists(p.gitDir)
+	if p.hasCommits() {
+		at = p.repository.tree()
+	} else if own {
+		at = p.stored()
+	}
+	remote := ""
+	for _, id := range revisions {
+		missing := f.hasWork(ctx, p, id)
+		if missing == nil {
+			continue
+		}
+		if p.hasCommits() {
+			return at, free, missing
+		}
+		if own {
+			err = f.fetchFiles(ctx, p, id)
+		} else if remote, err = f.filesRemote(ctx); err == nil && remote == "" {
+			err = missing
+		} else if err == nil {
+			asked, cancel := context.WithTimeout(ctx, bringing)
+			ref, let := f.carrying(ctx, p)
+			frees = append(frees, let)
+			err = f.copiesShared(asked, remote, p.id, id, ref)
+			cancel()
+		}
+		if err != nil {
+			free()
+			return at, func() {}, err
+		}
+	}
+	return at, free, nil
+}
+
+func (p place) changed(ctx context.Context, at tree, r engine.Revision) ([]string, error) {
 	if p.hasCommits() || r.ID == "" || len(r.Paths) != 0 {
 		return r.Paths, nil
 	}
-	list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", r.ID)
+	list, err := at.git(ctx, "ls-tree", "-r", "-z", "--name-only", r.ID)
 	return names(list), err
 }
 
@@ -94,12 +133,14 @@ func (f *Factory) unlike(ctx context.Context, a engine.Action) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	at := p.tree
-	if p.hasCommits() {
-		at = p.repository.tree()
-	}
-	if _, err := at.git(ctx, "update-ref", p.left(a.Revision.ID), a.Revision.ID); err != nil {
-		return "", err
+	if p.hasCommits() || exists(p.gitDir) {
+		at, _, err := f.shownIn(ctx, p, a.Revision.ID)
+		if err != nil {
+			return "", err
+		}
+		if _, err := at.git(ctx, "update-ref", p.left(a.Revision.ID), a.Revision.ID); err != nil {
+			return "", err
+		}
 	}
 	paths := a.Last.Paths()
 	if a.Last.Event == 0 || len(paths) == 0 {
@@ -113,9 +154,11 @@ func (f *Factory) unlike(ctx context.Context, a engine.Action) (string, error) {
 			return "", err
 		}
 	}
-	if err := f.hasWork(ctx, p, was.ID); err != nil {
+	at, free, err := f.shownIn(ctx, p, was.ID, a.Revision.ID)
+	if err != nil {
 		return "", err
 	}
+	defer free()
 	was.Paths = paths
 	then, err := at.byFile(ctx, was)
 	if err != nil {

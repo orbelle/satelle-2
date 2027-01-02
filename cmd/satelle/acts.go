@@ -1,10 +1,12 @@
 package main
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"slices"
 	"strconv"
@@ -680,6 +682,25 @@ func moment(text string) (time.Time, error) {
 		return at, fmt.Errorf("%q is not a time such as 2026-12-24T15:00 or 2026-12-24T15:00:00Z", text)
 	}
 	return at, nil
+}
+
+func (c call) worktree(f *host.Factory) error {
+	by, err := c.change(f, "worktree", c.args[0])
+	if err != nil {
+		return err
+	}
+	if by.Inside != "" {
+		return errors.New("what Satelle runs works in the folder that it is given")
+	}
+	run := c.args[1:]
+	if len(run) == 0 {
+		run = []string{cmp.Or(os.Getenv("SHELL"), "/bin/sh")}
+	}
+	return f.InFolder(c.ctx, c.args[0], func(dir string) error {
+		cmd := exec.Command(run[0], run[1:]...)
+		cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr = dir, c.in, c.out, c.err
+		return cmd.Run()
+	})
 }
 
 func (c call) unhold(f *host.Factory) error {

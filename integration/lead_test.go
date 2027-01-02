@@ -109,6 +109,16 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 		return strings.Contains(w.open("/f/trial/stories/"+raised), `<td data-label="By">`+name+`</td>`)
 	}
 	w.await("the page of the story says that the orchestrator raised it", func() bool { return by("orchestrator") })
+	w.await("the other container shows the person the paper, which only the lost one had in a folder", func() bool {
+		said, err := other.satelle("status")
+		if strings.Contains(said, "waits for its files") || strings.Contains(said, "the change cannot be shown") {
+			t.Fatalf("status names the paper as a fault:\n%s", said)
+		}
+		return err == nil && strings.Contains(said, "changes paper:") && strings.Contains(said, "+of "+paper)
+	})
+	if said, _ := other.satelle("doctor"); strings.Contains(said, paper) {
+		t.Errorf("doctor names the paper as a fault:\n%s", said)
+	}
 	proposed := client.asksFor("answer", map[string]any{"key": "answer", "story": paper, "for": asked.Asks[0].For, "answer": "yes", "reason": "it reads well"})
 	w.carriedOut(w.browser.Submit(w.browser.Open(proposed.Page), strings.TrimPrefix(proposed.Page, w.server), url.Values{"answer": {"yes"}, "reason": {"it reads well"}}))
 	ids = append(ids, paper, raised)

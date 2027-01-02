@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -56,12 +57,29 @@ func TestAStoryGivenAnotherRepositoryIsWorkedOnThere(t *testing.T) {
 			w := newTrial(t)
 			w.apply()
 			p := w.story("sto_1", c.from)
-			w.revision("sto_1")
+			if c.from != "" {
+				w.commit(p, "paper")
+			} else {
+				write(t, filepath.Join(p.dir, "paper"), "x\n")
+			}
+			was := w.recorded("sto_1")
 			if c.older {
 				write(t, p.dir+".ready", "")
 			}
 			must(t, w.Book.Reword("sto_1", engine.Created{Title: "a story", Repository: "factory"}, ann))
 			r := w.revision("sto_1")
+			if !c.older {
+				w.putAway("sto_1")
+				at, ref := p.gitDir, p.left(was.ID)
+				if c.from != "" {
+					at, ref = w.child, p.branch()
+				}
+				if got := git(t, at, "rev-parse", ref); got != was.ID {
+					t.Errorf("what it had there is kept as %s and not as %s", got, was.ID)
+				}
+			}
+			_, err := w.made(t.Context(), "sto_1")
+			must(t, err)
 			if !exists(filepath.Join(p.dir, folder, configFile)) || exists(filepath.Join(p.dir, "check.sh")) || r.ID != git(t, w.Root, "rev-parse", "HEAD") {
 				t.Fatalf("it is still worked on in the repository it had: %+v", r)
 			}
@@ -80,8 +98,10 @@ func TestAWorktreeThatIsRightIsNotMadeAgain(t *testing.T) {
 		write(t, filepath.Join(p.dir, "kept"), "x\n")
 		w.revision(id)
 		write(t, p.dir+".ready", "")
-		w.revision(id)
-		w.revision(id)
+		for range 2 {
+			_, err := w.made(t.Context(), id)
+			must(t, err)
+		}
 		if !exists(filepath.Join(p.dir, "kept")) {
 			t.Errorf("the folder of %s was made again", id)
 		}
@@ -1465,12 +1485,14 @@ func TestTheFolderOfAnEndedItemWithoutCommitsIsRemoved(t *testing.T) {
 	w.Factory, err = Open(w.Root)
 	must(t, err)
 	w.tidy(t.Context(), func(s string) { t.Error(s) })
-	for _, path := range []string{done.dir, done.dir + ".ready", done.known(), bare.dir, bare.dir + ".ready", bare.known(), half} {
+	for _, path := range []string{done.dir, done.dir + ".ready", done.known(), bare.dir, bare.dir + ".ready", bare.known(), open.dir, half} {
 		if exists(path) {
 			t.Errorf("%s stays", path)
 		}
 	}
-	if !exists(done.gitDir) || !exists(filepath.Join(open.dir, "parts/paper")) || !open.ready() {
+	_, err = w.made(t.Context(), open.id)
+	must(t, err)
+	if !exists(done.gitDir) || !exists(filepath.Join(open.dir, "parts/paper")) {
 		t.Error("the files that the ledger names, or those of the open item, are gone")
 	}
 }
@@ -1510,5 +1532,138 @@ func TestAFolderOfAnEndedItemThatHoldsSomethingElseStaysAndIsToldOnce(t *testing
 				t.Fatalf("it stays with the files of the ledger: %q", said)
 			}
 		})
+	}
+}
+
+func (w *trial) putAway(id string) {
+	w.t.Helper()
+	w.tidy(w.t.Context(), func(s string) { w.t.Error(s) })
+	if exists(w.workDir(id)) || exists(w.workDir(id)+".ready") {
+		w.t.Fatalf("the folder of %s stays", id)
+	}
+}
+
+func TestAnOpenItemHasItsFolderOnlyWhileARunNeedsIt(t *testing.T) {
+	t.Parallel()
+	for what, c := range map[string]struct {
+		id, repository string
+		older, behind  bool
+	}{
+		"a story with a repository":                        {id: "sto_1", repository: "child"},
+		"a story whose branch stands behind the ledger":    {id: "sto_1", repository: "child", behind: true},
+		"a request that waits for its stories":             {id: "req_1"},
+		"a story of an older Satelle":                      {id: "sto_1", repository: "child", older: true},
+		"a request of an older Satelle, which waits still": {id: "req_1", older: true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.put(map[string]string{"workflows/ask.toml": asking, "workflows/rules.toml": "[[workflows.rule]]\nworkflow = \"small\"\n[gates.seen]\ncommand = \"small\"\n[requests]\nworkflow = \"ask\"\n"})
+			w.apply()
+			if c.repository == "" {
+				_, _, err := w.Book.Request(c.id, engine.Created{Title: "a wish"}, ann)
+				must(t, err)
+				w.does(c.id, func(ctx context.Context, a engine.Action) (engine.Report, error) {
+					write(t, filepath.Join(w.workDir(c.id), "parts/paper"), "x\n")
+					return engine.Report{Verdict: engine.Passed, Stories: &engine.Given{New: []engine.NewStory{{ID: "sto_2", Created: engine.Created{Title: "a part"}}}}}, nil
+				})
+				w.begin(c.id, w.me())
+				if it, err := w.item(c.id); err != nil || it.Step != "wait" {
+					t.Fatalf("it does not wait for its stories: %+v %v", it, err)
+				}
+			} else {
+				p := w.story(c.id, c.repository)
+				write(t, filepath.Join(p.dir, "run"), "#!/bin/sh\n")
+				must(t, os.Chmod(filepath.Join(p.dir, "run"), 0o755))
+				w.commit(p, "paper")
+			}
+			now := w.recorded(c.id)
+			w.revision(c.id)
+			p, err := w.place(t.Context(), c.id)
+			must(t, err)
+			if c.older {
+				write(t, p.dir+".ready", "")
+			}
+			type given struct {
+				env   []string
+				files map[string]string
+			}
+			runs := func(gate string) (got given) {
+				t.Helper()
+				a := engine.Action{Item: c.id, Step: "first", Gate: gate, Kind: engine.KindCommand, Command: "small", Worker: worker, Revision: now, Visit: 1}
+				if r := w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+					w.tidy(ctx, func(s string) { t.Error(s) })
+					if a.Revision.ID != now.ID {
+						t.Errorf("gate %q runs at %s and not at %s", gate, a.Revision.ID, now.ID)
+					}
+					s, err := w.setting(ctx, a)
+					got.env, got.files = slices.Sorted(slices.Values(s.env)), map[string]string{}
+					return engine.Report{Verdict: engine.Passed}, errors.Join(err, filepath.WalkDir(p.dir, func(path string, d fs.DirEntry, err error) error {
+						if err != nil || d.Name() == ".git" || d.IsDir() {
+							return err
+						}
+						about, err := d.Info()
+						if err == nil {
+							got.files[path] = about.Mode().String() + " " + read(t, filepath.Dir(path), d.Name())
+						}
+						return err
+					}))
+				}).Run(t.Context(), a); r.Verdict != engine.Passed {
+					t.Fatalf("gate %q: %+v", gate, r)
+				}
+				return got
+			}
+			for _, gate := range []string{"", "seen"} {
+				stayed := runs(gate)
+				if len(stayed.files) == 0 || len(stayed.env) == 0 {
+					t.Fatalf("the run got %+v", stayed)
+				}
+				h := w.enter(engine.Action{Item: c.id}, cloud.Lease{ID: 7})
+				w.tidy(t.Context(), func(s string) { t.Error(s) })
+				if !exists(p.dir) {
+					t.Errorf("the folder is gone as work that another machine gave begins")
+				}
+				w.letGo(h)
+				w.putAway(c.id)
+				if r := w.revision(c.id); !reflect.DeepEqual(r.ID, now.ID) || exists(p.dir) {
+					t.Errorf("a look sees %+v, or makes the folder", r)
+				}
+				if c.behind {
+					git(t, w.child, "update-ref", "refs/heads/"+p.branch(), "main")
+				}
+				if again := runs(gate); !reflect.DeepEqual(again, stayed) {
+					t.Errorf("at gate %q the run got %+v, and with the folder that stayed %+v", gate, again, stayed)
+				}
+			}
+			w.putAway(c.id)
+		})
+	}
+}
+
+func TestACommitMadeByHandIsRecordedBeforeItsWorktreeGoes(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	w.recorded("sto_1")
+	made := w.commit(p, "one")
+	silent := func(s string) { t.Error(s) }
+	w.tidy(t.Context(), silent)
+	if !exists(p.dir) {
+		t.Fatal("the worktree went with a commit that the ledger does not have")
+	}
+	if got := w.recorded("sto_1"); got.ID != made {
+		t.Fatalf("the ledger has %s and not %s", got.ID, made)
+	}
+	w.role.set(true, true, 0, time.Time{})
+	other := w.commit(p, "two")
+	w.tidy(t.Context(), silent)
+	if !exists(p.dir) {
+		t.Errorf("on a machine that does not lead the worktree went with %s, which no ledger has", other)
+	}
+	git(t, p.dir, "reset", "--quiet", "--hard", made)
+	w.putAway("sto_1")
+	if got := git(t, w.child, "rev-parse", p.branch()); got != made {
+		t.Errorf("the branch is at %s and not at %s", got, made)
 	}
 }

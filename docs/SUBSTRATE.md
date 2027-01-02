@@ -3169,11 +3169,30 @@ has not begun, and goes on in the applied workflow.
 ## What a script is given
 
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
-files, in `.satelle/runtime/work/ITEM` of the prime. The git remote of the factory keeps these files until the item has
-ended, and the next prime gets the same ones. Without such a remote they are on that machine alone. Empty folders are not
-kept. The folder is removed once the item has ended. Its files stay in `.satelle/runtime/files/ITEM.git`, and are back in
-the folder when the item goes on. A folder that holds something else than the revision at which the item ended stays, and
-`satelle serve` says so once.
+files there, and is worked on by the prime. Both are in `.satelle/runtime/work/ITEM`. Empty folders are not kept.
+
+**When a machine holds the folder.** It is made when a step, a gate or a check of the item begins on the machine, at the
+revision of the ledger, and `satelle serve` removes it soon after nothing of the item runs there. An item that only waits
+has none. The next run gets the same files and the same variables. What git ignores in a worktree, such as what a build
+left, goes with it. The folder of an item that has not ended stays only
+
+- while it holds a file or a change that is not committed, or, with no repository, a git repository of its own. `satelle
+  serve` says so once,
+- until the ledger has the revision that somebody made in it, and
+- while [`satelle worktree`](RUN.md#change-the-files-of-a-story-by-hand) runs for it.
+
+No commit is lost with a worktree: its branch `satelle/ITEM` and the refs under `refs/satelle` stay in the repository. When
+the work cannot be fetched as a run begins, the item waits, says what could not be fetched, and is tried again.
+
+**The files of an item with no repository** are also in a git folder, `.satelle/runtime/files/ITEM.git`. The git remote of
+the factory keeps them until the item has ended, and each prime gets the same ones from there. So the git folder of an item
+that has not ended goes too once nothing of it runs and that remote holds all that is in it. It stays while it holds
+something that the remote does not, such as what was put aside under `refs/satelle`, and always when the factory has no git
+remote: the files are then on that machine alone.
+
+**When the item has ended,** its folder is removed and the git folder stays, and the files are back in the folder when the
+item goes on. A folder that holds something else than the revision at which the item ended stays, and `satelle serve` says
+so once.
 
 These variables are set, and those that do not apply are empty or missing:
 
