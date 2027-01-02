@@ -2,7 +2,6 @@ package host
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/json"
 	"errors"
 	"io"
@@ -116,7 +115,7 @@ func (f *Factory) doing(now time.Time) (all []Doing) {
 	f.share.mu.Lock()
 	for _, h := range f.share.hands {
 		if h.phase == atProcess && h.child != nil && h.action.Kind != engine.KindCheck {
-			runs = append(runs, run{h.action.Item, cmp.Or(h.action.Event(), h.lease.Event), h.child})
+			runs = append(runs, run{h.action.Item, h.event(), h.child})
 			each[h.action.Item]++
 		}
 	}

@@ -40,16 +40,18 @@ type Store interface {
 }
 
 type Book struct {
-	mu    sync.Mutex
-	store Store
-	now   func() time.Time
-	host  string
-	f     *folder
-	shelf Shelf
-	past  func() ([]byte, error)
-	later []ledger.Event
-	short *folder
-	lost  func(why error) (done func(), err error)
+	mu     sync.Mutex
+	store  Store
+	now    func() time.Time
+	host   string
+	f      *folder
+	shelf  Shelf
+	past   func() ([]byte, error)
+	later  []ledger.Event
+	short  *folder
+	lost   func(why error) (done func(), err error)
+	heard  map[uint64]Script
+	around time.Duration
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -270,6 +272,9 @@ func (b *Book) judge(by Actor, may func() (string, error), build func() ([]entry
 		if tags := b.f.tagsOfEnded(n, ended); err == nil && len(tags) != 0 {
 			evidence, err = withField(evidence, "MachineTags", tags)
 		}
+		if begun := b.begunSince(n); err == nil && len(begun) != 0 {
+			evidence, err = withField(evidence, begunField, begun)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -293,7 +298,8 @@ func (b *Book) Due() ([]Action, error) {
 	if err := b.sync(); err != nil {
 		return nil, err
 	}
-	return Decide(b.f.applied, b.f.state, b.now()), nil
+	items, queues := b.deciding().due()
+	return append(items, queues...), nil
 }
 
 func (b *Book) View(see func(Applied, State)) {
@@ -315,7 +321,7 @@ func (b *Book) Left(a Action) (time.Duration, bool) {
 	return max(0, left), set
 }
 
-func (b *Book) RunsUntil(a Action) (until time.Time) {
+func (b *Book) RunsUntil(a Action, s Script) (until time.Time) {
 	b.View(func(applied Applied, state State) {
 		it := state.Items[a.Item]
 		if it == nil || it.Rests {
@@ -326,14 +332,25 @@ func (b *Book) RunsUntil(a Action) (until time.Time) {
 			return
 		}
 		v := deciding(applied, state, b.now()).view(it)
+		began := cmp.Or(open.Began, open.Started)
+		switch {
+		case !open.Tells || open.Asked:
+		case !s.Began.IsZero():
+			began = s.Began.Add(open.Rest)
+		case open.Began.IsZero():
+			began = open.Started.Add(cmp.Or(b.around, Around))
+		}
 		ends := func(limit Duration, since time.Time) {
 			if at := since.Add(time.Duration(limit)); limit != 0 && !since.IsZero() && (until.IsZero() || at.Before(until)) {
 				until = at
 			}
 		}
-		ends(v.set.Gates[a.Gate].most(open.Asked), open.Started)
+		ends(v.set.Gates[a.Gate].most(open.Asked), began)
 		if it.Request == nil && it.Call == nil && it.Paused == nil && len(it.Waiting) == 0 && v.step.Queue == "" {
-			ends(v.step.stay(), it.Began)
+			if !it.Unbegun {
+				began = it.Began
+			}
+			ends(v.step.stay(), began)
 		}
 	})
 	return until
@@ -378,7 +395,7 @@ func (b *Book) Standing(id string) []Standing {
 
 func (b *Book) view(id string) (view, error) {
 	b.f.item(id)
-	return deciding(b.f.applied, b.f.state, b.now()).open(id)
+	return b.deciding().open(id)
 }
 
 func (d decider) open(id string) (view, error) {
@@ -886,6 +903,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
 				n.Worker, n.Machine, n.MachineTags, n.Overdue = worker, author.Machine, author.MachineTags, author.Overdue
+				n.Tells = author.Tells
 			} else {
 				unlike := ""
 				if a.Last != nil {

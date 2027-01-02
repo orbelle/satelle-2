@@ -8,7 +8,10 @@ import (
 
 const Around = 10 * time.Minute
 
-type Script struct{ Began, Ended time.Time }
+type Script struct {
+	Began, Ended time.Time
+	Ran          time.Duration
+}
 
 func (v view) scriptLimit(a Action) (limit Duration, over string) {
 	open, is := v.it.Open[key(a.Gate, a.Part)]

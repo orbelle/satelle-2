@@ -369,7 +369,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	asks := map[string]piece{}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named, Tags: f.tagsAt, Seeks: seeks, Overdue: f.overdue, Overstays: f.overstays,
+		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Runs: f.runsSchedule, Names: f.named, Tags: f.tagsAt, Seeks: seeks, Overdue: f.overdue, Overstays: f.overstays, Hears: f.hears, Tells: f.tells,
 		Presence: func() engine.Presence {
 			p, err := f.presence()
 			if err != nil {

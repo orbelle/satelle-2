@@ -334,6 +334,8 @@ type Item struct {
 	Away     time.Time
 	Rests    bool
 	Yielded  time.Time `json:",omitzero"`
+	Unbegun  bool      `json:",omitempty"`
+	InTime   bool      `json:",omitempty"`
 
 	LeftSince time.Time
 	Overdue   bool
@@ -443,6 +445,7 @@ type Author struct {
 	Shows   string
 	Machine string
 	Overdue bool
+	Tells   bool `json:",omitempty"`
 
 	MachineTags []string `json:",omitempty"`
 }
@@ -450,6 +453,8 @@ type Author struct {
 type Attempt struct {
 	Action
 	Started time.Time
+	Began   time.Time     `json:",omitzero"`
+	Rest    time.Duration `json:",omitempty"`
 	Asked   bool
 	Call    *OpenCall
 	place   string
@@ -1075,6 +1080,9 @@ func (f *folder) fold(e ledger.Event) error {
 	if it.Rests {
 		f.passesBy(it, at)
 	}
+	if err := it.begunFor(e, at); err != nil {
+		return err
+	}
 	switch e.Operation {
 	case OpDescribed:
 		return with(e, func(v Created) {
@@ -1247,8 +1255,8 @@ func (f *folder) fold(e ledger.Event) error {
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
 			}
-			if it.Began.IsZero() && it.Request == nil && !beside {
-				it.Began = at
+			if it.InTime = false; it.Request == nil && !beside && (it.Began.IsZero() || it.Unbegun && !v.Tells) {
+				it.Began, it.Unbegun = at, v.Tells
 			}
 		case OpLapsed:
 			for _, of := range slices.Sorted(maps.Keys(it.Open)) {
@@ -1465,6 +1473,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Entered = at
 	it.Since = at
 	it.Began = time.Time{}
+	it.Unbegun, it.InTime = false, false
 	it.Open = map[string]Attempt{}
 	it.Spoiled = nil
 	it.Waiting = nil
@@ -1587,7 +1596,12 @@ func (it *Item) away(from, at time.Time) {
 		}
 	}
 	for k, open := range it.Open {
-		open.Started = moved(open.Started)
+		if open.Started = moved(open.Started); open.Tells {
+			if since := later(from, open.Began); at.After(since) {
+				open.Rest += at.Sub(since)
+			}
+			open.Began = moved(open.Began)
+		}
 		it.Open[k] = open
 	}
 	it.Away, it.Tallied = at, at
@@ -1679,6 +1693,9 @@ func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
 	open := it.Open[k]
 	f.state.ends(seq, open)
 	it.settlesAnswer(WorkOf(v.Gate)+" had its result", at)
+	if it.InTime = open.Tells && !open.Asked; it.InTime && it.Unbegun && it.ofStay(open) {
+		it.Began, it.Unbegun = at, false
+	}
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
 	}

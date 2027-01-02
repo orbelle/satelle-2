@@ -562,6 +562,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) offers.Received
 	o.Unbrought, o.Still = f.share.allUnbrought(), still
 	o.Aside, o.Ends, o.Refused, o.Drains, o.Cut = aside, f.ends.Load(), refused, drains, f.cuts()
 	o.Unsent, o.Stops, o.Kept, o.Notes, o.Exceptions, o.Pool = unsent, stops, kept, notes, exceptions, f.hiring.offer()
+	o.Begins = true
 	o.Scripts, o.Heavy, o.Turns, o.Making = f.scripts.list(), f.share.heavy(), f.turnsOffered(), f.makesState()
 	heard, _ := f.results()
 	for _, name := range slices.Sorted(maps.Keys(heard)) {

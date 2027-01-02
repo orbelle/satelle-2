@@ -64,6 +64,7 @@ type Offer struct {
 	Does []Doing `json:"does,omitempty"`
 
 	Scripts []ScriptAt `json:"scripts,omitempty"`
+	Begins  bool       `json:"begins,omitempty"`
 
 	Session *time.Time `json:"session,omitempty"`
 

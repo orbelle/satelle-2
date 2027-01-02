@@ -63,6 +63,7 @@ type Action struct {
 	Machine     string     `json:",omitempty"`
 	MachineTags []string   `json:",omitempty"`
 	Overdue     bool       `json:",omitempty"`
+	Tells       bool       `json:",omitempty"`
 	Session     string     `json:",omitempty"`
 	Family      string     `json:",omitempty"`
 	Writes      []string   `json:",omitempty"`
@@ -113,6 +114,7 @@ type Action struct {
 	seq         uint64
 	crowded     string
 	moved       MovedBy
+	over        bool
 
 	orchestrates bool
 }
@@ -186,10 +188,12 @@ type decider struct {
 	state   State
 	now     time.Time
 	known   *known
+	heard   map[uint64]Script
+	around  time.Duration
 }
 
 func deciding(applied Applied, state State, now time.Time) decider {
-	return decider{applied, state, now, &known{}}
+	return decider{applied: applied, state: state, now: now, known: &known{}}
 }
 
 type view struct {
@@ -312,9 +316,21 @@ func (v view) next() []Action {
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
 		began = it.Entered.Add(it.Rested)
 	}
-	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.spent(v.step.stay(), began) {
+	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.stayIsOver(began) {
+		if due := v.goesOn(); it.InTime && len(it.Open) == 0 && len(due) != 0 && !slices.ContainsFunc(due, func(a Action) bool { return !a.settles() }) {
+			return due
+		}
 		return v.ranOut()
 	}
+	return v.goesOn()
+}
+
+func (a Action) settles() bool {
+	return slices.Contains([]Kind{KindMove, KindEnd, KindStay, KindSkip, KindStand}, a.Kind)
+}
+
+func (v view) goesOn() []Action {
+	it := v.it
 	if v.step.Stories != nil {
 		return v.gathers()
 	}
@@ -323,6 +339,9 @@ func (v view) next() []Action {
 		return v.settle(it.Queued.Verdict, []string{it.Queued.Reason}, nil)
 	}
 	if open, ok := it.Open[""]; ok {
+		if v.isUnbegun(open, v.stay(open)) {
+			return []Action{v.unbegun(open)}
+		}
 		return v.wait(v.underWay("", open), "the step's work is under way, attempt %d", open.Attempt)
 	}
 	if it.Work != nil && it.Work.Verdict != Passed {
@@ -501,6 +520,7 @@ func (v view) ranOut() []Action {
 	if due[0].Kind != KindWait {
 		due[0].Overrun = overrun(v.step.Limit, slices.Collect(maps.Values(v.it.Open))...)
 	}
+	due[0].over = true
 	return due
 }
 
@@ -779,9 +799,11 @@ func (v view) ask(name string, part int, g Gate) Action {
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
 	a.moved = v.underWay(name, open)
-	if most := g.most(open.Asked); v.spent(most, open.Started) {
+	if most := g.most(open.Asked); v.isOver(most, open) {
 		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", most))
 		a.Overrun = overrun(most, open)
+	} else if v.isUnbegun(open, cmp.Or(most, v.stay(open))) {
+		a = v.unbegun(open)
 	} else if open.Asked {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq

@@ -615,7 +615,8 @@ func TestAStoryPutOnHoldWhileItsWorktreeIsMadeLeavesItsMachineFreeForAnother(t *
 func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(3, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	limited := strings.Replace(twoSteps, "command = \"hold\"", "command = \"hold\"\nlimit = \"1h\"", 1)
+	fl := s.fleet(3, "", map[string]string{"small.toml": limited, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
 	a, b, c := fl.hosts[0], fl.hosts[1], fl.hosts[2]
 	fl.ready()
 	ids := []string{"sto_1", "sto_2", "sto_3"}
@@ -627,7 +628,9 @@ func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *t
 		t.Fatalf("AC1: the work is with %s, %s and %s", a.runs("sto_1"), a.runs("sto_2"), a.runs("sto_3"))
 	}
 	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+	event, worked := map[string]uint64{"sto_2": fl.lastStart("sto_2"), "sto_3": fl.lastStart("sto_3")}, time.Now()
 	a.stop()
+	led := time.Since(worked)
 	var prime *member
 	b.until("another is prime", func() bool {
 		for _, m := range []*member{b, c} {
@@ -637,6 +640,9 @@ func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *t
 		}
 		return prime != nil
 	})
+	for id, of := range event {
+		prime.until("the next lead knows how long "+id+" has run", func() bool { return prime.scripts.sees(of, nil, time.Now()).Ran > led })
+	}
 	for _, id := range ids {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
 	}

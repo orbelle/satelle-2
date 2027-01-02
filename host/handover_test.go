@@ -244,17 +244,28 @@ func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	m.serveNext(takes)
 	m.raise(id)
 	pid := m.atWork(id)
+	worked := time.Now()
+	says := func(when string) {
+		t.Helper()
+		m.until("this machine says "+when+" since when the session runs", func() bool {
+			return slices.ContainsFunc(m.scripts.list(), func(at scriptAt) bool {
+				return !at.Ended && ago(at.Ago) > time.Since(worked)-time.Second && slices.ContainsFunc(m.Book.Begun(func(a engine.Action) bool { return a.Item == id }), func(a engine.Action) bool { return a.Event() == at.Event })
+			})
+		})
+	}
 	m.raise(beside)
 	m.atWork(beside)
 	keeper := keeperOf(pid)
 	time.Sleep(15 * time.Second)
 	first := m.handsOver()
 	m.serveNext(takes)
+	says("after a change")
 	goOn()
 	m.until("the other session ends", func() bool { return m.ended(beside) })
 	second := m.handsOver()
 	last := time.Now()
 	m.serveNext(takes)
+	says("after a second change")
 	if a, b := first.Work[0].Process, second.Work[0].Process; !a.Deadline.Equal(b.Deadline) || a.ID != keeper || b.ID != keeper {
 		t.Errorf("the limit was %v and is %v", a.Deadline, b.Deadline)
 	}

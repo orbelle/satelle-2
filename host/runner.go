@@ -195,6 +195,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	} else if a.Gate == "" && c.f.refusedIn(h, a, r) == "" {
 		r = c.f.judge(ctx, a, was, r)
 	}
+	c.f.scripts.notes(a.Event(), true)
 	if spoiled {
 		r.Overran, r.Unstarted = ran.Overran, ran.Unstarted
 		if r.Reason != ran.Reason {
@@ -593,7 +594,9 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	defer f.clear(c)
-	f.scripts.notes(a.Event(), true)
+	if a.NoPlace {
+		f.scripts.notes(a.Event(), true)
+	}
 	if c.late {
 		_, over := f.Book.ScriptLimit(a)
 		return engine.Report{Verdict: engine.Cannot, Reason: over, Overran: true}, nil

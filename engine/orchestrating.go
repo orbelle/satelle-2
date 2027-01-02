@@ -490,7 +490,11 @@ func (d decider) inHands(c Begun, yields Duration) error {
 	return refuse("%s, the agent of %s, acts as the orchestrator and has begun on %s at %s: it is free once that agent leaves it or its work ends", c.By, c.Task, c.What, since)
 }
 
-func (b *Book) deciding() decider { return deciding(b.f.applied, b.f.state, b.now()) }
+func (b *Book) deciding() decider {
+	d := deciding(b.f.applied, b.f.state, b.now())
+	d.heard, d.around = b.heard, b.around
+	return d
+}
 
 func (by Actor) sees() Presence {
 	if by.StandsIn != nil {
