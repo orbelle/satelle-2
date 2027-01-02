@@ -17,6 +17,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/machine"
+	"github.com/orbelle/satelle/v2/cloud/offers"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
@@ -181,7 +183,7 @@ func (m *Memory) Texts() (all []string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, h := range m.hosts {
-		all = append(all, string(h.beat.Offer))
+		all = append(all, offertest.Text(h.beat.Offer))
 	}
 	for _, l := range m.leases {
 		all = append(all, l.Result)
@@ -431,8 +433,8 @@ func (m *Memory) serving(now time.Time, this int64) (all []*serving) {
 		s := &serving{seat: h, Host: cloud.Host{ID: id, Machine: by.machine, Signed: by.as, Seen: h.seen, Prime: m.valid(now) && m.prime == id, This: id == this, HandedBack: h.handed,
 			Aside: h.beat.Aside, Version: h.beat.Version, Agents: h.beat.Agents, Principal: m.accounts[by.account-1], Gone: h.seen.Before(now.Add(-store.Lease)), Serves: h.serves.After(now),
 			Does: staff.Fits(h.does, rights), Manages: slices.Contains(rights, staff.Manage), Attachments: h.beat.AnswerAttachments, Offer: h.beat.Offer}}
-		if s.Offer == nil {
-			s.Offer = json.RawMessage("null")
+		if s.Offer.IsZero() {
+			s.Offer = offertest.Of("null")
 		}
 		if chose := cmp.Or(h.does, staff.Lead); chose != s.Host.Does {
 			s.Chose = chose
@@ -931,21 +933,16 @@ func (m *Memory) newsFor(now time.Time, host int64) map[string]bool {
 }
 
 func (h *seat) can() string {
-	var offer struct {
-		Items, Ends, Has json.RawMessage
-		Full             string
-		Lacks            map[string]json.RawMessage
-		Check            struct {
-			State string
-			Parts []cloud.Part
-		}
+	offer := h.beat.Offer.Said()
+	var check offers.Check
+	if offer.Check != nil {
+		check = *offer.Check
 	}
-	json.Unmarshal(h.beat.Offer, &offer)
 	var passed []string
-	for _, p := range offer.Check.Parts {
+	for _, p := range check.Parts {
 		if p.Passed {
 			passed = append(passed, p.Name)
 		}
 	}
-	return fmt.Sprint(h.id, h.does, string(offer.Items), offer.Full != "", string(offer.Ends), string(offer.Has), slices.Sorted(maps.Keys(offer.Lacks)), offer.Check.State, passed)
+	return fmt.Sprint(h.id, h.does, offer.Items, offer.Full != "", offer.Ends, offer.Has, slices.Sorted(maps.Keys(offer.Lacks)), check.State, passed)
 }

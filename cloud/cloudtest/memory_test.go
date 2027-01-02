@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/offers/offertest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -221,7 +222,7 @@ func more(events []ledger.Event, n int, evidence string) []ledger.Event {
 
 func TestTheServerInMemoryAnswersEachCallAsTheOneWithPostgres(t *testing.T) {
 	t.Parallel()
-	offers := func(text string) cloud.Beat { return cloud.Beat{Offer: json.RawMessage(text), Version: "v1"} }
+	offers := func(text string) cloud.Beat { return cloud.Beat{Offer: offertest.Of(text), Version: "v1"} }
 	none, leaves := cloud.Beat{}, cloud.Beat{Leaves: true}
 	grace := func(d time.Duration) cloud.Beat {
 		most := d.Milliseconds()
