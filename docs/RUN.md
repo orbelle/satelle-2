@@ -2589,6 +2589,10 @@ for work lists them, when its person has the right `manage`, and changes nothing
 When the server has [the GitHub App](HOSTING.md#github), whoever has the right `manage` says which
 repositories at GitHub belong to the factory. Nobody makes an account, an App or a token for it.
 
+After this one visit the scripts of its steps clone, push, open a pull request, set a commit status and
+merge with the token of the server, on each worker that runs [without a git token](#without-a-git-token).
+How a rule of the branch is met is in [An approval on a GitHub pull request](SUBSTRATE.md#an-approval-on-a-github-pull-request).
+
 1. Open Members and there "GitHub". The address is `SERVER/f/NAME/github`.
 2. Press "Choose an installation at GitHub". GitHub asks who you are, and the page then lists the
    installations of the App that you reach there. An App that is installed already is not installed again.
@@ -3718,7 +3722,7 @@ How long a token is used, and what happens when the server is away:
 - `gh` does not use the kept token. Each call of it asks the server once for a token of its own. When the server gives
   none, that call of `gh` is not signed in.
 
-The token of the server can also approve a pull request that somebody else pushed. Where a person is meant to
+The token of the server can also approve a pull request that somebody else opened. Where a person is meant to
 approve, the rule of the branch has to require a review from code owners, with a `CODEOWNERS` file on that
 branch that names people for every file, and to dismiss approvals when new commits are pushed.
 

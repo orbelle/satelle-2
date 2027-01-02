@@ -3924,6 +3924,15 @@ declined = "dropped"
 
 ## An approval on a GitHub pull request
 
+A pull request is a gate, and the factory answers it: a script sets a commit status once the gates of the story
+have passed. Where the rule of the branch also asks for an approval, a script gives it after the verdict of a
+reviewing agent.
+
+GitHub takes no approval from the one who opened the pull request, so an approval has to come from another
+identity. A factory whose rule asks only for the status needs none. Satelle itself neither merges nor approves: the
+workflow of the factory says when a script does.
+
+A factory that wants the approval of a person can wait for it.
 The step below is passed when somebody of the repository has approved the pull request of the story, at the very
 commit that goes on. It uses `gh`, which signs in with the secret `GH_TOKEN`; `git push` uses the sign-in of the
 machine.
