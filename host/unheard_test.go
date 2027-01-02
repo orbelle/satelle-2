@@ -226,9 +226,16 @@ func TestASlowMachineThatStopsIsStillHeardToStop(t *testing.T) {
 			fl := outageOf(memorySite(t), "")
 			a, b := fl.hosts[0], fl.hosts[1]
 			fl.ready()
-			fl.works(a, "sto_1")
 			a.whenAsking(func(*http.Request) { time.Sleep(answering * 6 / 10) })
+			a.raise("sto_1")
+			if j, err := a.Joined(); err != nil || j.Unsent == 0 {
+				t.Fatalf("it has nothing left to send when it stops: %+v %v", j, err)
+			}
+			began := time.Now()
 			a.stop()
+			if took := time.Since(began); took <= answering {
+				t.Errorf("its calls took only %s", took)
+			}
 			if said := a.said.String(); strings.Contains(said, unheard) {
 				t.Errorf("it says\n%s", said)
 			}
